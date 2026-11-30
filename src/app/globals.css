@@ -1860,3 +1860,18 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
+
+
+/* SANTO_PECADO_PREVIEW_CROP_V2 */
+.home-hero-image-frame[data-portfolio-preview="true"] {
+  aspect-ratio: 2.05 / 1;
+}
+
+.home-hero-image-frame[data-portfolio-preview="true"] .home-hero-image-frame__picture {
+  overflow: hidden;
+}
+
+.home-hero-image-frame[data-portfolio-preview="true"] .home-hero__complete {
+  object-fit: cover;
+  object-position: center top;
+}

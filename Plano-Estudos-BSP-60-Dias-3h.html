@@ -1,0 +1,1196 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Plano de Estudos · 60 Dias · Site BSP</title>
+<meta name="author" content="Plano de estudos para o site do Bloco Santo Pecado">
+<meta name="description" content="Plano de 60 dias, 3 horas por dia, para dominar TypeScript, React 19, Next.js 16, PostgreSQL, Drizzle, autenticação, testes e deploy usando o site do Bloco Santo Pecado.">
+<style>
+/* ===== Página ===== */
+@page {
+  size: A4;
+  margin: 17mm 15mm 18mm 15mm;
+  @top-left {
+    content: "Plano de Estudos · Site BSP";
+    font-family: Inter, sans-serif;
+    font-size: 7.4pt;
+    color: #6b8a93;
+  }
+  @top-right {
+    content: "60 dias · 3h/dia";
+    font-family: Inter, sans-serif;
+    font-size: 7.4pt;
+    color: #6b8a93;
+  }
+  @bottom-left {
+    content: "Versão 1.0 · 2026";
+    font-family: Inter, sans-serif;
+    font-size: 7.2pt;
+    color: #8a9aa0;
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font-family: Inter, sans-serif;
+    font-size: 7.2pt;
+    color: #8a9aa0;
+  }
+}
+
+@page cover {
+  margin: 0;
+  @top-left { content: none; }
+  @top-right { content: none; }
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+
+/* ===== Base ===== */
+html, body {
+  margin: 0;
+  padding: 0;
+}
+body {
+  font-family: Inter, "DejaVu Sans", sans-serif;
+  font-size: 9.5pt;
+  line-height: 1.46;
+  color: #1f2f35;
+}
+p { margin: 0 0 2.4mm; }
+ul, ol { margin: 0 0 3mm 0; padding-left: 5mm; }
+li { margin: 0.8mm 0; }
+strong { color: #123c4a; }
+a { color: #28799F; text-decoration: none; }
+
+h1 {
+  font-size: 20pt;
+  line-height: 1.12;
+  color: #123c4a;
+  margin: 0 0 4mm;
+  padding-bottom: 2mm;
+  border-bottom: 2.2pt solid #F9834E;
+  break-after: avoid;
+}
+h2 {
+  font-size: 13pt;
+  line-height: 1.2;
+  color: #28799F;
+  margin: 6mm 0 2mm;
+  break-after: avoid;
+}
+h3 {
+  font-size: 10.4pt;
+  color: #123c4a;
+  margin: 4mm 0 1.4mm;
+  break-after: avoid;
+}
+h4 {
+  font-size: 9.6pt;
+  color: #1F5C6B;
+  margin: 3mm 0 1mm;
+  break-after: avoid;
+}
+
+.chapter { break-before: page; }
+.avoid { break-inside: avoid; }
+.small { font-size: 8.2pt; color: #4b5f66; }
+.muted { color: #5d737a; }
+.center { text-align: center; }
+.nowrap { white-space: nowrap; }
+
+/* ===== Capa ===== */
+.cover {
+  page: cover;
+  width: 210mm;
+  height: 297mm;
+  background: #123c4a;
+  color: #ffffff;
+  position: relative;
+  overflow: hidden;
+  font-family: Inter, sans-serif;
+}
+.cover .band-a {
+  position: absolute;
+  right: -42mm;
+  top: -42mm;
+  width: 150mm;
+  height: 150mm;
+  border-radius: 50%;
+  background: #28799F;
+  opacity: 0.55;
+}
+.cover .band-b {
+  position: absolute;
+  right: -22mm;
+  bottom: -52mm;
+  width: 132mm;
+  height: 132mm;
+  border-radius: 50%;
+  background: #F9834E;
+  opacity: 0.92;
+}
+.cover .content {
+  position: absolute;
+  left: 22mm;
+  top: 30mm;
+  width: 150mm;
+}
+.cover img {
+  width: 105mm;
+  margin-bottom: 17mm;
+}
+.cover .eyebrow {
+  font-size: 8.6pt;
+  letter-spacing: 2pt;
+  text-transform: uppercase;
+  color: #F9834E;
+  font-weight: 700;
+  margin-bottom: 5mm;
+}
+.cover h1 {
+  font-size: 30pt;
+  line-height: 1.06;
+  margin: 0 0 7mm;
+  color: #ffffff;
+  border: 0;
+  padding: 0;
+}
+.cover .sub {
+  font-size: 11.6pt;
+  line-height: 1.42;
+  color: #d7e9ee;
+}
+.cover .meta {
+  position: absolute;
+  left: 22mm;
+  bottom: 25mm;
+  font-size: 9.6pt;
+  line-height: 1.55;
+  color: #d7e9ee;
+}
+.cover .meta b { color: #ffffff; }
+
+/* ===== Sumário ===== */
+.toc { list-style: none; padding: 0; margin: 3mm 0 0; }
+.toc li { margin: 2.1mm 0; font-size: 9.6pt; }
+.toc li.sub { margin-left: 6mm; font-size: 8.7pt; color: #4b5f66; }
+.toc a { color: inherit; }
+.toc a::after {
+  content: leader('.') target-counter(attr(href), page);
+  color: #28799F;
+  font-weight: 600;
+}
+
+/* ===== Tabelas ===== */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.25pt;
+  line-height: 1.36;
+  margin: 3mm 0 4mm;
+}
+thead { display: table-header-group; }
+th {
+  background: #28799F;
+  color: #ffffff;
+  text-align: left;
+  font-weight: 600;
+  padding: 1.8mm 2mm;
+  border: 0.4pt solid #28799F;
+}
+td {
+  padding: 1.55mm 2mm;
+  border: 0.4pt solid #d8e3e7;
+  vertical-align: top;
+}
+tbody tr:nth-child(even) { background: #F3F8F9; }
+tr { break-inside: avoid; }
+table.compact { font-size: 7.9pt; }
+table.compact td, table.compact th { padding: 1.3mm 1.6mm; }
+table.days { table-layout: fixed; }
+table.days td, table.days th { word-wrap: break-word; }
+table.fixed { table-layout: fixed; }
+table.fixed td, table.fixed th { word-wrap: break-word; }
+table.model td:first-child { white-space: nowrap; }
+table.cards {
+  border-collapse: separate;
+  border-spacing: 2.5mm 0;
+  margin: 3mm -2.5mm 4mm;
+  font-size: 8.4pt;
+}
+table.cards td {
+  border: 0.5pt solid #d8e3e7;
+  background: #F7FAFB;
+  border-radius: 2mm;
+  padding: 3mm;
+  width: 33%;
+  vertical-align: top;
+}
+table.cards td b { color: #123c4a; }
+
+/* ===== Caixas ===== */
+.callout, .info, .warn, .success {
+  padding: 3mm 4mm;
+  margin: 3mm 0 4mm;
+  break-inside: avoid;
+  font-size: 8.8pt;
+  line-height: 1.45;
+}
+.callout { background: #FFF4EC; border-left: 3pt solid #F9834E; }
+.info { background: #EAF4F7; border-left: 3pt solid #28799F; }
+.warn { background: #FEF2F2; border-left: 3pt solid #DC2626; }
+.success { background: #ECFDF3; border-left: 3pt solid #16A34A; }
+.callout b, .info b, .warn b, .success b { color: #123c4a; }
+.callout .title, .info .title, .warn .title, .success .title {
+  display: block;
+  font-weight: 700;
+  color: #123c4a;
+  margin-bottom: 1mm;
+}
+
+/* ===== Badges ===== */
+.badge {
+  display: inline-block;
+  background: #EAF4F7;
+  color: #1F5C6B;
+  border-radius: 2mm;
+  padding: 0.4mm 1.8mm;
+  font-size: 7.4pt;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge.orange { background: #FFF4EC; color: #B45309; }
+.badge.green { background: #ECFDF3; color: #166534; }
+.badge.red { background: #FEF2F2; color: #991B1B; }
+
+/* ===== Checkbox ===== */
+.cb {
+  display: inline-block;
+  width: 3mm;
+  height: 3mm;
+  border: 0.8pt solid #28799F;
+  border-radius: 0.4mm;
+  margin-right: 1.6mm;
+  vertical-align: -0.35mm;
+  background: #ffffff;
+}
+
+/* ===== Código ===== */
+code {
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font-size: 8.1pt;
+  background: #EEF3F4;
+  padding: 0.3mm 1mm;
+  border-radius: 0.8mm;
+}
+pre.code {
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font-size: 7.9pt;
+  line-height: 1.5;
+  background: #F4F7F8;
+  border: 0.5pt solid #D8E3E7;
+  border-left: 3pt solid #28799F;
+  padding: 3mm 4mm;
+  margin: 2mm 0 4mm;
+  white-space: pre-wrap;
+  break-inside: avoid;
+}
+pre.code .c { color: #6b7f86; }
+
+/* ===== Cabeçalho de fase ===== */
+.phase-head {
+  background: #123c4a;
+  color: #ffffff;
+  padding: 5mm 6mm 5.5mm;
+  border-radius: 3mm;
+  margin: 0 0 5mm;
+}
+.phase-head .kicker {
+  color: #F9834E;
+  text-transform: uppercase;
+  letter-spacing: 1.6pt;
+  font-size: 7.8pt;
+  font-weight: 700;
+  margin-bottom: 1.5mm;
+}
+.phase-head h1 {
+  color: #ffffff;
+  border: 0;
+  padding: 0;
+  margin: 0 0 1.5mm;
+  font-size: 19pt;
+}
+.phase-head p {
+  color: #d7e9ee;
+  margin: 0;
+  font-size: 9.2pt;
+}
+
+/* ===== Tabela de dias ===== */
+.days td:first-child {
+  font-weight: 700;
+  color: #28799F;
+  text-align: center;
+}
+.days td:nth-child(2) { color: #1f2f35; }
+.days td:nth-child(3) { color: #37474d; }
+
+/* ===== Rodapé de fase ===== */
+.phase-foot {
+  margin-top: 2mm;
+  padding-top: 2mm;
+  border-top: 0.6pt solid #D8E3E7;
+  font-size: 7.8pt;
+  color: #5d737a;
+}
+
+/* ===== Lista de checagem ===== */
+.checklist { list-style: none; padding-left: 0; }
+.checklist li { margin: 1.6mm 0; }
+.checklist .cb { width: 3.2mm; height: 3.2mm; }
+
+/* ===== Destaque de número ===== */
+.kpi {
+  font-size: 18pt;
+  font-weight: 800;
+  color: #F9834E;
+  line-height: 1;
+}
+.kpi-label {
+  font-size: 7.8pt;
+  text-transform: uppercase;
+  letter-spacing: 1pt;
+  color: #5d737a;
+}
+</style>
+</head>
+<body>
+
+<!-- ================= CAPA ================= -->
+<section class="cover">
+  <div class="band-a"></div>
+  <div class="band-b"></div>
+  <div class="content">
+    <img src="public/brand/vectors/wordmark-horizontal-mask.svg" alt="Bloco Santo Pecado">
+    <div class="eyebrow">Plano de estudos · 2026</div>
+    <h1>60 dias para dominar o stack do site BSP</h1>
+    <div class="sub">TypeScript · React 19 · Next.js 16 · PostgreSQL · Drizzle · Auth · Testes · Deploy</div>
+  </div>
+  <div class="meta">
+    <b>3 horas por dia</b> · 180 horas · 2 meses<br>
+    Projeto: Bloco Santo Pecado · Versão 1.0
+  </div>
+</section>
+
+<!-- ================= SUMÁRIO ================= -->
+<section class="chapter">
+  <h1>Sumário</h1>
+  <ul class="toc">
+    <li><a href="#para-quem">1. Para quem é este plano</a></li>
+    <li><a href="#diagnostico">2. Diagnóstico inicial</a></li>
+    <li><a href="#mapa">3. Mapa do projeto e fluxos</a></li>
+    <li><a href="#metodo">4. Método de 3 horas por dia</a></li>
+    <li><a href="#visao">5. Visão geral das 6 fases</a></li>
+    <li><a href="#fase1">6. Fase 1 · TypeScript e React 19</a></li>
+    <li><a href="#fase2">7. Fase 2 · Next.js 16</a></li>
+    <li><a href="#fase3">8. Fase 3 · PostgreSQL e Drizzle</a></li>
+    <li><a href="#fase4">9. Fase 4 · Auth, segurança e testes</a></li>
+    <li><a href="#fase5">10. Fase 5 · Avançado, performance e deploy</a></li>
+    <li><a href="#fase6">11. Fase 6 · Capstone</a></li>
+    <li><a href="#capstone">12. Especificação do capstone</a></li>
+    <li><a href="#checklists">13. Checklists e critérios de aprovação</a></li>
+    <li><a href="#recursos">14. Recursos, comandos e plano B</a></li>
+    <li><a href="#apendice">15. Apêndices: aquecimento, glossário e diário</a></li>
+  </ul>
+
+  <div class="info" style="margin-top:8mm">
+    <span class="title">Como este plano foi desenhado</span>
+    Você já programa e domina HTML, CSS, JavaScript, Bootstrap e Tailwind. Por isso, o plano
+    <b>não repete o básico</b>: ele usa o site do BSP como laboratório real para fechar as lacunas
+    de <b>TypeScript, React 19, Next.js 16, banco de dados, autenticação, testes e deploy</b>.
+    A meta é sair de “frontend que mexe em tela” para “dev capaz de entregar uma feature full-stack
+    de ponta a ponta”.
+  </div>
+</section>
+
+<!-- ================= 1. PARA QUEM ================= -->
+<section class="chapter" id="para-quem">
+  <h1>1. Para quem é este plano</h1>
+
+  <h2>Premissas</h2>
+  <table class="compact">
+    <tr><th style="width:38mm">Premissa</th><th>Detalhe</th></tr>
+    <tr><td><b>Perfil</b></td><td>Você já programa; tem boa base de HTML, CSS, JavaScript, Bootstrap e Tailwind. Não precisa de aula de “o que é uma div”.</td></tr>
+    <tr><td><b>Tempo</b></td><td>3 horas por dia, 60 sessões, 180 horas no total. Se tirar 1 dia de folga por semana, o calendário vira ~10 semanas.</td></tr>
+    <tr><td><b>Ambiente</b></td><td>Node 20+, PostgreSQL 16, VS Code, Git. O projeto já roda localmente em <code>~/Projetos/site-bsp</code>.</td></tr>
+    <tr><td><b>Projeto-base</b></td><td>Site real do Bloco Santo Pecado: Next.js 16, React 19, TypeScript, Tailwind 4, PostgreSQL, Drizzle, auth própria, QR Code e Web Audio.</td></tr>
+    <tr><td><b>Fio condutor</b></td><td>Uma feature nova, a <b>Escala de Eventos</b>, construída em camadas ao longo das 6 fases e entregue em produção no dia 60.</td></tr>
+  </table>
+
+  <h2>Resultado esperado ao final</h2>
+  <table class="compact">
+    <tr><th style="width:42mm">Capacidade</th><th>Evidência</th></tr>
+    <tr><td><b>Ler código real</b></td><td>Navegar pelos 11 mil linhas do BSP com um método, sem se perder, e explicar os 4 fluxos principais.</td></tr>
+    <tr><td><b>TypeScript sólido</b></td><td>Tipar APIs, props, retornos e regras de negócio sem <code>any</code>; usar generics e unions com critério.</td></tr>
+    <tr><td><b>React 19</b></td><td>Separar Server e Client Components, escolher estado, evitar efeitos desnecessários, otimizar renderização.</td></tr>
+    <tr><td><b>Next.js 16</b></td><td>Criar rotas, layouts, loading/error, cache, Server Actions, Route Handlers e proxy/middleware com segurança.</td></tr>
+    <tr><td><b>Full-stack</b></td><td>Modelar tabelas, escrever migrations, consultas e transações; expor API validada; proteger com auth.</td></tr>
+    <tr><td><b>Qualidade</b></td><td>Testes unitários, de integração e E2E; CI verde; performance e acessibilidade medidas.</td></tr>
+    <tr><td><b>Operação</b></td><td>Deploy de preview e produção, migrations, variáveis de ambiente, logs e rollback.</td></tr>
+  </table>
+
+  <h2>O que fica fora (de propósito)</h2>
+  <ul>
+    <li>Aprender HTML/CSS/JS do zero — você já sabe.</li>
+    <li>Design visual avançado e animações complexas — o foco é engenharia.</li>
+    <li>Mobile nativo, pagamentos, machine learning e infraestrutura em escala.</li>
+    <li>Ler 100% do projeto. Você vai ler ~15 arquivos-chave e seguir 5 fluxos; o resto é sob demanda.</li>
+    <li>“Dominar” React/Next/Postgres em 180h. Você sai com autonomia real, não com senioridade.</li>
+  </ul>
+
+  <div class="warn">
+    <span class="title">Expectativa honesta</span>
+    180 horas é tempo suficiente para você <b>entregar uma feature full-stack com qualidade</b> e
+    conversar de igual para igual sobre o stack. Não é suficiente para virar especialista em tudo.
+    O plano prioriza profundidade no que o projeto usa, não breadth de tutorial.
+  </div>
+</section>
+
+<!-- ================= 2. DIAGNÓSTICO ================= -->
+<section class="chapter" id="diagnostico">
+  <h1>2. Diagnóstico inicial</h1>
+  <p>Reserve os primeiros 30 minutos do dia 1 para responder, sem consultar, às 10 perguntas abaixo.
+  Elas calibram o plano. Se acertar 7 ou mais, siga direto. Se acertar menos de 6, faça o
+  <b>Aquecimento de 3 dias</b> do Apêndice A antes da Fase 1.</p>
+
+  <table class="compact fixed">
+    <colgroup><col style="width:8mm"><col><col style="width:34mm"></colgroup>
+    <tr><th>#</th><th>Pergunta</th><th>Se errar, revise</th></tr>
+    <tr><td>1</td><td>Qual a diferença entre <code>type</code> e <code>interface</code> em TypeScript? Quando cada um brilha?</td><td>Fase 1, dia 2</td></tr>
+    <tr><td>2</td><td>O que <code>as const</code> faz e por que ele ajuda em unions?</td><td>Fase 1, dia 2</td></tr>
+    <tr><td>3</td><td>Explique <code>useState</code> vs <code>useReducer</code> e quando o segundo é melhor.</td><td>Fase 1, dia 5</td></tr>
+    <tr><td>4</td><td>O que é um Server Component? Quando um componente precisa de <code>"use client"</code>?</td><td>Fase 1, dia 4</td></tr>
+    <tr><td>5</td><td>Qual a diferença entre <code>revalidateTag</code> e <code>revalidatePath</code>?</td><td>Fase 2, dia 14</td></tr>
+    <tr><td>6</td><td>O que é um índice de banco e quando ele piora a escrita?</td><td>Fase 3, dia 24</td></tr>
+    <tr><td>7</td><td>Por que um cookie de sessão deve ser <code>HttpOnly</code> e <code>SameSite</code>?</td><td>Fase 4, dia 31</td></tr>
+    <tr><td>8</td><td>Como o Drizzle evita SQL injection? O que ainda pode dar errado?</td><td>Fase 4, dia 34</td></tr>
+    <tr><td>9</td><td>Qual a diferença entre teste unitário, de integração e E2E?</td><td>Fase 4, dia 36</td></tr>
+    <tr><td>10</td><td>O que acontece no <code>npm run build</code> do Next e por que ele pode falhar por causa do banco?</td><td>Fase 2, dia 13</td></tr>
+  </table>
+
+  <div class="callout">
+    <span class="title">Regra de calibragem</span>
+    <b>7–10 acertos:</b> siga o plano como está. <b>5–6:</b> faça o aquecimento de 1 dia. <b>0–4:</b> faça os 3 dias do Apêndice A e comece a Fase 1 no dia 4, comprimindo o buffer da Fase 1.
+  </div>
+
+  <h2>O que você deve saber antes de começar</h2>
+  <ul>
+    <li>Rodar o projeto localmente e acessar <code>/api/health</code>.</li>
+    <li>Usar Git com branch, commit, diff e restore.</li>
+    <li>Ler um stack trace e formular uma hipótese.</li>
+    <li>Diferenciar erro de TypeScript, erro de runtime e erro de banco.</li>
+  </ul>
+</section>
+
+<!-- ================= 3. MAPA ================= -->
+<section class="chapter" id="mapa">
+  <h1>3. Mapa do projeto e fluxos</h1>
+
+  <h2>Onde cada coisa vive</h2>
+  <table class="compact">
+    <tr><th style="width:40mm">Pasta/arquivo</th><th>Responsabilidade</th><th style="width:36mm">Você mexe em</th></tr>
+    <tr><td><code>src/app</code></td><td>Rotas, páginas, layouts, loading/error e Route Handlers.</td><td>Fases 2 e 5</td></tr>
+    <tr><td><code>src/components</code></td><td>Componentes React (server e client).</td><td>Fases 1 e 2</td></tr>
+    <tr><td><code>src/lib</code></td><td>Regras de negócio, auth, validação, acesso a dados.</td><td>Fases 3, 4 e 5</td></tr>
+    <tr><td><code>src/db</code></td><td>Schema Drizzle, conexão e migrations internas.</td><td>Fase 3</td></tr>
+    <tr><td><code>drizzle/</code></td><td>SQL versionado do estúdio musical.</td><td>Fase 3</td></tr>
+    <tr><td><code>scripts/</code></td><td>Utilitários Node (migrate, reset, hash).</td><td>Fases 3 e 4</td></tr>
+    <tr><td><code>public</code></td><td>Imagens, fontes, SVGs e assets de marca.</td><td>Fase 2</td></tr>
+    <tr><td><code>.env.local</code></td><td>Segredos e configuração local.</td><td><b>Nunca commitar</b></td></tr>
+  </table>
+
+  <h2>Os 5 fluxos que você vai dominar</h2>
+  <table class="compact">
+    <tr><th style="width:30mm">Fluxo</th><th>Caminho</th><th>Conceitos</th></tr>
+    <tr><td><b>Home</b></td><td><code>src/app/page.tsx</code> → componentes → <code>globals.css</code></td><td>RSC, composição, Tailwind 4, design tokens</td></tr>
+    <tr><td><b>Contato</b></td><td><code>Forms.tsx</code> → <code>/api/contact</code> → <code>contact_messages</code></td><td>Formulário, validação, Route Handler, SQL</td></tr>
+    <tr><td><b>Login/área</b></td><td><code>AuthForms</code> → <code>/api/auth/login</code> → <code>lib/auth.ts</code> → <code>sessions</code> → <code>area-integrante</code></td><td>Cookie, sessão, hash, autorização</td></tr>
+    <tr><td><b>Eventos/RSVP</b></td><td><code>area-integrante</code> → <code>/api/events/rsvp</code> → <code>event_rsvps</code></td><td>CRUD, joins, regras, transações</td></tr>
+    <tr><td><b>QR/check-in</b></td><td><code>member-qr.ts</code> → <code>/q/[token]</code> → <code>admin/check-in/scan</code></td><td>HMAC, segurança, fluxo ponta a ponta</td></tr>
+  </table>
+
+  <h2>Como ler um arquivo do projeto</h2>
+  <ol>
+    <li><b>Imports:</b> o que ele depende? Isso revela a camada (UI, domínio, banco).</li>
+    <li><b>Assinatura:</b> é <code>page</code>, <code>route</code>, componente, função pura?</li>
+    <li><b>Entradas e saídas:</b> props, <code>params</code>, <code>searchParams</code>, body, retorno, <code>Response</code>.</li>
+    <li><b>Meio:</b> só agora leia a lógica. Pergunte “de onde vêm os dados?” e “o que acontece no clique?”.</li>
+    <li><b>Bordas:</b> erros, validação, permissões, cache. É onde mora a complexidade real.</li>
+  </ol>
+
+  <div class="info">
+    <span class="title">Dica de leitura</span>
+    Não leia arquivos grandes de cima a baixo. Em <code>MusicStudioAdmin.tsx</code> (671 linhas), comece pelos
+    tipos e pelo estado; depois siga um evento (ex.: “salvar pattern”) até a API. Você aprende arquitetura,
+    não decora sintaxe.
+  </div>
+</section>
+
+<!-- ================= 4. MÉTODO ================= -->
+<section class="chapter" id="metodo">
+  <h1>4. Método de 3 horas por dia</h1>
+
+  <h2>A sessão padrão</h2>
+  <table class="compact">
+    <tr><th style="width:24mm">Tempo</th><th>Atividade</th><th style="width:60mm">Objetivo</th></tr>
+    <tr><td><b>30 min</b></td><td>Conceito e leitura direcionada</td><td>Entender o problema antes de codar.</td></tr>
+    <tr><td><b>30 min</b></td><td>Design e escrita</td><td>Contrato de API, modelo de dados, pseudocódigo, critérios de aceite.</td></tr>
+    <tr><td><b>90 min</b></td><td>Implementação</td><td>Codar a menor fatia vertical que funciona.</td></tr>
+    <tr><td><b>20 min</b></td><td>Testes e verificação</td><td>Typecheck, lint, teste manual, edge cases.</td></tr>
+    <tr><td><b>10 min</b></td><td>Commit e diário</td><td>Registrar decisão, dúvida e próximo passo.</td></tr>
+  </table>
+
+  <p class="small">Em dias mais teóricos (arquitetura, segurança), use 60/20/60/30/10. O importante é nunca terminar o dia sem uma evidência concreta: commit, teste, screenshot ou decisão escrita.</p>
+
+  <h2>Ritmo semanal</h2>
+  <table class="compact">
+    <tr><th style="width:28mm">Dia</th><th>Uso</th></tr>
+    <tr><td><b>Dias 1–8</b></td><td>Conteúdo novo + implementação.</td></tr>
+    <tr><td><b>Dia 9</b></td><td><b>Buffer:</b> dívida técnica, refactor, acessibilidade, catch-up. Não avance sem fechar o que ficou.</td></tr>
+    <tr><td><b>Dia 10</b></td><td><b>Checkpoint:</b> entrega, testes, review e retrospectiva de 15 min.</td></tr>
+  </table>
+
+  <h2>Contrato de estudo</h2>
+  <ol>
+    <li><b>Um commit por dia</b>, com mensagem no formato <code>fase 3/dia 26: repositório de escala</code>.</li>
+    <li><b>Branch por fase:</b> <code>estudo/fase-1</code>, <code>estudo/fase-2</code>... e merge na <code>estudo/60-dias</code> ao fim de cada checkpoint.</li>
+    <li><b>Nada de copiar e colar.</b> Digite, erre, leia o erro, conserte. É assim que o músculo cresce.</li>
+    <li><b>Explique em voz alta</b> em 60 segundos. Se travar, você não entendeu.</li>
+    <li><b>Regra dos 20 minutos:</b> travou? 20 min de tentativa, depois escreva a dúvida e peça explicação — não a solução pronta.</li>
+    <li><b>Uma fonte por assunto.</b> Não assista a três cursos de React ao mesmo tempo.</li>
+    <li><b>Nunca commite <code>.env.local</code></b> nem cole segredos em ferramentas externas.</li>
+    <li><b>Backup do banco antes de migrations.</b> Use <code>bsp_estudo</code> para experimentos destrutivos.</li>
+  </ol>
+
+  <h2>Fluxo de Git</h2>
+  <pre class="code"><span class="c"># uma vez</span>
+cd ~/Projetos/site-bsp
+git switch -c estudo/60-dias
+
+<span class="c"># por fase</span>
+git switch -c estudo/fase-1
+<span class="c"># ... commits diários ...</span>
+git switch estudo/60-dias
+git merge --no-ff estudo/fase-1
+
+<span class="c"># antes de experimentar algo arriscado</span>
+git switch -c experimento/xxx
+<span class="c"># se der errado</span>
+git switch estudo/60-dias
+git branch -D experimento/xxx</pre>
+
+  <h2>Definition of Done de qualquer dia</h2>
+  <ul class="checklist">
+    <li><span class="cb"></span><code>npm run typecheck</code> passa.</li>
+    <li><span class="cb"></span><code>npm run lint</code> passa (ou só warnings conscientes).</li>
+    <li><span class="cb"></span>O comportamento foi testado manualmente e/ou por teste automatizado.</li>
+    <li><span class="cb"></span>Existe um commit com mensagem clara.</li>
+    <li><span class="cb"></span>O diário tem 5 linhas: entendi, construí, dúvida, próximo passo, link.</li>
+  </ul>
+
+  <h2>Como usar IA sem terceirizar o aprendizado</h2>
+  <table class="compact">
+    <tr><th style="width:45mm">Em vez de...</th><th>Peça...</th></tr>
+    <tr><td>“Gere a feature de escala inteira.”</td><td>“Explique o trade-off entre <code>event_roles</code> e <code>event_assignments</code>; me dê 2 modelagens possíveis e os prós/contras.”</td></tr>
+    <tr><td>“Corrija esse erro.”</td><td>“Leia o stack trace e me faça 3 perguntas que me ajudem a descobrir a causa; não me dê a resposta ainda.”</td></tr>
+    <tr><td>“Escreva os testes.”</td><td>“Liste os casos de borda que eu deveria testar nessa regra de capacidade. Eu escrevo os testes.”</td></tr>
+    <tr><td>“Revise meu código.”</td><td>“Revise como um tech lead: aponte riscos de segurança, acoplamento, N+1 e falta de testes. Sem reescrever por mim.”</td></tr>
+  </table>
+</section>
+
+<!-- ================= 5. VISÃO GERAL ================= -->
+<section class="chapter" id="visao">
+  <h1>5. Visão geral das 6 fases</h1>
+
+  <table class="compact">
+    <tr>
+      <th style="width:22mm">Fase</th>
+      <th style="width:16mm">Dias</th>
+      <th>Foco</th>
+      <th style="width:45mm">Entregável</th>
+      <th style="width:38mm">Avanço do capstone</th>
+    </tr>
+    <tr><td><b>1</b></td><td>1–10</td><td>TypeScript, React 19, estado, formulários, a11y</td><td>ScaleBoard 0.1 com mock data</td><td>Protótipo navegável</td></tr>
+    <tr><td><b>2</b></td><td>11–20</td><td>App Router, RSC, cache, Server Actions, proxy/middleware</td><td>Página full-stack com filtros na URL</td><td>Rotas, dados e formulários</td></tr>
+    <tr><td><b>3</b></td><td>21–30</td><td>Modelagem, SQL, índices, Drizzle, migrations, transações</td><td>Camada de dados testada</td><td>Tabelas e repositórios</td></tr>
+    <tr><td><b>4</b></td><td>31–40</td><td>Sessões, RBAC, validação, OWASP, Vitest/RTL/Playwright, CI</td><td>API segura + suíte de testes</td><td>Permissões e qualidade</td></tr>
+    <tr><td><b>5</b></td><td>41–50</td><td>QR/HMAC, Web Audio, performance, cache, a11y, observabilidade, deploy</td><td>Preview completo e documentado</td><td>CSV, performance e preview</td></tr>
+    <tr><td><b>6</b></td><td>51–60</td><td>Integração, E2E, review, produção, demo</td><td>Feature em produção</td><td>Entrega final</td></tr>
+  </table>
+
+  <h2>O fio condutor: Escala de Eventos</h2>
+  <p>O BSP já tem eventos, RSVP e check-in. O que falta é <b>distribuir as pessoas por instrumento</b> em cada
+  evento, com vagas, prazos, confirmação e visão de lacunas. Essa feature é perfeita para aprender porque
+  exercita <b>todas</b> as camadas:</p>
+  <table class="compact">
+    <tr><th style="width:30mm">Camada</th><th>O que a Escala exige</th></tr>
+    <tr><td><b>UI</b></td><td>Board de roles, modal de alocação, dashboard de cobertura, visão do membro.</td></tr>
+    <tr><td><b>Estado</b></td><td>Filtros, seleção, atualização otimista, erros por campo.</td></tr>
+    <tr><td><b>API</b></td><td>CRUD de roles e assignments, validação, autorização, exportação CSV.</td></tr>
+    <tr><td><b>Banco</b></td><td>Duas tabelas, FKs, unique, índice, transação de capacidade, seed.</td></tr>
+    <tr><td><b>Segurança</b></td><td>Admin vs membro, ownership, rate limit, input validation.</td></tr>
+    <tr><td><b>Qualidade</b></td><td>Testes de regra, integração, E2E, a11y e performance.</td></tr>
+    <tr><td><b>Operação</b></td><td>Migration, deploy, logs, rollback.</td></tr>
+  </table>
+
+  <h2>Checkpoints</h2>
+  <table class="compact">
+    <tr><th style="width:14mm">Dia</th><th style="width:42mm">Checkpoint</th><th>Critério de aprovação</th></tr>
+    <tr><td><b>10</b></td><td>CP1 · ScaleBoard 0.1</td><td>Protótipo com mock data, TypeScript strict, a11y básica, testes de funções puras, README de 1 página.</td></tr>
+    <tr><td><b>20</b></td><td>CP2 · Página full-stack</td><td>Dados do servidor, filtros na URL, loading/error, metadata, Server Action, build passando.</td></tr>
+    <tr><td><b>30</b></td><td>CP3 · Camada de dados</td><td>Schema, migration, seed, repositórios tipados, testes de integração verdes.</td></tr>
+    <tr><td><b>40</b></td><td>CP4 · Segurança e testes</td><td>401/403/400/201 cobertos, RBAC, validação, unit + integração + E2E, CI verde.</td></tr>
+    <tr><td><b>50</b></td><td>CP5 · Preview completo</td><td>CSV, performance medida, a11y ≥ 95, logs, deploy de preview e docs.</td></tr>
+    <tr><td><b>60</b></td><td>CP6 · Produção</td><td>Feature em produção, E2E verde, rollback testado, demo e retrospectiva.</td></tr>
+  </table>
+</section>
+
+<!-- ================= FASE 1 ================= -->
+<section class="chapter" id="fase1">
+  <div class="phase-head">
+    <div class="kicker">Fase 1 · Dias 1–10 · 30 horas</div>
+    <h1>TypeScript e React 19</h1>
+    <p>Fechar as lacunas de tipagem e de modelo mental do React moderno, construindo o protótipo da Escala.</p>
+  </div>
+
+  <p><b>Resultado da fase:</b> um <b>ScaleBoard 0.1</b> navegável, com dados mockados, tipos estritos,
+  estado previsível, formulário acessível e testes das funções puras. É a fundação de UI do capstone.</p>
+
+  <h3>Conceitos-chave</h3>
+  <p><span class="badge">strict mode</span> <span class="badge">inferência</span> <span class="badge">type vs interface</span>
+  <span class="badge">unions</span> <span class="badge">generics</span> <span class="badge">utility types</span>
+  <span class="badge">RSC vs Client</span> <span class="badge">useState/useReducer</span> <span class="badge">useOptimistic</span>
+  <span class="badge">forms</span> <span class="badge">a11y</span></p>
+
+  <table class="days compact">
+    <colgroup><col style="width:10mm"><col style="width:63mm"><col></colgroup>
+    <thead><tr><th>Dia</th><th>Foco e leitura</th><th>Prática e entregável</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><b>Diagnóstico + setup + mapa.</b> 10 perguntas; branch; backup; <code>/api/health</code>; 4 fluxos.</td><td>Responder o diagnóstico, criar <code>estudo/60-dias</code>, rodar o app, desenhar o mapa. <b>Pronto:</b> app local + mapa + 5 dúvidas.</td></tr>
+      <tr><td>2</td><td><b>TS essencial.</b> <code>strict</code>, inferência, <code>type</code> vs <code>interface</code>, union, narrowing, optional, <code>as const</code>. Leia <code>schema.ts</code> e <code>member-utils.ts</code>.</td><td>Tipar 5 funções em <code>estudos/ts-basics.ts</code>; rodar <code>npm run typecheck</code>. <b>Pronto:</b> zero <code>any</code> e zero erro.</td></tr>
+      <tr><td>3</td><td><b>TS avançado.</b> Generics, <code>Pick/Omit/Partial/Record</code>, discriminated unions, type guards, <code>satisfies</code>. Leia <code>members.ts</code> e <code>api.ts</code>.</td><td>Criar <code>Result&lt;T&gt;</code> e <code>apiFetch&lt;T&gt;</code>; refatorar uma função do projeto. <b>Pronto:</b> explicar quando generics ajudam.</td></tr>
+      <tr><td>4</td><td><b>React 19: RSC vs Client.</b> Fronteira server/client, serialização, hidratação. Leia <code>page.tsx</code>, <code>MembersExplorer</code> e <code>Calendar</code>.</td><td>Classificar 10 componentes como server/client com justificativa; converter um presentacional. <b>Pronto:</b> tabela de classificação.</td></tr>
+      <tr><td>5</td><td><b>Estado e derivados.</b> <code>useState</code>, <code>useReducer</code>, lifting, derived state, evitar efeitos. Leia a busca/filtros de <code>MembersExplorer</code>.</td><td>Refatorar busca e filtros para reducer. <b>Pronto:</b> comportamento igual, menos estado duplicado.</td></tr>
+      <tr><td>6</td><td><b>Formulários.</b> Controlado, validação, erros, <code>useActionState</code>, <code>useFormStatus</code>. Leia <code>Forms.tsx</code> e <code>AuthForms.tsx</code>.</td><td>Extrair um <code>Field</code> reutilizável; validar o contato no client. <b>Pronto:</b> erros anunciados e foco correto.</td></tr>
+      <tr><td>7</td><td><b>Efeitos e transições.</b> Cleanup, race conditions, <code>useTransition</code>, <code>useOptimistic</code>. Leia o RSVP em <code>MemberDashboard</code>.</td><td>Implementar toggle otimista de confirmação com rollback em erro. <b>Pronto:</b> UI instantânea; erro reverte.</td></tr>
+      <tr><td>8</td><td><b>Composição e performance.</b> <code>children</code>, compound components, context, memo. Leia <code>MusicStudioAdmin</code> (arquitetura) e <code>art.tsx</code>.</td><td>Criar o <code>ScaleBoard</code> com mock data e compound components. <b>Pronto:</b> props tipadas, sem prop drilling.</td></tr>
+      <tr><td>9</td><td><b>Buffer: a11y e refactor.</b> WCAG, teclado, foco, contraste. Auditar <code>Header</code> e <code>globals.css</code>.</td><td>Corrigir 5 problemas de acessibilidade no protótipo; testar só com teclado. <b>Pronto:</b> fluxo completo por teclado.</td></tr>
+      <tr><td>10</td><td><b>CP1 · ScaleBoard 0.1.</b> Fechar busca, filtro, modal de alocação e testes de funções puras.</td><td>Entregar branch, screenshot, README de 1 página. <b>Pronto:</b> typecheck + lint + testes verdes.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="success">
+    <span class="title">Critérios de aprovação do CP1</span>
+    <span class="cb"></span>O board funciona com teclado e leitor de tela básico. &nbsp;
+    <span class="cb"></span>Nenhum <code>any</code> novo. &nbsp;
+    <span class="cb"></span>Funções puras têm teste. &nbsp;
+    <span class="cb"></span>README explica como rodar e o que está mockado.
+  </div>
+</section>
+
+<!-- ================= FASE 2 ================= -->
+<section class="chapter" id="fase2">
+  <div class="phase-head">
+    <div class="kicker">Fase 2 · Dias 11–20 · 30 horas</div>
+    <h1>Next.js 16</h1>
+    <p>Transformar o protótipo em uma página full-stack: rotas, dados no servidor, cache, Server Actions e proxy/middleware.</p>
+  </div>
+
+  <p><b>Resultado da fase:</b> a rota <code>/escala</code> funcionando com dados reais do banco, filtros
+  compartilháveis na URL, loading/error, metadata e uma mutação via Server Action. É a espinha dorsal
+  de navegação do capstone.</p>
+
+  <h3>Conceitos-chave</h3>
+  <p><span class="badge">App Router</span> <span class="badge">layouts</span> <span class="badge">route groups</span>
+  <span class="badge">dynamic routes</span> <span class="badge">RSC</span> <span class="badge">streaming</span>
+  <span class="badge">Suspense</span> <span class="badge">unstable_cache</span> <span class="badge">revalidateTag</span>
+  <span class="badge">Route Handlers</span> <span class="badge">Server Actions</span> <span class="badge">proxy/middleware</span></p>
+
+  <table class="days compact">
+    <colgroup><col style="width:10mm"><col style="width:63mm"><col></colgroup>
+    <thead><tr><th>Dia</th><th>Foco e leitura</th><th>Prática e entregável</th></tr></thead>
+    <tbody>
+      <tr><td>11</td><td><b>Rotas e layouts.</b> App Router, layouts aninhados, route groups, dinâmicas. Mapeie todas as rotas do BSP.</td><td>Criar <code>/escala</code> e <code>/escala/[eventId]</code> com layout próprio. <b>Pronto:</b> navegação e 404 corretos.</td></tr>
+      <tr><td>12</td><td><b>Server Components e dados.</b> <code>async page</code>, acesso ao DB, streaming, serialização. Leia <code>area-integrante</code>, <code>galeria</code> e <code>members.ts</code>.</td><td><code>/escala</code> busca eventos no servidor e passa props serializáveis. <b>Pronto:</b> sem <code>useEffect</code> para dados iniciais.</td></tr>
+      <tr><td>13</td><td><b>Loading, error, not-found.</b> <code>loading.tsx</code>, <code>error.tsx</code>, <code>not-found.tsx</code>, Suspense.</td><td>Criar os três boundaries para <code>/escala</code>; simular query lenta e erro. <b>Pronto:</b> skeleton e recuperação.</td></tr>
+      <tr><td>14</td><td><b>Cache e revalidação.</b> <code>unstable_cache</code>, <code>revalidateTag</code>, <code>revalidatePath</code>, <code>dynamic</code>. Leia <code>members.ts</code> e a rota de eventos.</td><td>Cachear a escala com tag e invalidar após mutação. <b>Pronto:</b> mutação reflete sem reload manual.</td></tr>
+      <tr><td>15</td><td><b>Route Handlers e API.</b> REST, status, formato de erro, paginação, filtros. Leia <code>health</code>, <code>contact</code>, <code>events</code> e <code>rsvp</code>.</td><td>Criar <code>GET/POST /api/escala/roles</code>. <b>Pronto:</b> curl 200/201/400/401 documentados.</td></tr>
+      <tr><td>16</td><td><b>Server Actions.</b> Formulários, validação, progressive enhancement, <code>useActionState</code>.</td><td>Converter a criação de role para action; manter o handler para API externa. <b>Pronto:</b> erros por campo.</td></tr>
+      <tr><td>17</td><td><b>Proxy/middleware e guards.</b> No Next 16 o arquivo é <code>proxy.ts</code> (middleware ainda funciona). Cookies, redirect, return URL, 401/403. Leia <code>auth.ts</code> e <code>music-admin.ts</code>.</td><td>Proteger <code>/escala/admin</code> e preservar a URL de retorno. <b>Pronto:</b> visitante é redirecionado; membro recebe 403.</td></tr>
+      <tr><td>18</td><td><b>Metadata, SEO, imagens.</b> <code>generateMetadata</code>, OG image, <code>next/image</code>, <code>next/font</code>.</td><td>Metadata dinâmica por evento, imagem otimizada e OG. <b>Pronto:</b> SEO 100 no Lighthouse local.</td></tr>
+      <tr><td>19</td><td><b>Buffer: erros e logs.</b> Helper de erro, request ID, logs estruturados, health check. Refatorar validação duplicada.</td><td>Padronizar respostas de erro e logar contexto. <b>Pronto:</b> um erro rastreável sem vazar segredo.</td></tr>
+      <tr><td>20</td><td><b>CP2 · Página full-stack.</b> Fechar dados do servidor, filtros na URL, loading/error, metadata e action.</td><td>Entregar <code>/escala</code> com <code>?status=open&amp;instrument=...</code>. <b>Pronto:</b> build passa e preview local documentado.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="success">
+    <span class="title">Critérios de aprovação do CP2</span>
+    <span class="cb"></span>Você explica por que cada página é server ou client. &nbsp;
+    <span class="cb"></span>Filtros sobrevivem a reload e são compartilháveis. &nbsp;
+    <span class="cb"></span>Cache invalida corretamente. &nbsp;
+    <span class="cb"></span>Nenhum segredo no client bundle.
+  </div>
+</section>
+
+<!-- ================= FASE 3 ================= -->
+<section class="chapter" id="fase3">
+  <div class="phase-head">
+    <div class="kicker">Fase 3 · Dias 21–30 · 30 horas</div>
+    <h1>PostgreSQL e Drizzle</h1>
+    <p>Modelar a Escala, escrever SQL de verdade, criar migrations, índices e transações à prova de concorrência.</p>
+  </div>
+
+  <p><b>Resultado da fase:</b> a camada de dados do capstone pronta — tabelas, constraints, índices,
+  repositórios tipados, seed idempotente e testes de integração. É aqui que o projeto deixa de ser “tela”
+  e vira sistema.</p>
+
+  <h3>Conceitos-chave</h3>
+  <p><span class="badge">modelagem</span> <span class="badge">PK/FK</span> <span class="badge">unique</span>
+  <span class="badge">índices</span> <span class="badge">EXPLAIN</span> <span class="badge">joins</span>
+  <span class="badge">transações</span> <span class="badge">ON CONFLICT</span> <span class="badge">Drizzle</span>
+  <span class="badge">migrations</span> <span class="badge">seed</span> <span class="badge">N+1</span></p>
+
+  <table class="days compact">
+    <colgroup><col style="width:10mm"><col style="width:63mm"><col></colgroup>
+    <thead><tr><th>Dia</th><th>Foco e leitura</th><th>Prática e entregável</th></tr></thead>
+    <tbody>
+      <tr><td>21</td><td><b>Modelagem da Escala.</b> Entidades, cardinalidade, constraints, normalização. Leia <code>schema.ts</code>.</td><td>ERD de <code>event_roles</code> e <code>event_assignments</code>; ADR com decisões. <b>Pronto:</b> ERD + 1 página de trade-offs.</td></tr>
+      <tr><td>22</td><td><b>SQL SELECT/JOIN/GROUP BY.</b> 15 consultas: eventos com RSVP, membros por instrumento, lacunas por role.</td><td>Salvar as queries em <code>estudos/sql/</code> com comentário do objetivo. <b>Pronto:</b> 15 queries rodando.</td></tr>
+      <tr><td>23</td><td><b>SQL writes e transações.</b> INSERT/UPDATE/DELETE, <code>ON CONFLICT</code>, transação com checagem de capacidade.</td><td>Praticar no <code>bsp_estudo</code>; provocar rollback. <b>Pronto:</b> nenhum registro órfão.</td></tr>
+      <tr><td>24</td><td><b>Índices e EXPLAIN.</b> B-tree, índice composto, seletividade, N+1.</td><td><code>EXPLAIN ANALYZE</code> antes/depois; adicionar 1 índice. <b>Pronto:</b> relatório de tempos.</td></tr>
+      <tr><td>25</td><td><b>Drizzle schema e relations.</b> Leia <code>schema.ts</code> e <code>db/index.ts</code>.</td><td>Adicionar tabelas, relations, índices e constraints da Escala. <b>Pronto:</b> SQL gerado revisado.</td></tr>
+      <tr><td>26</td><td><b>Drizzle queries e repositórios.</b> Leia <code>members.ts</code> e <code>gallery.ts</code>.</td><td>Criar <code>lib/scale.ts</code> com <code>listRoles</code>, <code>getCoverage</code>, <code>listAssignments</code>. <b>Pronto:</b> 3 queries tipadas.</td></tr>
+      <tr><td>27</td><td><b>Migrations.</b> <code>drizzle-kit generate/migrate</code>, revisão do SQL, rollback.</td><td>Aplicar no <code>bsp_estudo</code>, semear e verificar. <b>Pronto:</b> migration idempotente e reversível.</td></tr>
+      <tr><td>28</td><td><b>Transações e concorrência.</b> <code>db.transaction</code>, <code>FOR UPDATE</code> ou unique, race de capacidade.</td><td>Implementar <code>assignMember</code> com checagem atômica. <b>Pronto:</b> 2 requests simultâneos não estouram vagas.</td></tr>
+      <tr><td>29</td><td><b>Buffer: seeds e integridade.</b> Seed idempotente, fixtures, constraints.</td><td>Rodar o seed 2x sem duplicar; criar fixtures de teste. <b>Pronto:</b> banco limpo reproduzível.</td></tr>
+      <tr><td>30</td><td><b>CP3 · Camada de dados.</b> Fechar repositórios, migration, seed e testes de integração.</td><td>Entregar <code>lib/scale.ts</code> + SQL + testes. <b>Pronto:</b> testes verdes e query plans aceitáveis.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="success">
+    <span class="title">Critérios de aprovação do CP3</span>
+    <span class="cb"></span>Migration roda do zero em banco vazio. &nbsp;
+    <span class="cb"></span>Nenhuma query concatena string. &nbsp;
+    <span class="cb"></span>Capacidade é garantida sob concorrência. &nbsp;
+    <span class="cb"></span>Testes de integração isolados.
+  </div>
+</section>
+
+<!-- ================= FASE 4 ================= -->
+<section class="chapter" id="fase4">
+  <div class="phase-head">
+    <div class="kicker">Fase 4 · Dias 31–40 · 30 horas</div>
+    <h1>Auth, segurança e testes</h1>
+    <p>Proteger a feature, validar tudo que entra, cobrir as regras com testes e colocar o CI para vigiar.</p>
+  </div>
+
+  <p><b>Resultado da fase:</b> a API da Escala com autenticação, RBAC, validação, rate limit e uma suíte
+  de testes em três níveis. O CI fica verde e você passa a confiar no próprio código.</p>
+
+  <h3>Conceitos-chave</h3>
+  <p><span class="badge">sessões</span> <span class="badge">cookies</span> <span class="badge">scrypt</span>
+  <span class="badge">RBAC</span> <span class="badge">ownership</span> <span class="badge">CSRF</span>
+  <span class="badge">XSS</span> <span class="badge">SQLi</span> <span class="badge">rate limit</span>
+  <span class="badge">Vitest</span> <span class="badge">RTL</span> <span class="badge">Playwright</span> <span class="badge">CI</span></p>
+
+  <table class="days compact">
+    <colgroup><col style="width:10mm"><col style="width:63mm"><col></colgroup>
+    <thead><tr><th>Dia</th><th>Foco e leitura</th><th>Prática e entregável</th></tr></thead>
+    <tbody>
+      <tr><td>31</td><td><b>Arquitetura de auth.</b> Sessão vs JWT, cookie, rotação, expiração. Leia <code>auth.ts</code>, login/logout/me.</td><td>Diagrama de sequência do login e da sessão. <b>Pronto:</b> ciclo documentado e pontos de melhoria listados.</td></tr>
+      <tr><td>32</td><td><b>Senhas e reset.</b> scrypt/argon2, salt, timing attacks, token único.</td><td>Implementar reset com token hasheado, expiração e rate limit. <b>Pronto:</b> token single-use e expira.</td></tr>
+      <tr><td>33</td><td><b>Autorização e RBAC.</b> <code>requireUser</code>, <code>requireAdmin</code>, ownership.</td><td>Matriz de permissões da Escala; implementar guards. <b>Pronto:</b> 401/403 testados.</td></tr>
+      <tr><td>34</td><td><b>Validação e sanitização.</b> Schema validation, allowlist, upload. Leia <code>lib/api.ts</code>.</td><td>Refatorar APIs da Escala com Zod (ou validador próprio) e erros por campo. <b>Pronto:</b> 400 com detalhes.</td></tr>
+      <tr><td>35</td><td><b>Auditoria de segurança.</b> XSS, CSRF, SQLi, SSRF, rate limit, headers/CSP.</td><td>Auditar o BSP; corrigir 3 itens; documentar achados. <b>Pronto:</b> checklist com risco e mitigação.</td></tr>
+      <tr><td>36</td><td><b>Testes unitários.</b> Vitest para regras: capacidade, conflito, prazo, transição de status.</td><td>10+ testes com edge cases. <b>Pronto:</b> cobertura das regras críticas.</td></tr>
+      <tr><td>37</td><td><b>Testes de integração.</b> DB de teste, factories, API, transação por teste.</td><td>Testar roles e assignments de ponta a ponta. <b>Pronto:</b> testes isolados e CI-ready.</td></tr>
+      <tr><td>38</td><td><b>E2E e RTL.</b> Playwright para o fluxo crítico; RTL para formulário.</td><td>Admin cria role → membro confirma → admin vê cobertura. <b>Pronto:</b> E2E headless.</td></tr>
+      <tr><td>39</td><td><b>Buffer: CI e hooks.</b> GitHub Actions (lint, typecheck, test, build), pre-commit, coverage.</td><td>Configurar pipeline e hook. <b>Pronto:</b> CI verde no PR.</td></tr>
+      <tr><td>40</td><td><b>CP4 · API segura + testes.</b> Fechar matriz de auth, validação, testes e CI.</td><td>Entregar contract tests e checklist de segurança. <b>Pronto:</b> 401/403/400/201 cobertos.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="success">
+    <span class="title">Critérios de aprovação do CP4</span>
+    <span class="cb"></span>Sem login: 401. Sem admin: 403. Payload inválido: 400. Válido: 201. &nbsp;
+    <span class="cb"></span>Nenhum segredo em log ou bundle. &nbsp;
+    <span class="cb"></span>CI verde. &nbsp;
+    <span class="cb"></span>E2E do fluxo crítico passa.
+  </div>
+</section>
+
+<!-- ================= FASE 5 ================= -->
+<section class="chapter" id="fase5">
+  <div class="phase-head">
+    <div class="kicker">Fase 5 · Dias 41–50 · 30 horas</div>
+    <h1>Avançado, performance e deploy</h1>
+    <p>Ler os módulos sofisticados do BSP, medir performance, fechar acessibilidade, observar e colocar no ar.</p>
+  </div>
+
+  <p><b>Resultado da fase:</b> o capstone em preview, com CSV, performance medida, a11y ≥ 95, logs,
+  deploy e documentação. Você aprende a operar, não só a codar.</p>
+
+  <h3>Conceitos-chave</h3>
+  <p><span class="badge">HMAC</span> <span class="badge">Web Audio</span> <span class="badge">reducer</span>
+  <span class="badge">Core Web Vitals</span> <span class="badge">bundle</span> <span class="badge">ISR/CDN</span>
+  <span class="badge">WCAG</span> <span class="badge">observabilidade</span> <span class="badge">Vercel/Neon</span>
+  <span class="badge">rollback</span></p>
+
+  <table class="days compact">
+    <colgroup><col style="width:10mm"><col style="width:63mm"><col></colgroup>
+    <thead><tr><th>Dia</th><th>Foco e leitura</th><th>Prática e entregável</th></tr></thead>
+    <tbody>
+      <tr><td>41</td><td><b>QR e HMAC.</b> Leia <code>member-qr.ts</code>, <code>qr-code.ts</code> e <code>/q/[token]</code>.</td><td>Token assinado para check-in da Escala; rotação e expiração. <b>Pronto:</b> adulteração falha.</td></tr>
+      <tr><td>42</td><td><b>Web Audio.</b> Leia <code>Sampler.tsx</code> e <code>music-theory.ts</code>.</td><td>Metrônomo com <code>AudioContext</code> e agendamento. <b>Pronto:</b> sem drift e cleanup no unmount.</td></tr>
+      <tr><td>43</td><td><b>Estado complexo.</b> Leia <code>MusicStaveEditor</code> e <code>MusicStudioAdmin</code>.</td><td>Refatorar um componente complexo para reducer/hooks; documentar transições. <b>Pronto:</b> estado explícito.</td></tr>
+      <tr><td>44</td><td><b>Performance e CWV.</b> Lighthouse, bundle, RSC payload, imagens e fontes.</td><td>Medir LCP/INP/CLS antes/depois; otimizar. <b>Pronto:</b> relatório com números.</td></tr>
+      <tr><td>45</td><td><b>Cache, CDN e ISR.</b> Estratégia para <code>/escala</code>: tags, stale, invalidação.</td><td>Teste de carga simples; documentar hit/miss. <b>Pronto:</b> cache previsível.</td></tr>
+      <tr><td>46</td><td><b>Acessibilidade.</b> WCAG AA, teclado, leitor de tela, contraste.</td><td>Auditar o board; corrigir 5 issues. <b>Pronto:</b> axe/Lighthouse a11y ≥ 95.</td></tr>
+      <tr><td>47</td><td><b>Observabilidade.</b> Logs estruturados, request ID, Sentry opcional, métricas, health.</td><td>Rastrear uma requisição do clique ao banco. <b>Pronto:</b> log correlacionável.</td></tr>
+      <tr><td>48</td><td><b>Deploy.</b> Vercel/Neon, env, preview/prod, migrations, rollback.</td><td>Subir preview e rodar smoke test. <b>Pronto:</b> URL de preview + plano de rollback.</td></tr>
+      <tr><td>49</td><td><b>Buffer: docs, ADRs e review.</b> README, ADRs, API docs, checklist de PR.</td><td>Documentar decisões e revisar o próprio diff. <b>Pronto:</b> docs completas.</td></tr>
+      <tr><td>50</td><td><b>CP5 · Preview completo.</b> Fechar CSV, performance, a11y e docs.</td><td>Entregar preview + relatório. <b>Pronto:</b> testes, Lighthouse e docs.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="success">
+    <span class="title">Critérios de aprovação do CP5</span>
+    <span class="cb"></span>Preview acessível e funcional. &nbsp;
+    <span class="cb"></span>CSV correto. &nbsp;
+    <span class="cb"></span>LCP/INP/CLS medidos. &nbsp;
+    <span class="cb"></span>Logs com request ID. &nbsp;
+    <span class="cb"></span>Rollback documentado.
+  </div>
+</section>
+
+<!-- ================= FASE 6 ================= -->
+<section class="chapter" id="fase6">
+  <div class="phase-head">
+    <div class="kicker">Fase 6 · Dias 51–60 · 30 horas</div>
+    <h1>Capstone: Escala de Eventos</h1>
+    <p>Integrar tudo, revisar como tech lead, colocar em produção e transformar o trabalho em portfólio.</p>
+  </div>
+
+  <p><b>Resultado da fase:</b> a Escala de Eventos completa — admin cria roles e aloca; membro confirma
+  ou recusa; cobertura visível; CSV; E2E; deploy de produção; documentação e demo. É a peça que prova
+  que você consegue entregar.</p>
+
+  <h3>Conceitos-chave</h3>
+  <p><span class="badge">integração</span> <span class="badge">E2E</span> <span class="badge">code review</span>
+  <span class="badge">bug bash</span> <span class="badge">produção</span> <span class="badge">monitoramento</span>
+  <span class="badge">rollback</span> <span class="badge">portfólio</span></p>
+
+  <table class="days compact">
+    <colgroup><col style="width:10mm"><col style="width:63mm"><col></colgroup>
+    <thead><tr><th>Dia</th><th>Foco</th><th>Prática e entregável</th></tr></thead>
+    <tbody>
+      <tr><td>51</td><td><b>Escopo e design doc.</b> User stories, critérios de aceite, contrato de API, wireframes, riscos.</td><td>Escrever a spec de 2 páginas e revisar contra o código. <b>Pronto:</b> escopo fechado.</td></tr>
+      <tr><td>52</td><td><b>DB, migrations e seed.</b> Schema final, migration, seed, rollback.</td><td>Recriar o banco do zero e rodar o seed. <b>Pronto:</b> setup reproduzível.</td></tr>
+      <tr><td>53</td><td><b>Service layer e testes unitários.</b> Regras, transações, cobertura.</td><td>Fechar <code>lib/scale.ts</code> com testes. <b>Pronto:</b> regras críticas cobertas.</td></tr>
+      <tr><td>54</td><td><b>API, validação e auth.</b> Endpoints, erros, rate limit, matriz de permissões.</td><td>Contract tests de todas as rotas. <b>Pronto:</b> 401/403/400/409/201.</td></tr>
+      <tr><td>55</td><td><b>Admin UI.</b> Criar/editar roles, alocar, dashboard de cobertura, CSV.</td><td>UI otimista com tratamento de erro. <b>Pronto:</b> fluxo admin completo.</td></tr>
+      <tr><td>56</td><td><b>Member UI.</b> Ver escalas, confirmar/recusar, prazo, conflitos.</td><td>Responsivo, acessível, com estados vazios. <b>Pronto:</b> fluxo membro completo.</td></tr>
+      <tr><td>57</td><td><b>E2E, a11y e performance.</b> Playwright, axe, Lighthouse; corrigir.</td><td>Rodar a suíte completa e medir. <b>Pronto:</b> tudo verde.</td></tr>
+      <tr><td>58</td><td><b>Code review e bug bash.</b> Revisar diff, refatorar, edge cases, segurança.</td><td>Checklist de review + 5 bugs corrigidos. <b>Pronto:</b> diff revisado.</td></tr>
+      <tr><td>59</td><td><b>Produção e monitoramento.</b> Deploy prod, migrations, smoke, rollback drill, alertas.</td><td>Subir produção e simular rollback. <b>Pronto:</b> URL prod + monitoramento.</td></tr>
+      <tr><td>60</td><td><b>Demo, retro e roadmap.</b> Demo script, README, portfólio, próximos 90 dias.</td><td>Apresentar em 10 min e escrever a retro. <b>Pronto:</b> entrega + próximos passos.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="success">
+    <span class="title">Critérios de aprovação do CP6</span>
+    <span class="cb"></span>Produção funciona com dados reais. &nbsp;
+    <span class="cb"></span>E2E cobre admin e membro. &nbsp;
+    <span class="cb"></span>Rollback testado. &nbsp;
+    <span class="cb"></span>README permite outra pessoa rodar. &nbsp;
+    <span class="cb"></span>Você explica cada decisão.
+  </div>
+</section>
+
+<!-- ================= CAPSTONE ================= -->
+<section class="chapter" id="capstone">
+  <h1>12. Especificação do capstone</h1>
+
+  <div class="info">
+    <span class="title">Escala BSP — problema</span>
+    Hoje o BSP tem eventos, RSVP e check-in, mas a distribuição de instrumentos por evento é manual.
+    A diretoria não vê lacunas rapidamente, e o membro não sabe onde falta gente. A Escala resolve isso
+    com roles por evento, vagas, alocação, confirmação e cobertura em tempo real.
+  </div>
+
+  <h2>Personas e histórias</h2>
+  <table class="compact">
+    <tr><th style="width:32mm">Persona</th><th>História</th><th style="width:36mm">Valor</th></tr>
+    <tr><td><b>Admin/diretoria</b></td><td>Quero criar as funções de um evento (instrumento, vagas, observações) para organizar a apresentação.</td><td>Planejamento claro</td></tr>
+    <tr><td><b>Admin/diretoria</b></td><td>Quero alocar membros e ver cobertura/lacunas por instrumento para fechar a escala rápido.</td><td>Menos planilha</td></tr>
+    <tr><td><b>Membro</b></td><td>Quero ver minhas alocações e confirmar ou recusar até o prazo para me organizar.</td><td>Clareza individual</td></tr>
+    <tr><td><b>Admin/diretoria</b></td><td>Quero exportar a escala em CSV para compartilhar com a produção.</td><td>Operação</td></tr>
+    <tr><td><b>Sistema</b></td><td>Devo impedir conflito de horário e excesso de vagas, mesmo com acessos simultâneos.</td><td>Confiabilidade</td></tr>
+  </table>
+
+  <h2>Modelo de dados</h2>
+  <table class="compact fixed model">
+    <colgroup><col style="width:36mm"><col style="width:76mm"><col></colgroup>
+    <tr><th>Tabela</th><th>Campos principais</th><th>Restrições</th></tr>
+    <tr><td><code>event_roles</code></td><td><code>id</code>, <code>event_id</code> (FK events), <code>instrument</code>, <code>slots</code>, <code>deadline</code>, <code>notes</code>, <code>created_at</code></td><td><code>unique(event_id, instrument)</code>; <code>slots &gt; 0</code></td></tr>
+    <tr><td><code>event_assignments</code></td><td><code>id</code>, <code>role_id</code> (FK), <code>event_id</code> (FK), <code>member_id</code> (FK users.member_id), <code>status</code>, <code>assigned_by</code>, <code>created_at</code>, <code>updated_at</code></td><td><code>unique(role_id, member_id)</code>; índice em <code>(event_id)</code> e <code>(member_id)</code>; status <code>invited/confirmed/declined</code></td></tr>
+  </table>
+
+  <h2>Contrato de API (mínimo)</h2>
+  <table class="compact">
+    <tr><th style="width:16mm">Método</th><th style="width:62mm">Rota</th><th>Quem pode</th><th style="width:32mm">Resposta</th></tr>
+    <tr><td>GET</td><td><code>/api/escala/events/[id]</code></td><td>Admin e membro autenticado</td><td>200/401</td></tr>
+    <tr><td>POST</td><td><code>/api/escala/events/[id]/roles</code></td><td>Admin</td><td>201/400/401/403</td></tr>
+    <tr><td>PATCH</td><td><code>/api/escala/roles/[id]</code></td><td>Admin</td><td>200/400/401/403/404</td></tr>
+    <tr><td>DELETE</td><td><code>/api/escala/roles/[id]</code></td><td>Admin</td><td>204/401/403/404/409</td></tr>
+    <tr><td>POST</td><td><code>/api/escala/roles/[id]/assignments</code></td><td>Admin</td><td>201/400/401/403/409</td></tr>
+    <tr><td>PATCH</td><td><code>/api/escala/assignments/[id]</code></td><td>Admin ou dono</td><td>200/400/401/403/404</td></tr>
+    <tr><td>GET</td><td><code>/api/escala/me</code></td><td>Membro</td><td>200/401</td></tr>
+    <tr><td>GET</td><td><code>/api/escala/events/[id]/export.csv</code></td><td>Admin</td><td>200/401/403</td></tr>
+  </table>
+
+  <h2>Regras de negócio</h2>
+  <ol>
+    <li><b>Capacidade:</b> o número de assignments ativos de uma role nunca excede <code>slots</code>.</li>
+    <li><b>Conflito:</b> um membro não pode ter duas roles no mesmo evento nem dois eventos no mesmo horário.</li>
+    <li><b>Prazo:</b> confirmação/recusa só até <code>deadline</code>; depois, somente admin altera.</li>
+    <li><b>Status:</b> transições válidas: <code>invited → confirmed</code>, <code>invited → declined</code>, <code>declined → invited</code> (admin).</li>
+    <li><b>Autorização:</b> membro só altera a própria assignment; admin altera qualquer uma do evento.</li>
+    <li><b>Integridade:</b> deletar role com assignments exige confirmação ou cascade explícito.</li>
+  </ol>
+
+  <h2>Critérios de aceite</h2>
+  <table class="compact">
+    <tr><th style="width:42mm">Critério</th><th>Como verificar</th></tr>
+    <tr><td>Capacidade sob concorrência</td><td>Dois POSTs simultâneos para a última vaga: um 201, outro 409.</td></tr>
+    <tr><td>Conflito de horário</td><td>Alocar o mesmo membro em dois eventos sobrepostos retorna 409.</td></tr>
+    <tr><td>Permissões</td><td>Membro não altera assignment de outro; admin altera; visitante recebe 401.</td></tr>
+    <tr><td>CSV</td><td>Exporta uma linha por assignment, com instrumento, membro e status.</td></tr>
+    <tr><td>Acessibilidade</td><td>Fluxo admin completo só com teclado; axe sem erros críticos.</td></tr>
+    <tr><td>Performance</td><td>LCP &lt; 2,5 s no preview; sem N+1 na listagem.</td></tr>
+    <tr><td>Testes</td><td>Unit + integração + E2E verdes no CI.</td></tr>
+    <tr><td>Operação</td><td>Migration do zero, seed, deploy e rollback documentados.</td></tr>
+  </table>
+
+  <h2>Não objetivos</h2>
+  <p>Pagamentos, notificações push, app mobile, escalabilidade massiva, IA de alocação, integração com
+  WhatsApp. Se sobrar tempo no dia 60, isso vira roadmap — não escopo.</p>
+
+  <h2>Riscos e mitigação</h2>
+  <table class="compact">
+    <tr><th style="width:42mm">Risco</th><th>Mitigação</th></tr>
+    <tr><td>Escopo crescer demais</td><td>Congelar a spec no dia 51; mudanças só por escrito e com corte equivalente.</td></tr>
+    <tr><td>Concorrência</td><td>Testar com dois requests; usar transação + constraint.</td></tr>
+    <tr><td>Auth confusa</td><td>Reutilizar o padrão de <code>lib/auth.ts</code>; não inventar JWT novo.</td></tr>
+    <tr><td>Deploy atrasar</td><td>Fazer preview no dia 48; produção no 59 com plano B local.</td></tr>
+    <tr><td>Testes frágeis</td><td>Testar regra pura primeiro; E2E só nos 2 fluxos críticos.</td></tr>
+  </table>
+</section>
+
+<!-- ================= CHECKLISTS ================= -->
+<section class="chapter" id="checklists">
+  <h1>13. Checklists e critérios de aprovação</h1>
+
+  <h2>Checklist diário</h2>
+  <ul class="checklist">
+    <li><span class="cb"></span>Li o objetivo do dia e o entregável antes de abrir o editor.</li>
+    <li><span class="cb"></span>Implementei a menor fatia vertical que funciona.</li>
+    <li><span class="cb"></span>Rodei typecheck, lint e o teste manual/automatizado.</li>
+    <li><span class="cb"></span>Commitei com mensagem clara.</li>
+    <li><span class="cb"></span>Escrevi 5 linhas no diário: entendi, construí, dúvida, próximo, link.</li>
+  </ul>
+
+  <h2>Checklist semanal</h2>
+  <ul class="checklist">
+    <li><span class="cb"></span>O buffer do dia 9 foi usado para fechar dívida, não para começar coisa nova.</li>
+    <li><span class="cb"></span>Revisei os commits da semana e entendi cada diff.</li>
+    <li><span class="cb"></span>Tenho uma pergunta escrita que ainda não sei responder.</li>
+    <li><span class="cb"></span>Não pulei nenhum checkpoint.</li>
+  </ul>
+
+  <h2>Checklist final (dia 60)</h2>
+  <ul class="checklist">
+    <li><span class="cb"></span>Consigo explicar os 5 fluxos do BSP sem abrir o código.</li>
+    <li><span class="cb"></span>Consigo criar uma página, uma tabela, uma API e proteger tudo.</li>
+    <li><span class="cb"></span>Consigo ler um stack trace e formular hipótese antes de pedir ajuda.</li>
+    <li><span class="cb"></span>Consigo reverter um deploy e uma migration.</li>
+    <li><span class="cb"></span>Tenho uma feature em produção, com testes, docs e demo.</li>
+    <li><span class="cb"></span>Sei dizer o que não sei e qual é o próximo passo.</li>
+  </ul>
+
+  <h2>Se atrasar: o que cortar</h2>
+  <table class="compact">
+    <tr><th style="width:40mm">Situação</th><th>Ação</th></tr>
+    <tr><td>1–2 dias atrás</td><td>Use o buffer do dia 9/19/29. Não corte conteúdo.</td></tr>
+    <tr><td>3–5 dias atrás</td><td>Corte o CSV e o metrônomo (Fase 5); mantenha auth, testes e deploy.</td></tr>
+    <tr><td>Mais de 5 dias</td><td>Reduza o capstone para “admin cria roles + membro confirma”; adie CSV, e-mail e dashboard avançado.</td></tr>
+    <tr><td>Semana caótica</td><td>Faça 1h/dia de manutenção (revisão + teste) e retome no próximo buffer; não zere o hábito.</td></tr>
+  </table>
+
+  <h2>Sinais de que você está pronto para o próximo nível</h2>
+  <ul>
+    <li>Você prefere escrever o teste antes de “na base do olho”.</li>
+    <li>Você sabe quando <b>não</b> usar cache, memo ou uma abstração.</li>
+    <li>Você consegue revisar o PR de outra pessoa e explicar o risco em uma frase.</li>
+    <li>Você mede antes de otimizar.</li>
+    <li>Você documenta a decisão, não só o código.</li>
+  </ul>
+</section>
+
+<!-- ================= RECURSOS ================= -->
+<section class="chapter" id="recursos">
+  <h1>14. Recursos, comandos e plano B</h1>
+
+  <h2>Fontes principais (uma por assunto)</h2>
+  <table class="compact">
+    <tr><th style="width:32mm">Tema</th><th>Fonte</th></tr>
+    <tr><td>TypeScript</td><td>TypeScript Handbook (handbook.tslang.org) — comece por Everyday Types, Narrowing, Generics, Utility Types.</td></tr>
+    <tr><td>React 19</td><td>react.dev/learn e react.dev/reference — foque em Server Components, estado, forms e transitions.</td></tr>
+    <tr><td>Next.js 16</td><td>nextjs.org/docs/app — Routing, Server Components, Caching, Server Actions, Proxy/Middleware, Deploying.</td></tr>
+    <tr><td>PostgreSQL</td><td>PostgreSQL Tutorial (postgresqltutorial.com) e “Use The Index, Luke” para índices.</td></tr>
+    <tr><td>Drizzle</td><td>orm.drizzle.team — schema, queries, migrations, transactions.</td></tr>
+    <tr><td>Segurança</td><td>OWASP Top 10 e OWASP Cheat Sheet Series (Auth, Session, Input Validation, CSRF, XSS).</td></tr>
+    <tr><td>Testes</td><td>Vitest, React Testing Library e Playwright docs.</td></tr>
+    <tr><td>Performance</td><td>web.dev/core-web-vitals e Next.js Analytics.</td></tr>
+    <tr><td>A11y</td><td>WCAG 2.2 Quick Reference e WebAIM.</td></tr>
+    <tr><td>Deploy</td><td>Vercel Docs + Neon Docs (Postgres serverless).</td></tr>
+  </table>
+
+  <h2>Comandos do projeto</h2>
+  <pre class="code">cd ~/Projetos/site-bsp
+
+npm install
+npm run dev          <span class="c"># http://localhost:3000</span>
+npm run typecheck    <span class="c"># tsc --noEmit</span>
+npm run lint
+npm run build
+npm run db:music     <span class="c"># schema do estúdio musical</span>
+
+<span class="c"># saúde do banco</span>
+curl -s http://localhost:3000/api/health</pre>
+
+  <h2>Backup e banco de estudo</h2>
+  <pre class="code"><span class="c"># backup (não imprime a senha)</span>
+set -a; source .env.local; set +a
+pg_dump "$DATABASE_URL" > ~/backup-bsp-$(date +%F).sql
+
+<span class="c"># banco separado para experimentos destrutivos</span>
+createdb -h 127.0.0.1 -U bsp_user bsp_estudo
+pg_dump "$DATABASE_URL" | psql -h 127.0.0.1 -U bsp_user -d bsp_estudo</pre>
+
+  <div class="warn">
+    <span class="title">Nunca faça isso no banco principal</span>
+    <code>drizzle-kit push</code> sem revisar o SQL, <code>DROP TABLE</code>, <code>TRUNCATE</code> e updates sem <code>WHERE</code>.
+    Use <code>bsp_estudo</code> e backup. Migrations vão para produção somente depois de revisadas.
+  </div>
+
+  <h2>Migrations</h2>
+  <pre class="code"><span class="c"># gerar SQL a partir do schema</span>
+npx drizzle-kit generate
+
+<span class="c"># revisar o arquivo gerado antes de aplicar</span>
+<span class="c"># aplicar no banco de estudo</span>
+npx drizzle-kit migrate</pre>
+
+  <h2>Testes (adicionar na Fase 4)</h2>
+  <pre class="code">npm i -D vitest @testing-library/react @testing-library/jest-dom jsdom @playwright/test
+npx playwright install
+
+<span class="c"># exemplos de scripts</span>
+"test": "vitest run",
+"test:watch": "vitest",
+"test:e2e": "playwright test"</pre>
+
+  <h2>Plano B: se o diagnóstico for fraco</h2>
+  <p>Faça o <b>Aquecimento de 3 dias</b> do Apêndice A e comece a Fase 1 no dia 4. Você pode comprimir
+  o buffer da Fase 1 ou cortar o metrônomo da Fase 5. Não corte banco, auth, testes e deploy.</p>
+
+  <h2>Plano B: se 3h por dia for insustentável</h2>
+  <ul>
+    <li>Divida cada dia em 2 blocos de 90 min (manhã/noite).</li>
+    <li>Mantenha 5 dias/semana e use o sábado como buffer; o calendário vira ~12 semanas.</li>
+    <li>Em semanas caóticas, faça 1h/dia de manutenção e preserve o hábito.</li>
+  </ul>
+</section>
+
+<!-- ================= APÊNDICE ================= -->
+<section class="chapter" id="apendice">
+  <h1>15. Apêndices</h1>
+
+  <h2>Apêndice A · Aquecimento de 3 dias</h2>
+  <table class="compact">
+    <tr><th style="width:14mm">Dia</th><th>Tema</th><th>Prática</th></tr>
+    <tr><td>A1</td><td>TypeScript essencial</td><td>Tipar 10 funções; entender <code>unknown</code> vs <code>any</code>; narrowing; unions.</td></tr>
+    <tr><td>A2</td><td>React essencial</td><td>Componente, props, <code>useState</code>, lista com <code>key</code>, formulário controlado; refazer um card do BSP.</td></tr>
+    <tr><td>A3</td><td>Next essencial</td><td>Criar uma rota, um layout e um Route Handler GET; entender server vs client.</td></tr>
+  </table>
+
+  <h2>Apêndice B · Glossário</h2>
+  <table class="compact">
+    <tr><th style="width:34mm">Termo</th><th>Definição curta</th></tr>
+    <tr><td><b>RSC</b></td><td>React Server Component: renderiza no servidor, não vai para o bundle do cliente.</td></tr>
+    <tr><td><b>Client Component</b></td><td>Componente com <code>"use client"</code>; hidrata e pode usar estado/eventos.</td></tr>
+    <tr><td><b>Server Action</b></td><td>Função de servidor chamada por formulário/ação do cliente, com progressive enhancement.</td></tr>
+    <tr><td><b>Route Handler</b></td><td>Arquivo <code>route.ts</code> que expõe GET/POST/etc. como API HTTP.</td></tr>
+    <tr><td><b>Proxy/Middleware</b></td><td>Código que roda antes da rota, útil para auth, headers e redirects. No Next 16, o arquivo é <code>proxy.ts</code>.</td></tr>
+    <tr><td><b>ORM</b></td><td>Camada que mapeia objetos para tabelas; aqui, Drizzle.</td></tr>
+    <tr><td><b>Migration</b></td><td>Alteração versionada de schema, aplicada em ordem.</td></tr>
+    <tr><td><b>Transação</b></td><td>Conjunto de operações atômicas: tudo confirma ou tudo reverte.</td></tr>
+    <tr><td><b>Índice</b></td><td>Estrutura que acelera leitura e custa espaço/escrita.</td></tr>
+    <tr><td><b>Sessão</b></td><td>Estado autenticado persistido no servidor e referenciado por cookie.</td></tr>
+    <tr><td><b>HMAC</b></td><td>Assinatura com chave secreta para verificar integridade/autenticidade.</td></tr>
+    <tr><td><b>RBAC</b></td><td>Controle de acesso baseado em papéis (admin, membro).</td></tr>
+    <tr><td><b>E2E</b></td><td>Teste de ponta a ponta, do navegador ao banco.</td></tr>
+    <tr><td><b>CWV</b></td><td>Core Web Vitals: LCP, INP e CLS.</td></tr>
+  </table>
+
+  <h2>Apêndice C · Diário de bordo</h2>
+  <pre class="code">## Dia ___ — tema
+O que eu entendi:
+O que eu construí:
+O que quebrou e como resolvi:
+Dúvida que ficou:
+Próximo passo:
+Link do commit:</pre>
+
+  <h2>Apêndice D · Autoavaliação final</h2>
+  <ol>
+    <li>O que acontece desde o clique em “confirmar” até o registro no banco?</li>
+    <li>Por que a página da Escala é um Server Component e o board é Client?</li>
+    <li>Qual a diferença entre sessão no banco e cookie no navegador?</li>
+    <li>Por que existe <code>unique(role_id, member_id)</code>?</li>
+    <li>Como você garante capacidade com dois requests simultâneos?</li>
+    <li>Por que <code>scrypt</code> é melhor que SHA-256 para senha?</li>
+    <li>O que é um índice composto e quando ele não ajuda?</li>
+    <li>Como você invalidaria o cache após alocar alguém?</li>
+    <li>Qual teste você escreveria primeiro para a regra de conflito?</li>
+    <li>O que você faria se o deploy quebrasse a migration?</li>
+  </ol>
+
+  <h2>Depois dos 60 dias: próximos 90</h2>
+  <table class="compact">
+    <tr><th style="width:28mm">Período</th><th>Foco</th><th style="width:52mm">Evidência</th></tr>
+    <tr><td><b>Dias 1–30</b></td><td>Aprofundar React (hooks, context, padrões) e Next (Server Actions, cache, testes); refatorar 2 módulos do BSP.</td><td>2 PRs internos + testes</td></tr>
+    <tr><td><b>Dias 31–60</b></td><td>SQL avançado (índices, transações, EXPLAIN), auth com biblioteca (Auth.js), observabilidade e performance.</td><td>1 feature de performance medida</td></tr>
+    <tr><td><b>Dias 61–90</b></td><td>Projeto próprio do zero, deploy, code review externo e portfólio com estudo de caso.</td><td>URL pública + case escrito</td></tr>
+  </table>
+
+  <div class="callout" style="margin-top:6mm">
+    <span class="title">Mensagem final</span>
+    Você não precisa saber tudo para começar a entregar. Precisa saber <b>o que não sabe</b>, ter um método
+    para descobrir e coragem para escrever o próximo teste. Em 60 dias, o objetivo não é virar outra pessoa:
+    é virar um dev que o time confia para pegar uma feature e levar até o fim.
+  </div>
+</section>
+
+</body>
+</html>

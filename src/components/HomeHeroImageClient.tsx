@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type Props = {
   sizes: string;
@@ -13,6 +13,11 @@ export default function HomeHeroImageClient({ sizes, avifSrcSet, webpSrcSet, png
   const imageRef = useRef<HTMLImageElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  useLayoutEffect(() => {
+    if (new URLSearchParams(window.location.search).get("portfolioPreview") !== "1") return;
+    imageRef.current?.closest(".home-hero-image-frame")?.setAttribute("data-portfolio-preview", "true");
+  }, []);
 
   useEffect(() => {
     const image = imageRef.current;
