@@ -348,3 +348,62 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
     }];
   });
 }
+
+
+export type SongTrack = {
+  soundSlots: SoundSlot[];
+  composition: InstrumentComposition;
+};
+
+export type SongSection = {
+  id: string;
+  name: string;
+  bars: number;
+  tracks: Partial<Record<Voice, SongTrack>>;
+};
+
+export type SongArrangement = { sections: SongSection[] };
+
+export function normalizeSongArrangement(value: unknown): SongArrangement {
+  const data = value && typeof value === "object" ? value as Partial<SongArrangement> : {};
+  const sourceSections = Array.isArray(data.sections) ? data.sections.slice(0, 32) : [];
+  const sections = sourceSections.flatMap((raw, sectionIndex) => {
+    if (!raw || typeof raw !== "object") return [];
+    const section = raw as Partial<SongSection>;
+    const rawTracks = section.tracks && typeof section.tracks === "object"
+      ? section.tracks as Record<string, unknown>
+      : {};
+    const tracks: Partial<Record<Voice, SongTrack>> = {};
+    for (const instrument of INSTRUMENTS) {
+      const rawTrack = rawTracks[instrument.id];
+      if (!rawTrack || typeof rawTrack !== "object") continue;
+      const track = rawTrack as Partial<SongTrack>;
+      tracks[instrument.id] = {
+        soundSlots: normalizeSoundSlots(track.soundSlots, instrument),
+        composition: normalizeComposition(track.composition),
+      };
+    }
+    const rawId = typeof section.id === "string" && /^[a-zA-Z0-9_-]{1,48}$/.test(section.id)
+      ? section.id
+      : `section-${sectionIndex + 1}`;
+    return [{
+      id: rawId,
+      name: typeof section.name === "string" && section.name.trim()
+        ? section.name.trim().slice(0, 48)
+        : `Parte ${sectionIndex + 1}`,
+      bars: typeof section.bars === "number" && Number.isFinite(section.bars)
+        ? Math.min(64, Math.max(1, Math.round(section.bars)))
+        : 2,
+      tracks,
+    }];
+  });
+  const boundedSections: SongSection[] = [];
+  let remainingBars = 256;
+  for (const section of sections) {
+    if (remainingBars <= 0) break;
+    const bars = Math.min(section.bars, remainingBars);
+    boundedSections.push({ ...section, bars });
+    remainingBars -= bars;
+  }
+  return { sections: boundedSections.length ? boundedSections : [{ id: "section-1", name: "Introdução", bars: 2, tracks: {} }] };
+}

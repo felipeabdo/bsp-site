@@ -14,6 +14,7 @@ import {
   type Voice,
 } from "@/lib/music";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
+import MusicCompositionStudio from "@/components/MusicCompositionStudio";
 import { CHORD_EXAMPLES, isValidChordSymbol } from "@/lib/music-theory";
 import { startMusicPreview } from "@/lib/music-preview";
 
@@ -23,7 +24,7 @@ type ApiResponse = {
   samples?: { voice: Voice; slotId: string; name: string }[];
   legacySamples?: { voice: Voice; name: string }[];
 };
-type Assignment = { id: number; title: string; instrument: string; recipientMemberId: string; createdAt: string; description: string | null };
+type Assignment = { id: number; title: string; instrument: string; recipientMemberId: string; createdAt: string; description: string | null; audience: "oficina" | "profissional" };
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 const STEP_GRID_STYLE: CSSProperties = {
@@ -60,7 +61,7 @@ export default function MusicStudioAdmin() {
   const selectedRef = useRef(selected);
   const [selectedSlotId, setSelectedSlotId] = useState("sound-1");
   const [sampleNames, setSampleNames] = useState<Record<string, string>>({});
-  const [tab, setTab] = useState<"public" | "private">("public");
+  const [tab, setTab] = useState<"public" | "private" | "composition">("public");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -68,6 +69,8 @@ export default function MusicStudioAdmin() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [privateTitle, setPrivateTitle] = useState("Estudo de instrumento");
+  const [privateAudience, setPrivateAudience] = useState<"oficina" | "profissional">("oficina");
+  const [previewMode, setPreviewMode] = useState<"synth" | "real">("synth");
   const [privateVoice, setPrivateVoice] = useState<Voice>("surdo");
   const [recipientIds, setRecipientIds] = useState("");
   const [privateDescription, setPrivateDescription] = useState("");
@@ -77,6 +80,7 @@ export default function MusicStudioAdmin() {
   const [previewStep, setPreviewStep] = useState(-1);
   const [privatePreviewStep, setPrivatePreviewStep] = useState(-1);
   const previewStopRef = useRef<(() => void) | null>(null);
+  const publicRevisionRef = useRef(0);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [sending, setSending] = useState(false);
   const samplePreviewCacheRef = useRef<Map<string, Promise<AudioBuffer | null>>>(new Map());
@@ -201,6 +205,7 @@ export default function MusicStudioAdmin() {
         soundSlots: current.soundSlots,
         composition: current.composition,
         bpm: BPM_DEFAULT,
+        sourceMode: previewMode,
         onStep: (step) => { setPreviewStep(step); if (step < 0) previewStopRef.current = null; },
       });
       previewStopRef.current = stop;
@@ -221,6 +226,7 @@ export default function MusicStudioAdmin() {
         soundSlots: [{ ...previewSlots[0], pattern: [...privatePattern] }],
         composition: privateComposition,
         bpm: privateBpm,
+        sourceMode: previewMode,
         patternOverride: privatePattern,
         onStep: (step) => { setPrivatePreviewStep(step); if (step < 0) previewStopRef.current = null; },
       });
@@ -244,6 +250,7 @@ export default function MusicStudioAdmin() {
         soundSlots: [{ ...slot, pattern: [nextPattern[index], ...Array(15).fill(0)] }],
         composition: normalizeComposition(EMPTY_COMPOSITION),
         bpm: 220,
+        sourceMode: previewMode,
         onStep: (step) => { setPrivatePreviewStep(step); if (step < 0) previewStopRef.current = null; },
       }).then((stop) => { previewStopRef.current = stop; }).catch(() => undefined);
     }
@@ -342,7 +349,8 @@ export default function MusicStudioAdmin() {
       if (!published || JSON.stringify(storedSlots) !== JSON.stringify(expectedSlots) || JSON.stringify(storedComposition) !== JSON.stringify(expectedComposition)) {
         throw new Error("O banco recebeu o envio, mas a leitura de conferência não corresponde ao arranjo. Atualize o estúdio e tente novamente.");
       }
-      const revision = `${Date.now()}:${current.id}`;
+      publicRevisionRef.current += 1;
+      const revision = `${current.id}:${publicRevisionRef.current}`;
       window.dispatchEvent(new CustomEvent("bsp:music-public-updated", { detail: { voice: current.id, revision } }));
       try { window.localStorage.setItem("bsp:music-public-updated", revision); } catch { /* armazenamento local pode estar bloqueado */ }
       try { const channel = new BroadcastChannel("bsp-music-public"); channel.postMessage({ voice: current.id, revision }); channel.close(); } catch { /* navegadores sem BroadcastChannel */ }
@@ -467,14 +475,14 @@ export default function MusicStudioAdmin() {
       const response = await fetch("/api/music/assignments", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: privateTitle, instrument: privateVoice, recipientMemberIds: recipients,
+          title: privateTitle, instrument: privateVoice, recipientMemberIds: recipients, audience: privateAudience,
           description: privateDescription, bpm: privateBpm, pattern: privatePattern,
           composition: privateComposition,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Não foi possível enviar o estudo.");
-      setMessage(`Estudo enviado para ${data.created} integrante(s). Ele não aparece no simulador público.`);
+      setMessage(`Estudo enviado para ${data.created} destinatário(s) do grupo ${privateAudience === "oficina" ? "Oficina BSP" : "Profissional"}. Ele não aparece no simulador público.`);
       setRecipientIds(""); setError(false); await refreshAssignments();
     } catch (err) { setMessage(err instanceof Error ? err.message : "Erro ao enviar o estudo."); setError(true); }
     finally { setSending(false); }
@@ -503,11 +511,14 @@ export default function MusicStudioAdmin() {
       <div className="mt-6 flex flex-wrap gap-2 border-b border-tinta/10 pb-4">
         <button type="button" onClick={() => setTab("public")} className={`rounded-full px-5 py-3 text-sm font-bold ${tab === "public" ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>Instrumentos públicos</button>
         <button type="button" onClick={() => setTab("private")} className={`rounded-full px-5 py-3 text-sm font-bold ${tab === "private" ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>Enviar estudo privado</button>
+        <button type="button" onClick={() => setTab("composition")} className={`rounded-full px-5 py-3 text-sm font-bold ${tab === "composition" ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>Compor música inteira</button>
       </div>
 
       {message && <p role={error ? "alert" : "status"} className={`mt-5 rounded-2xl p-3 text-sm font-semibold ${error ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
-      {tab === "public" ? (
+      {tab === "composition" ? (
+        <MusicCompositionStudio instruments={items} />
+      ) : tab === "public" ? (
         <div className="mt-7 space-y-8">
           <div className="flex flex-col gap-3 rounded-2xl border border-lago/20 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
@@ -593,6 +604,7 @@ export default function MusicStudioAdmin() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div><h3 className="font-display text-2xl text-lago">2. Batida · 16 passos</h3><p className="text-sm text-tinta/65">Duas fileiras de oito células. Toque para alternar e ouvir o som.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-bold text-tinta/65">Áudio da prévia<select aria-label="Fonte do áudio da prévia" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumento real</option></select></label>
                   <button type="button" onClick={() => void previewPublicArrangement()} className="btn btn-sol">{previewStep >= 0 ? "■ Parar prévia" : "▶ Pré-ouvir arranjo"}</button>
                   {currentSlot && <button type="button" onClick={() => {
                   const instrument = INSTRUMENTS.find((item) => item.id === selected)!;
@@ -637,14 +649,19 @@ export default function MusicStudioAdmin() {
               setPrivatePattern([...(chosen?.soundSlots[0]?.pattern ?? INSTRUMENTS.find((item) => item.id === voice)?.pattern ?? Array(16).fill(0))]);
               setPrivateComposition(normalizeComposition(chosen?.composition ?? EMPTY_COMPOSITION));
             }}>{INSTRUMENTS.map((instrument) => <option key={instrument.id} value={instrument.id}>{instrument.name}</option>)}</select>
-            <label className="field-label" htmlFor="private-recipients">IDs dos integrantes</label>
+            <label className="field-label" htmlFor="private-audience">Enviar para qual grupo?</label>
+            <select id="private-audience" className="input" value={privateAudience} onChange={(event) => setPrivateAudience(event.target.value as "oficina" | "profissional")}>
+              <option value="oficina">Oficina BSP · alunos</option>
+              <option value="profissional">Profissional · músicos do bloco</option>
+            </select>
+            <label className="field-label" htmlFor="private-recipients">IDs dos destinatários deste grupo</label>
             <textarea id="private-recipients" className="input min-h-24" value={recipientIds} onChange={(event) => setRecipientIds(event.target.value)} placeholder="Um ID por linha ou separados por vírgula. Ex.: 2013-015" />
-            <p className="-mt-2 text-xs text-tinta/55">Pode colocar vários IDs para enviar o mesmo estudo à banda inteira ou a uma turma.</p>
+            <p className="-mt-2 text-xs text-tinta/55">Informe IDs de contas já cadastradas na Área do Integrante. A etiqueta separa Oficina BSP e Profissional; alunos sem conta ainda precisam receber acesso próprio antes de visualizar estudos privados.</p>
             <label className="field-label" htmlFor="private-description">Orientações para o aluno / músico</label>
             <textarea id="private-description" className="input min-h-24" value={privateDescription} onChange={(event) => setPrivateDescription(event.target.value)} placeholder="Explique a levada, andamento, dinâmica ou o que deve ser praticado." />
             <label className="field-label" htmlFor="private-bpm">Andamento · {privateBpm} BPM</label>
             <input id="private-bpm" type="range" min="40" max="220" value={privateBpm} onChange={(event) => setPrivateBpm(Number(event.target.value))} className="w-full accent-[#28799F]" />
-            <div className="flex flex-wrap gap-3"><button type="button" onClick={copyPublicToPrivate} className="btn btn-creme">Copiar arranjo público deste instrumento</button><button type="button" onClick={() => setPrivatePattern(Array(16).fill(0))} className="btn btn-creme">Limpar células</button><button type="button" onClick={() => void previewPrivateArrangement()} className="btn btn-sol">{privatePreviewStep >= 0 ? "■ Parar prévia" : "▶ Pré-ouvir estudo"}</button></div>
+            <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={copyPublicToPrivate} className="btn btn-creme">Copiar arranjo público deste instrumento</button><button type="button" onClick={() => setPrivatePattern(Array(16).fill(0))} className="btn btn-creme">Limpar células</button><label className="text-xs font-bold text-tinta/65">Áudio<select aria-label="Fonte de áudio do estudo privado" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Real</option></select></label><button type="button" onClick={() => void previewPrivateArrangement()} className="btn btn-sol">{privatePreviewStep >= 0 ? "■ Parar prévia" : "▶ Pré-ouvir estudo"}</button></div>
             <div className="w-full min-w-0 rounded-2xl bg-white p-4 sm:p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-bold text-lago">Batida privada · 16 passos</h4><p className="text-xs text-tinta/60">Duas fileiras de oito passos. Clique para alternar entre silêncio, toque e acento.</p></div><span className="rounded-full bg-areia px-3 py-1 text-xs font-bold text-lago">{privateBpm} BPM</span></div>
               <div className="rounded-2xl border border-lago/10 bg-areia/55 p-3 sm:p-4">
@@ -661,7 +678,7 @@ export default function MusicStudioAdmin() {
             <p className="mt-1 text-sm text-tinta/65">Os estudos abaixo são privados e só aparecem para os IDs destinatários.</p>
             <div className="mt-4 space-y-3">
               {assignments.length ? assignments.map((assignment) => <div key={assignment.id} className="rounded-2xl bg-white p-4">
-                <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-tinta">{assignment.title}</p><p className="text-xs text-tinta/60">{assignment.instrument} · {assignment.recipientMemberId}</p><p className="mt-1 text-xs text-tinta/45">{new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" onClick={() => void deleteAssignment(assignment.id)} className="text-xs font-bold text-sol-700 underline">Excluir</button></div>
+                <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-tinta">{assignment.title}</p><p className="text-xs text-tinta/60">{assignment.audience === "oficina" ? "Oficina BSP" : "Profissional"} · {assignment.instrument} · {assignment.recipientMemberId}</p><p className="mt-1 text-xs text-tinta/45">{new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" onClick={() => void deleteAssignment(assignment.id)} className="text-xs font-bold text-sol-700 underline">Excluir</button></div>
               </div>) : <p className="rounded-2xl bg-white p-4 text-sm text-tinta/60">Nenhum estudo enviado por enquanto.</p>}
             </div>
           </aside>

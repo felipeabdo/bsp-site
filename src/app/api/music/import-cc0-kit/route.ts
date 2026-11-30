@@ -70,7 +70,8 @@ function firstFreeSlotId(slots: { id: string }[], usedSampleIds: Set<string>) {
 
 export async function POST() {
   const user = await getCurrentUser();
-  if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem importar a biblioteca de sons." }, user ? 403 : 401);
+  if (!user) return json({ error: "Entre na sua conta para importar a biblioteca de sons." }, 401);
+  if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem importar a biblioteca de sons." }, 403);
 
   // Download and validate the allowlisted files before writing anything to the database.
   const downloads = await Promise.all(PUBLIC_CC0_SAMPLES.map(async (sample) => {

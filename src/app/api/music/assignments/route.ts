@@ -19,6 +19,7 @@ export async function GET() {
     pattern: musicAssignments.pattern,
     composition: musicAssignments.composition,
     description: musicAssignments.description,
+    audience: musicAssignments.audience,
     assignedBy: musicAssignments.assignedBy,
     recipientMemberId: musicAssignments.recipientMemberId,
     createdAt: musicAssignments.createdAt,
@@ -35,12 +36,14 @@ export async function POST(req: Request) {
   const body = await readBody(req);
   const title = str(body.title, 100);
   const description = str(body.description, 1200);
+  const audience = body.audience === "oficina" ? "oficina" : body.audience === "profissional" ? "profissional" : null;
   const instrument = typeof body.instrument === "string" ? body.instrument as Voice : null;
   const recipientsRaw = Array.isArray(body.recipientMemberIds) ? body.recipientMemberIds : [];
   const recipients = [...new Set(recipientsRaw.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean))].slice(0, 50);
   const pattern = body.pattern;
   const bpm = typeof body.bpm === "number" ? Math.round(body.bpm) : 92;
   if (!title) return json({ error: "Dê um nome para o estudo." }, 400);
+  if (!audience) return json({ error: "Escolha Oficina BSP ou Profissional como público do envio." }, 400);
   if (!instrument || !INSTRUMENTS.some((item) => item.id === instrument)) return json({ error: "Escolha um instrumento válido." }, 400);
   if (!recipients.length) return json({ error: "Informe ao menos um ID de integrante." }, 400);
   if (!Array.isArray(pattern) || pattern.length !== 16 || !pattern.every((value) => Number.isInteger(value) && [0, 1, 2].includes(value))) return json({ error: "A batida precisa ter 16 células válidas." }, 400);
@@ -60,6 +63,7 @@ export async function POST(req: Request) {
     pattern: pattern as number[],
     composition,
     description,
+    audience,
     assignedBy: user.memberId,
   }))).returning({ id: musicAssignments.id, recipientMemberId: musicAssignments.recipientMemberId });
   return json({ ok: true, created: created.length, recipients: created.map((item) => item.recipientMemberId) });

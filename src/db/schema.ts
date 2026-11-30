@@ -125,8 +125,20 @@ export const musicAssignments = pgTable("music_assignments", {
   pattern: jsonb("pattern").$type<number[]>().notNull(),
   composition: jsonb("composition").$type<Record<string, unknown>>(),
   description: text("description"),
+  audience: text("audience").notNull().default("profissional"), // oficina | profissional
   assignedBy: text("assigned_by").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+
+export const musicCompositions = pgTable("music_compositions", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  bpm: integer("bpm").notNull().default(92),
+  arrangement: jsonb("arrangement").$type<unknown>().notNull(),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
 

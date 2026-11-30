@@ -13,6 +13,7 @@ type PrivateAssignment = {
   composition?: { notes?: string[]; bassNotes?: string[]; chords?: string[]; techniques?: string[]; bassTechniques?: string[]; guitarBase?: number[] } | null;
   description: string | null;
   assignedBy: string;
+  audience: "oficina" | "profissional";
   createdAt: string;
 };
 
@@ -134,13 +135,20 @@ export default function PrivateAssignments() {
   return <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8">
     <div><span className="chip bg-sol-100 text-sol-700">Área do integrante</span><h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">Meus estudos e arranjos</h2><p className="mt-2 max-w-2xl text-sm text-tinta/70">Aqui aparecem somente as batidas e orientações que o administrador enviou para o seu ID. Esse material não é exibido no simulador público.</p></div>
     {error && <p role="alert" className="mt-5 rounded-xl bg-sol-100 p-3 text-sm text-sol-700">{error}</p>}
-    {loading ? <p className="mt-6 text-sm text-tinta/60">Carregando seus materiais…</p> : assignments.length ? <div className="mt-6 space-y-4">{assignments.map((assignment) => <article key={assignment.id} className="rounded-3xl bg-areia/70 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{INSTRUMENTS.find((instrument) => instrument.id === assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? "■ Parar" : "▶ Ouvir estudo"}</button></div>
-      {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
-      <div className="step-grid-16 mt-4">{assignment.pattern.map((value, index) => <div key={index} className={`relative flex aspect-square items-center justify-center rounded-lg text-xs font-bold ${step === index && playing === assignment.id ? "ring-2 ring-tinta ring-offset-2" : ""} ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>)}</div>
-      {assignment.composition?.notes?.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {assignment.composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
-      {assignment.composition?.bassNotes?.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {assignment.composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
-      {assignment.composition?.chords?.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {assignment.composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}
-    </article>)}</div> : <div className="mt-6 rounded-3xl bg-areia p-6"><h3 className="font-display text-xl text-lago">Ainda não há estudos enviados</h3><p className="mt-1 text-sm text-tinta/65">Quando o mestre ou administrador enviar uma batida para o seu ID, ela aparecerá aqui.</p></div>}
+    {loading ? <p className="mt-6 text-sm text-tinta/60">Carregando seus materiais…</p> : assignments.length ? <div className="mt-6 space-y-7">{(["oficina", "profissional"] as const).map((audience) => {
+      const group = assignments.filter((assignment) => (assignment.audience ?? "profissional") === audience);
+      if (!group.length) return null;
+      return <section key={audience} className="space-y-4">
+        <div className="flex items-center gap-3"><span className={`grid h-10 w-10 place-items-center rounded-xl ${audience === "oficina" ? "bg-lago text-creme" : "bg-sol text-creme"}`}>{audience === "oficina" ? "♫" : "♬"}</span><div><h3 className="font-display text-2xl text-lago">{audience === "oficina" ? "Oficina BSP" : "Profissional"}</h3><p className="text-xs text-tinta/55">{audience === "oficina" ? "Estudos e exercícios de formação" : "Arranjos e orientações da banda"}</p></div></div>
+        {group.map((assignment) => <article key={assignment.id} className="rounded-3xl bg-areia/70 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{INSTRUMENTS.find((instrument) => instrument.id === assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? "■ Parar" : "▶ Ouvir estudo"}</button></div>
+          {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
+          <div className="step-grid-16 mt-4">{assignment.pattern.map((value, index) => <div key={index} className={`relative flex aspect-square items-center justify-center rounded-lg text-xs font-bold ${step === index && playing === assignment.id ? "ring-2 ring-tinta ring-offset-2" : ""} ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>)}</div>
+          {assignment.composition?.notes?.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {assignment.composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
+          {assignment.composition?.bassNotes?.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {assignment.composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
+          {assignment.composition?.chords?.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {assignment.composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}
+        </article>)}
+      </section>;
+    })}</div> : <div className="mt-6 rounded-3xl bg-areia p-6"><h3 className="font-display text-xl text-lago">Ainda não há estudos enviados</h3><p className="mt-1 text-sm text-tinta/65">Quando o mestre ou administrador enviar uma batida para o seu ID, ela aparecerá aqui.</p></div>}
   </section>;
 }
