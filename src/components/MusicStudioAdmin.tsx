@@ -64,6 +64,7 @@ export default function MusicStudioAdmin() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [importingKit, setImportingKit] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [privateTitle, setPrivateTitle] = useState("Estudo de instrumento");
@@ -130,6 +131,38 @@ export default function MusicStudioAdmin() {
       const data = await response.json() as { assignments?: Assignment[] };
       setAssignments(data.assignments ?? []);
     } catch { /* mantém a lista atual se a rede oscilar */ }
+  }
+
+  async function importCc0Kit() {
+    setImportingKit(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/music/import-cc0-kit", { method: "POST" });
+      const data = await response.json() as {
+        error?: string;
+        importedCount?: number;
+        importedVoices?: { voice: Voice; count: number }[];
+        missingVoices?: Voice[];
+        failures?: { sample: string; error: string }[];
+      };
+      if (!response.ok) throw new Error(data.error || "Não foi possível importar a biblioteca de percussão.");
+      await refresh();
+      samplePreviewCacheRef.current.clear();
+      window.dispatchEvent(new Event("bsp:music-public-updated"));
+      const missing = data.missingVoices?.length
+        ? ` O timbal baiano permanece em síntese porque não encontrei uma gravação livre com licença compatível; não substituí por timbales cubanos.`
+        : "";
+      const failed = data.failures?.length
+        ? ` ${data.failures.length} arquivo(s) não puderam ser baixados e foram ignorados.`
+        : "";
+      setMessage(`${data.importedCount ?? 0} gravação(ões) CC0 importada(s) no banco de dados e associada(s) aos instrumentos.${missing}${failed}`);
+      setError(false);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Erro ao importar a biblioteca.");
+      setError(true);
+    } finally {
+      setImportingKit(false);
+    }
   }
 
   useEffect(() => {
@@ -366,7 +399,13 @@ export default function MusicStudioAdmin() {
       if (currentSlot.synth.noise > 0) {
         const buffer = context.createBuffer(1, context.sampleRate * 0.25, context.sampleRate);
         const samples = buffer.getChannelData(0);
-        for (let index = 0; index < samples.length; index++) samples[index] = Math.random() * 2 - 1;
+        // White-noise buffer with a deterministic PRNG. Keeping this pure avoids
+        // calling Math.random() while React analyzes the component for render purity.
+        let noiseSeed = 0x5eed1234;
+        for (let index = 0; index < samples.length; index++) {
+          noiseSeed = (Math.imul(noiseSeed, 1664525) + 1013904223) >>> 0;
+          samples[index] = (noiseSeed / 0xffffffff) * 2 - 1;
+        }
         const source = context.createBufferSource(); const noiseGain = context.createGain();
         source.buffer = buffer; noiseGain.gain.setValueAtTime(currentSlot.synth.noise / 100 * (velocity === 2 ? 0.26 : 0.17), at); noiseGain.gain.exponentialRampToValueAtTime(0.0001, at + Math.min(0.22, currentSlot.synth.decay));
         source.connect(noiseGain); noiseGain.connect(context.destination); source.start(at); source.stop(at + Math.min(0.24, currentSlot.synth.decay + 0.02));
@@ -470,6 +509,16 @@ export default function MusicStudioAdmin() {
 
       {tab === "public" ? (
         <div className="mt-7 space-y-8">
+          <div className="flex flex-col gap-3 rounded-2xl border border-lago/20 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-lago">Biblioteca de percussão real · CC0</p>
+              <p className="mt-1 text-xs leading-relaxed text-tinta/65">Importa gravações livres de surdo, dobra e martelo (com afinação), repinique, caixa, ganzá/chocalho e agogô diretamente para o banco do estúdio. Seus sons e padrões personalizados são preservados.</p>
+            </div>
+            <button type="button" onClick={() => void importCc0Kit()} disabled={importingKit || loading} className="btn btn-sol shrink-0 disabled:cursor-wait disabled:opacity-60">
+              {importingKit ? "Importando gravações…" : "Importar bateria real"}
+            </button>
+          </div>
+          <p className="-mt-5 text-xs leading-relaxed text-tinta/55">O timbal baiano continua com o timbre sintético até encontrarmos uma gravação específica que permita redistribuição em sampler. Não usei timbales cubanos como substituto.</p>
           <div className="flex min-w-0 flex-col gap-6">
             <div>
               <label htmlFor="music-instrument" className="field-label">1. Instrumento</label>
