@@ -71,6 +71,7 @@ export default function MusicStudioAdmin() {
   const [privateTitle, setPrivateTitle] = useState("Estudo de instrumento");
   const [privateAudience, setPrivateAudience] = useState<"oficina" | "profissional">("oficina");
   const [previewMode, setPreviewMode] = useState<"synth" | "real">("synth");
+  const [scrapeLengthSteps, setScrapeLengthSteps] = useState(8);
   const [privateVoice, setPrivateVoice] = useState<Voice>("surdo");
   const [recipientIds, setRecipientIds] = useState("");
   const [privateDescription, setPrivateDescription] = useState("");
@@ -99,7 +100,16 @@ export default function MusicStudioAdmin() {
       const fallback = emptyItem(instrument);
       return {
         ...fallback,
-        soundSlots: Array.isArray(config?.soundSlots) ? config!.soundSlots.map((slot) => ({ ...slot, pattern: normalizePattern(slot.pattern), synth: { ...slot.synth } })) : fallback.soundSlots,
+        soundSlots: Array.isArray(config?.soundSlots) ? config!.soundSlots.map((slot) => ({
+          ...slot,
+          pattern: normalizePattern(slot.pattern),
+          scrapeSteps: Array.from({ length: 16 }, (_, index) => {
+            const steps = slot.scrapeSteps?.[index] ?? 0;
+            return Number.isFinite(steps) ? Math.min(64, Math.max(0, Math.round(steps))) : 0;
+          }),
+          synth: { ...slot.synth },
+          samplePlayback: { ...slot.samplePlayback },
+        })) : fallback.soundSlots,
         composition: config?.composition ? normalizeComposition(config.composition) : fallback.composition,
       };
     });
@@ -275,10 +285,28 @@ export default function MusicStudioAdmin() {
   }
 
   function updateSlotCell(index: number) {
-    const next = ((currentSlot?.pattern[index] ?? 0) + 1) % 3;
-    updateSlot((slot) => ({ ...slot, pattern: slot.pattern.map((value, cell) => cell === index ? next : value) }));
-    // Célula da percussão é também um pad de pré-escuta: tocar imediatamente o som escolhido.
-    if (next > 0) void previewCurrentSound(next as 1 | 2);
+    if (!currentSlot) return;
+    const value = currentSlot.pattern[index] ?? 0;
+    const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
+    let next = 0;
+    let nextScrape = 0;
+
+    if (selected === "guira") {
+      if (value === 0) next = 1; // primeiro toque: seco
+      else if (value === 1 && scrape === 0) { next = 1; nextScrape = scrapeLengthSteps; } // segundo: arrasto
+      else if (value === 1 && scrape > 0) next = 2; // terceiro: seco acentuado
+      else next = 0;
+      updateSlot((slot) => ({
+        ...slot,
+        pattern: slot.pattern.map((old, cell) => cell === index ? next : old),
+        scrapeSteps: Array.from({ length: 16 }, (_, cell) => cell === index ? nextScrape : (slot.scrapeSteps?.[cell] ?? 0)),
+      }));
+    } else {
+      next = (value + 1) % 3;
+      updateSlot((slot) => ({ ...slot, pattern: slot.pattern.map((old, cell) => cell === index ? next : old) }));
+    }
+
+    if (next > 0) void previewCurrentSound(next as 1 | 2, nextScrape);
   }
 
   function updateComposition<K extends keyof InstrumentComposition>(key: K, index: number, value: InstrumentComposition[K][number]) {
@@ -360,72 +388,38 @@ export default function MusicStudioAdmin() {
     finally { setSaving(false); }
   }
 
-  async function previewCurrentSound(velocity: 1 | 2 = 1) {
+  async function previewCurrentSound(velocity: 1 | 2 = 1, scrapeSteps = 0) {
     if (!currentSlot) return;
-    const key = `${selected}:${currentSlot.id}`;
-    const context = new AudioContext();
+    if (previewStopRef.current) stopArrangementPreview();
+    const pattern = Array(16).fill(0);
+    const scrapePattern = Array(16).fill(0);
+    pattern[0] = velocity;
+    scrapePattern[0] = scrapeSteps;
+    const previewSlot: SoundSlot = {
+      ...currentSlot,
+      pattern,
+      scrapeSteps: scrapePattern,
+    };
     try {
-      if (context.state === "suspended") await context.resume();
-      const at = context.currentTime + 0.015;
-      if (currentSlot.source === "sample" && sampleNames[key]) {
-        let pending = samplePreviewCacheRef.current.get(key);
-        if (!pending) {
-          pending = (async () => {
-            try {
-              const response = await fetch(`/api/music/${selected}/sounds/${currentSlot.id}/sample`, { cache: "no-store" });
-              if (!response.ok) return null;
-              return await context.decodeAudioData(await response.arrayBuffer());
-            } catch { return null; }
-          })();
-          samplePreviewCacheRef.current.set(key, pending);
-        }
-        const buffer = await pending;
-        if (!buffer) throw new Error("Não foi possível decodificar a gravação. Tente WAV ou MP3.");
-        const source = context.createBufferSource();
-        const gain = context.createGain();
-        source.buffer = buffer;
-        source.playbackRate.setValueAtTime(Math.pow(2, currentSlot.samplePlayback.pitchSemitones / 12), at);
-        gain.gain.setValueAtTime(velocity === 2 ? 0.95 : 0.68, at);
-        source.connect(gain); gain.connect(context.destination);
-        source.start(at);
-        if (currentSlot.samplePlayback.durationSeconds > 0) source.stop(at + currentSlot.samplePlayback.durationSeconds);
-        const closeAfter = currentSlot.samplePlayback.durationSeconds > 0 ? currentSlot.samplePlayback.durationSeconds : buffer.duration / Math.pow(2, currentSlot.samplePlayback.pitchSemitones / 12);
-        window.setTimeout(() => { void context.close().catch(() => {}); }, Math.min(9000, (closeAfter + 0.25) * 1000));
-        return;
-      }
-
-      const oscillator = context.createOscillator();
-      const filter = context.createBiquadFilter();
-      const gain = context.createGain();
-      oscillator.type = currentSlot.synth.waveform;
-      oscillator.frequency.setValueAtTime(currentSlot.synth.pitch, at);
-      if (["surdo", "dobra", "martelo", "repinique", "timbal"].includes(selected)) oscillator.frequency.exponentialRampToValueAtTime(Math.max(30, currentSlot.synth.pitch * 0.55), at + Math.min(0.25, currentSlot.synth.decay * 0.7));
-      filter.type = "lowpass"; filter.frequency.value = currentSlot.synth.filterHz;
-      gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime((velocity === 2 ? 0.52 : 0.36), at + 0.006); gain.gain.exponentialRampToValueAtTime(0.0001, at + currentSlot.synth.decay);
-      oscillator.connect(filter); filter.connect(gain); gain.connect(context.destination);
-      oscillator.start(at); oscillator.stop(at + currentSlot.synth.decay + 0.04);
-      if (currentSlot.synth.noise > 0) {
-        const buffer = context.createBuffer(1, context.sampleRate * 0.25, context.sampleRate);
-        const samples = buffer.getChannelData(0);
-        // White-noise buffer with a deterministic PRNG. Keeping this pure avoids
-        // calling Math.random() while React analyzes the component for render purity.
-        let noiseSeed = 0x5eed1234;
-        for (let index = 0; index < samples.length; index++) {
-          noiseSeed = (Math.imul(noiseSeed, 1664525) + 1013904223) >>> 0;
-          samples[index] = (noiseSeed / 0xffffffff) * 2 - 1;
-        }
-        const source = context.createBufferSource(); const noiseGain = context.createGain();
-        source.buffer = buffer; noiseGain.gain.setValueAtTime(currentSlot.synth.noise / 100 * (velocity === 2 ? 0.26 : 0.17), at); noiseGain.gain.exponentialRampToValueAtTime(0.0001, at + Math.min(0.22, currentSlot.synth.decay));
-        source.connect(noiseGain); noiseGain.connect(context.destination); source.start(at); source.stop(at + Math.min(0.24, currentSlot.synth.decay + 0.02));
-      }
-      window.setTimeout(() => { void context.close().catch(() => {}); }, (currentSlot.synth.decay + 0.35) * 1000);
+      const stop = await startMusicPreview({
+        voice: selected,
+        soundSlots: [previewSlot],
+        composition: normalizeComposition(EMPTY_COMPOSITION),
+        bpm: BPM_DEFAULT,
+        loop: false,
+        playbackLengthSteps: Math.max(16, scrapeSteps + 2),
+        sourceMode: previewMode,
+        onStep: (step) => {
+          setPreviewStep(step);
+          if (step < 0) previewStopRef.current = null;
+        },
+      });
+      previewStopRef.current = stop;
     } catch (err) {
-      void context.close().catch(() => {});
       setMessage(err instanceof Error ? err.message : "Não foi possível pré-escutar este som.");
       setError(true);
     }
   }
-
 
   async function uploadSample(file?: File) {
     if (!file || !currentSlot) return;
@@ -619,9 +613,19 @@ export default function MusicStudioAdmin() {
                     <span className="rounded-full bg-white/80 px-3 py-1 text-[10px] font-bold text-tinta/60">16 semicolcheias</span>
                   </div>
                   <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador em duas fileiras horizontais de oito passos">
-                    {currentSlot.pattern.map((value, index) => <button key={index} type="button" onClick={() => updateSlotCell(index)} aria-label={`Passo ${index + 1}: ${value === 0 ? "silêncio" : value === 1 ? "toque normal" : "acento"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""} ${index % 4 === 0 ? "step-pad-beat" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>)}
+                    {currentSlot.pattern.map((value, index) => {
+                      const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
+                      const gesture = selected === "guira" && scrape > 0 ? `arrasto de ${scrape} semicolcheias` : value === 0 ? "silêncio" : selected === "guira" ? (value === 2 ? "toque seco acentuado" : "toque seco") : (value === 2 ? "acento" : "toque normal");
+                      return <button key={index} type="button" onClick={() => updateSlotCell(index)} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${scrape > 0 ? "ring-2 ring-sol" : ""} ${previewStep === index ? "step-pad-playing" : ""} ${index % 4 === 0 ? "step-pad-beat" : ""}`}><span className="step-pad-count">{scrape > 0 ? `${index + 1} ↗` : index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
+                    })}
                   </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/45">Toque em uma célula para ouvir o timbre.</span></div>
+                  {selected === "guira" ? <div className="mt-4 rounded-xl bg-white/80 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="reco-reco-drag-length" className="text-xs font-extrabold text-lago">Duração dos próximos arrastos</label><span className="rounded-full bg-sol/15 px-3 py-1 text-xs font-black text-sol-700">{scrapeLengthSteps} semicolcheias</span></div>
+                    <input id="reco-reco-drag-length" aria-label="Duração do arrasto do reco-reco em semicolcheias" className="mt-3 w-full accent-[#E77948]" type="range" min="1" max="64" step="1" value={scrapeLengthSteps} onChange={(event) => setScrapeLengthSteps(Number(event.target.value))} />
+                    <div className="mt-1 flex justify-between text-[10px] font-semibold text-tinta/50"><span>1 · toque curto</span><span>16 · 1 compasso</span><span>64 · 4 compassos</span></div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Toque na célula para alternar: silêncio → raspagem seca → arrasto ↗ → raspagem seca acentuada → silêncio. O arrasto atravessa os tempos e compassos; o próximo ataque do reco-reco só acontece quando ele termina.</p>
+                    <div className="mt-2 flex flex-wrap gap-3 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Seco</span><span className="text-sol-700">↗ Arrasto contínuo</span><span className="text-tinta/50">■ Seco acentuado</span></div>
+                  </div> : <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/45">Toque em uma célula para ouvir o timbre.</span></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-4 text-xs font-semibold text-tinta/70"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/50">Clique para alternar</span></div>
               </> : <p className="mt-5 rounded-2xl bg-areia p-5 text-sm text-tinta/70">Adicione um tipo de som para começar a montar a batida.</p>}

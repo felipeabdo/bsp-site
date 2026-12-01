@@ -155,33 +155,17 @@ export const PUBLIC_CC0_SAMPLES: PublicCc0Sample[] = [
     durationSeconds: 0.50,
   },
 
-  // GUIRA / GANZÁ: a real rice ganzá plus forward/back chocalho strokes.
+  // RECO-RECO: textura real CC0 de raspagem. O ataque seco usa um recorte
+  // curto da gravação; o arrasto sustenta/repete a mesma textura pelo tempo
+  // escolhido no sequenciador.
   {
-    key: "ganza-arroz-ilson-junior",
+    key: "reco-reco-texture-andrescompovigo",
     voice: "guira",
-    title: "Ganzá de arroz",
-    creator: "Ilson_Junior",
-    sourceUrl: "https://freesound.org/people/Ilson_Junior/sounds/609774/",
-    audioUrl: "https://cdn.freesound.org/previews/609/609774_7096110-hq.mp3",
-    durationSeconds: 0.55,
-  },
-  {
-    key: "chocalho-back-camtarn",
-    voice: "guira",
-    title: "Chocalho de platinela · volta",
-    creator: "CamTarn",
-    sourceUrl: "https://freesound.org/people/CamTarn/sounds/556067/",
-    audioUrl: "https://cdn.freesound.org/previews/556/556067_77117-hq.mp3",
-    durationSeconds: 0.65,
-  },
-  {
-    key: "chocalho-forward-camtarn",
-    voice: "guira",
-    title: "Chocalho de platinela · ida",
-    creator: "CamTarn",
-    sourceUrl: "https://freesound.org/people/CamTarn/sounds/556075/",
-    audioUrl: "https://cdn.freesound.org/previews/556/556075_77117-hq.mp3",
-    durationSeconds: 0.65,
+    title: "Reco-reco · raspagem real",
+    creator: "andrescompovigo",
+    sourceUrl: "https://freesound.org/people/andrescompovigo/sounds/219634/",
+    audioUrl: "https://cdn.freesound.org/samples/andrescompovigo/3172b105021b09a480c2a340b7330673f330c2c6.wav",
+    durationSeconds: 0.22,
   },
 
   // AGOGÔ: real high and low bell strikes from an acoustic agogo sample set.

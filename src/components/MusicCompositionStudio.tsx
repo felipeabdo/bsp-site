@@ -44,6 +44,7 @@ function cloneTrack(track: SongTrack): SongTrack {
     soundSlots: track.soundSlots.map((slot) => ({
       ...slot,
       pattern: [...slot.pattern],
+      scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))],
       synth: { ...slot.synth },
       samplePlayback: { ...slot.samplePlayback },
     })),
@@ -52,7 +53,7 @@ function cloneTrack(track: SongTrack): SongTrack {
 }
 function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
   const soundSlots = instrument.soundSlots.length
-    ? instrument.soundSlots.map((slot) => ({ ...slot, pattern: [...slot.pattern], synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } }))
+    ? instrument.soundSlots.map((slot) => ({ ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))], synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } }))
     : instrument.id === "voz" ? [] : [createDefaultSoundSlot(INSTRUMENTS.find((item) => item.id === instrument.id)!)];
   return { soundSlots, composition: normalizeComposition(instrument.composition ?? EMPTY_COMPOSITION) };
 }
@@ -74,6 +75,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [selectedVoice, setSelectedVoice] = useState<Voice>("surdo");
   const [selectedSlotId, setSelectedSlotId] = useState("sound-1");
   const [sourceMode, setSourceMode] = useState<"synth" | "real">("real");
+  const [scrapeLengthSteps, setScrapeLengthSteps] = useState(8);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
@@ -225,10 +227,26 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
 
   function updateCell(index: number) {
     if (!currentSlot) return;
+    const value = currentSlot.pattern[index] ?? 0;
+    const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
+    let next = 0;
+    let nextScrape = 0;
+    if (selectedVoice === "guira") {
+      if (value === 0) next = 1;
+      else if (value === 1 && scrape === 0) { next = 1; nextScrape = scrapeLengthSteps; }
+      else if (value === 1 && scrape > 0) next = 2;
+      else next = 0;
+    } else {
+      next = (value + 1) % 3;
+    }
     updateTrack((track) => ({
       ...track,
       soundSlots: track.soundSlots.map((slot) => slot.id === currentSlot.id
-        ? { ...slot, pattern: slot.pattern.map((value, cell) => cell === index ? ((value + 1) % 3) : value) }
+        ? {
+            ...slot,
+            pattern: slot.pattern.map((old, cell) => cell === index ? next : old),
+            scrapeSteps: Array.from({ length: 16 }, (_, cell) => cell === index ? nextScrape : (slot.scrapeSteps?.[cell] ?? 0)),
+          }
         : slot),
     }));
   }
@@ -393,7 +411,16 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         {activeSection && currentTrack ? <div className="rounded-3xl border border-tinta/10 bg-white p-4 sm:p-5">
           <div className="flex items-start justify-between gap-3"><div><span className="chip bg-lago text-creme">{activeSection.name}</span><h4 className="font-display mt-2 text-2xl text-lago">{selectedInstrument?.name ?? selectedVoice}</h4><p className="mt-1 text-xs text-tinta/55">Edite o arranjo deste instrumento somente nesta parte.</p></div><button type="button" onClick={() => removeTrack(selectedVoice)} className="text-xs font-bold text-sol-700 underline">Remover naipe</button></div>
           {currentTrack.soundSlots.length > 0 && <><label className="field-label mt-5">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>
-            {currentSlot && <><div className="mt-4 flex flex-wrap items-center justify-between gap-2"><div><h5 className="font-bold text-tinta">Ritmo · 16 passos</h5><p className="text-xs text-tinta/55">O padrão se repete pelo número de compassos desta parte.</p></div><span className="text-xs text-lago">{currentSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div><div className="music-step-grid mt-3 w-full min-w-0" style={{ display: "grid", gridTemplateColumns: "repeat(8,minmax(0,1fr))", gap: "clamp(4px,1vw,8px)" }}>{currentSlot.pattern.map((value, index) => <button key={index} type="button" onClick={() => updateCell(index)} aria-label={`Passo ${index + 1}`} aria-pressed={value > 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>)}</div><p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento.</p></>}
+            {currentSlot && <><div className="mt-4 flex flex-wrap items-center justify-between gap-2"><div><h5 className="font-bold text-tinta">Ritmo · 16 passos</h5><p className="text-xs text-tinta/55">O padrão se repete pelo número de compassos desta parte.</p></div><span className="text-xs text-lago">{currentSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div><div className="music-step-grid mt-3 w-full min-w-0" style={{ display: "grid", gridTemplateColumns: "repeat(8,minmax(0,1fr))", gap: "clamp(4px,1vw,8px)" }}>{currentSlot.pattern.map((value, index) => {
+            const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
+            const gesture = selectedVoice === "guira" && scrape > 0 ? `arrasto de ${scrape} semicolcheias` : value === 0 ? "silêncio" : selectedVoice === "guira" ? (value === 2 ? "toque seco acentuado" : "toque seco") : (value === 2 ? "acento" : "toque normal");
+            return <button key={index} type="button" onClick={() => updateCell(index)} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value > 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${scrape > 0 ? "ring-2 ring-sol" : ""}`}><span className="step-pad-count">{scrape > 0 ? `${index + 1} ↗` : index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
+          })}</div>{selectedVoice === "guira" ? <div className="mt-4 rounded-xl bg-areia p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="composition-reco-reco-length" className="text-xs font-extrabold text-lago">Duração dos próximos arrastos</label><span className="text-xs font-black text-sol-700">{scrapeLengthSteps} semicolcheias</span></div>
+              <input id="composition-reco-reco-length" className="mt-2 w-full accent-[#E77948]" type="range" min="1" max="64" step="1" value={scrapeLengthSteps} onChange={(event) => setScrapeLengthSteps(Number(event.target.value))} />
+              <div className="flex justify-between text-[10px] font-semibold text-tinta/50"><span>1 · curto</span><span>16 · 1 compasso</span><span>64 · 4 compassos</span></div>
+              <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Silêncio → seco → arrasto ↗ → seco acentuado → silêncio. O arrasto continua entre compassos e se mantém durante a reprodução da música inteira.</p>
+            </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento.</p>}</>}
           </>}
           {isMelodic && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Melodia e notas</h5><MusicStaveEditor instrument={selectedVoice} composition={currentTrack.composition} onChange={updateComposition} /></div>}
           {(selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Acordes · passo a passo</h5><div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-8">{currentTrack.composition.chords.map((chord, index) => <label key={index} className="text-center text-[10px] font-bold text-tinta/55">{index + 1}<input aria-label={`Acorde no passo ${index + 1}`} className="mt-1 w-full min-w-0 rounded-lg border border-tinta/10 bg-areia px-1 py-2 text-center text-xs font-bold text-tinta" value={chord} maxLength={12} onChange={(event) => updateComposition("chords", index, event.target.value)} placeholder="—" /></label>)}</div></div>}

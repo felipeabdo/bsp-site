@@ -6,7 +6,7 @@ A rota `POST /api/music/import-cc0-kit` importa a seleção abaixo para `music_s
 
 Foram selecionadas apenas gravações identificadas como **Creative Commons Zero (CC0)** nas páginas de origem. CC0 permite copiar, adaptar e redistribuir o áudio, inclusive em uso comercial, sem exigir atribuição. Os créditos são mantidos mesmo assim para rastreabilidade.
 
-A importação usa os arquivos MP3 de pré-escuta públicos do Freesound, que são menores que os arquivos WAV originais. São gravações de instrumentos reais, mas a pré-escuta é comprimida. Para uma versão de maior fidelidade, substitua os arquivos por downloads WAV originais somente quando a licença individual permitir esse tipo de redistribuição.
+A biblioteca usa os arquivos públicos de áudio do Freesound. A maior parte dos itens é MP3 de pré-escuta; o reco-reco usa o WAV completo de 15 segundos (1,3 MB) disponibilizado publicamente pelo próprio Freesound. A gravação do reco-reco é descrita pelo autor como uma textura suave e pode conter ruído de fundo; os dois gestos do estúdio são recortes/alongamentos da mesma gravação, não duas gravações independentes.
 
 ## Fontes incorporadas
 
@@ -25,15 +25,20 @@ A importação usa os arquivos MP3 de pré-escuta públicos do Freesound, que s�
 | Caixa | Caixa · aro / side stick | Sassaby | https://freesound.org/people/Sassaby/sounds/531785/ | CC0 |
 | Caixa | Tarol · pele | Sassaby | https://freesound.org/people/Sassaby/sounds/531782/ | CC0 |
 | Caixa | Tarol · aro | Sassaby | https://freesound.org/people/Sassaby/sounds/531788/ | CC0 |
-| Guira / Ganzá | Ganzá de arroz | Ilson_Junior | https://freesound.org/people/Ilson_Junior/sounds/609774/ | CC0 |
-| Guira / Ganzá | Chocalho de platinela · volta | CamTarn | https://freesound.org/people/CamTarn/sounds/556067/ | CC0 |
-| Guira / Ganzá | Chocalho de platinela · ida | CamTarn | https://freesound.org/people/CamTarn/sounds/556075/ | CC0 |
+| Reco-reco | Textura raspada (base para toque seco e arrasto) | andrescompovigo | https://freesound.org/people/andrescompovigo/sounds/219634/ | CC0 |
 | Agogô | Sino grave 1 | BlueCircleSounds | https://freesound.org/people/BlueCircleSounds/sounds/524019/ | CC0 |
 | Agogô | Sino agudo 1 | BlueCircleSounds | https://freesound.org/people/BlueCircleSounds/sounds/524022/ | CC0 |
 | Agogô | Sino grave 2 | BlueCircleSounds | https://freesound.org/people/BlueCircleSounds/sounds/524024/ | CC0 |
 | Agogô | Sino agudo 2 | BlueCircleSounds | https://freesound.org/people/BlueCircleSounds/sounds/524021/ | CC0 |
 | Agogô | Sino grave 3 | BlueCircleSounds | https://freesound.org/people/BlueCircleSounds/sounds/524025/ | CC0 |
 | Agogô | Sino agudo 3 | BlueCircleSounds | https://freesound.org/people/BlueCircleSounds/sounds/524026/ | CC0 |
+
+## Articulações e duração do reco-reco
+
+- **Seco:** reproduz um recorte curto (aprox. 0,22 s) da gravação real.
+- **Arrasto:** usa a textura contínua do mesmo WAV; a duração é ajustável de 1 a 64 semicolcheias (até quatro compassos).
+- Durante o arrasto, novos ataques do mesmo slot são ignorados até o gesto terminar. A gravação é repetida suavemente quando a duração selecionada ultrapassa os 15 segundos disponíveis.
+- O vídeo de referência enviado mostra uma güira metálica LP Merengue LP305; foi usado como referência gestual para a raspagem contínua, enquanto o timbre incorporado é a gravação identificada como reco-reco na página de origem.
 
 ## Por que o timbal baiano não foi substituído
 

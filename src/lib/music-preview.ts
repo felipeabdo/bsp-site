@@ -18,6 +18,7 @@ export type MusicPreviewOptions = {
   patternOverride?: number[];
   loop?: boolean;
   sourceMode?: "synth" | "real";
+  playbackLengthSteps?: number;
   onStep?: (step: number) => void;
 };
 
@@ -96,19 +97,28 @@ function triggerSampleVoice(
   slot: SoundSlot,
   velocity: number,
   activeSources?: Set<AudioScheduledSourceNode>,
+  durationOverrideSeconds?: number,
+  loopForDuration = false,
 ) {
   const source = ctx.createBufferSource();
   const gain = ctx.createGain();
+  const playbackRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+  const duration = durationOverrideSeconds ?? slot.samplePlayback.durationSeconds;
   source.buffer = buffer;
-  source.playbackRate.setValueAtTime(Math.pow(2, slot.samplePlayback.pitchSemitones / 12), when);
+  source.playbackRate.setValueAtTime(playbackRate, when);
+  source.loop = loopForDuration;
   gain.gain.setValueAtTime(velocity === 2 ? 0.92 : 0.62, when);
+  if (loopForDuration && duration > 0) {
+    const fade = Math.min(0.045, duration * 0.15);
+    gain.gain.setValueAtTime(velocity === 2 ? 0.92 : 0.62, when + Math.max(0, duration - fade));
+    gain.gain.linearRampToValueAtTime(0.0001, when + duration);
+  }
   source.connect(gain);
   gain.connect(ctx.destination);
   registerActiveSource(source, activeSources);
   source.start(when);
-  if (slot.samplePlayback.durationSeconds > 0) source.stop(when + slot.samplePlayback.durationSeconds);
+  if (duration > 0) source.stop(when + duration);
 }
-
 function triggerSynthVoice(
   ctx: AudioContext,
   when: number,
@@ -118,6 +128,7 @@ function triggerSynthVoice(
   slideFromFreq?: number,
   durationOverride?: number,
   activeSources?: Set<AudioScheduledSourceNode>,
+  sustain = false,
 ) {
   const baseFreq = overrideFreq ?? synth.pitch;
   const decay = durationOverride ?? synth.decay;
@@ -154,7 +165,13 @@ function triggerSynthVoice(
 
     oscGain.gain.setValueAtTime(0.0001, when);
     oscGain.gain.linearRampToValueAtTime(gainLevel * toneMix, when + 0.006);
-    oscGain.gain.exponentialRampToValueAtTime(0.0001, when + decay);
+    if (sustain) {
+      const fade = Math.min(0.045, decay * 0.15);
+      oscGain.gain.setValueAtTime(gainLevel * toneMix, when + Math.max(0.007, decay - fade));
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, when + decay);
+    } else {
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, when + decay);
+    }
 
     osc.connect(oscGain);
     oscGain.connect(filter);
@@ -166,6 +183,7 @@ function triggerSynthVoice(
   if (noiseMix > 0.02) {
     const noise = ctx.createBufferSource();
     noise.buffer = getNoiseBuffer(ctx);
+    noise.loop = sustain;
 
     const noiseFilter = ctx.createBiquadFilter();
     noiseFilter.type = synth.filterHz > 3500 ? "highpass" : "bandpass";
@@ -174,7 +192,13 @@ function triggerSynthVoice(
     const noiseGain = ctx.createGain();
     noiseGain.gain.setValueAtTime(0.0001, when);
     noiseGain.gain.linearRampToValueAtTime(gainLevel * noiseMix * 0.85, when + 0.004);
-    noiseGain.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.05, decay * 0.85));
+    if (sustain) {
+      const fade = Math.min(0.045, decay * 0.15);
+      noiseGain.gain.setValueAtTime(gainLevel * noiseMix * 0.85, when + Math.max(0.005, decay - fade));
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, when + decay);
+    } else {
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.05, decay * 0.85));
+    }
 
     noise.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
@@ -199,6 +223,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const stepSeconds = 60 / bpm / 4;
   const loop = options.loop ?? true;
+  const playbackLengthSteps = Math.min(256, Math.max(16, Math.round(options.playbackLengthSteps ?? 16)));
   const sourceMode = options.sourceMode ?? "synth";
   const sampleBuffers = new Map<string, AudioBuffer | null>();
   if (sourceMode === "real") {
@@ -208,6 +233,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
 
   let stopped = false;
   const activeSources = new Set<AudioScheduledSourceNode>();
+  const activeUntilBySlot = new Map<string, number>();
   let currentStep = 0;
   let nextNoteTime = ctx.currentTime + 0.03;
   let activeChordSymbol = "";
@@ -219,11 +245,16 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
       const pattern =
         slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
       const velocity = pattern[step] ?? 0;
-      if (velocity > 0) {
-        const sample = sourceMode === "real" ? sampleBuffers.get(slot.id) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources);
-        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, undefined, activeSources);
-      }
+      const scrapeSteps = options.voice === "guira" ? (slot.scrapeSteps?.[step] ?? 0) : 0;
+      const activeUntil = activeUntilBySlot.get(slot.id) ?? -1;
+      if (when < activeUntil || velocity <= 0) return;
+
+      const isScrape = scrapeSteps > 0;
+      const scrapeDuration = isScrape ? stepSeconds * scrapeSteps : undefined;
+      if (isScrape && scrapeDuration) activeUntilBySlot.set(slot.id, when + scrapeDuration);
+      const sample = sourceMode === "real" ? sampleBuffers.get(slot.id) : null;
+      if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
+      else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
     });
 
     const baseSynth = slots[0].synth;
@@ -315,7 +346,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
   const scheduler = () => {
     if (stopped) return;
     while (nextNoteTime < ctx.currentTime + 0.1) {
-      if (!loop && currentStep >= 16) {
+      if (!loop && currentStep >= playbackLengthSteps) {
         const endDelay = Math.max(0, (nextNoteTime - ctx.currentTime) * 1000);
         const endTimer = setTimeout(stop, endDelay);
         uiTimers.push(endTimer);
@@ -379,6 +410,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
 
   let stopped = false;
   const activeSources = new Set<AudioScheduledSourceNode>();
+  const activeUntilBySlot = new Map<string, number>();
   let cursor = 0;
   let nextTime = ctx.currentTime + 0.05;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -395,10 +427,16 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       if (position.step === 0) activeChords.set(`${section.id}:${voice}`, "");
       for (const slot of slots) {
         const velocity = slot.pattern[position.step] ?? 0;
-        if (!velocity) continue;
-        const sample = options.sourceMode === "real" ? buffers.get(`${voice}:${slot.id}`) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources);
-        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, undefined, activeSources);
+        const scrapeSteps = voice === "guira" ? (slot.scrapeSteps?.[position.step] ?? 0) : 0;
+        const scrapeKey = `${voice}:${slot.id}`;
+        const activeUntil = activeUntilBySlot.get(scrapeKey) ?? -1;
+        if (!velocity || when < activeUntil) continue;
+        const isScrape = scrapeSteps > 0;
+        const scrapeDuration = isScrape ? stepSeconds * scrapeSteps : undefined;
+        if (isScrape && scrapeDuration) activeUntilBySlot.set(scrapeKey, when + scrapeDuration);
+        const sample = options.sourceMode === "real" ? buffers.get(scrapeKey) : null;
+        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
+        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
       }
 
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;

@@ -89,11 +89,11 @@ export const INSTRUMENTS: Instrument[] = [
   },
   {
     id: "guira",
-    name: "Guira / Ganzá",
-    family: "Percussão · chocalho",
-    role: "A textura e o brilho",
+    name: "Reco-reco",
+    family: "Percussão · raspagem",
+    role: "A textura e o arrasto",
     detail:
-      "Chocalho raspado ou sacudido que desenha a subdivisão do tempo em alta frequência. É o “brilho” do arranjo, deixando a levada mais leve e dançante.",
+      "Instrumento raspador que alterna ataques secos e fricções contínuas. O arrasto pode atravessar subdivisões e compassos, sustentando a textura até o movimento terminar.",
     icon: "shaker",
     color: "sol",
     pattern: [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2],
@@ -254,6 +254,7 @@ export type SoundSlot = {
     pitchSemitones: number;
     durationSeconds: number; // 0 = duração original da gravação
   };
+  scrapeSteps: number[]; // reco-reco: 0 = toque seco; 1-64 = duração do arrasto em semicolcheias
 };
 export type InstrumentComposition = {
   notes: string[]; // pauta superior, clave de sol
@@ -296,6 +297,7 @@ export function createDefaultSoundSlot(instrument: Instrument, index = 0): Sound
     source: "synth",
     synth: { ...SYNTH_DEFAULTS[instrument.id] },
     samplePlayback: { pitchSemitones: 0, durationSeconds: 0 },
+    scrapeSteps: Array(16).fill(0),
   };
 }
 
@@ -345,6 +347,12 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
         pitchSemitones: typeof samplePlayback.pitchSemitones === "number" ? Math.min(24, Math.max(-24, samplePlayback.pitchSemitones)) : 0,
         durationSeconds: typeof samplePlayback.durationSeconds === "number" ? Math.min(8, Math.max(0, samplePlayback.durationSeconds)) : 0,
       },
+      scrapeSteps: Array.isArray(item.scrapeSteps)
+        ? Array.from({ length: 16 }, (_, i) => {
+            const steps = item.scrapeSteps?.[i];
+            return typeof steps === "number" && Number.isFinite(steps) ? Math.min(64, Math.max(0, Math.round(steps))) : 0;
+          })
+        : Array(16).fill(0),
     }];
   });
 }

@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicInstrumentSettings, musicSoundSamples } from "@/db/schema";
 import {
@@ -91,6 +92,46 @@ export async function POST() {
       error: "Não foi possível obter as gravações CC0. Nenhuma amostra foi gravada no banco.",
       failures: downloads.filter((item) => item.error).map((item) => ({ sample: item.sample.title, error: item.error })),
     }, 502);
+  }
+
+  // Retira apenas os sons antigos do próprio kit oficial. Gravações enviadas
+  // manualmente (ou com outros nomes) permanecem intactas.
+  const retiredRecoRecoKeys = [
+    "ganza-arroz-ilson-junior",
+    "chocalho-back-camtarn",
+    "chocalho-forward-camtarn",
+  ];
+  const oldGuiraRows = await db.select({
+    voice: musicSoundSamples.voice,
+    slotId: musicSoundSamples.slotId,
+    sampleName: musicSoundSamples.sampleName,
+  }).from(musicSoundSamples).where(eq(musicSoundSamples.voice, "guira"));
+  for (const oldRow of oldGuiraRows) {
+    const belongsToRetiredKit = retiredRecoRecoKeys.some((key) =>
+      oldRow.sampleName?.startsWith(`${CC0_SAMPLE_PREFIX}${key} ·`),
+    );
+    if (!belongsToRetiredKit) continue;
+
+    await db.delete(musicSoundSamples).where(and(
+      eq(musicSoundSamples.voice, "guira"),
+      eq(musicSoundSamples.slotId, oldRow.slotId),
+    ));
+
+    const [oldSettings] = await db.select().from(musicInstrumentSettings)
+      .where(eq(musicInstrumentSettings.voice, "guira")).limit(1);
+    const guiraInstrument = INSTRUMENTS.find((entry) => entry.id === "guira");
+    if (oldSettings && guiraInstrument) {
+      const remainingSlots = normalizeSoundSlots(oldSettings.soundSlots, guiraInstrument)
+        // Se o kit antigo ocupava o slot principal, preservamos seu padrão;
+        // o novo sample CC0 será gravado nele logo abaixo.
+        .filter((slot) => slot.id === "sound-1" || slot.id !== oldRow.slotId);
+      const remainingPattern = remainingSlots[0]?.pattern ?? [...guiraInstrument.pattern];
+      await db.update(musicInstrumentSettings).set({
+        soundSlots: remainingSlots,
+        pattern: remainingPattern,
+        updatedAt: new Date(),
+      }).where(eq(musicInstrumentSettings.voice, "guira"));
+    }
   }
 
   const settingsRows = await db.select().from(musicInstrumentSettings);
