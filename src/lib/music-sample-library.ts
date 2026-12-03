@@ -165,7 +165,7 @@ export const PUBLIC_CC0_SAMPLES: PublicCc0Sample[] = [
     creator: "andrescompovigo",
     sourceUrl: "https://freesound.org/people/andrescompovigo/sounds/219634/",
     audioUrl: "https://cdn.freesound.org/samples/andrescompovigo/3172b105021b09a480c2a340b7330673f330c2c6.wav",
-    durationSeconds: 0.22,
+    durationSeconds: 15.0,
   },
 
   // AGOGÔ: real high and low bell strikes from an acoustic agogo sample set.

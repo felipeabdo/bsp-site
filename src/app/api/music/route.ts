@@ -34,9 +34,20 @@ export async function GET() {
     let slots = normalizeSoundSlots(row?.soundSlots, instrument);
     // Keep older installations working: lift the previous instrument-wide pattern into slot 1.
     if (!row?.soundSlots && row?.pattern?.length === 16 && slots[0]) {
-      slots[0] = { ...slots[0], pattern: row.pattern.map((v) => v === 1 || v === 2 ? v : 0) };
+      const legacyPattern = row.pattern.map((v) => v === 1 || v === 2 ? v : 0);
+      if (instrument.id === "guira") {
+        const guiraEvents = Array(48).fill(0);
+        const guiraDurations = Array(48).fill(0);
+        legacyPattern.forEach((velocity, index) => {
+          if (velocity > 0) { guiraEvents[index * 3] = 1; guiraDurations[index * 3] = 1; }
+        });
+        slots[0] = { ...slots[0], pattern: legacyPattern, guiraEvents, guiraDurations };
+      } else { slots[0] = { ...slots[0], pattern: legacyPattern }; }
     }
     if (!row?.soundSlots && row?.sampleMime && slots[0]) slots[0] = { ...slots[0], source: "sample" };
+    if (!row?.soundSlots && slots[0] && samples.has(`${instrument.id}:${slots[0].id}`)) {
+      slots[0] = { ...slots[0], source: "sample" };
+    }
     instruments[instrument.id] = { soundSlots: slots, composition: normalizeComposition(row?.composition ?? EMPTY_COMPOSITION) };
     patterns[instrument.id] = slots[0]?.pattern ?? instrument.pattern;
     if (row?.sampleMime) legacySamples.push({ voice: instrument.id, name: row.sampleName ?? "Gravação antiga" });

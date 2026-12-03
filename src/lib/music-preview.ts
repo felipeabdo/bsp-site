@@ -99,25 +99,40 @@ function triggerSampleVoice(
   activeSources?: Set<AudioScheduledSourceNode>,
   durationOverrideSeconds?: number,
   loopForDuration = false,
+  baseDurationSeconds?: number,
 ) {
   const source = ctx.createBufferSource();
   const gain = ctx.createGain();
-  const playbackRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+  const pitchRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+  const baseDuration = typeof baseDurationSeconds === "number" && Number.isFinite(baseDurationSeconds) && baseDurationSeconds > 0
+    ? baseDurationSeconds
+    : 0;
+  const tempoRate = baseDuration > 0 ? buffer.duration / baseDuration : 1;
+  const playbackRate = pitchRate * tempoRate;
   const duration = durationOverrideSeconds ?? slot.samplePlayback.durationSeconds;
+  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+
   source.buffer = buffer;
   source.playbackRate.setValueAtTime(playbackRate, when);
-  source.loop = loopForDuration;
-  gain.gain.setValueAtTime(velocity === 2 ? 0.92 : 0.62, when);
-  if (loopForDuration && duration > 0) {
-    const fade = Math.min(0.045, duration * 0.15);
-    gain.gain.setValueAtTime(velocity === 2 ? 0.92 : 0.62, when + Math.max(0, duration - fade));
-    gain.gain.linearRampToValueAtTime(0.0001, when + duration);
+  source.loop = loopForDuration && safeDuration > 0;
+  if (source.loop) {
+    source.loopStart = 0;
+    source.loopEnd = buffer.duration;
   }
+
+  const level = velocity === 2 ? 0.92 : 0.62;
+  gain.gain.setValueAtTime(level, when);
+  if (safeDuration > 0 && durationOverrideSeconds !== undefined) {
+    const fade = Math.min(0.045, safeDuration * 0.15);
+    gain.gain.setValueAtTime(level, when + Math.max(0, safeDuration - fade));
+    gain.gain.linearRampToValueAtTime(0.0001, when + safeDuration);
+  }
+
   source.connect(gain);
   gain.connect(ctx.destination);
   registerActiveSource(source, activeSources);
   source.start(when);
-  if (duration > 0) source.stop(when + duration);
+  if (safeDuration > 0) source.stop(when + safeDuration);
 }
 function triggerSynthVoice(
   ctx: AudioContext,
@@ -221,14 +236,24 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
     : [createDefaultSoundSlot(instrument)];
   const comp = normalizeComposition(options.composition);
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
-  const stepSeconds = 60 / bpm / 4;
+  const beatSeconds = 60 / bpm;
+  const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
+  const stepsPerBar = advancedGuira ? 48 : 16;
+  const stepSeconds = beatSeconds / (advancedGuira ? 12 : 4);
   const loop = options.loop ?? true;
-  const playbackLengthSteps = Math.min(256, Math.max(16, Math.round(options.playbackLengthSteps ?? 16)));
-  const sourceMode = options.sourceMode ?? "synth";
+  const requestedLength = Math.round(options.playbackLengthSteps ?? stepsPerBar);
+  const playbackLengthSteps = advancedGuira
+    ? Math.min(768, Math.max(1, requestedLength))
+    : Math.min(256, Math.max(16, requestedLength));
+  const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
   const sampleBuffers = new Map<string, AudioBuffer | null>();
   if (sourceMode === "real") {
     const loaded = await Promise.all(slots.map(async (slot) => [slot.id, await loadPreviewSample(ctx, options.voice, slot.id)] as const));
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
+  }
+  if (options.voice === "guira") {
+    const missingSamples = slots.filter((slot) => slot.source === "sample" && !sampleBuffers.get(slot.id));
+    if (missingSamples.length) throw new Error("Não consegui carregar as gravações reais do reco-reco (seco/arrastado). Confira os slots sound-1 e sound-2 na biblioteca de áudio.");
   }
 
   let stopped = false;
@@ -241,31 +266,55 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, when: number) {
-    slots.forEach((slot, slotIdx) => {
-      const pattern =
-        slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
-      const velocity = pattern[step] ?? 0;
-      const scrapeSteps = options.voice === "guira" ? (slot.scrapeSteps?.[step] ?? 0) : 0;
-      const activeUntil = activeUntilBySlot.get(slot.id) ?? -1;
-      if (when < activeUntil || velocity <= 0) return;
+    if (advancedGuira) {
+      const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+      const eventType = master.guiraEvents?.[step] ?? 0;
+      if (eventType > 0) {
+        const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
+        const rawDuration = master.guiraDurations?.[step] ?? (eventType === 2 ? 2 : 1);
+        const durationBeats = eventType === 2
+          ? Math.min(64, Math.max(2, rawDuration))
+          : Math.min(1, Math.max(1 / 12, rawDuration));
+        const durationSeconds = beatSeconds * durationBeats;
+        const activeUntil = eventType === 2 ? (activeUntilBySlot.get(slot.id) ?? -1) : -1;
+        if (when >= activeUntil) {
+          if (eventType === 2) activeUntilBySlot.set(slot.id, when + durationSeconds);
+          const sample = sourceMode === "real" && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
+          if (sample) {
+            triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, eventType === 2, beatSeconds * (eventType === 2 ? 2 : 1));
+          } else {
+            triggerSynthVoice(ctx, when, slot.synth, 1, undefined, undefined, durationSeconds, activeSources, eventType === 2);
+          }
+        }
+      }
+    } else {
+      slots.forEach((slot, slotIdx) => {
+        const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
+        const velocity = pattern[step] ?? 0;
+        const rawScrapeSteps = options.voice === "guira" ? (slot.scrapeSteps?.[step] ?? 0) : 0;
+        const scrapeSteps = Number.isFinite(rawScrapeSteps) ? Math.min(64, Math.max(0, Math.round(rawScrapeSteps))) : 0;
+        const activeUntil = activeUntilBySlot.get(slot.id) ?? -1;
+        if (when < activeUntil || velocity <= 0) return;
+        const isScrape = scrapeSteps > 0;
+        const scrapeDuration = isScrape ? stepSeconds * scrapeSteps : undefined;
+        if (isScrape && scrapeDuration) activeUntilBySlot.set(slot.id, when + scrapeDuration);
+        const sample = sourceMode === "real" ? sampleBuffers.get(slot.id) : null;
+        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
+        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
+      });
+    }
 
-      const isScrape = scrapeSteps > 0;
-      const scrapeDuration = isScrape ? stepSeconds * scrapeSteps : undefined;
-      if (isScrape && scrapeDuration) activeUntilBySlot.set(slot.id, when + scrapeDuration);
-      const sample = sourceMode === "real" ? sampleBuffers.get(slot.id) : null;
-      if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
-      else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
-    });
-
+    const compositionStep = advancedGuira ? Math.floor(step / 3) : step;
+    if (!advancedGuira || step % 3 === 0) {
     const baseSynth = slots[0].synth;
 
-    const trebleNote = comp.notes[step]?.trim();
+    const trebleNote = comp.notes[compositionStep]?.trim();
     if (trebleNote) {
       const midi = noteToMidi(trebleNote);
       if (midi !== null) {
         const freq = midiToFrequency(midi);
-        const tech = comp.techniques[step];
-        const prevNote = step > 0 ? comp.notes[step - 1]?.trim() : "";
+        const tech = comp.techniques[compositionStep];
+        const prevNote = step > 0 ? comp.notes[compositionStep - 1]?.trim() : "";
         const prevMidi = prevNote ? noteToMidi(prevNote) : null;
         const slideFrom =
           tech === "slide" && prevMidi !== null ? midiToFrequency(prevMidi) : undefined;
@@ -282,13 +331,13 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
       }
     }
 
-    const bassNote = comp.bassNotes[step]?.trim();
+    const bassNote = comp.bassNotes[compositionStep]?.trim();
     if (bassNote) {
       const midi = noteToMidi(bassNote);
       if (midi !== null) {
         const freq = midiToFrequency(midi);
-        const tech = comp.bassTechniques[step];
-        const prevNote = step > 0 ? comp.bassNotes[step - 1]?.trim() : "";
+        const tech = comp.bassTechniques[compositionStep];
+        const prevNote = step > 0 ? comp.bassNotes[compositionStep - 1]?.trim() : "";
         const prevMidi = prevNote ? noteToMidi(prevNote) : null;
         const slideFrom =
           tech === "slide" && prevMidi !== null ? midiToFrequency(prevMidi) : undefined;
@@ -305,10 +354,10 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
       }
     }
 
-    if (comp.chords[step]?.trim()) {
-      activeChordSymbol = comp.chords[step].trim();
+    if (comp.chords[compositionStep]?.trim()) {
+      activeChordSymbol = comp.chords[compositionStep].trim();
     }
-    const strumVelocity = comp.guitarBase[step] ?? 0;
+    const strumVelocity = comp.guitarBase[compositionStep] ?? 0;
     if (strumVelocity > 0 && activeChordSymbol) {
       const chordMidis = chordToMidiNotes(activeChordSymbol, 3);
       if (chordMidis) {
@@ -327,9 +376,17 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
       }
     }
 
+    }
+
     const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
     const uiTimer = setTimeout(() => {
-      if (!stopped) options.onStep?.(step);
+      if (!stopped) {
+        if (advancedGuira) {
+          const subdivision = slots[0].guiraSubdivision ?? "straight";
+          const cells = subdivision === "triplet" ? 12 : subdivision === "sextuplet" ? 24 : 16;
+          options.onStep?.(Math.floor(step / (48 / cells)));
+        } else options.onStep?.(step);
+      }
     }, delayMs);
     uiTimers.push(uiTimer);
   }
@@ -354,7 +411,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
         return;
       }
 
-      const stepToPlay = currentStep % 16;
+      const stepToPlay = currentStep % stepsPerBar;
       if (stepToPlay === 0) activeChordSymbol = "";
       scheduleStep(stepToPlay, nextNoteTime);
 
@@ -381,19 +438,21 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const ctx = getAudioContext();
   if (ctx.state === "suspended") await ctx.resume();
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
-  const stepSeconds = 60 / bpm / 4;
+  const beatSeconds = 60 / bpm;
+  const stepSeconds = beatSeconds / 4;
+  const tickSeconds = beatSeconds / 12;
   const sections: SongSection[] = options.arrangement.sections.length
     ? options.arrangement.sections
     : [{ id: "empty", name: "Introdução", bars: 1, tracks: {} }];
   const timeline: { sectionIndex: number; step: number; bar: number }[] = [];
   sections.forEach((section, sectionIndex) => {
     for (let bar = 0; bar < Math.min(64, Math.max(1, section.bars)); bar++) {
-      for (let step = 0; step < 16; step++) timeline.push({ sectionIndex, step, bar });
+      for (let step = 0; step < 48; step++) timeline.push({ sectionIndex, step, bar });
     }
   });
 
   const buffers = new Map<string, AudioBuffer | null>();
-  if (options.sourceMode === "real") {
+  if (options.sourceMode === "real" || sections.some((section) => Boolean(section.tracks.guira))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
       Object.entries(section.tracks).forEach(([voiceKey, track]) => {
@@ -407,6 +466,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     });
     await Promise.all(requests);
   }
+  const missingRecoSamples = sections.flatMap((section) => {
+    const track = section.tracks.guira;
+    return track?.soundSlots?.filter((slot) => slot.source === "sample" && !buffers.get(`guira:${slot.id}`)) ?? [];
+  });
+  if (missingRecoSamples.length) throw new Error("A música contém reco-reco, mas não consegui carregar os samples reais seco/arrastado.");
 
   let stopped = false;
   const activeSources = new Set<AudioScheduledSourceNode>();
@@ -425,49 +489,73 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
       if (position.step === 0) activeChords.set(`${section.id}:${voice}`, "");
-      for (const slot of slots) {
-        const velocity = slot.pattern[position.step] ?? 0;
-        const scrapeSteps = voice === "guira" ? (slot.scrapeSteps?.[position.step] ?? 0) : 0;
-        const scrapeKey = `${voice}:${slot.id}`;
-        const activeUntil = activeUntilBySlot.get(scrapeKey) ?? -1;
-        if (!velocity || when < activeUntil) continue;
-        const isScrape = scrapeSteps > 0;
-        const scrapeDuration = isScrape ? stepSeconds * scrapeSteps : undefined;
-        if (isScrape && scrapeDuration) activeUntilBySlot.set(scrapeKey, when + scrapeDuration);
-        const sample = options.sourceMode === "real" ? buffers.get(scrapeKey) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
-        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
+      const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
+      const trackStep = Math.floor(position.step / 3);
+      if (advancedGuira) {
+        const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+        const eventType = master.guiraEvents?.[position.step] ?? 0;
+        if (eventType > 0) {
+          const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
+          const durationBeats = eventType === 2
+            ? Math.min(64, Math.max(2, master.guiraDurations?.[position.step] ?? 2))
+            : Math.min(1, Math.max(1 / 12, master.guiraDurations?.[position.step] ?? 1));
+          const durationSeconds = beatSeconds * durationBeats;
+          const scrapeKey = `${voice}:${slot.id}`;
+          const activeUntil = eventType === 2 ? (activeUntilBySlot.get(scrapeKey) ?? -1) : -1;
+          if (when >= activeUntil) {
+            if (eventType === 2) activeUntilBySlot.set(scrapeKey, when + durationSeconds);
+            const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
+            if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, eventType === 2, beatSeconds * (eventType === 2 ? 2 : 1));
+            else triggerSynthVoice(ctx, when, slot.synth, 1, undefined, undefined, durationSeconds, activeSources, eventType === 2);
+          }
+        }
+      } else {
+        if (position.step % 3 !== 0) continue;
+        for (const slot of slots) {
+          const velocity = slot.pattern[trackStep] ?? 0;
+          const scrapeSteps = voice === "guira" ? (slot.scrapeSteps?.[trackStep] ?? 0) : 0;
+          const scrapeKey = `${voice}:${slot.id}`;
+          const activeUntil = activeUntilBySlot.get(scrapeKey) ?? -1;
+          if (!velocity || when < activeUntil) continue;
+          const isScrape = scrapeSteps > 0;
+          const scrapeDuration = isScrape ? (60 / bpm / 4) * scrapeSteps : undefined;
+          if (isScrape && scrapeDuration) activeUntilBySlot.set(scrapeKey, when + scrapeDuration);
+          const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
+          if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
+          else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
+        }
       }
 
+      if (advancedGuira && position.step % 3 !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
       const composition = normalizeComposition(track.composition);
-      const note = composition.notes[position.step]?.trim();
+      const note = composition.notes[trackStep]?.trim();
       if (note) {
         const midi = noteToMidi(note);
         if (midi !== null) {
-          const previous = position.step > 0 ? noteToMidi(composition.notes[position.step - 1]?.trim() ?? "") : null;
-          const slideFrom = composition.techniques[position.step] === "slide" && previous !== null
+          const previous = trackStep > 0 ? noteToMidi(composition.notes[trackStep - 1]?.trim() ?? "") : null;
+          const slideFrom = composition.techniques[trackStep] === "slide" && previous !== null
             ? midiToFrequency(previous) : undefined;
-          triggerSynthVoice(ctx, when, baseSynth, composition.techniques[position.step] === "hammer" ? 1 : 2,
+          triggerSynthVoice(ctx, when, baseSynth, composition.techniques[trackStep] === "hammer" ? 1 : 2,
             midiToFrequency(midi), slideFrom, Math.max(baseSynth.decay, stepSeconds * 1.4), activeSources);
         }
       }
-      const bassNote = composition.bassNotes[position.step]?.trim();
+      const bassNote = composition.bassNotes[trackStep]?.trim();
       if (bassNote) {
         const midi = noteToMidi(bassNote);
         if (midi !== null) {
-          const previous = position.step > 0 ? noteToMidi(composition.bassNotes[position.step - 1]?.trim() ?? "") : null;
-          const slideFrom = composition.bassTechniques[position.step] === "slide" && previous !== null
+          const previous = trackStep > 0 ? noteToMidi(composition.bassNotes[trackStep - 1]?.trim() ?? "") : null;
+          const slideFrom = composition.bassTechniques[trackStep] === "slide" && previous !== null
             ? midiToFrequency(previous) : undefined;
           triggerSynthVoice(ctx, when, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
-            composition.bassTechniques[position.step] === "hammer" ? 1 : 2,
+            composition.bassTechniques[trackStep] === "hammer" ? 1 : 2,
             midiToFrequency(midi), slideFrom, Math.max(baseSynth.decay, stepSeconds * 1.8), activeSources);
         }
       }
       const chordKey = `${section.id}:${voice}`;
-      if (composition.chords[position.step]?.trim()) activeChords.set(chordKey, composition.chords[position.step].trim());
+      if (composition.chords[trackStep]?.trim()) activeChords.set(chordKey, composition.chords[trackStep].trim());
       const chord = activeChords.get(chordKey) ?? "";
-      const strumVelocity = composition.guitarBase[position.step] ?? 0;
+      const strumVelocity = composition.guitarBase[trackStep] ?? 0;
       if (strumVelocity > 0 && chord) {
         const chordMidis = chordToMidiNotes(chord, 3);
         chordMidis?.forEach((midi, index) => triggerSynthVoice(ctx, when + index * 0.012, baseSynth,
@@ -478,7 +566,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       }
     }
     const delay = Math.max(0, (when - ctx.currentTime) * 1000);
-    const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, position.step); }, delay);
+    const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, Math.floor(position.step / 3)); }, delay);
     uiTimers.push(ui);
   }
 
@@ -495,7 +583,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     if (stopped) return;
     while (cursor < timeline.length && nextTime < ctx.currentTime + 0.12) {
       schedulePosition(timeline[cursor], nextTime);
-      nextTime += stepSeconds;
+      nextTime += tickSeconds;
       cursor += 1;
     }
     if (cursor >= timeline.length && timer !== null) {

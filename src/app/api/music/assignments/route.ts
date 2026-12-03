@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { musicAssignments, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
-import { INSTRUMENTS, normalizeComposition, type Voice } from "@/lib/music";
+import { INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, type Voice } from "@/lib/music";
 import { json, readBody, str } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +17,7 @@ export async function GET() {
     instrument: musicAssignments.instrument,
     bpm: musicAssignments.bpm,
     pattern: musicAssignments.pattern,
+    soundSlots: musicAssignments.soundSlots,
     composition: musicAssignments.composition,
     description: musicAssignments.description,
     audience: musicAssignments.audience,
@@ -27,7 +28,19 @@ export async function GET() {
   const rows = isMusicAdmin(user)
     ? await db.select(columns).from(musicAssignments).orderBy(desc(musicAssignments.createdAt)).limit(100)
     : await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt));
-  return json({ assignments: rows });
+  const assignments = rows.map((row) => {
+    const instrumentDefinition = INSTRUMENTS.find((item) => item.id === row.instrument);
+    if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [] };
+    const legacyPattern = Array.isArray(row.pattern)
+      ? Array.from({ length: 16 }, (_, index) => row.pattern[index] === 1 || row.pattern[index] === 2 ? row.pattern[index] : 0)
+      : [...instrumentDefinition.pattern];
+    const storedSlots = Array.isArray(row.soundSlots) && row.soundSlots.length
+      ? normalizeSoundSlots(row.soundSlots, instrumentDefinition)
+      : [];
+    const soundSlots = storedSlots.length ? storedSlots : [{ ...createDefaultSoundSlot(instrumentDefinition), pattern: legacyPattern }];
+    return { ...row, soundSlots };
+  });
+  return json({ assignments });
 }
 
 export async function POST(req: Request) {
@@ -54,13 +67,21 @@ export async function POST(req: Request) {
   const missing = recipients.filter((memberId) => !known.has(memberId));
   if (missing.length) return json({ error: `Não encontrei estes IDs: ${missing.join(", ")}. Confira a numeração.` }, 400);
 
+  const instrumentDefinition = INSTRUMENTS.find((item) => item.id === instrument)!;
+  const requestedSlots = Array.isArray(body.soundSlots) ? normalizeSoundSlots(body.soundSlots, instrumentDefinition) : [];
+  const soundSlots = instrument === "voz"
+    ? []
+    : requestedSlots.length
+      ? requestedSlots
+      : [{ ...createDefaultSoundSlot(instrumentDefinition), pattern: pattern as number[] }];
   const composition = normalizeComposition(body.composition);
   const created = await db.insert(musicAssignments).values(recipients.map((recipientMemberId) => ({
     title,
     recipientMemberId,
     instrument,
     bpm,
-    pattern: pattern as number[],
+    pattern: (soundSlots[0]?.pattern ?? pattern) as number[],
+    soundSlots,
     composition,
     description,
     audience,

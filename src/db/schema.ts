@@ -123,6 +123,7 @@ export const musicAssignments = pgTable("music_assignments", {
   instrument: text("instrument").notNull(),
   bpm: integer("bpm").notNull().default(92),
   pattern: jsonb("pattern").$type<number[]>().notNull(),
+  soundSlots: jsonb("sound_slots").$type<unknown[]>(),
   composition: jsonb("composition").$type<Record<string, unknown>>(),
   description: text("description"),
   audience: text("audience").notNull().default("profissional"), // oficina | profissional

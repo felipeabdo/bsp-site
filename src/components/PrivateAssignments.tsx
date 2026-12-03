@@ -1,16 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { INSTRUMENTS } from "@/lib/music";
-import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
+import {
+  createDefaultSoundSlot,
+  INSTRUMENTS,
+  normalizeComposition,
+  normalizeSoundSlots,
+  type InstrumentComposition,
+  type SoundSlot,
+  type Voice,
+} from "@/lib/music";
+import { startMusicPreview } from "@/lib/music-preview";
 
 type PrivateAssignment = {
   id: number;
   title: string;
-  instrument: string;
+  instrument: Voice;
   bpm: number;
   pattern: number[];
-  composition?: { notes?: string[]; bassNotes?: string[]; chords?: string[]; techniques?: string[]; bassTechniques?: string[]; guitarBase?: number[] } | null;
+  soundSlots?: unknown;
+  composition?: InstrumentComposition | null;
   description: string | null;
   assignedBy: string;
   audience: "oficina" | "profissional";
@@ -18,14 +27,23 @@ type PrivateAssignment = {
 };
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
-function frequency(note: string) {
-  const midi = noteToMidi(note);
-  return midi === null ? null : midiToFrequency(midi);
+
+function normalizePattern(value: unknown, fallback: number[] = Array(16).fill(0)) {
+  return Array.isArray(value)
+    ? Array.from({ length: 16 }, (_, index) => value[index] === 1 || value[index] === 2 ? value[index] as number : 0)
+    : [...fallback];
 }
-function chordFrequency(chord: string, instrument: string) {
-  const notes = chordToMidiNotes(chord, instrument === "baixo" ? 2 : 3);
-  if (!notes) return null;
-  return (instrument === "baixo" ? notes.slice(0, 1) : notes).map(midiToFrequency);
+
+function getAssignmentSlots(assignment: PrivateAssignment): SoundSlot[] {
+  const instrument = INSTRUMENTS.find((item) => item.id === assignment.instrument);
+  if (!instrument || instrument.id === "voz") return [];
+  if (Array.isArray(assignment.soundSlots) && assignment.soundSlots.length) {
+    const normalized = normalizeSoundSlots(assignment.soundSlots, instrument);
+    if (normalized.length) return normalized;
+  }
+  const fallback = createDefaultSoundSlot(instrument);
+  fallback.pattern = normalizePattern(assignment.pattern, instrument.pattern);
+  return [fallback];
 }
 
 export default function PrivateAssignments() {
@@ -34,11 +52,9 @@ export default function PrivateAssignments() {
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState<number | null>(null);
   const [step, setStep] = useState(-1);
-  const audioRef = useRef<AudioContext | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const nextTimeRef = useRef(0);
-  const stepRef = useRef(0);
-  const activeAssignmentRef = useRef<PrivateAssignment | null>(null);
+  const [sourceMode, setSourceMode] = useState<"synth" | "real">("real");
+  const stopPlaybackRef = useRef<(() => void) | null>(null);
+  const playRequestRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,102 +68,98 @@ export default function PrivateAssignments() {
   }, []);
 
   function stop() {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-    activeAssignmentRef.current = null;
-    setPlaying(null); setStep(-1);
-    if (audioRef.current) { audioRef.current.close().catch(() => {}); audioRef.current = null; }
+    playRequestRef.current += 1;
+    stopPlaybackRef.current?.();
+    stopPlaybackRef.current = null;
+    setPlaying(null);
+    setStep(-1);
   }
 
   useEffect(() => () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    audioRef.current?.close().catch(() => {});
+    playRequestRef.current += 1;
+    stopPlaybackRef.current?.();
+    stopPlaybackRef.current = null;
   }, []);
 
   async function play(assignment: PrivateAssignment) {
     if (playing === assignment.id) { stop(); return; }
     stop();
-    const context = new AudioContext();
-    if (context.state === "suspended") await context.resume();
-    audioRef.current = context;
-    activeAssignmentRef.current = assignment;
+    const requestId = playRequestRef.current;
+    setError("");
     setPlaying(assignment.id);
-    stepRef.current = 0;
-    nextTimeRef.current = context.currentTime + 0.08;
-    const baseByInstrument: Record<string, number> = { surdo: 75, dobra: 115, martelo: 165, repinique: 340, timbal: 520, caixa: 210, guira: 720, agogo: 920, baixo: 55, guitarra: 210, metais: 420, voz: 280 };
-    timerRef.current = setInterval(() => {
-      const ctx = audioRef.current;
-      const current = activeAssignmentRef.current;
-      if (!ctx || !current) return;
-      while (nextTimeRef.current < ctx.currentTime + 0.12) {
-        const currentStep = stepRef.current;
-        const at = nextTimeRef.current;
-        const velocity = current.pattern[currentStep] ?? 0;
-        const note = current.composition?.notes?.[currentStep];
-        const bassNote = current.composition?.bassNotes?.[currentStep];
-        const chord = current.composition?.chords?.[currentStep];
-        if (velocity) {
-          const oscillator = ctx.createOscillator();
-          const gain = ctx.createGain();
-          oscillator.type = current.instrument === "guira" || current.instrument === "caixa" ? "square" : "sine";
-          oscillator.frequency.setValueAtTime(baseByInstrument[current.instrument] ?? 180, at);
-          oscillator.frequency.exponentialRampToValueAtTime(Math.max(35, (baseByInstrument[current.instrument] ?? 180) * 0.65), at + 0.12);
-          gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime(velocity === 2 ? 0.18 : 0.1, at + 0.004); gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
-          oscillator.connect(gain); gain.connect(ctx.destination); oscillator.start(at); oscillator.stop(at + 0.18);
-        }
-        for (const [noteName, technique] of [
-          [note, current.composition?.techniques?.[currentStep] ?? "none"],
-          [bassNote, current.composition?.bassTechniques?.[currentStep] ?? "none"],
-        ] as const) {
-          const noteHz = noteName ? frequency(noteName) : null;
-          if (!noteHz) continue;
-          const oscillator = ctx.createOscillator(); const gain = ctx.createGain();
-          oscillator.type = current.instrument === "metais" ? "sawtooth" : current.instrument === "guitarra" ? "sawtooth" : "triangle";
-          oscillator.frequency.setValueAtTime(technique === "slide" ? noteHz * 0.55 : technique === "hammer" ? noteHz * 0.88 : noteHz, at);
-          if (technique === "slide") oscillator.frequency.exponentialRampToValueAtTime(noteHz, at + 0.16);
-          if (technique === "hammer") oscillator.frequency.exponentialRampToValueAtTime(noteHz, at + 0.04);
-          gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime(0.12, at + 0.008); gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.15);
-          oscillator.connect(gain); gain.connect(ctx.destination); oscillator.start(at); oscillator.stop(at + 0.17);
-        }
-        let activeChord = chord;
-        const guitarVelocity = current.composition?.guitarBase?.[currentStep] ?? 0;
-        if (current.instrument === "guitarra" && guitarVelocity && !activeChord) {
-          for (let offset = 1; offset <= 16; offset++) {
-            const previousChord = current.composition?.chords?.[(currentStep - offset + 16) % 16];
-            if (previousChord) { activeChord = previousChord; break; }
+    setStep(-1);
+    try {
+      const stopAudio = await startMusicPreview({
+        voice: assignment.instrument,
+        soundSlots: getAssignmentSlots(assignment),
+        composition: normalizeComposition(assignment.composition),
+        bpm: assignment.bpm,
+        sourceMode: assignment.instrument === "guira" ? "real" : sourceMode,
+        loop: true,
+        onStep: (currentStep) => {
+          if (playRequestRef.current !== requestId) return;
+          setStep(currentStep);
+          if (currentStep < 0) {
+            stopPlaybackRef.current = null;
+            setPlaying(null);
           }
-        }
-        const chordHz = activeChord ? chordFrequency(activeChord, current.instrument) : null;
-        chordHz?.forEach((hz) => {
-          const oscillator = ctx.createOscillator(); const gain = ctx.createGain();
-          oscillator.type = "triangle"; oscillator.frequency.setValueAtTime(hz, at);
-          const volume = current.instrument === "guitarra" && guitarVelocity ? (guitarVelocity === 2 ? 0.075 : 0.05) : 0.045;
-          gain.gain.setValueAtTime(0.0001, at); gain.gain.exponentialRampToValueAtTime(volume, at + 0.008); gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
-          oscillator.connect(gain); gain.connect(ctx.destination); oscillator.start(at); oscillator.stop(at + 0.22);
-        });
-        setTimeout(() => setStep(currentStep), Math.max(0, (at - ctx.currentTime) * 1000));
-        nextTimeRef.current += 60 / current.bpm / 4;
-        stepRef.current = (currentStep + 1) % 16;
+        },
+      });
+      if (playRequestRef.current !== requestId) {
+        stopAudio();
+        return;
       }
-    }, 25);
+      stopPlaybackRef.current = stopAudio;
+    } catch (err) {
+      if (playRequestRef.current === requestId) {
+        setPlaying(null);
+        setStep(-1);
+        setError(err instanceof Error ? err.message : "Não foi possível reproduzir este estudo.");
+      }
+    }
+  }
+
+  function renderPattern(pattern: number[], scrapeSteps: number[] | undefined, isPlaying: boolean) {
+    return <div className="step-grid-16 mt-4">{normalizePattern(pattern).map((value, index) => {
+      const scrape = scrapeSteps?.[index] ?? 0;
+      const active = isPlaying && step === index;
+      return <div key={index} title={scrape > 0 ? `Arrasto antigo de ${scrape} semicolcheias` : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{scrape > 0 ? "↗" : STEP_NAMES[index]}</span>{scrape > 0 && <span className="text-[8px] leading-none">{scrape}</span>}</div>;
+    })}</div>;
+  }
+
+  function renderGuiraPattern(slot: SoundSlot, isPlaying: boolean) {
+    const subdivision = slot.guiraSubdivision ?? "straight";
+    const count = subdivision === "triplet" ? 12 : subdivision === "sextuplet" ? 24 : 16;
+    const ticks = Array.from({ length: count }, (_, index) => index * (48 / count));
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">{subdivision === "triplet" ? "Tercinas" : subdivision === "sextuplet" ? "Sextinas" : "Semicolcheias"} · seco ● · arrasto ↗</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${count === 12 ? 6 : 8}, minmax(0, 1fr))` }}>{ticks.map((tick, index) => {
+      const event = slot.guiraEvents?.[tick] ?? 0;
+      const duration = slot.guiraDurations?.[tick] ?? 0;
+      const active = isPlaying && step === index;
+      return <div key={tick} title={event === 2 ? `Arrasto de ${duration} tempos` : event === 1 ? `Seco de ${duration} tempos` : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{event === 2 ? "↗" : event === 1 ? "●" : subdivision === "triplet" ? `T${index % 3 + 1}` : subdivision === "sextuplet" ? `S${index % 6 + 1}` : STEP_NAMES[index]}</span>{event > 0 && <span className="text-[8px] leading-none">{duration}t</span>}</div>;
+    })}</div></div>;
   }
 
   return <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8">
     <div><span className="chip bg-sol-100 text-sol-700">Área do integrante</span><h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">Meus estudos e arranjos</h2><p className="mt-2 max-w-2xl text-sm text-tinta/70">Aqui aparecem somente as batidas e orientações que o administrador enviou para o seu ID. Esse material não é exibido no simulador público.</p></div>
+    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-areia/70 p-3"><label className="text-xs font-bold text-tinta/70">Fonte de áudio<select aria-label="Fonte de áudio dos estudos" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="real">Gravações reais</option><option value="synth">Síntese eletrônica</option></select></label><span className="text-[11px] text-tinta/55">No modo real, slots sem gravação disponível usam o timbre sintético como alternativa.</span></div>
     {error && <p role="alert" className="mt-5 rounded-xl bg-sol-100 p-3 text-sm text-sol-700">{error}</p>}
     {loading ? <p className="mt-6 text-sm text-tinta/60">Carregando seus materiais…</p> : assignments.length ? <div className="mt-6 space-y-7">{(["oficina", "profissional"] as const).map((audience) => {
       const group = assignments.filter((assignment) => (assignment.audience ?? "profissional") === audience);
       if (!group.length) return null;
       return <section key={audience} className="space-y-4">
         <div className="flex items-center gap-3"><span className={`grid h-10 w-10 place-items-center rounded-xl ${audience === "oficina" ? "bg-lago text-creme" : "bg-sol text-creme"}`}>{audience === "oficina" ? "♫" : "♬"}</span><div><h3 className="font-display text-2xl text-lago">{audience === "oficina" ? "Oficina BSP" : "Profissional"}</h3><p className="text-xs text-tinta/55">{audience === "oficina" ? "Estudos e exercícios de formação" : "Arranjos e orientações da banda"}</p></div></div>
-        {group.map((assignment) => <article key={assignment.id} className="rounded-3xl bg-areia/70 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{INSTRUMENTS.find((instrument) => instrument.id === assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? "■ Parar" : "▶ Ouvir estudo"}</button></div>
-          {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
-          <div className="step-grid-16 mt-4">{assignment.pattern.map((value, index) => <div key={index} className={`relative flex aspect-square items-center justify-center rounded-lg text-xs font-bold ${step === index && playing === assignment.id ? "ring-2 ring-tinta ring-offset-2" : ""} ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>)}</div>
-          {assignment.composition?.notes?.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {assignment.composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
-          {assignment.composition?.bassNotes?.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {assignment.composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
-          {assignment.composition?.chords?.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {assignment.composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}
-        </article>)}
+        {group.map((assignment) => {
+          const slots = getAssignmentSlots(assignment);
+          const composition = normalizeComposition(assignment.composition);
+          return <article key={assignment.id} className="rounded-3xl bg-areia/70 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{INSTRUMENTS.find((instrument) => instrument.id === assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? "■ Parar" : "▶ Ouvir estudo"}</button></div>
+            {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
+            {assignment.instrument === "guira" && slots[0] ? renderGuiraPattern(slots[0], playing === assignment.id) : slots.length ? <div className="mt-4 space-y-4">{slots.map((slot) => <div key={slot.id} className="rounded-2xl border border-lago/10 bg-white/80 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-lago">{slot.name}</p><span className="text-[10px] font-semibold uppercase tracking-wide text-tinta/45">{slot.source === "sample" ? "Gravação real associada" : "Timbre sintético"}</span></div>{renderPattern(slot.pattern, slot.scrapeSteps, playing === assignment.id)}</div>)}</div> : renderPattern(assignment.pattern, undefined, playing === assignment.id)}
+            {composition.notes.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
+            {composition.bassNotes.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
+            {composition.chords.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}
+          </article>;
+        })}
       </section>;
     })}</div> : <div className="mt-6 rounded-3xl bg-areia p-6"><h3 className="font-display text-xl text-lago">Ainda não há estudos enviados</h3><p className="mt-1 text-sm text-tinta/65">Quando o mestre ou administrador enviar uma batida para o seu ID, ela aparecerá aqui.</p></div>}
   </section>;

@@ -238,6 +238,7 @@ export const INSPIRATIONS = [
 
 
 export type SynthWaveform = "sine" | "triangle" | "sawtooth" | "square";
+export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
 export type SoundSlot = {
   id: string;
   name: string;
@@ -254,7 +255,12 @@ export type SoundSlot = {
     pitchSemitones: number;
     durationSeconds: number; // 0 = duração original da gravação
   };
-  scrapeSteps: number[]; // reco-reco: 0 = toque seco; 1-64 = duração do arrasto em semicolcheias
+  scrapeSteps: number[]; // compatibilidade com estudos antigos
+  guiraEvents?: number[]; // 48 ticks por compasso: 0 silêncio, 1 seco, 2 arrastado
+  guiraDurations?: number[]; // duração individual de cada evento, em tempos
+  guiraSubdivision?: GuiraSubdivision;
+  guiraDryDurationBeats?: number;
+  guiraDragDurationBeats?: number;
 };
 export type InstrumentComposition = {
   notes: string[]; // pauta superior, clave de sol
@@ -322,19 +328,18 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
 }
 
 export function normalizeSoundSlots(value: unknown, instrument: Instrument): SoundSlot[] {
-  if (!Array.isArray(value)) return instrument.id === "voz" ? [] : [createDefaultSoundSlot(instrument)];
-  return value.slice(0, 10).flatMap((entry, index) => {
+  const incoming = Array.isArray(value) ? value.slice(0, 10) : [];
+  const normalized: SoundSlot[] = incoming.flatMap((entry, index) => {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as Partial<SoundSlot>;
     const synth: Partial<SoundSlot["synth"]> = item.synth && typeof item.synth === "object" ? item.synth : {};
     const samplePlayback: Partial<SoundSlot["samplePlayback"]> = item.samplePlayback && typeof item.samplePlayback === "object" ? item.samplePlayback : {};
     const waveform = synth.waveform === "triangle" || synth.waveform === "sawtooth" || synth.waveform === "square" ? synth.waveform : "sine";
+    const subdivision: GuiraSubdivision = item.guiraSubdivision === "triplet" || item.guiraSubdivision === "sextuplet" ? item.guiraSubdivision : "straight";
     return [{
       id: typeof item.id === "string" && /^[a-zA-Z0-9_-]{1,32}$/.test(item.id) ? item.id : `sound-${index + 1}`,
       name: typeof item.name === "string" ? item.name.slice(0, 36) : `Som ${index + 1}`,
-      pattern: Array.isArray(item.pattern) && item.pattern.length === 16
-        ? item.pattern.map((v) => v === 1 || v === 2 ? v : 0)
-        : Array(16).fill(0),
+      pattern: Array.isArray(item.pattern) && item.pattern.length === 16 ? item.pattern.map((v) => v === 1 || v === 2 ? v : 0) : Array(16).fill(0),
       source: item.source === "sample" ? "sample" as const : "synth" as const,
       synth: {
         waveform,
@@ -353,8 +358,84 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
             return typeof steps === "number" && Number.isFinite(steps) ? Math.min(64, Math.max(0, Math.round(steps))) : 0;
           })
         : Array(16).fill(0),
+      ...(instrument.id === "guira" ? {
+        guiraEvents: Array.isArray(item.guiraEvents)
+          ? Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 ? item.guiraEvents[i] as number : 0)
+          : Array(48).fill(0),
+        guiraDurations: Array.isArray(item.guiraDurations)
+          ? Array.from({ length: 48 }, (_, i) => {
+              const duration = item.guiraDurations?.[i];
+              const eventType = item.guiraEvents?.[i];
+              if (typeof duration !== "number" || !Number.isFinite(duration) || (eventType !== 1 && eventType !== 2)) return 0;
+              const min = eventType === 2 ? 2 : 1 / 12;
+              const max = eventType === 2 ? 64 : 1;
+              return Math.min(max, Math.max(min, Math.round(duration * 12) / 12));
+            })
+          : Array(48).fill(0),
+        guiraSubdivision: subdivision,
+        guiraDryDurationBeats: typeof item.guiraDryDurationBeats === "number" ? Math.min(1, Math.max(1 / 12, Math.round(item.guiraDryDurationBeats * 12) / 12)) : 1,
+        guiraDragDurationBeats: typeof item.guiraDragDurationBeats === "number" ? Math.min(64, Math.max(2, Math.round(item.guiraDragDurationBeats * 12) / 12)) : 2,
+      } : {}),
     }];
   });
+
+  if (instrument.id !== "guira") {
+    if (!Array.isArray(value) && instrument.id !== "voz") return [createDefaultSoundSlot(instrument)];
+    return normalized;
+  }
+
+  const existingDry = normalized.find((slot) => slot.id === "sound-1") ?? normalized[0] ?? createDefaultSoundSlot(instrument, 0);
+  const existingDrag = normalized.find((slot) => slot.id === "sound-2") ?? createDefaultSoundSlot(instrument, 1);
+  const rawItems = Array.isArray(value) ? value as Partial<SoundSlot>[] : [];
+  const rawDry = rawItems.find((slot) => slot?.id === existingDry.id) ?? rawItems[0];
+  const hasAdvancedEvents = Array.isArray(rawDry?.guiraEvents) && rawDry.guiraEvents.length === 48;
+  const events = hasAdvancedEvents ? [...(existingDry.guiraEvents ?? Array(48).fill(0))] : Array(48).fill(0);
+  const durations = hasAdvancedEvents ? [...(existingDry.guiraDurations ?? Array(48).fill(0))] : Array(48).fill(0);
+  if (!hasAdvancedEvents) {
+    for (let index = 0; index < 16; index++) {
+      const tick = index * 3;
+      const velocity = existingDry.pattern[index] ?? 0;
+      const oldScrape = existingDry.scrapeSteps[index] ?? 0;
+      if (!velocity) continue;
+      if (oldScrape > 0) {
+        events[tick] = 2;
+        durations[tick] = Math.max(2, oldScrape / 4);
+      } else {
+        events[tick] = 1;
+        durations[tick] = 1;
+      }
+    }
+  }
+  for (let i = 0; i < 48; i++) {
+    if (!events[i]) durations[i] = 0;
+    else if (!durations[i]) durations[i] = events[i] === 2 ? 2 : 1;
+  }
+
+  const legacyPattern = Array.from({ length: 16 }, (_, cell) => events[cell * 3] === 1 || events[cell * 3] === 2 ? events[cell * 3] : 0);
+  const dry: SoundSlot = {
+    ...existingDry,
+    id: "sound-1",
+    name: "Seco · 1 tempo",
+    source: "sample",
+    pattern: legacyPattern,
+    guiraEvents: events,
+    guiraDurations: durations,
+    guiraSubdivision: existingDry.guiraSubdivision ?? "straight",
+    guiraDryDurationBeats: existingDry.guiraDryDurationBeats ?? 1,
+    guiraDragDurationBeats: existingDry.guiraDragDurationBeats ?? 2,
+  };
+  const drag: SoundSlot = {
+    ...existingDrag,
+    id: "sound-2",
+    name: "Arrastado · 2 tempos",
+    source: "sample",
+    pattern: Array(16).fill(0),
+    guiraEvents: Array(48).fill(0),
+    guiraDurations: Array(48).fill(0),
+    guiraSubdivision: "straight",
+  };
+  const extras = normalized.filter((slot) => slot.id !== "sound-1" && slot.id !== "sound-2");
+  return [dry, drag, ...extras].slice(0, 10);
 }
 
 

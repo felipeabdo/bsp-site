@@ -46,7 +46,7 @@ function emptyItem(instrument: (typeof INSTRUMENTS)[number]): StudioItem {
     id: instrument.id,
     name: instrument.name,
     family: instrument.family,
-    soundSlots: instrument.id === "voz" ? [] : [createDefaultSoundSlot(instrument)],
+    soundSlots: instrument.id === "voz" ? [] : normalizeSoundSlots([createDefaultSoundSlot(instrument)], instrument),
     composition: normalizeComposition(EMPTY_COMPOSITION),
   };
 }
@@ -70,13 +70,15 @@ export default function MusicStudioAdmin() {
   const [error, setError] = useState(false);
   const [privateTitle, setPrivateTitle] = useState("Estudo de instrumento");
   const [privateAudience, setPrivateAudience] = useState<"oficina" | "profissional">("oficina");
-  const [previewMode, setPreviewMode] = useState<"synth" | "real">("synth");
+  const [previewMode, setPreviewMode] = useState<"synth" | "real">("real");
   const [scrapeLengthSteps, setScrapeLengthSteps] = useState(8);
+  const [privateScrapeLengthSteps, setPrivateScrapeLengthSteps] = useState(8);
   const [privateVoice, setPrivateVoice] = useState<Voice>("surdo");
   const [recipientIds, setRecipientIds] = useState("");
   const [privateDescription, setPrivateDescription] = useState("");
   const [privateBpm, setPrivateBpm] = useState(BPM_DEFAULT);
-  const [privatePattern, setPrivatePattern] = useState<number[]>(Array(16).fill(0));
+  const [privateSoundSlots, setPrivateSoundSlots] = useState<SoundSlot[]>(() => [createDefaultSoundSlot(INSTRUMENTS.find((item) => item.id === "surdo")!)]);
+  const [privateSelectedSlotId, setPrivateSelectedSlotId] = useState("sound-1");
   const [privateComposition, setPrivateComposition] = useState<InstrumentComposition>(() => normalizeComposition(EMPTY_COMPOSITION));
   const [previewStep, setPreviewStep] = useState(-1);
   const [privatePreviewStep, setPrivatePreviewStep] = useState(-1);
@@ -88,6 +90,7 @@ export default function MusicStudioAdmin() {
 
   const current = useMemo(() => items.find((item) => item.id === selected) ?? items[0], [items, selected]);
   const currentSlot = current?.soundSlots.find((slot) => slot.id === selectedSlotId) ?? current?.soundSlots[0] ?? null;
+  const privateCurrentSlot = privateSoundSlots.find((slot) => slot.id === privateSelectedSlotId) ?? privateSoundSlots[0] ?? null;
   const isString = selected === "baixo" || selected === "guitarra";
   const isWind = selected === "metais";
 
@@ -215,7 +218,7 @@ export default function MusicStudioAdmin() {
         soundSlots: current.soundSlots,
         composition: current.composition,
         bpm: BPM_DEFAULT,
-        sourceMode: previewMode,
+        sourceMode: selected === "guira" ? "real" : previewMode,
         onStep: (step) => { setPreviewStep(step); if (step < 0) previewStopRef.current = null; },
       });
       previewStopRef.current = stop;
@@ -227,17 +230,13 @@ export default function MusicStudioAdmin() {
 
   async function previewPrivateArrangement() {
     if (previewStopRef.current) { stopArrangementPreview(); return; }
-    const source = items.find((item) => item.id === privateVoice);
-    const selectedInstrument = INSTRUMENTS.find((item) => item.id === privateVoice)!;
-    const previewSlots = source?.soundSlots.length ? source.soundSlots : [createDefaultSoundSlot(selectedInstrument)];
     try {
       const stop = await startMusicPreview({
         voice: privateVoice,
-        soundSlots: [{ ...previewSlots[0], pattern: [...privatePattern] }],
+        soundSlots: privateSoundSlots,
         composition: privateComposition,
         bpm: privateBpm,
-        sourceMode: previewMode,
-        patternOverride: privatePattern,
+        sourceMode: privateVoice === "guira" ? "real" : previewMode,
         onStep: (step) => { setPrivatePreviewStep(step); if (step < 0) previewStopRef.current = null; },
       });
       previewStopRef.current = stop;
@@ -247,23 +246,191 @@ export default function MusicStudioAdmin() {
     }
   }
 
-  function updatePrivateCell(index: number) {
+  function updatePrivateSlot(update: (slot: SoundSlot) => SoundSlot) {
+    if (!privateCurrentSlot) return;
     if (previewStopRef.current) stopArrangementPreview();
-    const nextPattern = privatePattern.map((old, cell) => cell === index ? (old + 1) % 3 : old);
-    setPrivatePattern(nextPattern);
-    if (nextPattern[index] > 0) {
-      const source = items.find((item) => item.id === privateVoice);
-      const instrument = INSTRUMENTS.find((item) => item.id === privateVoice)!;
-      const slot = source?.soundSlots[0] ?? createDefaultSoundSlot(instrument);
+    setPrivateSoundSlots((previous) => previous.map((slot) => slot.id === privateCurrentSlot.id ? update(slot) : slot));
+  }
+
+  function updateGuiraCell(scope: "public" | "private", index: number) {
+    if (previewStopRef.current) stopArrangementPreview();
+    const slots = scope === "private" ? privateSoundSlots : current?.soundSlots ?? [];
+    const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+    if (!master) return;
+    const subdivision = master.guiraSubdivision ?? "straight";
+    const ticksPerCell = subdivision === "triplet" ? 4 : subdivision === "sextuplet" ? 2 : 3;
+    const tick = index * ticksPerCell;
+    const old = master.guiraEvents?.[tick] ?? 0;
+    const next = (old + 1) % 3;
+    const dry = master.guiraDryDurationBeats ?? 1;
+    const drag = master.guiraDragDurationBeats ?? 2;
+    const events = Array.from({ length: 48 }, (_, i) => master.guiraEvents?.[i] ?? 0);
+    const durations = Array.from({ length: 48 }, (_, i) => master.guiraDurations?.[i] ?? 0);
+    events[tick] = next;
+    durations[tick] = next === 1 ? dry : next === 2 ? drag : 0;
+    const legacyPattern = Array.from({ length: 16 }, (_, cell) => events[cell * 3] === 1 || events[cell * 3] === 2 ? events[cell * 3] : 0);
+    const update = (slot: SoundSlot) => slot.id !== master.id ? slot : {
+      ...slot,
+      guiraEvents: events,
+      guiraDurations: durations,
+      pattern: legacyPattern,
+    };
+    if (scope === "private") setPrivateSoundSlots((previous) => previous.map(update));
+    else setItems((previous) => previous.map((item) => item.id !== selected ? item : { ...item, soundSlots: item.soundSlots.map(update) }));
+
+    if (next > 0) {
+      const durationBeats = next === 1 ? dry : drag;
+      const previewEvents = Array(48).fill(0);
+      const previewDurations = Array(48).fill(0);
+      previewEvents[0] = next;
+      previewDurations[0] = durationBeats;
+      const previewSlots = slots.map((slot) => slot.id === master.id
+        ? { ...slot, guiraEvents: previewEvents, guiraDurations: previewDurations }
+        : slot);
+      void startMusicPreview({
+        voice: "guira",
+        soundSlots: previewSlots,
+        composition: normalizeComposition(EMPTY_COMPOSITION),
+        bpm: scope === "private" ? privateBpm : BPM_DEFAULT,
+        loop: false,
+        playbackLengthSteps: Math.max(1, Math.ceil(durationBeats * 12)),
+        sourceMode: "real",
+        onStep: (previewIndex) => {
+          if (scope === "private") setPrivatePreviewStep(previewIndex);
+          else setPreviewStep(previewIndex);
+          if (previewIndex < 0) previewStopRef.current = null;
+        },
+      }).then((stop) => { previewStopRef.current = stop; }).catch((error) => {
+        setMessage(error instanceof Error ? error.message : "Não foi possível pré-ouvir o sample do reco-reco.");
+        setError(true);
+      });
+    }
+  }
+
+  function changeGuiraSubdivision(scope: "public" | "private", subdivision: "straight" | "triplet" | "sextuplet") {
+    if (previewStopRef.current) stopArrangementPreview();
+    const slots = scope === "private" ? privateSoundSlots : current?.soundSlots ?? [];
+    const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+    if (!master) return;
+    const ticksPerCell = subdivision === "triplet" ? 4 : subdivision === "sextuplet" ? 2 : 3;
+    const events = Array(48).fill(0);
+    const durations = Array(48).fill(0);
+    for (let oldTick = 0; oldTick < 48; oldTick++) {
+      const event = master.guiraEvents?.[oldTick] ?? 0;
+      if (!event) continue;
+      let targetTick = (Math.round(oldTick / ticksPerCell) * ticksPerCell) % 48;
+      let attempts = 0;
+      while (events[targetTick] !== 0 && attempts < 48 / ticksPerCell) {
+        targetTick = (targetTick + ticksPerCell) % 48;
+        attempts++;
+      }
+      if (events[targetTick] === 0) {
+        events[targetTick] = event;
+        durations[targetTick] = master.guiraDurations?.[oldTick] ?? (event === 2 ? 2 : 1);
+      }
+    }
+    const pattern = Array.from({ length: 16 }, (_, cell) => events[cell * 3] === 1 || events[cell * 3] === 2 ? events[cell * 3] : 0);
+    const update = (slot: SoundSlot) => slot.id === master.id ? {
+      ...slot, guiraSubdivision: subdivision, guiraEvents: events, guiraDurations: durations, pattern,
+    } : slot;
+    if (scope === "private") setPrivateSoundSlots((previous) => previous.map(update));
+    else setItems((previous) => previous.map((item) => item.id !== selected ? item : { ...item, soundSlots: item.soundSlots.map(update) }));
+  }
+
+  function updateGuiraDurations(scope: "public" | "private", eventType: 1 | 2, value: number) {
+    if (previewStopRef.current) stopArrangementPreview();
+    const slots = scope === "private" ? privateSoundSlots : current?.soundSlots ?? [];
+    const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+    if (!master) return;
+    const events = master.guiraEvents ?? Array(48).fill(0);
+    const durations = Array.from({ length: 48 }, (_, i) => events[i] === eventType ? value : (master.guiraDurations?.[i] ?? 0));
+    const update = (slot: SoundSlot) => slot.id === master.id ? {
+      ...slot,
+      guiraDurations: durations,
+      ...(eventType === 1 ? { guiraDryDurationBeats: value } : { guiraDragDurationBeats: value }),
+    } : slot;
+    if (scope === "private") setPrivateSoundSlots((previous) => previous.map(update));
+    else setItems((previous) => previous.map((item) => item.id !== selected ? item : { ...item, soundSlots: item.soundSlots.map(update) }));
+  }
+
+  function clearGuiraEvents(scope: "public" | "private") {
+    if (previewStopRef.current) stopArrangementPreview();
+    const slots = scope === "private" ? privateSoundSlots : current?.soundSlots ?? [];
+    const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+    if (!master) return;
+    const update = (slot: SoundSlot) => slot.id === master.id
+      ? { ...slot, guiraEvents: Array(48).fill(0), guiraDurations: Array(48).fill(0), pattern: Array(16).fill(0), scrapeSteps: Array(16).fill(0) }
+      : slot;
+    if (scope === "private") setPrivateSoundSlots((previous) => previous.map(update));
+    else setItems((previous) => previous.map((item) => item.id !== selected ? item : { ...item, soundSlots: item.soundSlots.map(update) }));
+  }
+
+  function updatePrivateCell(index: number) {
+    if (!privateCurrentSlot) return;
+    if (previewStopRef.current) stopArrangementPreview();
+    const value = privateCurrentSlot.pattern[index] ?? 0;
+    const scrape = privateCurrentSlot.scrapeSteps?.[index] ?? 0;
+    let next = 0;
+    let nextScrape = 0;
+
+    if (privateVoice === "guira") {
+      if (value === 0) next = 1;
+      else if (value === 1 && scrape === 0) { next = 1; nextScrape = privateScrapeLengthSteps; }
+      else if (value === 1 && scrape > 0) next = 2;
+      else next = 0;
+    } else {
+      next = (value + 1) % 3;
+    }
+
+    const slotId = privateCurrentSlot.id;
+    setPrivateSoundSlots((previous) => previous.map((slot) => slot.id !== slotId ? slot : {
+      ...slot,
+      pattern: slot.pattern.map((old, cell) => cell === index ? next : old),
+      scrapeSteps: Array.from({ length: 16 }, (_, cell) => cell === index ? nextScrape : (slot.scrapeSteps?.[cell] ?? 0)),
+    }));
+
+    if (next > 0) {
+      const previewSlot: SoundSlot = {
+        ...privateCurrentSlot,
+        pattern: Array(16).fill(0),
+        scrapeSteps: Array(16).fill(0),
+      };
+      previewSlot.pattern[0] = next;
+      previewSlot.scrapeSteps[0] = nextScrape;
       void startMusicPreview({
         voice: privateVoice,
-        soundSlots: [{ ...slot, pattern: [nextPattern[index], ...Array(15).fill(0)] }],
+        soundSlots: [previewSlot],
         composition: normalizeComposition(EMPTY_COMPOSITION),
         bpm: 220,
+        loop: false,
+        playbackLengthSteps: Math.max(16, nextScrape + 2),
         sourceMode: previewMode,
         onStep: (step) => { setPrivatePreviewStep(step); if (step < 0) previewStopRef.current = null; },
       }).then((stop) => { previewStopRef.current = stop; }).catch(() => undefined);
     }
+  }
+
+  function addPrivateSlot() {
+    if (privateVoice === "voz" || privateVoice === "guira" || privateSoundSlots.length >= 10) return;
+    const instrument = INSTRUMENTS.find((item) => item.id === privateVoice);
+    if (!instrument) return;
+    const used = new Set(privateSoundSlots.map((slot) => slot.id));
+    let index = 1;
+    while (used.has(`sound-${index}`)) index++;
+    const fresh = createDefaultSoundSlot(instrument, index - 1);
+    fresh.pattern = Array(16).fill(0);
+    fresh.scrapeSteps = Array(16).fill(0);
+    fresh.name = `Som ${index}`;
+    setPrivateSoundSlots((previous) => [...previous, fresh]);
+    setPrivateSelectedSlotId(fresh.id);
+  }
+
+  function removePrivateSlot() {
+    if (!privateCurrentSlot || privateSoundSlots.length <= 1) return;
+    if (privateVoice === "guira" && (privateCurrentSlot.id === "sound-1" || privateCurrentSlot.id === "sound-2")) return;
+    const remaining = privateSoundSlots.filter((slot) => slot.id !== privateCurrentSlot.id);
+    setPrivateSoundSlots(remaining);
+    setPrivateSelectedSlotId(remaining[0]?.id ?? "");
   }
 
   function updatePrivateComposition<K extends keyof InstrumentComposition>(key: K, index: number, value: InstrumentComposition[K][number]) {
@@ -318,7 +485,7 @@ export default function MusicStudioAdmin() {
   }
 
   function addSlot() {
-    if (!current || current.soundSlots.length >= 10) return;
+    if (!current || current.soundSlots.length >= 10 || selected === "guira") return;
     const used = new Set(current.soundSlots.map((slot) => slot.id));
     let index = 1;
     while (used.has(`sound-${index}`)) index++;
@@ -333,6 +500,7 @@ export default function MusicStudioAdmin() {
 
   async function removeSlot() {
     if (!current || !currentSlot) return;
+    if (selected === "guira" && (currentSlot.id === "sound-1" || currentSlot.id === "sound-2")) { setMessage("Os slots Seco e Arrastado são as fontes-base do reco-reco e não podem ser removidos."); return; }
     const key = `${selected}:${currentSlot.id}`;
     samplePreviewCacheRef.current.delete(key);
     if (sampleNames[key]) {
@@ -390,6 +558,36 @@ export default function MusicStudioAdmin() {
 
   async function previewCurrentSound(velocity: 1 | 2 = 1, scrapeSteps = 0) {
     if (!currentSlot) return;
+    if (selected === "guira") {
+      if (previewStopRef.current) stopArrangementPreview();
+      const master = current.soundSlots.find((slot) => slot.id === "sound-1") ?? currentSlot;
+      const eventType = currentSlot.id === "sound-2" ? 2 : 1;
+      const durationBeats = eventType === 2 ? (master.guiraDragDurationBeats ?? 2) : (master.guiraDryDurationBeats ?? 1);
+      const events = Array(48).fill(0);
+      const durations = Array(48).fill(0);
+      events[0] = eventType;
+      durations[0] = durationBeats;
+      const previewSlots = current.soundSlots.map((slot) => slot.id === "sound-1"
+        ? { ...slot, guiraEvents: events, guiraDurations: durations }
+        : slot);
+      try {
+        const stop = await startMusicPreview({
+          voice: "guira",
+          soundSlots: previewSlots,
+          composition: normalizeComposition(EMPTY_COMPOSITION),
+          bpm: BPM_DEFAULT,
+          loop: false,
+          playbackLengthSteps: Math.max(1, Math.ceil(durationBeats * 12)),
+          sourceMode: "real",
+          onStep: (step) => { setPreviewStep(step); if (step < 0) previewStopRef.current = null; },
+        });
+        previewStopRef.current = stop;
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : "Não foi possível pré-escutar este som.");
+        setError(true);
+      }
+      return;
+    }
     if (previewStopRef.current) stopArrangementPreview();
     const pattern = Array(16).fill(0);
     const scrapePattern = Array(16).fill(0);
@@ -441,6 +639,11 @@ export default function MusicStudioAdmin() {
 
   async function removeSample() {
     if (!currentSlot) return;
+    if (selected === "guira") {
+      setMessage("As gravações seca e arrastada são as fontes-base do reco-reco e não podem ser removidas pelo editor.");
+      setError(false);
+      return;
+    }
     setUploading(true); setMessage("");
     try {
       const response = await fetch(`/api/music/${selected}/sounds/${currentSlot.id}/sample`, { method: "DELETE" });
@@ -456,10 +659,20 @@ export default function MusicStudioAdmin() {
 
   function copyPublicToPrivate() {
     const source = items.find((item) => item.id === privateVoice);
-    const pattern = source?.soundSlots[0]?.pattern ?? INSTRUMENTS.find((item) => item.id === privateVoice)?.pattern ?? Array(16).fill(0);
-    setPrivatePattern([...pattern]);
+    const instrument = INSTRUMENTS.find((item) => item.id === privateVoice);
+    const slots = source?.soundSlots.length
+      ? source.soundSlots.map((slot) => ({
+          ...slot,
+          pattern: [...slot.pattern],
+          scrapeSteps: [...slot.scrapeSteps],
+          synth: { ...slot.synth },
+          samplePlayback: { ...slot.samplePlayback },
+        }))
+      : privateVoice === "voz" || !instrument ? [] : [createDefaultSoundSlot(instrument)];
+    setPrivateSoundSlots(slots);
+    setPrivateSelectedSlotId(slots[0]?.id ?? "");
     setPrivateComposition(normalizeComposition(source?.composition ?? EMPTY_COMPOSITION));
-    setMessage(`Batida e melodia públicas de ${source?.name ?? privateVoice} copiadas para o rascunho privado. Você pode alterá-las sem afetar o site.`);
+    setMessage(`Configuração completa de ${source?.name ?? privateVoice} copiada para o rascunho privado: ${slots.length} tipo(s) de som e composição. Você pode alterá-la sem afetar o site público.`);
   }
 
   async function sendPrivate() {
@@ -470,7 +683,10 @@ export default function MusicStudioAdmin() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: privateTitle, instrument: privateVoice, recipientMemberIds: recipients, audience: privateAudience,
-          description: privateDescription, bpm: privateBpm, pattern: privatePattern,
+          description: privateDescription,
+          bpm: privateBpm,
+          pattern: privateSoundSlots[0]?.pattern ?? INSTRUMENTS.find((item) => item.id === privateVoice)?.pattern ?? Array(16).fill(0),
+          soundSlots: privateSoundSlots,
           composition: privateComposition,
         }),
       });
@@ -536,7 +752,7 @@ export default function MusicStudioAdmin() {
               <div className="mt-4 rounded-2xl bg-areia p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div><p className="text-xs font-bold uppercase tracking-wider text-lago">Tipos de som</p><p className="mt-1 text-sm text-tinta/70">{current.soundSlots.length} de 10 atribuídos</p></div>
-                  <button type="button" onClick={addSlot} disabled={current.soundSlots.length >= 10} className="btn btn-sol">＋ Novo som</button>
+                  <button type="button" onClick={addSlot} disabled={current.soundSlots.length >= 10 || selected === "guira"} className="btn btn-sol">＋ Novo som</button>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {current.soundSlots.map((slot) => <button key={slot.id} type="button" onClick={() => setSelectedSlotId(slot.id)} className={`rounded-full px-4 py-2 text-sm font-bold ${currentSlot?.id === slot.id ? "bg-lago text-creme" : "bg-white text-tinta ring-1 ring-tinta/10"}`}>{slot.name}</button>)}
@@ -547,7 +763,7 @@ export default function MusicStudioAdmin() {
                 <label className="field-label" htmlFor="sound-name">Nome deste som</label>
                 <input id="sound-name" className="input" value={currentSlot.name} maxLength={36} onChange={(event) => updateSlot((slot) => ({ ...slot, name: event.target.value }))} placeholder="Ex.: Slap, Open, Tapa" />
                 <label className="field-label" htmlFor="sound-source">Fonte do som</label>
-                <select id="sound-source" className="input" value={currentSlot.source} onChange={(event) => updateSlot((slot) => ({ ...slot, source: event.target.value as "synth" | "sample" }))}>
+                <select id="sound-source" className="input" disabled={selected === "guira"} value={currentSlot.source} onChange={(event) => updateSlot((slot) => ({ ...slot, source: event.target.value as "synth" | "sample" }))}>
                   <option value="synth">Sintético · timbre configurável</option><option value="sample">Gravação real · arquivo enviado</option>
                 </select>
                 {currentSlot.source === "sample" ? <div className="rounded-xl bg-areia p-3">
@@ -598,9 +814,10 @@ export default function MusicStudioAdmin() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div><h3 className="font-display text-2xl text-lago">2. Batida · 16 passos</h3><p className="text-sm text-tinta/65">Duas fileiras de oito células. Toque para alternar e ouvir o som.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="text-xs font-bold text-tinta/65">Áudio da prévia<select aria-label="Fonte do áudio da prévia" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumento real</option></select></label>
+                  <label className="text-xs font-bold text-tinta/65">Áudio da prévia<select aria-label="Fonte do áudio da prévia" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" disabled={selected === "guira"} value={selected === "guira" ? "real" : previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumento real</option></select></label>
                   <button type="button" onClick={() => void previewPublicArrangement()} className="btn btn-sol">{previewStep >= 0 ? "■ Parar prévia" : "▶ Pré-ouvir arranjo"}</button>
                   {currentSlot && <button type="button" onClick={() => {
+                  if (selected === "guira") { clearGuiraEvents("public"); return; }
                   const instrument = INSTRUMENTS.find((item) => item.id === selected)!;
                   updateSlot((slot) => ({ ...slot, pattern: slot.id === "sound-1" ? [...instrument.pattern] : Array(16).fill(0) }));
                 }} className="text-sm font-semibold text-lago underline">Restaurar batida inicial</button>}
@@ -612,20 +829,8 @@ export default function MusicStudioAdmin() {
                     <span className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-lago">Sequenciador · 4 tempos</span>
                     <span className="rounded-full bg-white/80 px-3 py-1 text-[10px] font-bold text-tinta/60">16 semicolcheias</span>
                   </div>
-                  <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador em duas fileiras horizontais de oito passos">
-                    {currentSlot.pattern.map((value, index) => {
-                      const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
-                      const gesture = selected === "guira" && scrape > 0 ? `arrasto de ${scrape} semicolcheias` : value === 0 ? "silêncio" : selected === "guira" ? (value === 2 ? "toque seco acentuado" : "toque seco") : (value === 2 ? "acento" : "toque normal");
-                      return <button key={index} type="button" onClick={() => updateSlotCell(index)} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${scrape > 0 ? "ring-2 ring-sol" : ""} ${previewStep === index ? "step-pad-playing" : ""} ${index % 4 === 0 ? "step-pad-beat" : ""}`}><span className="step-pad-count">{scrape > 0 ? `${index + 1} ↗` : index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
-                    })}
-                  </div>
-                  {selected === "guira" ? <div className="mt-4 rounded-xl bg-white/80 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="reco-reco-drag-length" className="text-xs font-extrabold text-lago">Duração dos próximos arrastos</label><span className="rounded-full bg-sol/15 px-3 py-1 text-xs font-black text-sol-700">{scrapeLengthSteps} semicolcheias</span></div>
-                    <input id="reco-reco-drag-length" aria-label="Duração do arrasto do reco-reco em semicolcheias" className="mt-3 w-full accent-[#E77948]" type="range" min="1" max="64" step="1" value={scrapeLengthSteps} onChange={(event) => setScrapeLengthSteps(Number(event.target.value))} />
-                    <div className="mt-1 flex justify-between text-[10px] font-semibold text-tinta/50"><span>1 · toque curto</span><span>16 · 1 compasso</span><span>64 · 4 compassos</span></div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Toque na célula para alternar: silêncio → raspagem seca → arrasto ↗ → raspagem seca acentuada → silêncio. O arrasto atravessa os tempos e compassos; o próximo ataque do reco-reco só acontece quando ele termina.</p>
-                    <div className="mt-2 flex flex-wrap gap-3 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Seco</span><span className="text-sol-700">↗ Arrasto contínuo</span><span className="text-tinta/50">■ Seco acentuado</span></div>
-                  </div> : <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/45">Toque em uma célula para ouvir o timbre.</span></div>}
+                  {selected === "guira" ? (() => { const master = current.soundSlots.find((slot) => slot.id === "sound-1") ?? currentSlot; const subdivision = master.guiraSubdivision ?? "straight"; const count = subdivision === "triplet" ? 12 : subdivision === "sextuplet" ? 24 : 16; const ticks = Array.from({ length: count }, (_, index) => index * (48 / count)); return <div className="music-step-grid w-full min-w-0" style={{ ...STEP_GRID_STYLE, gridTemplateColumns: `repeat(${count === 12 ? 6 : 8}, minmax(0, 1fr))` }} role="group" aria-label="Sequenciador de reco-reco com 16 avos, tercinas ou sextinas">{ticks.map((tick, index) => { const value = master.guiraEvents?.[tick] ?? 0; const duration = master.guiraDurations?.[tick] ?? 0; return <button key={tick} type="button" onClick={() => updateGuiraCell("public", index)} aria-label={`Divisão ${index + 1}: ${value === 2 ? `arrasto de ${duration} tempos` : value === 1 ? `seco de ${duration} tempos` : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""}`}><span className="step-pad-count">{value === 2 ? "↗" : value === 1 ? "●" : index + 1}</span><span className="step-pad-subdivision">{subdivision === "triplet" ? `T${index % 3 + 1}` : subdivision === "sextuplet" ? `S${index % 6 + 1}` : STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>; })() : <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador em duas fileiras horizontais de oito passos">{currentSlot.pattern.map((value, index) => { const scrape = currentSlot.scrapeSteps?.[index] ?? 0; const gesture = value === 0 ? "silêncio" : value === 2 ? "acento" : "toque normal"; return <button key={index} type="button" onClick={() => updateSlotCell(index)} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""} ${index % 4 === 0 ? "step-pad-beat" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>}
+                  {selected === "guira" ? <div className="mt-4 rounded-xl bg-white/80 p-3"><p className="text-xs font-extrabold text-lago">Subdivisão do compasso</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => changeGuiraSubdivision("public", "straight")} className={`rounded-full px-3 py-2 text-xs font-bold ${(current.soundSlots.find((slot) => slot.id === "sound-1")?.guiraSubdivision ?? "straight") === "straight" ? "bg-lago text-white" : "bg-areia text-tinta"}`}>16 semicolcheias</button><button type="button" onClick={() => changeGuiraSubdivision("public", "triplet")} className={`rounded-full px-3 py-2 text-xs font-bold ${current.soundSlots.find((slot) => slot.id === "sound-1")?.guiraSubdivision === "triplet" ? "bg-lago text-white" : "bg-areia text-tinta"}`}>Tercinas</button><button type="button" onClick={() => changeGuiraSubdivision("public", "sextuplet")} className={`rounded-full px-3 py-2 text-xs font-bold ${current.soundSlots.find((slot) => slot.id === "sound-1")?.guiraSubdivision === "sextuplet" ? "bg-lago text-white" : "bg-areia text-tinta"}`}>Sextinas</button></div><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-tinta/75">Duração do seco · até 1 tempo<input className="mt-2 w-full accent-[#28799F]" type="range" min="1" max="12" step="1" value={Math.round((current.soundSlots.find((slot) => slot.id === "sound-1")?.guiraDryDurationBeats ?? 1) * 12)} onChange={(event) => updateGuiraDurations("public", 1, Number(event.target.value) / 12)} /></label><label className="text-xs font-bold text-tinta/75">Duração do arrasto · 2 a 64 tempos<input className="mt-2 w-full accent-[#E77948]" type="range" min="2" max="64" step="0.25" value={current.soundSlots.find((slot) => slot.id === "sound-1")?.guiraDragDurationBeats ?? 2} onChange={(event) => updateGuiraDurations("public", 2, Number(event.target.value))} /></label></div><p className="mt-2 text-[11px] text-tinta/60">Seco usa o sample curto; arrasto usa o sample de dois tempos e repete a textura com fade para alcançar a duração escolhida.</p></div> : <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/45">Toque em uma célula para ouvir o timbre.</span></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-4 text-xs font-semibold text-tinta/70"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/50">Clique para alternar</span></div>
               </> : <p className="mt-5 rounded-2xl bg-areia p-5 text-sm text-tinta/70">Adicione um tipo de som para começar a montar a batida.</p>}
@@ -649,8 +854,23 @@ export default function MusicStudioAdmin() {
             <select id="private-instrument" className="input" value={privateVoice} onChange={(event) => {
               const voice = event.target.value as Voice;
               setPrivateVoice(voice);
+
               const chosen = items.find((item) => item.id === voice);
-              setPrivatePattern([...(chosen?.soundSlots[0]?.pattern ?? INSTRUMENTS.find((item) => item.id === voice)?.pattern ?? Array(16).fill(0))]);
+              const definition = INSTRUMENTS.find((item) => item.id === voice);
+              const sourceSlots = chosen?.soundSlots?.length
+                ? chosen.soundSlots
+                : !definition || voice === "voz" ? [] : normalizeSoundSlots(undefined, definition);
+              const copiedSlots = sourceSlots.map((slot) => ({
+                ...slot,
+                pattern: [...slot.pattern],
+                scrapeSteps: [...slot.scrapeSteps],
+                synth: { ...slot.synth },
+                samplePlayback: { ...slot.samplePlayback },
+                guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined,
+                guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined,
+              }));
+              setPrivateSoundSlots(copiedSlots);
+              setPrivateSelectedSlotId(copiedSlots[0]?.id ?? "");
               setPrivateComposition(normalizeComposition(chosen?.composition ?? EMPTY_COMPOSITION));
             }}>{INSTRUMENTS.map((instrument) => <option key={instrument.id} value={instrument.id}>{instrument.name}</option>)}</select>
             <label className="field-label" htmlFor="private-audience">Enviar para qual grupo?</label>
@@ -665,13 +885,24 @@ export default function MusicStudioAdmin() {
             <textarea id="private-description" className="input min-h-24" value={privateDescription} onChange={(event) => setPrivateDescription(event.target.value)} placeholder="Explique a levada, andamento, dinâmica ou o que deve ser praticado." />
             <label className="field-label" htmlFor="private-bpm">Andamento · {privateBpm} BPM</label>
             <input id="private-bpm" type="range" min="40" max="220" value={privateBpm} onChange={(event) => setPrivateBpm(Number(event.target.value))} className="w-full accent-[#28799F]" />
-            <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={copyPublicToPrivate} className="btn btn-creme">Copiar arranjo público deste instrumento</button><button type="button" onClick={() => setPrivatePattern(Array(16).fill(0))} className="btn btn-creme">Limpar células</button><label className="text-xs font-bold text-tinta/65">Áudio<select aria-label="Fonte de áudio do estudo privado" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Real</option></select></label><button type="button" onClick={() => void previewPrivateArrangement()} className="btn btn-sol">{privatePreviewStep >= 0 ? "■ Parar prévia" : "▶ Pré-ouvir estudo"}</button></div>
+            <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={copyPublicToPrivate} className="btn btn-creme">Copiar arranjo público deste instrumento</button><button type="button" onClick={() => privateVoice === "guira" ? clearGuiraEvents("private") : updatePrivateSlot((slot) => ({ ...slot, pattern: Array(16).fill(0), scrapeSteps: Array(16).fill(0) }))} disabled={!privateCurrentSlot} className="btn btn-creme">Limpar células deste som</button><label className="text-xs font-bold text-tinta/65">Áudio<select aria-label="Fonte de áudio do estudo privado" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" disabled={privateVoice === "guira"} value={privateVoice === "guira" ? "real" : previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Real</option></select></label><button type="button" onClick={() => void previewPrivateArrangement()} className="btn btn-sol">{privatePreviewStep >= 0 ? "■ Parar prévia" : "▶ Pré-ouvir estudo"}</button></div>
+            {privateVoice !== "voz" && <section className="rounded-2xl border border-tinta/10 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="font-bold text-lago">Tipos de som do estudo</h4><p className="mt-1 text-xs text-tinta/60">Cada slot mantém seu próprio padrão, timbre e referência à gravação real.</p></div><button type="button" onClick={addPrivateSlot} disabled={privateSoundSlots.length >= 10 || privateVoice === "guira"} className="btn btn-creme">＋ Novo som</button></div>
+              <div className="mt-3 flex flex-wrap gap-2">{privateSoundSlots.map((slot) => <button key={slot.id} type="button" onClick={() => setPrivateSelectedSlotId(slot.id)} className={`rounded-full px-4 py-2 text-sm font-bold ${privateCurrentSlot?.id === slot.id ? "bg-lago text-creme" : "bg-areia text-tinta ring-1 ring-tinta/10"}`}>{slot.name}</button>)}</div>
+              {privateCurrentSlot && <div className="mt-4 grid gap-3 rounded-xl bg-areia/65 p-3 sm:grid-cols-2">
+                <label className="text-xs font-bold text-tinta/75" htmlFor="private-slot-name">Nome do som<input id="private-slot-name" className="input mt-1" maxLength={36} value={privateCurrentSlot.name} onChange={(event) => updatePrivateSlot((slot) => ({ ...slot, name: event.target.value }))} /></label>
+                <label className="text-xs font-bold text-tinta/75" htmlFor="private-slot-source">Fonte configurada<select id="private-slot-source" className="input mt-1" disabled={privateVoice === "guira"} value={privateCurrentSlot.source} onChange={(event) => updatePrivateSlot((slot) => ({ ...slot, source: event.target.value as "synth" | "sample" }))}><option value="synth">Timbre sintético</option><option value="sample">Gravação real da biblioteca</option></select></label>
+                {privateCurrentSlot.source === "sample" && <div className="rounded-xl bg-white p-3 text-xs text-tinta/70 sm:col-span-2"><p className="font-bold text-lago">{sampleNames[`${privateVoice}:${privateCurrentSlot.id}`] ?? "A gravação será procurada na biblioteca deste instrumento e slot."}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label>Pitch · {privateCurrentSlot.samplePlayback.pitchSemitones > 0 ? "+" : ""}{privateCurrentSlot.samplePlayback.pitchSemitones} semitons<input className="mt-2 w-full accent-[#28799F]" type="range" min="-24" max="24" step="1" value={privateCurrentSlot.samplePlayback.pitchSemitones} onChange={(event) => updatePrivateSlot((slot) => ({ ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: Number(event.target.value) } }))} /></label><label>Duração · {privateCurrentSlot.samplePlayback.durationSeconds === 0 ? "original" : `${privateCurrentSlot.samplePlayback.durationSeconds.toFixed(2)} s`}<input className="mt-2 w-full accent-[#28799F]" type="range" min="0" max="4" step="0.05" value={privateCurrentSlot.samplePlayback.durationSeconds} onChange={(event) => updatePrivateSlot((slot) => ({ ...slot, samplePlayback: { ...slot.samplePlayback, durationSeconds: Number(event.target.value) } }))} /></label></div></div>}
+                <div className="flex items-center justify-between gap-3 sm:col-span-2"><span className="text-[11px] text-tinta/55">Remover o slot do rascunho não apaga a gravação da biblioteca.</span><button type="button" onClick={removePrivateSlot} disabled={privateSoundSlots.length <= 1} className="text-xs font-bold text-sol-700 underline disabled:opacity-40">Excluir este som</button></div>
+              </div>}
+            </section>}
             <div className="w-full min-w-0 rounded-2xl bg-white p-4 sm:p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-bold text-lago">Batida privada · 16 passos</h4><p className="text-xs text-tinta/60">Duas fileiras de oito passos. Clique para alternar entre silêncio, toque e acento.</p></div><span className="rounded-full bg-areia px-3 py-1 text-xs font-bold text-lago">{privateBpm} BPM</span></div>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-bold text-lago">{privateCurrentSlot ? `Batida privada · ${privateCurrentSlot.name}` : "Estudo vocal"} · 16 passos</h4><p className="text-xs text-tinta/60">{privateVoice === "guira" ? "Silêncio → toque seco → arrasto → toque seco acentuado → silêncio." : "Duas fileiras de oito passos. Clique para alternar entre silêncio, toque e acento."}</p></div><span className="rounded-full bg-areia px-3 py-1 text-xs font-bold text-lago">{privateBpm} BPM</span></div>
               <div className="rounded-2xl border border-lago/10 bg-areia/55 p-3 sm:p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-lago">Prévia do estudo · 4 tempos</span><button type="button" onClick={() => void previewPrivateArrangement()} className="rounded-full bg-lago px-3 py-1.5 text-[11px] font-bold text-white">{privatePreviewStep >= 0 ? "■ Parar" : "▶ Ouvir batida + melodia"}</button></div>
-                <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Batida privada em duas fileiras de oito passos">{privatePattern.map((value, index) => <button key={index} type="button" onClick={() => updatePrivateCell(index)} aria-label={`Passo ${index + 1}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>)}</div>
-                <p className="mt-3 text-[11px] text-tinta/55">A prévia completa combina a batida com a melodia, os acordes e a batida base da guitarra, quando existirem.</p>
+                {privateCurrentSlot ? (privateVoice === "guira" ? (() => { const master = privateSoundSlots.find((slot) => slot.id === "sound-1") ?? privateCurrentSlot; const subdivision = master.guiraSubdivision ?? "straight"; const count = subdivision === "triplet" ? 12 : subdivision === "sextuplet" ? 24 : 16; const ticks = Array.from({ length: count }, (_, index) => index * (48 / count)); return <div className="music-step-grid w-full min-w-0" style={{ ...STEP_GRID_STYLE, gridTemplateColumns: `repeat(${count === 12 ? 6 : 8}, minmax(0, 1fr))` }} role="group" aria-label="Sequenciador de reco-reco com semicolcheias, tercinas ou sextinas">{ticks.map((tick, index) => { const value = master.guiraEvents?.[tick] ?? 0; const duration = master.guiraDurations?.[tick] ?? 0; return <button key={tick} type="button" onClick={() => updateGuiraCell("private", index)} aria-label={`Divisão ${index + 1}: ${value === 2 ? `arrasto de ${duration} tempos` : value === 1 ? `seco de ${duration} tempos` : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""}`}><span className="step-pad-count">{value === 2 ? "↗" : value === 1 ? "●" : index + 1}</span><span className="step-pad-subdivision">{subdivision === "triplet" ? `T${index % 3 + 1}` : subdivision === "sextuplet" ? `S${index % 6 + 1}` : STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>; })() : <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Batida privada em duas fileiras de oito passos">{privateCurrentSlot.pattern.map((value, index) => <button key={index} type="button" onClick={() => updatePrivateCell(index)} aria-label={`Passo ${index + 1}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>)}</div>) : <p className="rounded-xl bg-white p-4 text-sm text-tinta/65">O instrumento vocal utiliza a composição musical abaixo, sem uma grade de percussão.</p>}
+                {privateVoice === "guira" && privateCurrentSlot && <div className="mt-4 rounded-xl bg-white p-3"><p className="text-xs font-extrabold text-lago">Subdivisão do compasso</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => changeGuiraSubdivision("private", "straight")} className={`rounded-full px-3 py-2 text-xs font-bold ${(privateSoundSlots.find((slot) => slot.id === "sound-1")?.guiraSubdivision ?? "straight") === "straight" ? "bg-lago text-white" : "bg-areia text-tinta"}`}>16 semicolcheias</button><button type="button" onClick={() => changeGuiraSubdivision("private", "triplet")} className={`rounded-full px-3 py-2 text-xs font-bold ${privateSoundSlots.find((slot) => slot.id === "sound-1")?.guiraSubdivision === "triplet" ? "bg-lago text-white" : "bg-areia text-tinta"}`}>Tercinas</button><button type="button" onClick={() => changeGuiraSubdivision("private", "sextuplet")} className={`rounded-full px-3 py-2 text-xs font-bold ${privateSoundSlots.find((slot) => slot.id === "sound-1")?.guiraSubdivision === "sextuplet" ? "bg-lago text-white" : "bg-areia text-tinta"}`}>Sextinas</button></div><p className="mt-3 text-[11px] text-tinta/60">O arrasto longo usa o sample de dois tempos e pode ser estendido. O seco usa o sample curto e pode durar até um tempo.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-tinta/75">Duração do seco · até 1 tempo<input className="mt-2 w-full accent-[#28799F]" type="range" min="1" max="12" step="1" value={Math.round((privateSoundSlots.find((slot) => slot.id === "sound-1")?.guiraDryDurationBeats ?? 1) * 12)} onChange={(event) => updateGuiraDurations("private", 1, Number(event.target.value) / 12)} /></label><label className="text-xs font-bold text-tinta/75">Duração do arrasto · 2 a 64 tempos<input className="mt-2 w-full accent-[#E77948]" type="range" min="2" max="64" step="0.25" value={privateSoundSlots.find((slot) => slot.id === "sound-1")?.guiraDragDurationBeats ?? 2} onChange={(event) => updateGuiraDurations("private", 2, Number(event.target.value))} /></label></div></div>}
+                <p className="mt-3 text-[11px] text-tinta/55">A prévia completa combina todos os tipos de som selecionados com a melodia, os acordes e a batida base da guitarra, quando existirem.</p>
               </div>
             </div>
             {(privateVoice === "baixo" || privateVoice === "guitarra" || privateVoice === "metais") && <CompositionEditor key={`private-${privateVoice}`} instrument={privateVoice} composition={privateComposition} onChange={updatePrivateComposition} onPreview={() => void previewPrivateArrangement()} previewing={privatePreviewStep >= 0} />}
