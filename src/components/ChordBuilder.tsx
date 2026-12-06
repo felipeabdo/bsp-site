@@ -321,7 +321,7 @@ export default function ChordBuilder({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h5 className="font-bold text-lago">Trilha de acordes · 16 passos</h5>
@@ -352,7 +352,7 @@ export default function ChordBuilder({
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_220px]">
         <fieldset className="min-w-0">
           <legend className="text-sm font-bold text-lago">Montar acorde para o passo {selectedStep + 1}</legend>
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <label className="text-xs font-bold text-tinta/70">Fundamental
               <select className="input mt-1" value={root} onChange={(event) => setRoot(event.target.value)} aria-label="Fundamental do acorde">
                 {ROOTS.map((note) => <option key={note} value={note}>{note}</option>)}
@@ -429,7 +429,7 @@ export default function ChordBuilder({
       </div>
 
       <div className="flex flex-wrap items-end gap-2 border-t border-tinta/10 pt-3">
-        <label className="min-w-40 flex-1 text-xs font-bold text-tinta/70">
+        <label className="min-w-0 flex-1 text-xs font-bold text-tinta/70 sm:min-w-40">
           Ou digite a cifra do passo {selectedStep + 1}
           <input
             className={`input mt-1 ${typedValid ? "" : "!border-sol ring-1 ring-sol"}`}

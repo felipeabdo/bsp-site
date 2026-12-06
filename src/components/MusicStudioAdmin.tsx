@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   BPM_DEFAULT,
   EMPTY_COMPOSITION,
@@ -29,8 +29,6 @@ type Assignment = { id: number; title: string; instrument: string; recipientMemb
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 const STEP_GRID_STYLE: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(8, minmax(0, 1fr))",
-  gridTemplateRows: "repeat(2, minmax(48px, auto))",
   width: "100%",
   maxWidth: "720px",
   minWidth: 0,
@@ -79,7 +77,15 @@ export default function MusicStudioAdmin() {
   const [privateSelectedSlotId, setPrivateSelectedSlotId] = useState("sound-1");
   const [privateComposition, setPrivateComposition] = useState<InstrumentComposition>(() => normalizeComposition(EMPTY_COMPOSITION));
   const [editorTab, setEditorTab] = useState<"grade" | "staff" | "chords" | "guitarBase">("grade");
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // No celular o inspetor nasce fechado para o editor aparecer primeiro.
+  const isMobileStudio = useSyncExternalStore(
+    (onChange) => { const query = window.matchMedia("(max-width: 639.98px)"); query.addEventListener("change", onChange); return () => query.removeEventListener("change", onChange); },
+    () => window.matchMedia("(max-width: 639.98px)").matches,
+    () => false,
+  );
+  const [inspectorOverride, setInspectorOverride] = useState<boolean | null>(null);
+  const inspectorOpen = inspectorOverride ?? !isMobileStudio;
+  const toggleInspector = () => setInspectorOverride(!inspectorOpen);
   const [selectedStep, setSelectedStep] = useState(0);
   const [previewStep, setPreviewStep] = useState(-1);
   const [privatePreviewStep, setPrivatePreviewStep] = useState(-1);
@@ -730,7 +736,7 @@ export default function MusicStudioAdmin() {
   );
 
   return (
-    <section className="rounded-[2rem] bg-white p-4 shadow-sm ring-1 ring-tinta/10 sm:p-6" aria-labelledby="music-admin-title">
+    <section className="studio-scope min-w-0 rounded-[2rem] bg-white p-3 shadow-sm ring-1 ring-tinta/10 sm:p-6" aria-labelledby="music-admin-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <span className="chip bg-sol-100 text-sol-600">Área restrita · administrador</span>
@@ -746,38 +752,46 @@ export default function MusicStudioAdmin() {
       </div>
 
       {tab !== "composition" && (
-        <div className="studio-transport mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-3xl bg-tinta p-3 text-creme shadow-lg" aria-label="Transporte">
+        <div id="studio-admin-transport" className="studio-transport mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-3xl bg-tinta p-3 text-creme shadow-lg" aria-label="Transporte">
           {tab === "public" ? <>
             <button type="button" onClick={() => void previewPublicArrangement()} className="btn btn-sol" aria-label={previewStep >= 0 ? "Parar a prévia" : `Pré-ouvir o arranjo de ${current.name}`}>{previewStep >= 0 ? "■ Parar" : "▶ Pré-ouvir arranjo"}</button>
             <span className="text-xs font-bold text-creme/80">{current.name} · {BPM_DEFAULT} BPM{previewStep >= 0 ? ` · passo ${previewStep + 1}/16` : ""}</span>
             <label className="text-[11px] font-bold text-creme/75">Áudio da prévia
-              <select aria-label="Fonte do áudio da prévia" className="ml-2 rounded-full bg-creme px-3 py-1.5 text-xs font-bold text-tinta" disabled={selected === "guira"} value={selected === "guira" ? "real" : previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumento real</option></select>
+              <select aria-label="Fonte do áudio da prévia" className="ml-2 max-w-full rounded-full bg-creme px-3 py-1.5 text-xs font-bold text-tinta" disabled={selected === "guira"} value={selected === "guira" ? "real" : previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumento real</option></select>
             </label>
             <span className="flex-1" />
-            <button type="button" onClick={() => setInspectorOpen((open) => !open)} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
+            <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
             <button type="button" onClick={() => void savePublic()} disabled={saving || loading} className="btn btn-sol">{saving ? "Salvando…" : "Salvar e publicar"}</button>
           </> : <>
             <button type="button" onClick={() => void previewPrivateArrangement()} className="btn btn-sol" aria-label={privatePreviewStep >= 0 ? "Parar a prévia do estudo" : "Pré-ouvir o estudo privado"}>{privatePreviewStep >= 0 ? "■ Parar" : "▶ Pré-ouvir estudo"}</button>
-            <label className="w-40 text-[11px] font-bold text-creme/75">Andamento · {privateBpm} BPM
+            <label className="w-full text-[11px] font-bold text-creme/75 sm:w-40">Andamento · {privateBpm} BPM
               <input className="mt-1 w-full accent-[#F9834E]" type="range" min="40" max="220" value={privateBpm} onChange={(event) => setPrivateBpm(Number(event.target.value))} aria-label="Andamento do estudo em BPM" />
             </label>
             <label className="text-[11px] font-bold text-creme/75">Áudio
-              <select aria-label="Fonte de áudio do estudo privado" className="ml-2 rounded-full bg-creme px-3 py-1.5 text-xs font-bold text-tinta" disabled={privateVoice === "guira"} value={privateVoice === "guira" ? "real" : previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Real</option></select>
+              <select aria-label="Fonte de áudio do estudo privado" className="ml-2 max-w-full rounded-full bg-creme px-3 py-1.5 text-xs font-bold text-tinta" disabled={privateVoice === "guira"} value={privateVoice === "guira" ? "real" : previewMode} onChange={(event) => setPreviewMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Real</option></select>
             </label>
             <span className="flex-1" />
-            <button type="button" onClick={() => setInspectorOpen((open) => !open)} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
+            <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
             <button type="button" onClick={() => void sendPrivate()} disabled={sending} className="btn btn-sol">{sending ? "Enviando…" : "Enviar estudo privado"}</button>
           </>}
         </div>
       )}
 
-      {message && <p role={error ? "alert" : "status"} className={`mt-3 rounded-2xl p-3 text-sm font-semibold ${error ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
+      {message && <p role={error ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${error ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
       {tab === "composition" ? (
         <MusicCompositionStudio instruments={items} />
       ) : tab === "public" ? (
+        <>
+        <div className="mt-4 rounded-3xl border border-tinta/10 bg-white p-3 sm:hidden">
+          <label className="min-w-0 text-[11px] font-bold text-tinta/65">Instrumento
+            <select className="input mt-1" value={selected} onChange={(event) => { const id = event.target.value as Voice; setSelected(id); const next = items.find((item) => item.id === id); setSelectedSlotId(next?.soundSlots[0]?.id ?? ""); setMessage(""); }} aria-label="Instrumento público">
+              {items.map((instrument) => <option key={instrument.id} value={instrument.id}>{instrument.name}</option>)}
+            </select>
+          </label>
+        </div>
         <div className={`studio-grid mt-4 ${inspectorOpen ? "" : "studio-grid-no-inspector"}`}>
-          <aside className="studio-rail" aria-label="Instrumentos">
+          <aside className="studio-rail min-w-0" aria-label="Instrumentos">
             <div className="rounded-3xl border border-tinta/10 bg-areia/50 p-3">
               <h3 className="font-display text-lg text-lago">Instrumentos</h3>
               <div className="studio-rail-list mt-2">
@@ -796,7 +810,7 @@ export default function MusicStudioAdmin() {
             </div>
           </aside>
 
-          <main className="min-w-0 rounded-3xl border border-tinta/10 bg-white p-4" aria-label={`Editor de ${current.name}`}>
+          <main className="min-w-0 rounded-3xl border border-tinta/10 bg-white p-3 sm:p-4" aria-label={`Editor de ${current.name}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h3 className="font-display text-2xl text-lago">{current.name}</h3><p className="text-xs text-tinta/60">{currentSlot ? `Som: ${currentSlot.name}` : "Sem tipo de som"} · passo selecionado: {selectedStep + 1}</p></div>
               {tabBar}
@@ -817,7 +831,7 @@ export default function MusicStudioAdmin() {
                     <span className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-lago">Sequenciador · 4 tempos</span>
                     <span className="rounded-full bg-white/80 px-3 py-1 text-[10px] font-bold text-tinta/60">16 semicolcheias · toque para alternar e ouvir</span>
                   </div>
-                  {selected === "guira" ? (() => { const master = current.soundSlots.find((slot) => slot.id === "sound-1") ?? currentSlot; return <div className="music-step-grid w-full min-w-0" style={{ ...STEP_GRID_STYLE, gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }} role="group" aria-label="Sequenciador de reco-reco com 16 passos">{Array.from({ length: 16 }, (_, index) => { const value = master.guiraEvents?.[index * 3] ?? 0; const isContinuation = index > 0 && (master.guiraEvents?.[(index - 1) * 3] ?? 0) === 2; return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateGuiraCell("public", index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${value === 2 ? "arrasto de 2 dos 16 tempos" : value === 1 ? "seco de 1 dos 16 tempos" : isContinuation ? "continuação do arrasto, sem som próprio" : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent ring-2 ring-sol" : isContinuation ? "step-pad-accent opacity-60" : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>; })() : <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador em duas fileiras horizontais de oito passos">{currentSlot.pattern.map((value, index) => { const gesture = value === 0 ? "silêncio" : value === 2 ? "acento" : "toque normal"; return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateSlotCell(index); }} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""} ${index % 4 === 0 ? "step-pad-beat" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>}
+                  {selected === "guira" ? (() => { const master = current.soundSlots.find((slot) => slot.id === "sound-1") ?? currentSlot; return <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador de reco-reco com 16 passos">{Array.from({ length: 16 }, (_, index) => { const value = master.guiraEvents?.[index * 3] ?? 0; const isContinuation = index > 0 && (master.guiraEvents?.[(index - 1) * 3] ?? 0) === 2; return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateGuiraCell("public", index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${value === 2 ? "arrasto de 2 dos 16 tempos" : value === 1 ? "seco de 1 dos 16 tempos" : isContinuation ? "continuação do arrasto, sem som próprio" : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? `step-pad-accent ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}` : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}` : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>; })() : <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador em duas fileiras horizontais de oito passos">{currentSlot.pattern.map((value, index) => { const gesture = value === 0 ? "silêncio" : value === 2 ? "acento" : "toque normal"; return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateSlotCell(index); }} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${previewStep === index ? "step-pad-playing" : ""} ${index % 4 === 0 ? "step-pad-beat" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>}
                   {selected === "guira" ? <div className="mt-4 rounded-xl bg-white/80 p-3"><p className="text-xs font-extrabold text-lago">Reco-reco · só 2 toques</p><p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique para alternar: silêncio, seco e arrasto. O seco ocupa 1 dos 16 tempos; o arrasto ocupa 2 dos 16 tempos, e o tempo seguinte fica como continuação, sem som próprio. No passo 16 só cabe o seco.</p><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Seco · 1 tempo</span><span className="text-sol-700">■ Arrasto · 2 tempos</span></div></div> : <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Toque normal</span><span className="text-sol-700">■ Acento</span><span className="text-tinta/45">Toque em uma célula para ouvir o timbre.</span></div>}
                 </div>
               </> : <p className="mt-4 rounded-2xl bg-areia p-5 text-sm text-tinta/70">Adicione um tipo de som no inspetor para começar a montar a batida.</p>}
@@ -834,7 +848,7 @@ export default function MusicStudioAdmin() {
             )}
           </main>
 
-          {inspectorOpen && <aside className="studio-inspector space-y-4" aria-label="Inspetor do instrumento">
+          {inspectorOpen && <aside className="studio-inspector min-w-0 space-y-4" aria-label="Inspetor do instrumento">
             <div className="rounded-3xl border border-lago/20 bg-white p-4">
               <p className="text-sm font-bold text-lago">Biblioteca de percussão real · CC0</p>
               <p className="mt-1 text-xs leading-relaxed text-tinta/65">Importa gravações livres de surdo, dobra e martelo (com afinação), repinique, caixa, ganzá/chocalho e agogô para o banco do estúdio. Sons e padrões personalizados são preservados. O timbal baiano continua sintético até haver gravação redistribuível — sem substituto cubano.</p>
@@ -860,8 +874,8 @@ export default function MusicStudioAdmin() {
                 <option value="synth">Sintético · timbre configurável</option><option value="sample">Gravação real · arquivo enviado</option>
               </select>
               {currentSlot.source === "sample" ? <div className="rounded-xl bg-areia p-3">
-                <p className="text-sm font-semibold text-tinta">{hasSample ? sampleNames[`${selected}:${currentSlot.id}`] : "Ainda não há gravação neste tipo de som."}</p>
-                {hasSample && <audio key={`${selected}-${currentSlot.id}-${sampleNames[`${selected}:${currentSlot.id}`]}`} controls preload="none" className="mt-2 w-full" src={`/api/music/${selected}/sounds/${currentSlot.id}/sample`} />}
+                <p className="break-words text-sm font-semibold text-tinta">{hasSample ? sampleNames[`${selected}:${currentSlot.id}`] : "Ainda não há gravação neste tipo de som."}</p>
+                {hasSample && <audio key={`${selected}-${currentSlot.id}-${sampleNames[`${selected}:${currentSlot.id}`]}`} controls preload="none" className="mt-2 w-full max-w-full min-w-0" src={`/api/music/${selected}/sounds/${currentSlot.id}/sample`} />}
                 {hasSample && <div className="mt-4 grid gap-4 rounded-xl bg-white p-3">
                   <label className="text-xs font-bold text-tinta/75">Pitch · {currentSlot.samplePlayback.pitchSemitones > 0 ? "+" : ""}{currentSlot.samplePlayback.pitchSemitones} semitons
                     <input className="mt-2 w-full accent-[#28799F]" type="range" min="-24" max="24" step="1" value={currentSlot.samplePlayback.pitchSemitones} onChange={(event) => updateSlot((slot) => ({ ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: Number(event.target.value) } }))} />
@@ -872,7 +886,7 @@ export default function MusicStudioAdmin() {
                     <span className="mt-1 block font-normal text-tinta/50">0 = tocar a gravação até o fim</span>
                   </label>}
                 </div>}
-                <input aria-label="Enviar gravação de áudio" className="mt-3 block w-full text-sm file:mr-3 file:rounded-xl file:border-0 file:bg-lago file:px-3 file:py-2 file:font-semibold file:text-creme" type="file" accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.aac,.flac,.aiff" disabled={uploading} onChange={(event) => void uploadSample(event.target.files?.[0])} />
+                <input aria-label="Enviar gravação de áudio" className="mt-3 block w-full max-w-full min-w-0 text-sm file:mr-3 file:rounded-xl file:border-0 file:bg-lago file:px-3 file:py-2 file:font-semibold file:text-creme" type="file" accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.aac,.flac,.aiff" disabled={uploading} onChange={(event) => void uploadSample(event.target.files?.[0])} />
                 <p className="mt-2 text-xs text-tinta/60">WAV, MP3, OGG, WebM, M4A/AAC, FLAC ou AIFF · até 5 MB por tipo de som.</p>
                 {hasSample && <button type="button" onClick={() => void removeSample()} disabled={uploading} className="mt-2 text-sm font-bold text-sol-700 underline">Remover esta gravação</button>}
               </div> : <div className="rounded-xl bg-areia p-3">
@@ -918,9 +932,18 @@ export default function MusicStudioAdmin() {
             <p className="text-xs text-tinta/55">“Salvar e publicar” no transporte aplica as alterações para todos os visitantes.</p>
           </aside>}
         </div>
+        </>
       ) : (
+        <>
+        <div className="mt-4 rounded-3xl border border-tinta/10 bg-white p-3 sm:hidden">
+          <label className="min-w-0 text-[11px] font-bold text-tinta/65">Instrumento do estudo
+            <select className="input mt-1" value={privateVoice} onChange={(event) => selectPrivateVoice(event.target.value as Voice)} aria-label="Instrumento do estudo privado">
+              {INSTRUMENTS.map((instrument) => <option key={instrument.id} value={instrument.id}>{instrument.name}</option>)}
+            </select>
+          </label>
+        </div>
         <div className={`studio-grid mt-4 ${inspectorOpen ? "" : "studio-grid-no-inspector"}`}>
-          <aside className="studio-rail" aria-label="Instrumentos do estudo">
+          <aside className="studio-rail min-w-0" aria-label="Instrumentos do estudo">
             <div className="rounded-3xl border border-tinta/10 bg-areia/50 p-3">
               <h3 className="font-display text-lg text-lago">Instrumento do estudo</h3>
               <p className="text-[11px] text-tinta/55">Trocar de instrumento copia a configuração pública dele para o rascunho.</p>
@@ -941,7 +964,7 @@ export default function MusicStudioAdmin() {
             </div>
           </aside>
 
-          <main className="min-w-0 rounded-3xl border border-tinta/10 bg-white p-4" aria-label="Editor do estudo privado">
+          <main className="min-w-0 rounded-3xl border border-tinta/10 bg-white p-3 sm:p-4" aria-label="Editor do estudo privado">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h3 className="font-display text-2xl text-lago">Montar estudo para integrantes</h3><p className="text-xs text-tinta/60">Versão específica de um instrumento, só para alunos ou músicos escolhidos · passo {selectedStep + 1}</p></div>
               {tabBar}
@@ -955,7 +978,7 @@ export default function MusicStudioAdmin() {
               </div>
               <div className="mt-3 rounded-2xl border border-lago/10 bg-areia/55 p-3 sm:p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-lago">Prévia do estudo · 4 tempos</span><button type="button" onClick={() => void previewPrivateArrangement()} className="rounded-full bg-lago px-3 py-1.5 text-[11px] font-bold text-white">{privatePreviewStep >= 0 ? "■ Parar" : "▶ Ouvir batida + melodia"}</button></div>
-                {privateCurrentSlot ? (privateVoice === "guira" ? (() => { const master = privateSoundSlots.find((slot) => slot.id === "sound-1") ?? privateCurrentSlot; return <div className="music-step-grid w-full min-w-0" style={{ ...STEP_GRID_STYLE, gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }} role="group" aria-label="Sequenciador de reco-reco com 16 passos">{Array.from({ length: 16 }, (_, index) => { const value = master.guiraEvents?.[index * 3] ?? 0; const isContinuation = index > 0 && (master.guiraEvents?.[(index - 1) * 3] ?? 0) === 2; return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateGuiraCell("private", index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${value === 2 ? "arrasto de 2 dos 16 tempos" : value === 1 ? "seco de 1 dos 16 tempos" : isContinuation ? "continuação do arrasto, sem som próprio" : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent ring-2 ring-sol" : isContinuation ? "step-pad-accent opacity-60" : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>; })() : <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Batida privada em duas fileiras de oito passos">{privateCurrentSlot.pattern.map((value, index) => <button key={index} type="button" onClick={() => { setSelectedStep(index); updatePrivateCell(index); }} aria-label={`Passo ${index + 1}: ${value === 2 ? "acento" : value === 1 ? "toque normal" : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>)}</div>) : <p className="rounded-xl bg-white p-4 text-sm text-tinta/65">O instrumento vocal utiliza a composição musical, sem uma grade de percussão.</p>}
+                {privateCurrentSlot ? (privateVoice === "guira" ? (() => { const master = privateSoundSlots.find((slot) => slot.id === "sound-1") ?? privateCurrentSlot; return <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador de reco-reco com 16 passos">{Array.from({ length: 16 }, (_, index) => { const value = master.guiraEvents?.[index * 3] ?? 0; const isContinuation = index > 0 && (master.guiraEvents?.[(index - 1) * 3] ?? 0) === 2; return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateGuiraCell("private", index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${value === 2 ? "arrasto de 2 dos 16 tempos" : value === 1 ? "seco de 1 dos 16 tempos" : isContinuation ? "continuação do arrasto, sem som próprio" : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? `step-pad-accent ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}` : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}` : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>; })}</div>; })() : <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Batida privada em duas fileiras de oito passos">{privateCurrentSlot.pattern.map((value, index) => <button key={index} type="button" onClick={() => { setSelectedStep(index); updatePrivateCell(index); }} aria-label={`Passo ${index + 1}: ${value === 2 ? "acento" : value === 1 ? "toque normal" : "silêncio"}`} aria-pressed={value !== 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${privatePreviewStep === index ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>)}</div>) : <p className="rounded-xl bg-white p-4 text-sm text-tinta/65">O instrumento vocal utiliza a composição musical, sem uma grade de percussão.</p>}
                 {privateVoice === "guira" && privateCurrentSlot && <div className="mt-4 rounded-xl bg-white p-3"><p className="text-xs font-extrabold text-lago">Reco-reco · só 2 toques</p><p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique para alternar: silêncio, seco e arrasto. O seco ocupa 1 dos 16 tempos; o arrasto ocupa 2 dos 16 tempos, e o tempo seguinte fica como continuação, sem som próprio. No passo 16 só cabe o seco.</p><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Seco · 1 tempo</span><span className="text-sol-700">■ Arrasto · 2 tempos</span></div></div>}
                 <p className="mt-3 text-[11px] text-tinta/55">A prévia completa combina todos os tipos de som selecionados com a melodia, os acordes e a batida base da guitarra, quando existirem.</p>
               </div>
@@ -972,7 +995,7 @@ export default function MusicStudioAdmin() {
             )}
           </main>
 
-          {inspectorOpen && <aside className="studio-inspector space-y-4" aria-label="Inspetor do estudo privado">
+          {inspectorOpen && <aside className="studio-inspector min-w-0 space-y-4" aria-label="Inspetor do estudo privado">
             <div className="space-y-3 rounded-3xl border border-tinta/10 p-4">
               <h4 className="font-display text-lg text-lago">Dados do estudo</h4>
               <div>
@@ -1029,13 +1052,26 @@ export default function MusicStudioAdmin() {
               <p className="mt-1 text-xs text-tinta/65">Estudos privados, só para os IDs destinatários.</p>
               <div className="mt-3 space-y-3">
                 {assignments.length ? assignments.map((assignment) => <div key={assignment.id} className="rounded-2xl bg-white p-3">
-                  <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate font-bold text-tinta">{assignment.title}</p><p className="text-xs text-tinta/60">{assignment.audience === "oficina" ? "Oficina BSP" : "Profissional"} · {assignment.instrument} · {assignment.recipientMemberId}</p><p className="mt-1 text-xs text-tinta/45">{new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" onClick={() => void deleteAssignment(assignment.id)} className="text-xs font-bold text-sol-700 underline">Excluir</button></div>
+                  <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate font-bold text-tinta">{assignment.title}</p><p className="break-words text-xs text-tinta/60">{assignment.audience === "oficina" ? "Oficina BSP" : "Profissional"} · {assignment.instrument} · {assignment.recipientMemberId}</p><p className="mt-1 text-xs text-tinta/45">{new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" onClick={() => void deleteAssignment(assignment.id)} className="text-xs font-bold text-sol-700 underline">Excluir</button></div>
                 </div>) : <p className="rounded-2xl bg-white p-3 text-sm text-tinta/60">Nenhum estudo enviado por enquanto.</p>}
               </div>
             </div>
           </aside>}
         </div>
+        </>
       )}
+      {tab !== "composition" && <div className="studio-mobile-bar" aria-label="Transporte rápido">
+        {tab === "public" ? <>
+          <button type="button" onClick={() => void previewPublicArrangement()} className="btn btn-sol" aria-label={previewStep >= 0 ? "Parar a prévia" : `Pré-ouvir o arranjo de ${current.name}`}>{previewStep >= 0 ? "■ Parar" : "▶ Ouvir"}</button>
+          <span className="shrink-0 text-[11px] font-bold text-creme/80">{BPM_DEFAULT} BPM</span>
+          <button type="button" onClick={() => void savePublic()} disabled={saving || loading} className="btn btn-creme">{saving ? "Salvando…" : "Salvar"}</button>
+        </> : <>
+          <button type="button" onClick={() => void previewPrivateArrangement()} className="btn btn-sol" aria-label={privatePreviewStep >= 0 ? "Parar a prévia do estudo" : "Pré-ouvir o estudo privado"}>{privatePreviewStep >= 0 ? "■ Parar" : "▶ Ouvir"}</button>
+          <span className="shrink-0 text-[11px] font-bold text-creme/80">{privateBpm} BPM</span>
+          <button type="button" onClick={() => void sendPrivate()} disabled={sending} className="btn btn-creme">{sending ? "Enviando…" : "Enviar"}</button>
+        </>}
+        <button type="button" onClick={() => document.getElementById("studio-admin-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais ↑</button>
+      </div>}
       {loading && <p className="mt-4 text-sm text-tinta/60">Carregando configurações e materiais…</p>}
       {uploading && <p className="mt-3 text-sm font-semibold text-lago">Processando gravação de áudio…</p>}
     </section>

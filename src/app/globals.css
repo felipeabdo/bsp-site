@@ -145,6 +145,7 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
@@ -152,7 +153,7 @@ body {
   color: var(--color-tinta);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Skeletons de carregamento: usados tanto no fallback de navegação quanto nas fotos. */
@@ -1993,4 +1994,116 @@ textarea.input {
 }
 ::placeholder {
   color: rgba(40, 121, 159, 0.48);
+}
+
+
+/* ---------- Estúdio musical no celular (< 640px) ----------
+   Uma coluna, sem rolador horizontal interno: grade/pauta/acordes em
+   4×4 (uma linha = um tempo), trilhos quebram linha e o transporte
+   completo fica estático (a barra compacta fixa no rodapé da seção
+   cuida de tocar/salvar). Nada aqui vale para >= 640px. */
+.studio-mobile-bar { display: none; }
+@media (max-width: 639.98px) {
+  .studio-page { padding-inline: 0.5rem; }
+  .settings-nav { flex-wrap: wrap; overflow-x: visible; }
+  .settings-nav > a { flex: 1 1 auto; padding: 0.55rem 0.7rem; text-align: center; }
+  .studio-scope, .studio-scope * { box-sizing: border-box; }
+  .studio-scope { min-width: 0; max-width: 100%; }
+  .studio-scope :where(div, aside, main, section, label, fieldset) { min-width: 0; }
+  .studio-scope :where(select, input, textarea, audio) { max-width: 100%; min-width: 0; }
+  .studio-scope :where(select, input:not([type="range"]):not([type="checkbox"]), textarea) { font-size: 1rem; }
+  .studio-scope input[type="file"] { width: 100%; }
+  .studio-scope audio { width: 100%; }
+  .studio-scope .btn {
+    min-height: 2.75rem;
+    padding: 0.65rem 0.9rem;
+    font-size: 0.875rem;
+    white-space: normal;
+    text-align: center;
+  }
+  .studio-scope .studio-tab { flex: 1 1 calc(50% - 0.25rem); min-height: 2.75rem; padding-inline: 0.5rem; }
+  .studio-scope .input { padding: 0.65rem 0.85rem; }
+  .studio-transport { position: static; padding: 0.75rem; scroll-margin-top: 8.5rem; }
+  .studio-grid { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .studio-grid > main { order: 1; }
+  .studio-grid > .studio-rail { order: 2; }
+  .studio-grid > .studio-inspector { order: 3; }
+  .studio-rail, .studio-inspector { min-width: 0; max-width: 100%; }
+  .studio-rail-list { flex-wrap: wrap; overflow-x: visible; padding-bottom: 0; }
+  .studio-rail-list > * { flex: 1 1 calc(50% - 0.25rem); min-width: 0; }
+  .studio-rail-item { min-height: 2.75rem; }
+  /* Grade de 16 passos: 4×4, uma linha por tempo, pads grandes. */
+  .music-step-grid, .step-grid-16 {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    grid-template-rows: repeat(4, minmax(52px, auto)) !important;
+    gap: 6px !important;
+    max-width: 100%;
+  }
+  .music-step-grid > .step-pad, .step-grid-16 > .step-pad { min-height: 52px; }
+  .step-pad { position: relative; }
+  .step-pad-count { font-size: 0.85rem; }
+  .step-pad-subdivision { font-size: 0.65rem; }
+  /* Reco-reco: arrasto que cruza a linha (passos 4/8/12 → 5/9/13)
+     continua óbvio com seta de quebra nos dois pads. */
+  .step-pad-drag-wrap::after {
+    content: "⤵";
+    position: absolute; right: 0.3rem; bottom: 0.15rem;
+    font-size: 0.95rem; font-weight: 900; line-height: 1;
+  }
+  .step-pad-continuation-wrap::before {
+    content: "⤴ continua";
+    position: absolute; left: 0.3rem; top: 0.15rem;
+    font-size: 0.55rem; font-weight: 900; line-height: 1; letter-spacing: 0.02em;
+  }
+  .studio-chord-track { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4rem; }
+  .studio-chord-cell { min-height: 3.25rem; }
+  .studio-guitar-base { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  .studio-guitar-base > button { min-height: 2.75rem; }
+  /* Pauta fatiada em sistemas de 4 passos: sem rolagem lateral. */
+  .studio-stave-scroll { overflow-x: visible; padding-bottom: 0; }
+  .studio-stave-svg { width: 100%; max-width: 100%; height: auto; }
+  /* Lanes trilhas × partes: blocos empilhados, células quebram linha. */
+  .studio-lanes { overflow-x: visible; }
+  .studio-lane-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); gap: 0.25rem; }
+  .studio-lane-sections > button { min-height: 2.5rem; }
+  .studio-lane-row { display: block; }
+  .studio-lane-name { width: auto; padding-right: 0; }
+  .studio-lane-name button { min-width: 2.5rem; min-height: 2.5rem; }
+  .studio-lane-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.5rem, 1fr)); gap: 0.25rem; margin-top: 0.25rem; }
+  .studio-lane-cells > button { min-height: 2.5rem; }
+  /* Mixer / inspetor sem estourar */
+  .studio-scope .w-44, .studio-scope .w-40 { width: 100%; }
+  .studio-scope .min-w-44, .studio-scope .min-w-40 { min-width: 0; }
+  /* Barra compacta fixa no rodapé da seção do estúdio. */
+  .studio-mobile-bar {
+    display: flex;
+    position: sticky;
+    bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+    z-index: 40;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    padding: 0.5rem;
+    border-radius: 1.5rem;
+    background: var(--color-tinta);
+    color: var(--color-creme);
+    box-shadow: 0 14px 34px rgba(14, 46, 62, 0.35);
+  }
+  .studio-mobile-bar .btn { flex: 1 1 auto; min-width: 0; padding-inline: 0.55rem; }
+  .studio-mobile-bar { gap: 0.35rem; padding: 0.4rem; }
+  .studio-mobile-bar label { font-size: 0; }
+  .studio-mobile-bar input { width: 3.5rem; padding-inline: 0.25rem; font-size: 0.875rem; }
+  .studio-mobile-bar > span { display: none; }
+  .studio-composition { display: flex; flex-direction: column; }
+  .studio-composition > .studio-lanes { order: 5; }
+  .studio-composition > .studio-mixer { order: 6; }
+  .studio-composition > .studio-grid { order: 4; }
+  .studio-composition > .studio-mobile-selector { order: 3; }
+  .studio-composition > .studio-mobile-bar { order: 7; align-self: stretch; }
+}
+@media (min-width: 640px) {
+  .studio-lane-sections { display: flex; gap: 0.25rem; margin-left: calc(9rem + 0.25rem); }
+  .studio-lane-row { display: flex; align-items: center; gap: 0.25rem; }
+  .studio-lane-name { display: flex; width: 9rem; flex-shrink: 0; align-items: center; gap: 0.25rem; padding-right: 0.25rem; }
+  .studio-lane-cells { display: flex; flex: 1 1 auto; gap: 0.25rem; min-width: 0; }
 }

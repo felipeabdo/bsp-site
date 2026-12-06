@@ -54,7 +54,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
       </section>
 
       <div className="section-pad sticky top-[68px] z-30 bg-creme/95 py-3 backdrop-blur">
-        <nav className="container-bsp no-scrollbar flex gap-2 overflow-x-auto" aria-label="Seções das configurações">
+        <nav className="settings-nav container-bsp no-scrollbar flex gap-2 overflow-x-auto" aria-label="Seções das configurações">
           {tabs.map((t) => (
             <Link
               key={t.key}
@@ -68,7 +68,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
         </nav>
       </div>
 
-      <section className="section-pad py-10 sm:py-14">
+      <section className={`section-pad py-10 sm:py-14 ${aba === "estudio" ? "studio-page" : ""}`}>
         <div className="container-bsp">
           {aba === "perfil" && <ProfileForm user={user} />}
           {aba === "estudio" && admin && <MusicStudioAdmin />}
