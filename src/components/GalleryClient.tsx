@@ -35,7 +35,7 @@ export default function GalleryClient() {
             key={a}
             onClick={() => setAlbum(a)}
             className={`shrink-0 rounded-full px-5 py-2.5 font-semibold transition ${
-              album === a ? "bg-sol text-creme shadow-[0_5px_0_var(--color-sol-600)]" : "bg-white ring-1 ring-tinta/10 hover:bg-sol-100"
+              album === a ? "bg-sol text-creme shadow-[0_10px_24px_rgba(249,131,78,0.28)]" : "bg-white ring-1 ring-tinta/10 hover:bg-sol-100"
             }`}
           >
             {a}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { LogoMark, Spiral, Wordmark } from "@/components/art";
+import NotificationBell from "@/components/NotificationBell";
 import { MemberImage } from "@/components/silhouettes";
 import { NAV, SITE } from "@/lib/site";
 
@@ -96,6 +97,8 @@ export default function Header({ user }: { user: HeaderUser }) {
   const name = user ? user.stageName?.split(" ")[0] || user.firstName : "";
   const currentPageLabel = (() => {
     if (pathname.startsWith("/area-integrante")) return "Minha área";
+    if (pathname.startsWith("/conversas")) return "Conversas";
+    if (pathname.startsWith("/notificacoes")) return "Notificações";
     if (pathname.startsWith("/configuracoes")) return "Configurações";
     if (pathname.startsWith("/eventos/leitor")) return "Leitor de eventos";
     if (pathname === "/entrar") return "Acesso";
@@ -129,9 +132,12 @@ export default function Header({ user }: { user: HeaderUser }) {
 
           <nav className="hidden items-center gap-1 min-[1181px]:flex" aria-label="Principal">
             {user ? (
-              <Link href="/area-integrante" aria-current="page" className="relative rounded-full bg-lago px-4 py-2 text-[0.9rem] font-extrabold text-creme">
-                Área do Integrante
-              </Link>
+              <>
+                <Link href="/area-integrante" aria-current={isActive("/area-integrante") ? "page" : undefined} className="relative rounded-full bg-lago px-4 py-2 text-[0.9rem] font-extrabold text-creme">
+                  Área do Integrante
+                </Link>
+                <ChatNavLink active={isActive("/conversas")} />
+              </>
             ) : NAV.map((item) => (
               <Link
                 key={item.href}
@@ -147,15 +153,16 @@ export default function Header({ user }: { user: HeaderUser }) {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {user && <NotificationBell />}
             {user ? (
               <div className="relative" ref={menuRef}>
                 <button
                   onClick={() => setMenu((v) => !v)}
-                  className="header-user-trigger rounded-full border-[2.5px] border-[#0E2E3E] bg-white font-extrabold shadow-[3px_3px_0_#0E2E3E] transition hover:-translate-y-0.5"
+                  className="header-user-trigger rounded-full border border-[#0E2E3E]/10 bg-white font-extrabold shadow-[0_8px_20px_rgba(14,46,62,0.12)] transition hover:-translate-y-0.5"
                   aria-haspopup="menu"
                   aria-expanded={menu}
                 >
-                  <span className="header-user-avatar relative overflow-hidden rounded-full border-2 border-[#0E2E3E] bg-lago-100">
+                  <span className="header-user-avatar relative overflow-hidden rounded-full border border-[#0E2E3E]/15 bg-lago-100">
                     <MemberImage member={user} kind="portrait" className="block h-full w-full object-cover object-center" />
                   </span>
                   <span className="header-user-name hidden text-sm min-[768px]:block">{name}</span>
@@ -163,12 +170,14 @@ export default function Header({ user }: { user: HeaderUser }) {
                 {menu && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-3 w-64 animate-fade overflow-hidden rounded-3xl border-[2.5px] border-[#0E2E3E] bg-white p-2 shadow-[6px_6px_0_#0E2E3E]"
+                    className="absolute right-0 mt-3 w-64 animate-fade overflow-hidden rounded-3xl border border-[#0E2E3E]/10 bg-white p-2 shadow-[0_16px_40px_rgba(14,46,62,0.12)]"
                   >
                     <div className="mb-1 rounded-2xl bg-lago px-4 py-3 text-creme">
                       <p className="text-xs uppercase tracking-widest opacity-80">Integrante</p>
                       <p className="font-display text-2xl">{user.memberId}</p>
                     </div>
+                    <MenuLink href="/conversas" label="Conversas" />
+                    <MenuLink href="/notificacoes" label="Notificações" />
                     <MenuLink href="/configuracoes?aba=perfil" label="Configurações" />
                     <MenuLink href="/configuracoes?aba=fotos" label="Minhas fotos" />
                     <MenuLink href="/configuracoes?aba=carteirinha" label="Minha carteirinha" />
@@ -238,7 +247,14 @@ export default function Header({ user }: { user: HeaderUser }) {
           </div>
 
           <ul className="my-7 flex flex-1 flex-col justify-center px-0 sm:my-10">
-            {(user ? [{ href: "/area-integrante", label: "Área do Integrante" }] : NAV).map((item, i) => (
+            {(user
+              ? [
+                  { href: "/area-integrante", label: "Área do Integrante" },
+                  { href: "/conversas", label: "Conversas" },
+                  { href: "/notificacoes", label: "Notificações" },
+                ]
+              : NAV
+            ).map((item, i) => (
               <li
                 key={item.href}
                 style={{ transitionDelay: open ? `${250 + i * 60}ms` : "0ms" }}
@@ -277,6 +293,51 @@ function MenuLink({ href, label }: { href: string; label: string }) {
   return (
     <Link href={href} role="menuitem" className="block rounded-2xl px-4 py-2.5 text-sm font-extrabold hover:bg-sol-100">
       {label}
+    </Link>
+  );
+}
+
+/** Link "Conversas" com contador de mensagens não lidas (polling leve). */
+function ChatNavLink({ active }: { active: boolean }) {
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const response = await fetch("/api/chat/unread", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = (await response.json()) as { unread?: number };
+        if (!cancelled) setUnread(typeof data.unread === "number" ? data.unread : 0);
+      } catch {
+        // Sem selo se a API falhar (ex.: migration ainda não aplicada).
+      }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("bsp:chat-changed", refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("bsp:chat-changed", refresh);
+    };
+  }, []);
+
+  return (
+    <Link
+      href="/conversas"
+      aria-current={active ? "page" : undefined}
+      aria-label={unread > 0 ? `Conversas, ${unread} mensagens não lidas` : "Conversas"}
+      className={`relative rounded-full px-3 py-2 text-[0.9rem] font-extrabold transition-colors 2xl:px-4 2xl:text-[0.95rem] ${
+        active ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-600"
+      }`}
+    >
+      Conversas
+      {unread > 0 && (
+        <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-creme bg-sol px-1 text-[0.65rem] font-extrabold text-white">
+          {unread > 99 ? "99+" : unread}
+        </span>
+      )}
     </Link>
   );
 }

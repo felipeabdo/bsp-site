@@ -1,8 +1,12 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
+  index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
@@ -177,4 +181,118 @@ export const eventCheckIns = pgTable(
     scannedAt: timestamp("scanned_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("event_check_ins_event_user_idx").on(t.eventId, t.userId)],
+);
+
+
+// ---------------------------------------------------------------------------
+// Chat entre integrantes logados e notificações da administração.
+// Tabelas aditivas (migration 0004_chat_e_notificacoes.sql). Nada aqui altera
+// as tabelas existentes.
+// ---------------------------------------------------------------------------
+
+/**
+ * Conversa direta entre duas pessoas. O par é guardado ordenado
+ * (userLowId < userHighId) para o índice único impedir duplicatas
+ * independentemente de quem iniciou a conversa.
+ */
+export const chatConversations = pgTable(
+  "chat_conversations",
+  {
+    id: serial("id").primaryKey(),
+    userLowId: integer("user_low_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    userHighId: integer("user_high_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("chat_conversations_pair_idx").on(t.userLowId, t.userHighId),
+    check("chat_conversations_pair_order_check", sql`${t.userLowId} < ${t.userHighId}`),
+    index("chat_conversations_low_updated_idx").on(t.userLowId, t.updatedAt),
+    index("chat_conversations_high_updated_idx").on(t.userHighId, t.updatedAt),
+  ],
+);
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    senderId: integer("sender_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    readAt: timestamp("read_at"),
+  },
+  (t) => [
+    check(
+      "chat_messages_body_length_check",
+      sql`char_length(btrim(${t.body})) BETWEEN 1 AND 2000`,
+    ),
+    index("chat_messages_conversation_created_idx").on(t.conversationId, t.createdAt, t.id),
+    index("chat_messages_unread_idx")
+      .on(t.conversationId, t.senderId)
+      .where(sql`${t.readAt} is null`),
+  ],
+);
+
+/**
+ * Notificação enviada pela administração. `audienceLabel` descreve em texto
+ * para quem foi (ex.: "Todas as pessoas cadastradas", "Naipe: Surdo"); os
+ * destinatários concretos ficam em notification_recipients, um por pessoa,
+ * para a leitura ser persistida individualmente.
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    authorId: integer("author_id").references(() => users.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    audienceType: text("audience_type").notNull(), // all | category | instrument | users
+    audienceLabel: text("audience_label").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "notifications_title_length_check",
+      sql`char_length(btrim(${t.title})) BETWEEN 1 AND 120`,
+    ),
+    check(
+      "notifications_body_length_check",
+      sql`char_length(btrim(${t.body})) BETWEEN 1 AND 2500`,
+    ),
+    check(
+      "notifications_audience_type_check",
+      sql`${t.audienceType} IN ('all', 'category', 'instrument', 'users')`,
+    ),
+    index("notifications_created_idx").on(t.createdAt),
+  ],
+);
+
+export const notificationRecipients = pgTable(
+  "notification_recipients",
+  {
+    notificationId: integer("notification_id")
+      .notNull()
+      .references(() => notifications.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    readAt: timestamp("read_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.notificationId, t.userId] }),
+    index("notification_recipients_user_unread_idx")
+      .on(t.userId)
+      .where(sql`${t.readAt} is null`),
+    index("notification_recipients_user_created_idx").on(t.userId, t.createdAt),
+  ],
 );

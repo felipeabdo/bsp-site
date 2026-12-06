@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
+import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import {
   BPM_DEFAULT,
+  DEFAULT_SONG_MIXER,
+  DEFAULT_TRACK_MIXER,
   EMPTY_COMPOSITION,
   INSTRUMENTS,
   createDefaultSoundSlot,
@@ -14,9 +17,10 @@ import {
   type SongSection,
   type SongTrack,
   type SoundSlot,
+  type TrackMixer,
   type Voice,
 } from "@/lib/music";
-import { startSongArrangementPreview } from "@/lib/music-preview";
+import { outOfRangeNotes, startSongArrangementPreview } from "@/lib/music-preview";
 
 type StudioInstrument = {
   id: Voice;
@@ -34,6 +38,63 @@ type SavedSong = {
 };
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
+
+// Reco-reco no estúdio de composição: só 2 toques.
+// Seco = 1 dos 16 tempos (pattern 1, sem arrasto). Arrastado = 2 dos
+// 16 tempos (scrapeSteps 2; pattern 1 ao editar, 2 após
+// normalizar uma composição salva) e ocupa o passo em que começa
+// e o passo seguinte. O passo seguinte é a "continuação" do
+// arrasto: não tem som próprio e não começa outro toque.
+const GUIRA_DRAG_SCRAPE_STEPS = 2;
+
+type GuiraCellKind = "empty" | "dry" | "drag" | "continuation";
+
+function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
+  const value = slot.pattern[index] ?? 0;
+  const scrape = slot.scrapeSteps?.[index] ?? 0;
+  // Após carregar uma composição salva, o arrastado volta com pattern 2
+  // (legacyPattern guarda o tipo do evento); o que define o arrasto é
+  // scrapeSteps > 0, não o valor do pattern.
+  if (value > 0 && scrape > 0) return "drag";
+  if (value > 0) return "dry";
+  if (index > 0) {
+    const prevValue = slot.pattern[index - 1] ?? 0;
+    const prevScrape = slot.scrapeSteps?.[index - 1] ?? 0;
+    if (prevValue > 0 && prevScrape > 0) return "continuation";
+  }
+  return "empty";
+}
+
+// Eventos de reprodução derivados do painel de 16 passos: seco dura
+// 1 passo (0,25 tempo de compasso) e arrastado dura 2 passos (0,5),
+// como as raspadas curta e longa do guirá — o próximo ataque pode
+// vir logo depois da continuação, sem sobreposição.
+function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
+  const guiraEvents = Array(48).fill(0);
+  const guiraDurations = Array(48).fill(0);
+  let previousWasDrag = false;
+  for (let index = 0; index < 16; index++) {
+    if (!pattern[index] || previousWasDrag) { previousWasDrag = false; continue; }
+    const drag = (scrapeSteps[index] ?? 0) > 0 && index < 15;
+    guiraEvents[index * 3] = drag ? 2 : 1;
+    guiraDurations[index * 3] = drag ? 0.5 : 0.25;
+    previousWasDrag = drag;
+  }
+  return { guiraEvents, guiraDurations };
+}
+
+function syncGuiraSlot(slot: SoundSlot): SoundSlot {
+  if (slot.id !== "sound-1") return slot;
+  const scrapeSteps = Array.from({ length: 16 }, (_, index) => (slot.scrapeSteps?.[index] ?? 0) > 0 && index < 15 ? GUIRA_DRAG_SCRAPE_STEPS : 0);
+  const pattern = slot.pattern.map((value, index) => index > 0 && scrapeSteps[index - 1] > 0 && slot.pattern[index - 1] ? 0 : value);
+  return {
+    ...slot,
+    pattern,
+    scrapeSteps,
+    ...guiraEventsFromPattern(pattern, scrapeSteps),
+    guiraSubdivision: "straight" as const,
+  };
+}
 const STARTER_SECTIONS = ["Introdução", "Parte A", "Parte B", "Refrão", "Ponte", "Final"];
 
 function makeId() {
@@ -45,6 +106,8 @@ function cloneTrack(track: SongTrack): SongTrack {
       ...slot,
       pattern: [...slot.pattern],
       scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))],
+      guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined,
+      guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined,
       synth: { ...slot.synth },
       samplePlayback: { ...slot.samplePlayback },
     })),
@@ -53,12 +116,18 @@ function cloneTrack(track: SongTrack): SongTrack {
 }
 function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
   const soundSlots = instrument.soundSlots.length
-    ? instrument.soundSlots.map((slot) => ({ ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))], synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } }))
+    ? instrument.soundSlots.map((slot) => {
+        const copied = { ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))], guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined, guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined, synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } };
+        // No estúdio de composição o reco-reco segue o painel de
+        // 16 passos (seco 1 passo, arrastado 2 passos), mesmo que o
+        // arranjo público traga arrastos longos do editor avançado.
+        return instrument.id === "guira" ? syncGuiraSlot(copied) : copied;
+      })
     : instrument.id === "voz" ? [] : [createDefaultSoundSlot(INSTRUMENTS.find((item) => item.id === instrument.id)!)];
   return { soundSlots, composition: normalizeComposition(instrument.composition ?? EMPTY_COMPOSITION) };
 }
 function initialArrangement(): SongArrangement {
-  return { sections: [{ id: "section-intro", name: "Introdução", bars: 2, tracks: {} }] };
+  return { sections: [{ id: "section-intro", name: "Introdução", bars: 2, tracks: {} }], mixer: { ...DEFAULT_SONG_MIXER, tracks: {} } };
 }
 function durationLabel(totalBars: number, bpm: number) {
   const seconds = Math.round(totalBars * 4 * 60 / Math.max(40, bpm));
@@ -75,16 +144,58 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [selectedVoice, setSelectedVoice] = useState<Voice>("surdo");
   const [selectedSlotId, setSelectedSlotId] = useState("sound-1");
   const [sourceMode, setSourceMode] = useState<"synth" | "real">("real");
-  const [scrapeLengthSteps, setScrapeLengthSteps] = useState(8);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewSection, setPreviewSection] = useState(-1);
   const [previewStep, setPreviewStep] = useState(-1);
+  const [previewBar, setPreviewBar] = useState(-1);
+  const [loopMode, setLoopMode] = useState<"none" | "section" | "song">("none");
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState<"grade" | "pauta" | "acordes">("grade");
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [selectedStep, setSelectedStep] = useState(0);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const stopPreviewRef = useRef<(() => void) | null>(null);
+  const historyRef = useRef<{ past: string[]; future: string[]; restoring: boolean }>({ past: [], future: [], restoring: false });
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
+  useEffect(() => {
+    if (historyRef.current.restoring) { historyRef.current.restoring = false; return; }
+    const snapshot = JSON.stringify({ title, bpm, arrangement });
+    const timer = window.setTimeout(() => {
+      const history = historyRef.current;
+      if (history.past[history.past.length - 1] !== snapshot) {
+        history.past = [...history.past.slice(-49), snapshot];
+        history.future = [];
+        setHistoryCounts({ past: historyRef.current.past.length, future: historyRef.current.future.length });
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [title, bpm, arrangement]);
+  function restoreSnapshot(snapshot: string) {
+    const data = JSON.parse(snapshot) as { title: string; bpm: number; arrangement: SongArrangement };
+    historyRef.current.restoring = true;
+    stopPreview();
+    setTitle(data.title); setBpm(data.bpm); setArrangement(normalizeSongArrangement(data.arrangement));
+  }
+  function undo() {
+    const history = historyRef.current;
+    if (history.past.length < 2) return;
+    const current = history.past.pop()!;
+    history.future.push(current);
+    restoreSnapshot(history.past[history.past.length - 1]);
+    setHistoryCounts({ past: historyRef.current.past.length, future: historyRef.current.future.length });
+  }
+  function redo() {
+    const history = historyRef.current;
+    const next = history.future.pop();
+    if (!next) return;
+    history.past.push(next);
+    restoreSnapshot(next);
+    setHistoryCounts({ past: historyRef.current.past.length, future: historyRef.current.future.length });
+  }
 
   const activeSection = useMemo(
     () => arrangement.sections.find((section) => section.id === activeSectionId) ?? arrangement.sections[0],
@@ -92,6 +203,13 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   );
   const currentTrack = activeSection?.tracks[selectedVoice] ?? null;
   const currentSlot = currentTrack?.soundSlots.find((slot) => slot.id === selectedSlotId) ?? currentTrack?.soundSlots[0] ?? null;
+  // O reco-reco tem 2 slots no banco (sound-1 seco, sound-2 arrastado),
+  // mas um só painel de 16 passos: os dois toques vivem no slot mestre
+  // sound-1. O padrão do sound-2 é zerado ao normalizar, então editar
+  // a grade com ele selecionado perderia os toques ao salvar.
+  const gridSlot = selectedVoice === "guira"
+    ? (currentTrack?.soundSlots.find((slot) => slot.id === "sound-1") ?? currentSlot)
+    : currentSlot;
   const selectedInstrument = instruments.find((item) => item.id === selectedVoice) ?? instruments[0];
   const isMelodic = selectedVoice === "baixo" || selectedVoice === "guitarra" || selectedVoice === "metais";
   const totalBars = arrangement.sections.reduce((sum, section) => sum + section.bars, 0);
@@ -146,6 +264,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     setPreviewing(false);
     setPreviewSection(-1);
     setPreviewStep(-1);
+    setPreviewBar(-1);
   }
 
   function addSection() {
@@ -170,7 +289,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       ...activeSection,
       id: makeId(),
       name: `${activeSection.name} · cópia`,
-      tracks: Object.fromEntries(Object.entries(activeSection.tracks).map(([voice, track]) => [voice, track ? cloneTrack(track) : track])) as SongSection["tracks"],
+      tracks: Object.fromEntries(Object.entries(activeSection.tracks).map(([voice, track]) => [voice, track ? cloneTrack(track as SongTrack) : track])) as SongSection["tracks"],
     };
     setArrangement((previous) => ({ ...previous, sections: [...previous.sections, duplicate] }));
     setActiveSectionId(duplicate.id);
@@ -195,17 +314,19 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     });
   }
 
-  function addTrack() {
-    if (!activeSection || !selectedInstrument) return;
-    if (activeSection.tracks[selectedVoice]) {
+  function addTrack(voice: Voice = selectedVoice) {
+    const instrument = instruments.find((item) => item.id === voice);
+    if (!activeSection || !instrument) return;
+    if (activeSection.tracks[voice]) {
       setMessage("Esse instrumento já está nesta parte da música.");
       setIsError(true);
       return;
     }
-    const track = copyPublishedTrack(selectedInstrument);
-    updateSection((section) => ({ ...section, tracks: { ...section.tracks, [selectedVoice]: track } }));
+    const track = copyPublishedTrack(instrument);
+    updateSection((section) => ({ ...section, tracks: { ...section.tracks, [voice]: track } }));
+    setSelectedVoice(voice);
     setSelectedSlotId(track.soundSlots[0]?.id ?? "");
-    setMessage(`${selectedInstrument.name} adicionado à parte ${activeSection.name}, com a configuração pública como ponto de partida.`);
+    setMessage(`${instrument.name} adicionado à parte ${activeSection.name}, com a configuração pública como ponto de partida.`);
     setIsError(false);
   }
 
@@ -226,32 +347,63 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   }
 
   function updateCell(index: number) {
-    if (!currentSlot) return;
-    const value = currentSlot.pattern[index] ?? 0;
-    const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
-    let next = 0;
-    let nextScrape = 0;
+    if (!gridSlot) return;
     if (selectedVoice === "guira") {
-      if (value === 0) next = 1;
-      else if (value === 1 && scrape === 0) { next = 1; nextScrape = scrapeLengthSteps; }
-      else if (value === 1 && scrape > 0) next = 2;
-      else next = 0;
-    } else {
-      next = (value + 1) % 3;
+      const kind = guiraCellKind(gridSlot, index);
+      // A continuação de um arrasto não começa um toque novo.
+      if (kind === "continuation") return;
+      let next = 0;
+      let nextScrape = 0;
+      if (kind === "empty") {
+        next = 1; // seco · 1 tempo
+      } else if (kind === "dry") {
+        if (index === 15) {
+          // O arrastado ocupa 2 tempos e não cabe no passo 16:
+          // volta para silêncio e explica o motivo.
+          setMessage("O arrastado do reco-reco ocupa 2 tempos e não cabe no passo 16. O toque voltou para silêncio — para um arrasto, comece no passo 15.");
+          setIsError(false);
+          next = 0;
+        } else {
+          next = 1; // arrastado · 2 tempos
+          nextScrape = GUIRA_DRAG_SCRAPE_STEPS;
+        }
+      } else {
+        next = 0; // arrastado -> silêncio
+      }
+      const clearsNext = nextScrape > 0 && index < 15;
+      updateTrack((track) => ({
+        ...track,
+        soundSlots: track.soundSlots.map((slot) => {
+          if (slot.id !== gridSlot.id) return slot;
+          const pattern = slot.pattern.map((old, cell) => cell === index ? next : clearsNext && cell === index + 1 ? 0 : old);
+          const scrapeSteps = Array.from({ length: 16 }, (_, cell) => cell === index ? nextScrape : clearsNext && cell === index + 1 ? 0 : (slot.scrapeSteps?.[cell] ?? 0) > 0 && cell < 15 ? GUIRA_DRAG_SCRAPE_STEPS : 0);
+          // Mantém os eventos de reprodução em sincronia com o painel:
+          // sem isso, normalizar ao salvar/ouvir reusaria os eventos
+          // antigos e a edição da grade seria ignorada.
+          return {
+            ...slot,
+            pattern,
+            scrapeSteps,
+            ...guiraEventsFromPattern(pattern, scrapeSteps),
+            guiraSubdivision: "straight" as const,
+          };
+        }),
+      }));
+      return;
     }
+    const value = gridSlot.pattern[index] ?? 0;
     updateTrack((track) => ({
       ...track,
-      soundSlots: track.soundSlots.map((slot) => slot.id === currentSlot.id
+      soundSlots: track.soundSlots.map((slot) => slot.id === gridSlot.id
         ? {
             ...slot,
-            pattern: slot.pattern.map((old, cell) => cell === index ? next : old),
-            scrapeSteps: Array.from({ length: 16 }, (_, cell) => cell === index ? nextScrape : (slot.scrapeSteps?.[cell] ?? 0)),
+            pattern: slot.pattern.map((old, cell) => cell === index ? (value + 1) % 3 : old),
           }
         : slot),
     }));
   }
 
-  function updateComposition<K extends keyof InstrumentComposition>(key: K, index: number, value: InstrumentComposition[K][number]) {
+  function updateComposition<K extends "notes" | "bassNotes" | "techniques" | "bassTechniques" | "techniqueAmounts" | "bassTechniqueAmounts" | "durations" | "bassDurations" | "ties" | "bassTies" | "dynamics" | "bassDynamics" | "chords" | "guitarBase" | "chordVoicings">(key: K, index: number, value: InstrumentComposition[K][number]) {
     updateTrack((track) => ({
       ...track,
       composition: { ...track.composition, [key]: track.composition[key].map((old, cell) => cell === index ? value : old) },
@@ -272,9 +424,25 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   function loadSong(song: SavedSong) {
     stopPreview();
     const normalized = normalizeSongArrangement(song.arrangement);
+    // Reco-reco carregado segue o painel de 16 passos: eventos
+    // derivados do pattern (seco 1 passo, arrastado 2 passos).
+    const synced: SongArrangement = {
+      mixer: normalized.mixer,
+      sections: normalized.sections.map((section) => {
+        const guira = section.tracks.guira;
+        if (!guira) return section;
+        return {
+          ...section,
+          tracks: {
+            ...section.tracks,
+            guira: { ...guira, soundSlots: guira.soundSlots.map(syncGuiraSlot) },
+          },
+        };
+      }),
+    };
     setTitle(song.title);
     setBpm(song.bpm);
-    setArrangement(normalized);
+    setArrangement(synced);
     setActiveSectionId(normalized.sections[0]?.id ?? "section-intro");
     setSelectedSongId(song.id);
     const firstVoice = Object.keys(normalized.sections[0]?.tracks ?? {})[0] as Voice | undefined;
@@ -326,17 +494,23 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     if (!arrangement.sections.length || totalBars < 1) return;
     try {
       setPreparingPreview(true);
+      const missing = sourceMode === "real" ? outOfRangeNotes(normalizeSongArrangement(arrangement)) : [];
       setMessage(sourceMode === "real"
-        ? "Carregando gravações reais. Onde não houver sample compatível, a prévia usa síntese como reserva."
+        ? missing.length
+          ? `Tocando com gravações reais. Fora da tessitura gravada (ficam em silêncio, sem síntese disfarçada): ${missing.join(", ")}.`
+          : "Tocando com gravações reais nota a nota (baixo, guitarra e seção de metais)."
         : "Reproduzindo com os timbres sintéticos do estúdio.");
       setIsError(false);
       const stop = await startSongArrangementPreview({
         arrangement: normalizeSongArrangement(arrangement),
         bpm,
         sourceMode,
-        onPosition: (sectionIndex, step) => {
+        loopMode,
+        startSectionIndex: loopMode === "section" ? Math.max(0, arrangement.sections.findIndex((section) => section.id === activeSectionId)) : 0,
+        onPosition: (sectionIndex, step, bar) => {
           setPreviewSection(sectionIndex);
           setPreviewStep(step);
+          setPreviewBar(bar ?? -1);
           if (sectionIndex < 0) {
             stopPreviewRef.current = null;
             setPreviewing(false);
@@ -353,85 +527,349 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     }
   }
 
+
+  function replaceComposition(next: InstrumentComposition) {
+    updateTrack((track) => ({ ...track, composition: next }));
+  }
+
+  function applyChord(step: number, symbol: string, voicing: string[]) {
+    if (!currentTrack) return;
+    const voicings = compositionVoicings(currentTrack.composition);
+    replaceComposition({
+      ...currentTrack.composition,
+      chords: currentTrack.composition.chords.map((old, cell) => cell === step ? symbol : old),
+      chordVoicings: voicings.map((old, cell) => cell === step ? voicing : old),
+    });
+  }
+
+  function applyChordToSection(symbol: string, voicing: string[]) {
+    if (!activeSection) return;
+    if (!window.confirm(`Aplicar ${symbol} aos 16 passos de todos os naipes melódicos da parte “${activeSection.name}”? As cifras atuais dessa parte serão substituídas.`)) return;
+    updateSection((section) => ({
+      ...section,
+      tracks: Object.fromEntries(Object.entries(section.tracks).map(([voice, track]) => {
+        if (!track || (voice !== "baixo" && voice !== "guitarra" && voice !== "metais")) return [voice, track];
+        return [voice, {
+          ...track,
+          composition: {
+            ...track.composition,
+            chords: Array(16).fill(symbol),
+            chordVoicings: Array.from({ length: 16 }, () => [...voicing]),
+          },
+        }];
+      })) as SongSection["tracks"],
+    }));
+    setMessage(`Acorde ${symbol} aplicado à parte ${activeSection.name} inteira.`);
+    setIsError(false);
+  }
+
+  function transposeSection(semitones: number) {
+    updateSection((section) => ({
+      ...section,
+      tracks: Object.fromEntries(Object.entries(section.tracks).map(([voice, track]) => {
+        if (!track || (voice !== "baixo" && voice !== "guitarra" && voice !== "metais")) return [voice, track];
+        return [voice, { ...track, composition: transposeComposition(track.composition, semitones) }];
+      })) as SongSection["tracks"],
+    }));
+  }
+
+  const mixer = arrangement.mixer ?? DEFAULT_SONG_MIXER;
+  function updateMixer(voice: Voice, patch: Partial<TrackMixer>) {
+    setArrangement((previous) => {
+      const current = previous.mixer ?? DEFAULT_SONG_MIXER;
+      return { ...previous, mixer: { ...current, tracks: { ...current.tracks, [voice]: { ...(current.tracks[voice] ?? DEFAULT_TRACK_MIXER), ...patch } } } };
+    });
+  }
+  function quickStart() {
+    if (!activeSection) return;
+    const voices: Voice[] = ["surdo", "caixa", "guira", "baixo", "guitarra", "metais"];
+    updateSection((section) => {
+      const tracks = { ...section.tracks };
+      for (const voice of voices) {
+        const instrument = instruments.find((item) => item.id === voice);
+        if (instrument && !tracks[voice]) tracks[voice] = copyPublishedTrack(instrument);
+      }
+      return { ...section, tracks };
+    });
+    setMessage("Base pronta: surdo, caixa, reco-reco, baixo, guitarra e metais nesta parte. Aperte ▶ Ouvir música e ajuste o que quiser.");
+    setIsError(false);
+  }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); return; }
+      if (typing) return;
+      if (event.code === "Space") { event.preventDefault(); void playFullSong(); }
+      else if (event.key.toLowerCase() === "l") setLoopMode((mode) => mode === "none" ? "section" : mode === "section" ? "song" : "none");
+      else if (event.key === "Home") { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }
+      else if (event.key.toLowerCase() === "m") updateMixer(selectedVoice, { mute: !(mixer.tracks[selectedVoice]?.mute) });
+      else if (event.key.toLowerCase() === "s") updateMixer(selectedVoice, { solo: !(mixer.tracks[selectedVoice]?.solo) });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const laneVoices = instruments.filter((instrument) =>
+    arrangement.sections.some((section) => section.tracks[instrument.id]));
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
-  return <section className="mt-7 space-y-7" aria-labelledby="full-song-title">
-    <div className="rounded-3xl bg-tinta p-5 text-creme sm:p-7">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><span className="chip bg-sol text-creme">Composição multipista</span><h3 id="full-song-title" className="font-display mt-3 text-3xl sm:text-4xl">Compor uma música inteira</h3><p className="mt-2 max-w-2xl text-sm leading-relaxed text-creme/75">Monte introdução, partes, refrões, pontes e final. Cada instrumento tem seu próprio arranjo em cada trecho.</p></div>
-        <button type="button" onClick={newSong} className="btn btn-creme">＋ Nova composição</button>
+  const editorTabs = [
+    { key: "grade" as const, label: "Grade · 16 passos" },
+    ...(isMelodic ? [{ key: "pauta" as const, label: "Pauta" }] : []),
+    ...(selectedVoice === "baixo" || selectedVoice === "guitarra" ? [{ key: "acordes" as const, label: "Acordes" }] : []),
+  ];
+  const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : "grade";
+
+  return <section className="mt-4" aria-labelledby="full-song-title">
+    {/* Transporte: sempre visível */}
+    <div className="studio-transport rounded-3xl bg-tinta p-4 text-creme shadow-lg">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="min-w-0">
+          <h3 id="full-song-title" className="font-display text-xl leading-none sm:text-2xl">Compor uma música inteira</h3>
+          <p className="mt-1 text-[11px] text-creme/70">{arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}{previewing && previewSectionName ? ` · tocando ${previewSectionName}` : ""}</p>
+        </div>
+        <label className="min-w-44 flex-1 text-[11px] font-bold text-creme/75">Nome da composição
+          <input className="input mt-0.5 !bg-creme !py-2 !text-tinta" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Santo Pecado — abertura" />
+        </label>
+        <div className="w-44 text-[11px] font-bold text-creme/75">
+          <label className="flex items-center gap-2">BPM da música toda
+            <input className="w-16 rounded-full bg-creme px-2 py-1 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
+          </label>
+          <input className="mt-1 w-full accent-[#F9834E]" type="range" min="40" max="220" value={bpm} onChange={(event) => setBpm(Number(event.target.value))} aria-label="Andamento em BPM" />
+          <div className="flex gap-1">{[72, 92, 112].map((preset) => <button key={preset} type="button" onClick={() => setBpm(preset)} className={`rounded-full px-2 py-0.5 text-[10px] font-black ${bpm === preset ? "bg-sol text-creme" : "bg-creme/15 text-creme"}`}>{preset}</button>)}</div>
+        </div>
+        <label className="text-[11px] font-bold text-creme/75">Fonte da prévia
+          <select aria-label="Fonte de áudio da composição" className="mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option></select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => void playFullSong()} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing ? "Parar a música" : "Ouvir a música inteira"}>{preparingPreview ? "Carregando…" : previewing ? "■ Parar" : "▶ Ouvir música"}</button>
+          <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : selectedSongId ? "Salvar alterações" : "Salvar composição"}</button>
+          <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova">＋ Nova</button>
+          <button type="button" onClick={() => setInspectorOpen((open) => !open)} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
+          <button type="button" onClick={() => setMixerOpen((open) => !open)} aria-pressed={mixerOpen} className="btn btn-creme" title="Volume, pan, mute e solo de cada naipe">🎚 Mixer</button>
+          <label className="text-[11px] font-bold text-creme/75">Repetir
+            <select aria-label="Modo de repetição" className="mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
+              <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
+            </select>
+          </label>
+          <button type="button" onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="btn btn-creme" title="Voltar ao início (Home)">⏮ Início</button>
+          <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="btn btn-creme disabled:opacity-40" title="Desfazer (Ctrl+Z)">↩ Desfazer</button>
+          <button type="button" onClick={redo} disabled={!historyCounts.future} className="btn btn-creme disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)">↪ Refazer</button>
+        </div>
       </div>
-      <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_180px]">
-        <label className="text-xs font-bold text-creme/75">Nome da composição<input className="input mt-1 !bg-creme !text-tinta" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Santo Pecado — abertura" /></label>
-        <label className="text-xs font-bold text-creme/75">Andamento · {bpm} BPM<input className="mt-3 w-full accent-[#F9834E]" type="range" min="40" max="220" value={bpm} onChange={(event) => setBpm(Number(event.target.value))} /></label>
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-creme/70"><span>{arrangement.sections.length} partes</span><span>·</span><span>{totalBars} compassos</span><span>·</span><span>Duração aproximada: {durationLabel(totalBars, bpm)}</span></div>
-      <div className="mt-5 flex flex-wrap gap-2">
-        <label className="flex items-center gap-2 rounded-full bg-creme/10 px-3 py-2 text-xs font-bold">Fonte da prévia<select aria-label="Fonte de áudio da composição" className="rounded-full bg-creme px-3 py-1.5 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option></select></label>
-        <button type="button" onClick={() => void playFullSong()} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60">{preparingPreview ? "Carregando instrumentos…" : previewing ? "■ Parar música" : "▶ Ouvir música inteira"}</button>
-        <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : selectedSongId ? "Salvar alterações" : "Salvar composição"}</button>
-      </div>
-      <p className="mt-3 text-xs text-creme/65">No modo real, os instrumentos com gravações disponíveis usam seus samples. Baixo, guitarra, metais, voz e qualquer timbre ainda sem gravação compatível continuam sintetizados.</p>
-      {previewing && <div className="mt-4 rounded-2xl bg-creme/10 p-3"><div className="flex items-center justify-between gap-2 text-xs font-bold"><span>Reproduzindo · {previewSectionName}</span><span>{previewStep >= 0 ? `${previewStep + 1}/16` : "Preparando…"}</span></div><div className="mt-2 flex gap-1">{Array.from({ length: 16 }, (_, index) => <span key={index} className={`h-2 flex-1 rounded ${previewStep === index ? "bg-sol" : index % 4 === 0 ? "bg-creme/40" : "bg-creme/15"}`} />)}</div></div>}
+      {previewing && <div className="mt-3 flex items-center gap-2" aria-label={`Reproduzindo ${previewSectionName}, passo ${previewStep + 1} de 16`}>
+        <span className="text-[11px] font-bold">{previewSectionName}{previewBar >= 0 ? ` · compasso ${previewBar + 1}` : ""} · {previewStep >= 0 ? `passo ${previewStep + 1}/16` : "preparando…"}</span>
+        <div className="flex flex-1 gap-1">{Array.from({ length: 16 }, (_, index) => <span key={index} className={`h-2 flex-1 rounded ${previewStep === index ? "bg-sol" : index % 4 === 0 ? "bg-creme/40" : "bg-creme/15"}`} />)}</div>
+      </div>}
+      <p className="mt-2 text-[11px] text-creme/60">Comece fácil: “Base pronta” monta os naipes, ▶ ouve, Salvar guarda. Avançado: Mixer (volume/pan/mute/solo), pauta com técnicas e acordes nas abas do instrumento. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer. No modo real, baixo/guitarra/metais tocam gravações nota a nota; fora da tessitura gravada a nota fica em silêncio e é avisada, sem síntese disfarçada.</p>
+      {activeVoices.length === 0 && <button type="button" onClick={quickStart} className="btn btn-sol mt-3">✨ Base pronta — montar os naipes desta parte</button>}
     </div>
 
-    {message && <p role={isError ? "alert" : "status"} className={`rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
+    {message && <p role={isError ? "alert" : "status"} className={`mt-3 rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,.85fr)]">
-      <div className="space-y-5">
-        <div className="rounded-3xl border border-tinta/10 bg-white p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="font-display text-2xl text-lago">Estrutura da música</h4><p className="text-xs text-tinta/55">Cada parte pode ter duração e instrumentos diferentes.</p></div><button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol disabled:opacity-40">＋ Adicionar parte</button></div>
-          <div className="mt-4 space-y-2">
-            {arrangement.sections.map((section, index) => <div key={section.id} className={`flex items-center gap-2 rounded-2xl border p-2 transition ${section.id === activeSectionId ? "border-lago bg-lago/5 ring-1 ring-lago/15" : "border-tinta/10 bg-areia/50"}`}>
-              <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} className="rounded-lg px-2 py-1 text-sm font-bold text-lago disabled:opacity-25">↑</button>
-              <button type="button" onClick={() => moveSection(section.id, 1)} disabled={index === arrangement.sections.length - 1} aria-label={`Mover ${section.name} para baixo`} className="rounded-lg px-2 py-1 text-sm font-bold text-lago disabled:opacity-25">↓</button>
-              <button type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} className="flex min-w-0 flex-1 items-center gap-3 p-1 text-left">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-sol text-sm font-black text-creme">{String(index + 1).padStart(2, "0")}</span>
-                <span className="min-w-0 flex-1"><span className="block truncate font-bold text-tinta">{section.name}</span><span className="text-xs text-tinta/55">{section.bars} compassos · {Object.keys(section.tracks).length} naipes</span></span>
-                <span className="text-xs font-bold text-lago">{section.id === activeSectionId ? "Editando" : "Abrir"}</span>
+    {laneVoices.length > 0 && <div className="mt-4 overflow-x-auto rounded-3xl border border-tinta/10 bg-white p-3" aria-label="Linha do tempo da música por naipe">
+      <div className="flex items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="text-[11px] text-tinta/55">Clique numa célula para editar aquele naipe naquela parte. M = mudo, S = solo.</span></div>
+      <div className="mt-2 min-w-[640px] space-y-1">
+        <div className="flex gap-1 pl-36">{arrangement.sections.map((section, index) => <button key={section.id} type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} className={`truncate rounded-full px-2 py-1 text-[11px] font-black ${section.id === activeSectionId ? "bg-lago text-creme" : "bg-areia text-tinta"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`} style={{ flex: section.bars }}>{section.name} · {section.bars}c</button>)}</div>
+        {laneVoices.map((instrument) => {
+          const own = mixer.tracks[instrument.id] ?? DEFAULT_TRACK_MIXER;
+          return <div key={instrument.id} className="flex items-center gap-1">
+            <div className="flex w-36 shrink-0 items-center gap-1 pr-1">
+              <span className="min-w-0 flex-1 truncate text-xs font-bold text-tinta">{instrument.name}</span>
+              <button type="button" aria-pressed={own.mute} aria-label={`Mudo: ${instrument.name}`} title="Mudo (mute)" onClick={() => updateMixer(instrument.id, { mute: !own.mute })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.mute ? "bg-sol text-creme" : "bg-areia text-tinta/60"}`}>M</button>
+              <button type="button" aria-pressed={own.solo} aria-label={`Solo: ${instrument.name}`} title="Solo" onClick={() => updateMixer(instrument.id, { solo: !own.solo })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.solo ? "bg-lago text-creme" : "bg-areia text-tinta/60"}`}>S</button>
+            </div>
+            {arrangement.sections.map((section, index) => {
+              const present = Boolean(section.tracks[instrument.id]);
+              return <button key={section.id} type="button" disabled={!present} onClick={() => { stopPreview(); setActiveSectionId(section.id); setSelectedVoice(instrument.id); setSelectedSlotId(section.tracks[instrument.id]?.soundSlots[0]?.id ?? "sound-1"); }}
+                aria-label={`${instrument.name} em ${section.name}${present ? "" : " (não toca)"}`}
+                className={`h-7 rounded-full text-[10px] font-bold ${present ? selectedVoice === instrument.id && section.id === activeSectionId ? "bg-sol text-creme" : "bg-lago/85 text-creme" : "bg-areia/60 text-tinta/30"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}
+                style={{ flex: section.bars }}>{present ? "●" : "—"}</button>;
+            })}
+          </div>;
+        })}
+      </div>
+    </div>}
+
+    {mixerOpen && <div className="mt-4 rounded-3xl border border-tinta/10 bg-white p-4" aria-label="Mixer">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h4 className="font-display text-xl text-lago">Mixer</h4><p className="text-xs text-tinta/55">Volume e posição (pan) de cada naipe, salvos com a composição. Solo isola; mudo silencia.</p></div>
+        <label className="text-xs font-bold text-tinta/70">Volume geral (master) · {Math.round(mixer.masterVolume * 100)}%
+          <input className="mt-1 block w-44 accent-[#F9834E]" type="range" min="0" max="1.5" step="0.01" value={mixer.masterVolume} onChange={(event) => setArrangement((previous) => ({ ...previous, mixer: { ...(previous.mixer ?? DEFAULT_SONG_MIXER), masterVolume: Number(event.target.value) } }))} aria-label="Volume geral" />
+        </label>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {instruments.map((instrument) => {
+          const own = mixer.tracks[instrument.id] ?? DEFAULT_TRACK_MIXER;
+          return <div key={instrument.id} className={`rounded-2xl border p-3 ${selectedVoice === instrument.id ? "border-lago bg-lago/5" : "border-tinta/10 bg-areia/40"}`}>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setSelectedVoice(instrument.id)} className="min-w-0 flex-1 truncate text-left text-sm font-bold text-tinta">{instrument.name}</button>
+              <button type="button" aria-pressed={own.mute} onClick={() => updateMixer(instrument.id, { mute: !own.mute })} className={`rounded-full px-2 py-1 text-[11px] font-black ${own.mute ? "bg-sol text-creme" : "bg-white text-tinta/60"}`}>Mudo</button>
+              <button type="button" aria-pressed={own.solo} onClick={() => updateMixer(instrument.id, { solo: !own.solo })} className={`rounded-full px-2 py-1 text-[11px] font-black ${own.solo ? "bg-lago text-creme" : "bg-white text-tinta/60"}`}>Solo</button>
+            </div>
+            <label className="mt-2 block text-[11px] font-bold text-tinta/60">Volume · {Math.round(own.volume * 100)}%
+              <input className="w-full accent-[#28799F]" type="range" min="0" max="1.5" step="0.01" value={own.volume} onChange={(event) => updateMixer(instrument.id, { volume: Number(event.target.value) })} aria-label={`Volume de ${instrument.name}`} />
+            </label>
+            <label className="block text-[11px] font-bold text-tinta/60">Pan · {own.pan === 0 ? "centro" : own.pan < 0 ? `esquerda ${Math.round(-own.pan * 100)}%` : `direita ${Math.round(own.pan * 100)}%`}
+              <input className="w-full accent-[#F9834E]" type="range" min="-1" max="1" step="0.05" value={own.pan} onChange={(event) => updateMixer(instrument.id, { pan: Number(event.target.value) })} aria-label={`Pan de ${instrument.name}`} />
+            </label>
+          </div>;
+        })}
+      </div>
+    </div>}
+
+    <div className={`studio-grid mt-4 ${inspectorOpen ? "" : "studio-grid-no-inspector"}`}>
+      {/* Esquerda: estrutura + trilhas */}
+      <aside className="studio-rail space-y-4" aria-label="Partes e instrumentos">
+        <div className="rounded-3xl border border-tinta/10 bg-white p-3">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-display text-lg text-lago">Estrutura</h4>
+            <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40">＋ Parte</button>
+          </div>
+          <div className="studio-rail-list mt-2">
+            {arrangement.sections.map((section, index) => <div key={section.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${section.id === activeSectionId ? "border-lago bg-lago/5 ring-1 ring-lago/15" : "border-tinta/10 bg-areia/50"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}>
+              <span className="flex flex-col">
+                <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} title="Mover para cima" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25">↑</button>
+                <button type="button" onClick={() => moveSection(section.id, 1)} disabled={index === arrangement.sections.length - 1} aria-label={`Mover ${section.name} para baixo`} title="Mover para baixo" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25">↓</button>
+              </span>
+              <button type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} aria-pressed={section.id === activeSectionId} className="studio-rail-item flex min-w-0 flex-1 items-center gap-2 rounded-xl p-1 text-left">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sol text-xs font-black text-creme">{String(index + 1).padStart(2, "0")}</span>
+                <span className="min-w-0"><span className="block truncate text-sm font-bold text-tinta">{section.name}</span><span className="block text-[11px] text-tinta/55">{section.bars} compassos · {Object.keys(section.tracks).length} naipes</span></span>
               </button>
             </div>)}
           </div>
         </div>
 
-        {activeSection && <div className="rounded-3xl border border-tinta/10 bg-white p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3"><div><span className="chip bg-sol-100 text-sol-700">Parte selecionada</span><h4 className="font-display mt-2 text-2xl text-lago">{activeSection.name}</h4></div><div className="flex flex-wrap gap-2"><button type="button" onClick={duplicateSection} className="btn btn-creme">Duplicar</button><button type="button" onClick={removeSection} disabled={arrangement.sections.length <= 1} className="btn btn-creme disabled:opacity-40">Excluir parte</button></div></div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_150px]">
+        <div className="rounded-3xl border border-tinta/10 bg-white p-3">
+          <h4 className="font-display text-lg text-lago">Instrumentos{activeSection ? ` · ${activeSection.name}` : ""}</h4>
+          <p className="text-[11px] text-tinta/55">Toque num instrumento para editar. O ＋ inclui o naipe nesta parte, a partir da configuração pública.</p>
+          <div className="studio-rail-list mt-2">
+            {instruments.map((instrument) => {
+              const inSection = Boolean(activeSection?.tracks[instrument.id]);
+              return <div key={instrument.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${selectedVoice === instrument.id ? "border-lago bg-lago/5" : "border-tinta/10"} ${inSection ? "" : "opacity-60"}`}>
+                <button type="button" aria-pressed={selectedVoice === instrument.id} onClick={() => { setSelectedVoice(instrument.id); setSelectedSlotId(activeSection?.tracks[instrument.id]?.soundSlots[0]?.id ?? "sound-1"); }} className="studio-rail-item min-w-0 flex-1 rounded-xl px-2 py-1 text-left">
+                  <span className="block truncate text-sm font-bold text-tinta">{instrument.name}</span>
+                  <span className="block text-[11px] text-tinta/55">{inSection ? "nesta parte" : instrument.family}</span>
+                </button>
+                {!inSection && <button type="button" aria-label={`Adicionar ${instrument.name} a esta parte`} title="Adicionar naipe a esta parte" onClick={() => addTrack(instrument.id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sol font-black text-creme">＋</button>}
+              </div>;
+            })}
+          </div>
+          {activeVoices.length === 0 && <p className="mt-2 rounded-xl bg-areia p-3 text-xs text-tinta/60">Nenhum instrumento nesta parte ainda. Use o ＋ ao lado de um instrumento.</p>}
+        </div>
+      </aside>
+
+      {/* Centro: editor com abas */}
+      <main className="min-w-0 rounded-3xl border border-tinta/10 bg-white p-4 sm:p-5" aria-label="Editor do instrumento selecionado">
+        {activeSection && currentTrack ? <>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span className="chip bg-lago text-creme">{activeSection.name}</span>
+              <h4 className="font-display mt-1 text-2xl text-lago">{selectedInstrument?.name ?? selectedVoice}</h4>
+              <p className="text-xs text-tinta/55">Arranjo deste instrumento só nesta parte; o padrão se repete pelos {activeSection.bars} compassos.</p>
+            </div>
+            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Modo de edição">
+              {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-tab rounded-full px-4 py-2 text-sm font-bold ${visibleTab === item.key ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>{item.label}</button>)}
+            </div>
+          </div>
+
+          {(selectedVoice === "baixo" || selectedVoice === "guitarra") && visibleTab !== "acordes" && (
+            <div className="mt-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">Acordes da parte</p>
+              <div className="studio-chord-track mt-1" role="group" aria-label="Acordes alinhados aos 16 passos">
+                {currentTrack.composition.chords.map((chord, index) => <button key={index} type="button" onClick={() => { setSelectedStep(index); setEditorTab("acordes"); }} aria-label={`Passo ${index + 1}${chord ? `: acorde ${chord}` : ": sem acorde"}. Abrir o montador de acordes`} className={`studio-chord-cell ${selectedStep === index ? "studio-chord-cell-selected" : ""} ${previewing && previewStep === index && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? "studio-chord-cell-playing" : ""} ${index % 4 === 0 ? "studio-chord-cell-beat" : ""}`}><span className="studio-chord-step">{STEP_NAMES[index]}</span><span className="studio-chord-symbol">{chord || "—"}</span></button>)}
+              </div>
+            </div>
+          )}
+
+          {visibleTab === "grade" && <div className="mt-4">
+            {currentTrack.soundSlots.length > 0 ? <>
+              {selectedVoice === "guira"
+                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Reco-reco · seco (1 tempo) + arrastado (2 tempos)</span></p>
+                : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
+              {gridSlot && <>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · 16 passos</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
+                <div className="music-step-grid mt-2 w-full min-w-0" style={{ display: "grid", gridTemplateColumns: "repeat(8,minmax(0,1fr))", gap: "clamp(4px,1vw,8px)" }} role="group" aria-label="Grade de 16 passos">{gridSlot.pattern.map((value, index) => {
+                  const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index) : null;
+                  const isDrag = kind === "drag";
+                  const isContinuation = kind === "continuation";
+                  const gesture = selectedVoice === "guira"
+                    ? isDrag ? "arrastado · 2 tempos (ocupa este passo e o próximo)"
+                    : isContinuation ? "continuação do arrasto — sem som próprio"
+                    : kind === "dry" ? "seco · 1 tempo"
+                    : "silêncio"
+                    : value === 0 ? "silêncio" : (value === 2 ? "acento" : "toque normal");
+                  const cellClass = selectedVoice === "guira"
+                    ? isDrag ? "step-pad-accent ring-2 ring-sol"
+                    : isContinuation ? "step-pad-accent opacity-60"
+                    : kind === "dry" ? "step-pad-on"
+                    : "step-pad-off"
+                    : value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off";
+                  const playing = previewing && previewStep === index && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId);
+                  return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateCell(index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value > 0 && !isContinuation} className={`step-pad ${cellClass} ${playing ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
+                })}</div>
+                {selectedVoice === "guira" ? <div className="mt-4 rounded-xl bg-areia p-3">
+                  <p className="text-xs font-extrabold text-lago">Reco-reco · só 2 toques</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 dos 16 tempos) → <strong>arrastado</strong> (2 dos 16 tempos) → silêncio. O arrastado ocupa o passo clicado e o próximo — o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque. No passo 16 só cabe o seco, porque não há um 17º passo.</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Seco · 1 tempo</span><span className="text-sol-700">■ Arrastado · 2 tempos</span></div>
+                </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento.</p>}
+              </>}
+            </> : <p className="rounded-xl bg-areia p-4 text-sm text-tinta/60">Este naipe não tem grade de percussão.</p>}
+            {selectedVoice === "guitarra" && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Batida base da guitarra</h5><p className="text-xs text-tinta/55">Onde a guitarra ataca o acorde ativo: silêncio → batida → acento.</p><div className="mt-3 grid grid-cols-8 gap-1.5">{currentTrack.composition.guitarBase.map((value, index) => <button key={index} type="button" aria-label={`Batida base no passo ${index + 1}: ${value === 2 ? "acento" : value === 1 ? "batida" : "silêncio"}`} aria-pressed={value !== 0} onClick={() => { setSelectedStep(index); updateComposition("guitarBase", index, ((value + 1) % 3) as 0 | 1 | 2); }} className={`rounded-lg py-2 text-xs font-bold ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-areia text-tinta/50"}`}>{index + 1}</button>)}</div></div>}
+          </div>}
+
+          {visibleTab === "pauta" && isMelodic && <div className="mt-2">
+            <MusicStaveEditor instrument={selectedVoice} composition={currentTrack.composition} onChange={updateComposition} currentStep={previewing && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? previewStep : -1} selectedStep={selectedStep} onSelectStep={setSelectedStep} />
+          </div>}
+
+          {visibleTab === "acordes" && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-4">
+            <ChordBuilder
+              composition={currentTrack.composition}
+              selectedStep={selectedStep}
+              onSelectStep={setSelectedStep}
+              onApplyChord={applyChord}
+              onApplyToSection={applyChordToSection}
+              sectionApplyLabel={`Aplicar à parte “${activeSection.name}” inteira`}
+              currentStep={previewing && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? previewStep : -1}
+              voice={selectedVoice}
+            />
+          </div>}
+        </> : <div className="rounded-3xl bg-areia p-6"><h4 className="font-display text-xl text-lago">Escolha um instrumento</h4><p className="mt-2 text-sm text-tinta/65">Inclua um naipe nesta parte com o ＋ da lista à esquerda para começar a escrever sua linha.</p></div>}
+      </main>
+
+      {/* Direita: inspetor recolhível */}
+      {inspectorOpen && <aside className="studio-inspector space-y-4" aria-label="Inspetor">
+        {activeSection && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+          <span className="chip bg-sol-100 text-sol-700">Parte selecionada</span>
+          <div className="mt-3 grid gap-3">
             <label className="field-label">Nome da parte<input className="input mt-1" value={activeSection.name} maxLength={48} onChange={(event) => updateSection((section) => ({ ...section, name: event.target.value }))} /></label>
             <label className="field-label">Compassos<input className="input mt-1" type="number" min={1} max={Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))} value={activeSection.bars} onChange={(event) => updateSection((section) => ({ ...section, bars: Math.min(Math.min(64, Math.max(1, 256 - (totalBars - section.bars))), Math.max(1, Number(event.target.value) || 1)) }))} /></label>
           </div>
-          <div className="mt-5 border-t border-tinta/10 pt-4">
-            <div className="flex flex-wrap items-end gap-2"><label className="field-label min-w-0 flex-1">Adicionar instrumento<select className="input mt-1" value={selectedVoice} onChange={(event) => setSelectedVoice(event.target.value as Voice)}>{instruments.map((instrument) => <option key={instrument.id} value={instrument.id}>{instrument.name}</option>)}</select></label><button type="button" onClick={addTrack} disabled={Boolean(activeSection.tracks[selectedVoice])} className="btn btn-sol disabled:opacity-40">＋ Adicionar naipe</button></div>
-            {activeVoices.length > 0 ? <div className="mt-4 flex flex-wrap gap-2">{activeVoices.map((voice) => <button key={voice} type="button" onClick={() => { setSelectedVoice(voice); setSelectedSlotId(activeSection.tracks[voice]?.soundSlots[0]?.id ?? ""); }} className={`rounded-full px-3 py-2 text-xs font-bold ${selectedVoice === voice ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>{INSTRUMENTS.find((instrument) => instrument.id === voice)?.name ?? voice}</button>)}</div> : <p className="mt-4 rounded-xl bg-areia p-4 text-sm text-tinta/60">Nenhum instrumento nesta parte. Adicione o primeiro naipe para começar.</p>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={duplicateSection} className="btn btn-creme">Duplicar parte</button>
+            <button type="button" onClick={removeSection} disabled={arrangement.sections.length <= 1} className="btn btn-creme disabled:opacity-40">Excluir parte</button>
           </div>
+          {currentTrack && <div className="mt-4 border-t border-tinta/10 pt-3">
+            <p className="text-sm font-bold text-lago">{selectedInstrument?.name ?? selectedVoice} · passo {selectedStep + 1}</p>
+            <button type="button" onClick={() => removeTrack(selectedVoice)} className="mt-1 text-xs font-bold text-sol-700 underline">Remover naipe desta parte</button>
+            {isMelodic && <div className="mt-3">
+              <KeyTransposeControls
+                keySignature={compositionKeySignature(currentTrack.composition)}
+                onKeySignatureChange={(value) => replaceComposition({ ...currentTrack.composition, keySignature: value })}
+                onTranspose={(semitones) => replaceComposition(transposeComposition(currentTrack.composition, semitones))}
+                transposeLabel={`Transpor ${selectedInstrument?.name ?? selectedVoice}`}
+                extraTranspose={{ label: `Transpor a parte “${activeSection.name}” inteira`, onTranspose: transposeSection }}
+              />
+            </div>}
+          </div>}
         </div>}
-      </div>
 
-      <div className="space-y-5">
-        {activeSection && currentTrack ? <div className="rounded-3xl border border-tinta/10 bg-white p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-3"><div><span className="chip bg-lago text-creme">{activeSection.name}</span><h4 className="font-display mt-2 text-2xl text-lago">{selectedInstrument?.name ?? selectedVoice}</h4><p className="mt-1 text-xs text-tinta/55">Edite o arranjo deste instrumento somente nesta parte.</p></div><button type="button" onClick={() => removeTrack(selectedVoice)} className="text-xs font-bold text-sol-700 underline">Remover naipe</button></div>
-          {currentTrack.soundSlots.length > 0 && <><label className="field-label mt-5">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>
-            {currentSlot && <><div className="mt-4 flex flex-wrap items-center justify-between gap-2"><div><h5 className="font-bold text-tinta">Ritmo · 16 passos</h5><p className="text-xs text-tinta/55">O padrão se repete pelo número de compassos desta parte.</p></div><span className="text-xs text-lago">{currentSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div><div className="music-step-grid mt-3 w-full min-w-0" style={{ display: "grid", gridTemplateColumns: "repeat(8,minmax(0,1fr))", gap: "clamp(4px,1vw,8px)" }}>{currentSlot.pattern.map((value, index) => {
-            const scrape = currentSlot.scrapeSteps?.[index] ?? 0;
-            const gesture = selectedVoice === "guira" && scrape > 0 ? `arrasto de ${scrape} semicolcheias` : value === 0 ? "silêncio" : selectedVoice === "guira" ? (value === 2 ? "toque seco acentuado" : "toque seco") : (value === 2 ? "acento" : "toque normal");
-            return <button key={index} type="button" onClick={() => updateCell(index)} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value > 0} className={`step-pad ${value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off"} ${scrape > 0 ? "ring-2 ring-sol" : ""}`}><span className="step-pad-count">{scrape > 0 ? `${index + 1} ↗` : index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
-          })}</div>{selectedVoice === "guira" ? <div className="mt-4 rounded-xl bg-areia p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="composition-reco-reco-length" className="text-xs font-extrabold text-lago">Duração dos próximos arrastos</label><span className="text-xs font-black text-sol-700">{scrapeLengthSteps} semicolcheias</span></div>
-              <input id="composition-reco-reco-length" className="mt-2 w-full accent-[#E77948]" type="range" min="1" max="64" step="1" value={scrapeLengthSteps} onChange={(event) => setScrapeLengthSteps(Number(event.target.value))} />
-              <div className="flex justify-between text-[10px] font-semibold text-tinta/50"><span>1 · curto</span><span>16 · 1 compasso</span><span>64 · 4 compassos</span></div>
-              <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Silêncio → seco → arrasto ↗ → seco acentuado → silêncio. O arrasto continua entre compassos e se mantém durante a reprodução da música inteira.</p>
-            </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento.</p>}</>}
-          </>}
-          {isMelodic && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Melodia e notas</h5><MusicStaveEditor instrument={selectedVoice} composition={currentTrack.composition} onChange={updateComposition} /></div>}
-          {(selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Acordes · passo a passo</h5><div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-8">{currentTrack.composition.chords.map((chord, index) => <label key={index} className="text-center text-[10px] font-bold text-tinta/55">{index + 1}<input aria-label={`Acorde no passo ${index + 1}`} className="mt-1 w-full min-w-0 rounded-lg border border-tinta/10 bg-areia px-1 py-2 text-center text-xs font-bold text-tinta" value={chord} maxLength={12} onChange={(event) => updateComposition("chords", index, event.target.value)} placeholder="—" /></label>)}</div></div>}
-          {selectedVoice === "guitarra" && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Batida base da guitarra</h5><div className="mt-3 grid grid-cols-8 gap-1.5">{currentTrack.composition.guitarBase.map((value, index) => <button key={index} type="button" onClick={() => updateComposition("guitarBase", index, ((value + 1) % 3) as 0 | 1 | 2)} className={`rounded-lg py-2 text-xs font-bold ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-areia text-tinta/50"}`}>{index + 1}</button>)}</div></div>}
-        </div> : <div className="rounded-3xl bg-areia p-6"><h4 className="font-display text-xl text-lago">Escolha um instrumento</h4><p className="mt-2 text-sm text-tinta/65">Adicione um naipe à parte selecionada para começar a escrever sua linha.</p></div>}
-
-        <div className="rounded-3xl border border-tinta/10 bg-white p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2"><div><h4 className="font-display text-xl text-lago">Composições salvas</h4><p className="text-xs text-tinta/55">Rascunhos privados do estúdio.</p></div><button type="button" onClick={() => void refreshSaved()} disabled={loading} className="text-xs font-bold text-lago underline">Atualizar</button></div>
-          {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-4 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} className="px-2 text-sm font-bold text-sol-700">×</button></div>)}</div> : <p className="mt-4 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
+        <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+          <div className="flex items-center justify-between gap-2"><div><h4 className="font-display text-xl text-lago">Composições salvas</h4><p className="text-xs text-tinta/55">Rascunhos privados do estúdio, separados dos arranjos públicos.</p></div><button type="button" onClick={() => void refreshSaved()} disabled={loading} className="text-xs font-bold text-lago underline">Atualizar</button></div>
+          {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-3 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} title="Excluir composição" className="px-2 text-sm font-bold text-sol-700">×</button></div>)}</div> : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
         </div>
-      </div>
+      </aside>}
     </div>
   </section>;
 }

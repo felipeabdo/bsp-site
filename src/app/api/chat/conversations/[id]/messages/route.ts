@@ -1,0 +1,69 @@
+import { getCurrentUser } from "@/lib/auth";
+import { json, readBody } from "@/lib/api";
+import {
+  CHAT_BODY_MAX,
+  cleanText,
+  getConversationForParticipant,
+  getPerson,
+  listMessages,
+  markConversationRead,
+  parsePositiveInt,
+  sendChatMessage,
+} from "@/lib/communications";
+
+export const dynamic = "force-dynamic";
+
+type Context = { params: Promise<{ id: string }> };
+
+/**
+ * Histórico da conversa (somente participantes).
+ * Polling leve: ?afterId=<última mensagem> ou ?since=<ISO> devolve só as novas.
+ * Ler o histórico marca as mensagens recebidas como lidas.
+ */
+export async function GET(req: Request, context: Context) {
+  const user = await getCurrentUser();
+  if (!user) return json({ error: "Faça login para ver as conversas." }, 401);
+
+  const conversationId = parsePositiveInt((await context.params).id);
+  if (!conversationId) return json({ error: "Conversa não encontrada." }, 404);
+  const access = await getConversationForParticipant(conversationId, user.id);
+  if (!access.ok) return json({ error: access.error }, access.status);
+
+  const url = new URL(req.url);
+  const afterId = parsePositiveInt(url.searchParams.get("afterId") ?? undefined);
+  const sinceRaw = url.searchParams.get("since");
+  const since = sinceRaw ? new Date(sinceRaw) : null;
+  if (sinceRaw && (!since || Number.isNaN(since.getTime()))) {
+    return json({ error: "Parâmetro since inválido." }, 400);
+  }
+  const limit = parsePositiveInt(url.searchParams.get("limit") ?? undefined) ?? undefined;
+
+  const [messages, other] = await Promise.all([
+    listMessages(conversationId, { afterId, since, limit }),
+    getPerson(access.otherId),
+  ]);
+  await markConversationRead(conversationId, user.id);
+  return json({ conversationId, other, messages });
+}
+
+/** Envia mensagem (somente participantes). */
+export async function POST(req: Request, context: Context) {
+  const user = await getCurrentUser();
+  if (!user) return json({ error: "Faça login para conversar." }, 401);
+
+  const conversationId = parsePositiveInt((await context.params).id);
+  if (!conversationId) return json({ error: "Conversa não encontrada." }, 404);
+  const access = await getConversationForParticipant(conversationId, user.id);
+  if (!access.ok) return json({ error: access.error }, access.status);
+
+  const body = await readBody(req);
+  const text = cleanText(body.body, CHAT_BODY_MAX);
+  if (!text) {
+    return json(
+      { error: `Escreva uma mensagem de 1 a ${CHAT_BODY_MAX} caracteres.` },
+      400,
+    );
+  }
+  const message = await sendChatMessage(conversationId, user.id, text);
+  return json({ message }, 201);
+}

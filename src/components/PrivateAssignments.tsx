@@ -123,19 +123,16 @@ export default function PrivateAssignments() {
     return <div className="step-grid-16 mt-4">{normalizePattern(pattern).map((value, index) => {
       const scrape = scrapeSteps?.[index] ?? 0;
       const active = isPlaying && step === index;
-      return <div key={index} title={scrape > 0 ? `Arrasto antigo de ${scrape} semicolcheias` : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{scrape > 0 ? "↗" : STEP_NAMES[index]}</span>{scrape > 0 && <span className="text-[8px] leading-none">{scrape}</span>}</div>;
+      return <div key={index} title={scrape > 0 ? "Arrasto de 2 dos 16 tempos" : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${scrape > 0 || value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
     })}</div>;
   }
 
   function renderGuiraPattern(slot: SoundSlot, isPlaying: boolean) {
-    const subdivision = slot.guiraSubdivision ?? "straight";
-    const count = subdivision === "triplet" ? 12 : subdivision === "sextuplet" ? 24 : 16;
-    const ticks = Array.from({ length: count }, (_, index) => index * (48 / count));
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">{subdivision === "triplet" ? "Tercinas" : subdivision === "sextuplet" ? "Sextinas" : "Semicolcheias"} · seco ● · arrasto ↗</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${count === 12 ? 6 : 8}, minmax(0, 1fr))` }}>{ticks.map((tick, index) => {
-      const event = slot.guiraEvents?.[tick] ?? 0;
-      const duration = slot.guiraDurations?.[tick] ?? 0;
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Reco-reco · seco ocupa 1 dos 16 tempos · arrasto ocupa 2 dos 16 tempos</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+      const event = slot.guiraEvents?.[index * 3] ?? 0;
+      const isContinuation = index > 0 && (slot.guiraEvents?.[(index - 1) * 3] ?? 0) === 2;
       const active = isPlaying && step === index;
-      return <div key={tick} title={event === 2 ? `Arrasto de ${duration} tempos` : event === 1 ? `Seco de ${duration} tempos` : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{event === 2 ? "↗" : event === 1 ? "●" : subdivision === "triplet" ? `T${index % 3 + 1}` : subdivision === "sextuplet" ? `S${index % 6 + 1}` : STEP_NAMES[index]}</span>{event > 0 && <span className="text-[8px] leading-none">{duration}t</span>}</div>;
+      return <div key={index} title={event === 2 ? "Arrasto de 2 dos 16 tempos" : event === 1 ? "Seco de 1 dos 16 tempos" : isContinuation ? "Continuação do arrasto, sem som próprio" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : isContinuation ? "bg-sol text-creme opacity-60" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
     })}</div></div>;
   }
 

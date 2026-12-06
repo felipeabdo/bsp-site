@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, recoRecoSampleOnsetSeconds, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
+import { MULTISAMPLES } from "@/lib/music-multisamples";
+import { pickRealNote } from "@/lib/music-preview";
 
 type Ctx = AudioContext;
 type InstrumentConfig = { soundSlots: SoundSlot[]; composition: InstrumentComposition };
@@ -30,11 +32,85 @@ function midiFrequency(value: string) {
   return midi === null ? null : midiToFrequency(midi);
 }
 
-function chordFrequencies(value: string, voice: Voice) {
-  const notes = chordToMidiNotes(value, voice === "baixo" ? 2 : 3);
-  if (!notes) return null;
-  // O baixo sustenta a fundamental/inversão; a guitarra executa a abertura completa.
-  return (voice === "baixo" ? notes.slice(0, 1) : notes).map(midiToFrequency);
+// Vozes que tocam pauta/acordes com gravação real transposta a partir da
+// raiz do sample (sampleRootMidi). A voz (canto) não tem sample real.
+const MELODIC_SAMPLE_VOICES = new Set<Voice>(["baixo", "guitarra", "metais"]);
+const MELODIC_MAX_TRANSPOSE_SEMITONES = 3;
+
+type MelodicSample = { rootMidi: number; instrument: string; buffer: AudioBuffer };
+
+function melodicSamplesFor(voice: Voice, buffers: Map<string, AudioBuffer>): MelodicSample[] {
+  if (!MELODIC_SAMPLE_VOICES.has(voice)) return [];
+  return MULTISAMPLES.filter((entry) => entry.voice === voice).flatMap((entry) => {
+    const buffer = buffers.get(entry.file);
+    return buffer ? [{ rootMidi: entry.rootMidi, instrument: entry.instrument, buffer }] : [];
+  });
+}
+
+function pickMelodicSamples(samples: MelodicSample[], midi: number): MelodicSample[] {
+  const byInstrument = new Map<string, MelodicSample>();
+  for (const sample of samples) {
+    const distance = Math.abs(midi - sample.rootMidi);
+    if (distance > MELODIC_MAX_TRANSPOSE_SEMITONES) continue;
+    const current = byInstrument.get(sample.instrument);
+    if (!current || distance < Math.abs(midi - current.rootMidi)) byInstrument.set(sample.instrument, sample);
+  }
+  return [...byInstrument.values()];
+}
+
+function playMelodicSample(
+  ctx: Ctx,
+  out: AudioNode,
+  sample: MelodicSample,
+  midi: number,
+  at: number,
+  velocity: number,
+  duration: number,
+  options?: { slideFromMidi?: number; hammer?: boolean; gainScale?: number; technique?: string },
+) {
+  const root = sample.rootMidi;
+  const semitones = midi - root;
+  const source = ctx.createBufferSource();
+  source.buffer = sample.buffer;
+  if (options?.slideFromMidi !== undefined) {
+    const fromSemitones = options.slideFromMidi - root;
+    source.playbackRate.setValueAtTime(Math.pow(2, fromSemitones / 12), at);
+    source.playbackRate.exponentialRampToValueAtTime(Math.pow(2, semitones / 12), at + Math.min(0.09, duration * 0.4));
+  } else if (options?.technique === "bend") {
+    const rate = Math.pow(2, semitones / 12);
+    source.playbackRate.setValueAtTime(rate, at);
+    source.playbackRate.exponentialRampToValueAtTime(rate * Math.pow(2, 1 / 12), at + Math.min(0.28, duration * 0.45));
+  } else if (options?.technique === "vibrato") {
+    const rate = Math.pow(2, semitones / 12);
+    const points = Math.max(8, Math.floor(duration * 60));
+    const curve = new Float32Array(points);
+    for (let i = 0; i < points; i++) {
+      const time = (i / (points - 1)) * duration;
+      curve[i] = rate * Math.pow(2, Math.sin(time * 2 * Math.PI * 5.5) * 0.3 / 12);
+    }
+    source.playbackRate.setValueCurveAtTime(curve, at, duration);
+  } else {
+    source.playbackRate.setValueAtTime(Math.pow(2, semitones / 12), at);
+  }
+  const level = (velocity === 2 ? 0.9 : 0.62) * (options?.gainScale ?? 1) * (options?.hammer ? 0.75 : 1);
+  const gain = ctx.createGain();
+  const fade = Math.min(0.05, duration * 0.25);
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.linearRampToValueAtTime(level, at + 0.004);
+  gain.gain.setValueAtTime(level, at + Math.max(0.005, duration - fade));
+  gain.gain.linearRampToValueAtTime(0.0001, at + duration);
+  if (options?.hammer) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1800, at);
+    source.connect(filter);
+    filter.connect(gain);
+  } else {
+    source.connect(gain);
+  }
+  gain.connect(out);
+  source.start(at);
+  source.stop(at + duration);
 }
 
 function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, slot: SoundSlot, at: number, velocity: number, step: number) {
@@ -98,15 +174,23 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     noiseHit(0.025, 0.025, "bandpass", 1800);
   }
 }
-function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, velocity: number, slot: SoundSlot) {
+function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, velocity: number, slot: SoundSlot, maxDurationSeconds?: number, sampleOffsetSeconds = 0) {
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.setValueAtTime(Math.pow(2, slot.samplePlayback.pitchSemitones / 12), at);
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(velocity === 2 ? 1 : 0.68, at);
+  if (maxDurationSeconds && maxDurationSeconds > 0) {
+    const fade = Math.min(0.045, maxDurationSeconds * 0.15);
+    gain.gain.setValueAtTime(velocity === 2 ? 1 : 0.68, at + Math.max(0, maxDurationSeconds - fade));
+    gain.gain.linearRampToValueAtTime(0.0001, at + maxDurationSeconds);
+  }
   source.connect(gain); gain.connect(out);
-  source.start(at);
-  if (slot.samplePlayback.durationSeconds > 0) source.stop(at + slot.samplePlayback.durationSeconds);
+  // Pula o silêncio inicial do wav do reco-reco (seco: ~57 ms) para
+  // o ataque cair no passo, sem o arrasto seguinte parecer adiantado.
+  source.start(at, Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001)));
+  const stopAfter = maxDurationSeconds && maxDurationSeconds > 0 ? maxDurationSeconds : slot.samplePlayback.durationSeconds;
+  if (stopAfter > 0) source.stop(at + stopAfter);
 }
 
 function playPluckedString(ctx: Ctx, out: AudioNode, frequency: number, at: number, duration: number, velocity = 1, brightness = 0.62) {
@@ -140,9 +224,21 @@ function playPluckedString(ctx: Ctx, out: AudioNode, frequency: number, at: numb
   }, Math.max(100, (at - ctx.currentTime + duration + 0.2) * 1000));
 }
 
-function playMelodyNote(ctx: Ctx, out: AudioNode, voice: Voice, note: string, technique: string, at: number, duration: number, velocity = 1) {
+function playMelodyNote(ctx: Ctx, out: AudioNode, voice: Voice, note: string, technique: string, at: number, duration: number, velocity = 1, melodicSamples: MelodicSample[] = [], prevNote?: string) {
+  const midi = noteToMidi(note);
   const frequency = midiFrequency(note);
-  if (!frequency) return;
+  if (midi === null || !frequency) return;
+  const samples = pickMelodicSamples(melodicSamples, midi);
+  if (samples.length) {
+    const prevMidi = prevNote ? noteToMidi(prevNote) : null;
+    samples.forEach((sample) => playMelodicSample(ctx, out, sample, midi, at, velocity, duration, {
+      slideFromMidi: technique === "slide" && prevMidi !== null ? prevMidi : undefined,
+      hammer: technique === "hammer" || technique === "pulloff",
+      technique, gainScale: samples.length > 1 ? 0.62 : 1,
+    }));
+    return;
+  }
+  if (MELODIC_SAMPLE_VOICES.has(voice)) return;
   if (voice === "baixo" || voice === "guitarra") {
     const startFrequency = technique === "slide" ? frequency * 0.55 : technique === "hammer" ? frequency * 0.88 : frequency;
     playPluckedString(ctx, out, startFrequency, at, duration, velocity === 2 ? 1.3 : 1, voice === "baixo" ? 0.4 : 0.68);
@@ -165,11 +261,22 @@ function playMelodyNote(ctx: Ctx, out: AudioNode, voice: Voice, note: string, te
   oscillator.start(at); oscillator.stop(at + duration + 0.03);
 }
 
-function playChord(ctx: Ctx, out: AudioNode, voice: Voice, chord: string, at: number, velocity = 1) {
-  const frequencies = chordFrequencies(chord, voice);
-  if (!frequencies) return;
+function playChord(ctx: Ctx, out: AudioNode, voice: Voice, chord: string, at: number, velocity = 1, melodicSamples: MelodicSample[] = [], voicingNotes: string[] = []) {
+  const voicingMidis = voicingNotes.map((note) => noteToMidi(note)).filter((midi): midi is number => midi !== null);
+  const chordMidis = chordToMidiNotes(chord, voice === "baixo" ? 2 : 3);
+  const midis = voicingMidis.length ? (voice === "baixo" ? voicingMidis.slice(0, 1) : voicingMidis) : chordMidis ? (voice === "baixo" ? chordMidis.slice(0, 1) : chordMidis) : null;
+  if (!midis) return;
+  const frequencies = midis.map(midiToFrequency);
   frequencies.forEach((frequency, index) => {
     const noteAt = at + index * (voice === "baixo" ? 0 : 0.008);
+    const samples = pickMelodicSamples(melodicSamples, midis[index]);
+    if (samples.length) {
+      samples.forEach((sample) => playMelodicSample(ctx, out, sample, midis[index], noteAt, velocity, voice === "baixo" ? 0.5 : 0.4, {
+        gainScale: (1 / Math.sqrt(midis.length)) * (samples.length > 1 ? 0.62 : 1),
+      }));
+      return;
+    }
+    if (MELODIC_SAMPLE_VOICES.has(voice)) return;
     if (voice === "guitarra" || voice === "baixo") {
       playPluckedString(ctx, out, frequency, noteAt, voice === "baixo" ? 0.42 : 0.24, velocity === 2 ? 1.25 : 1, voice === "baixo" ? 0.38 : 0.66);
       return;
@@ -309,6 +416,28 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     if (ctx.state === "suspended") await ctx.resume();
     const activeConfigs = activeRef.current.flatMap((voice) => (configurationsRef.current[voice]?.soundSlots ?? []).filter((slot) => slot.source === "sample").map((slot) => ({ voice, slotId: slot.id })));
     await Promise.all(activeConfigs.map(({ voice, slotId }) => loadSample(ctx, voice, slotId)));
+    const realFiles = new Set<string>();
+    for (const voice of activeRef.current) {
+      const composition = configurationsRef.current[voice]?.composition;
+      if (!composition || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
+      const midis = [...composition.notes, ...composition.bassNotes]
+        .map((note) => note ? noteToMidi(note) : null).filter((midi): midi is number => midi !== null);
+      composition.chords.forEach((chord) => {
+        (chordToMidiNotes(chord, 3) ?? []).forEach((midi) => midis.push(midi));
+        (chordToMidiNotes(chord, 2) ?? []).slice(0, 1).forEach((midi) => midis.push(midi));
+      });
+      composition.chordVoicings.flat().forEach((note) => { const midi = noteToMidi(note); if (midi !== null) midis.push(midi); });
+      midis.forEach((midi) => pickRealNote(voice, midi).forEach((pick) => realFiles.add(pick.entry.file)));
+      composition.notes.forEach((note, i) => { const midi = note ? noteToMidi(note) : null; if (midi !== null) pickRealNote(voice, midi, composition.techniques[i]).forEach((pick) => realFiles.add(pick.entry.file)); });
+      composition.bassNotes.forEach((note, i) => { const midi = note ? noteToMidi(note) : null; if (midi !== null) pickRealNote(voice, midi, composition.bassTechniques[i]).forEach((pick) => realFiles.add(pick.entry.file)); });
+    }
+    await Promise.all([...realFiles].map(async (file) => {
+      if (sampleBuffersRef.current.has(file)) return;
+      try {
+        const response = await fetch(file, { cache: "force-cache" });
+        if (response.ok) sampleBuffersRef.current.set(file, await ctx.decodeAudioData((await response.arrayBuffer()).slice(0)));
+      } catch { /* silêncio honesto */ }
+    }));
     if (generation !== startGenerationRef.current || activeRef.current.length === 0 || timer.current) return;
     nextTime.current = ctx.currentTime + 0.08; stepRef.current = 0;
     timer.current = setInterval(() => {
@@ -319,7 +448,19 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
         for (const voice of activeRef.current) {
           const config = configurationsRef.current[voice];
           if (!config) continue;
-          for (const sound of config.soundSlots) {
+          if (voice === "guira") {
+            // Só 2 toques, duração fixa: seco = 1 dos 16 passos,
+            // arrasto = 2 dos 16 passos (sem som na continuação).
+            const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
+            const event = master?.guiraEvents?.[currentStep * 3] ?? 0;
+            if (master && event > 0) {
+              const slot = config.soundSlots.find((item) => item.id === (event === 2 ? "sound-2" : "sound-1")) ?? master;
+              const stepSeconds = 60 / bpmRef.current / 4;
+              const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slot.id}`) : null;
+              if (sample) playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), recoRecoSampleOnsetSeconds(slot.id));
+              else playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
+            }
+          } else for (const sound of config.soundSlots) {
             const velocity = sound.pattern[currentStep] ?? 0;
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
@@ -327,25 +468,35 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
           }
           const duration = Math.max(0.09, 60 / bpmRef.current / 4 * 0.9);
+          const melodicSamples = melodicSamplesFor(voice, sampleBuffersRef.current);
+          const prevStep = (currentStep + 15) % 16;
           const trebleNote = config.composition.notes[currentStep];
           const bassNote = config.composition.bassNotes[currentStep];
-          if (trebleNote) playMelodyNote(current, output, voice, trebleNote, config.composition.techniques[currentStep], at, duration, 1);
-          if (bassNote) playMelodyNote(current, output, voice, bassNote, config.composition.bassTechniques[currentStep], at, duration, 1);
+          if (trebleNote) playMelodyNote(current, output, voice, trebleNote, config.composition.techniques[currentStep], at, duration, 1, melodicSamples, config.composition.notes[prevStep]);
+          if (bassNote) playMelodyNote(current, output, voice, bassNote, config.composition.bassTechniques[currentStep], at, duration, 1, melodicSamples, config.composition.bassNotes[prevStep]);
           const chord = config.composition.chords[currentStep];
-          if (voice === "baixo" && chord) playChord(current, output, voice, chord, at, 1);
+          const voicing = config.composition.chordVoicings[currentStep] ?? [];
+          if (voice === "baixo" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
+          // Metais: acorde/abertura escrita vira stab no passo (como o baixo toca a fundamental).
+          if (voice === "metais" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
           if (voice === "guitarra") {
             const baseVelocity = config.composition.guitarBase[currentStep];
             if (baseVelocity) {
               let baseChord = chord;
-              if (!baseChord) {
+              let baseVoicing = voicing;
+              if (!baseChord && !baseVoicing.length) {
                 for (let offset = 1; offset <= 16; offset++) {
                   const index = (currentStep - offset + 16) % 16;
-                  if (config.composition.chords[index]) { baseChord = config.composition.chords[index]; break; }
+                  if (config.composition.chords[index] || config.composition.chordVoicings[index]?.length) {
+                    baseChord = config.composition.chords[index];
+                    baseVoicing = config.composition.chordVoicings[index] ?? [];
+                    break;
+                  }
                 }
               }
-              if (baseChord) playChord(current, output, voice, baseChord, at, baseVelocity as 1 | 2);
-            } else if (chord) {
-              playChord(current, output, voice, chord, at, 1);
+              if (baseChord || baseVoicing.length) playChord(current, output, voice, baseChord, at, baseVelocity as 1 | 2, melodicSamples, baseVoicing);
+            } else if (chord || voicing.length) {
+              playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
             }
           }
         }
@@ -408,7 +559,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
         <div className="relative min-w-0 overflow-hidden rounded-[2.5rem] bg-tinta p-6 text-creme sm:p-10">
           <Spiral className={`absolute -right-24 -top-24 h-80 w-80 text-sol-600 ${running ? "animate-spin-slow" : ""}`} stroke={7} />
           <div className="relative grid items-center gap-8 lg:grid-cols-[1.2fr_1fr]">
-            <div><span className="chip bg-sol text-creme">Estúdio BSP · simulação em samba-reggae</span><h3 className="font-display mt-4 text-4xl sm:text-5xl">Monte a bateria e aperte o play</h3><p className="mt-3 max-w-xl text-creme/85">Cada instrumento pode combinar vários tipos de som, gravações reais e timbres sintéticos. Guitarra, baixo e metais também podem receber linhas melódicas; a guitarra toca sua batida base e os acordes definidos pelo bloco.</p></div>
+            <div><span className="chip bg-sol text-creme">Estúdio BSP · simulação em samba-reggae</span><h3 className="font-display mt-4 text-4xl sm:text-5xl">Monte a bateria e aperte o play</h3><p className="mt-3 max-w-xl text-creme/85">Cada instrumento pode combinar vários tipos de som, gravações reais e timbres sintéticos. Guitarra, baixo e metais também podem receber linhas melódicas e acordes: quando há uma gravação real publicada para o naipe, ela é transposta nota a nota; sem gravação, a melodia usa o timbre sintético. A voz não tem sample real — é só ao vivo.</p></div>
             <div className="space-y-5 rounded-3xl bg-creme/10 p-5"><div className="flex flex-wrap gap-3"><button onClick={all} className="btn btn-sol">▶ Banda completa</button><button onClick={stop} className="btn btn-creme" disabled={!running}>■ Parar</button></div><label className="block"><span className="flex justify-between text-sm font-semibold"><span>Andamento</span><span>{bpm} BPM</span></span><input type="range" min={40} max={220} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} className="mt-2 w-full accent-[#F9834E]" /></label><div className="flex gap-1.5" aria-hidden="true">{Array.from({ length: 16 }).map((_, index) => <span key={index} className={`h-3 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[2] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />)}</div></div>
           </div>
         </div>
@@ -463,6 +614,14 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
               {config?.composition.bassNotes.some(Boolean) && <p className="text-xs font-semibold opacity-90">♫ Linha grave: {config.composition.bassNotes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.bassNotes.filter(Boolean).length > 4 ? " …" : ""}</p>}
               {config?.composition.chords.some(Boolean) && <p className="text-xs font-semibold opacity-90">Acordes: {config.composition.chords.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.chords.filter(Boolean).length > 4 ? " …" : ""}</p>}
               {config?.composition.guitarBase.some((step) => step > 0) && <p className="text-xs font-semibold opacity-90">↗ Batida base de acompanhamento publicada</p>}
+              {(inst.id === "baixo" || inst.id === "guitarra" || inst.id === "metais") && (
+                <p className="pt-1 text-xs font-semibold opacity-90">
+                  {(config?.soundSlots ?? []).some((slot) => slot.source === "sample" && typeof slot.sampleRootMidi === "number")
+                    ? "♫ Melodia e acordes com gravação real, transposta por nota"
+                    : "♫ Melodia e acordes em timbre sintético (sem gravação real publicada)"}
+                </p>
+              )}
+              {inst.id === "voz" && <p className="pt-1 text-xs font-semibold opacity-90">Voz sem sample real: só ao vivo (a pauta, se houver, é referência sintética)</p>}
             </div>
           )}
           <button onClick={onToggle} className={`btn relative mt-4 ${on ? "btn-creme" : dark ? "btn-creme" : "btn-sol"}`} aria-pressed={on}>

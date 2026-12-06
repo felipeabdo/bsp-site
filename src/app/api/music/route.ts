@@ -39,7 +39,7 @@ export async function GET() {
         const guiraEvents = Array(48).fill(0);
         const guiraDurations = Array(48).fill(0);
         legacyPattern.forEach((velocity, index) => {
-          if (velocity > 0) { guiraEvents[index * 3] = 1; guiraDurations[index * 3] = 1; }
+          if (velocity > 0) { guiraEvents[index * 3] = 1; guiraDurations[index * 3] = 0.25; } // seco fixo: 1 dos 16 passos
         });
         slots[0] = { ...slots[0], pattern: legacyPattern, guiraEvents, guiraDurations };
       } else { slots[0] = { ...slots[0], pattern: legacyPattern }; }

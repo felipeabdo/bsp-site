@@ -157,3 +157,226 @@ export const CHORD_EXAMPLES = [
   "C9", "Cmaj9", "Cm9", "C11", "Cm11", "C13", "Cmaj13", "Cm13", "C7b5", "C7#5", "C7b9", "C7#9", "C7#11", "C7b13", "C7alt", "C7sus4",
   "Cadd9", "Cmaj7#5", "C/E", "F#m7b5", "Bb13", "G7(b9,#11)",
 ];
+
+/* ------------------------------------------------------------------ */
+/* Montagem, transposição, tonalidades e aberturas (voicings)         */
+/* ------------------------------------------------------------------ */
+
+const SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+
+/** Nome da nota (com oitava) para um número MIDI. `preferFlats` escolhe bemóis. */
+export function midiToNoteName(midi: number, preferFlats = false): string {
+  const rounded = Math.round(midi);
+  const names = preferFlats ? FLAT_NAMES : SHARP_NAMES;
+  const pc = ((rounded % 12) + 12) % 12;
+  return `${names[pc]}${Math.floor(rounded / 12) - 1}`;
+}
+
+function normalizeNoteName(note: string): string {
+  const clean = note.trim().replaceAll("♯", "#").replaceAll("♭", "b");
+  return clean ? clean[0].toUpperCase() + clean.slice(1) : clean;
+}
+
+/**
+ * Transpõe uma nota (com ou sem oitava, ex.: "F#3" ou "Bb").
+ * Enarmonia: subindo usa sustenidos, descendo usa bemóis.
+ * Nota inválida volta sem alteração.
+ */
+export function transposeNote(note: string, semitones: number): string {
+  const clean = normalizeNoteName(note);
+  const match = /^([A-G][#b]{0,2})(-?\d{1,2})?$/.exec(clean);
+  if (!match || !Number.isFinite(semitones)) return note;
+  const steps = Math.round(semitones);
+  if (steps === 0) return clean;
+  const names = steps > 0 ? SHARP_NAMES : FLAT_NAMES;
+  if (match[2] === undefined) {
+    const pc = pitchClass(match[1]);
+    if (pc === null) return note;
+    return names[(((pc + steps) % 12) + 12) % 12];
+  }
+  const midi = noteToMidi(clean);
+  if (midi === null) return note;
+  return midiToNoteName(midi + steps, steps < 0);
+}
+
+export type ChordSymbolParts = {
+  root: string;
+  quality: string;
+  extension?: string;
+  alterations?: string[];
+  bass?: string;
+};
+
+const QUALITY_ALIASES: Record<string, string> = {
+  "": "",
+  major: "",
+  maior: "",
+  maj: "maj",
+  minor: "m",
+  menor: "m",
+  min: "m",
+  diminished: "dim",
+  diminuto: "dim",
+  augmented: "aug",
+  aumentado: "aug",
+  "half-diminished": "m7b5",
+  "meio-diminuto": "m7b5",
+};
+
+/**
+ * Monta o símbolo do acorde a partir das partes, ex.:
+ * { root: "Bb", quality: "m", extension: "7" } -> "Bbm7";
+ * { root: "G", quality: "", extension: "7", alterations: ["b9", "#11"], bass: "B" }
+ * -> "G7(b9,#11)/B". Raiz inválida devolve "".
+ */
+export function buildChordSymbol(parts: ChordSymbolParts): string {
+  const root = normalizeNoteName(parts.root ?? "");
+  if (!/^[A-G][#b]{0,2}$/.test(root) || pitchClass(root) === null) return "";
+  let quality = (parts.quality ?? "").trim().replaceAll("♯", "#").replaceAll("♭", "b");
+  quality = QUALITY_ALIASES[quality.toLowerCase()] ?? quality;
+  let extension = (parts.extension ?? "").trim();
+  // Evita duplicar a extensão já embutida na qualidade (ex.: "m7b5" + "7").
+  if (extension && (quality.endsWith(extension) || (extension === "7" && /7b5$/.test(quality)))) extension = "";
+  // "maj" sozinho sem extensão é só a tríade maior.
+  if (quality === "maj" && !extension) quality = "";
+  const alterations = (parts.alterations ?? [])
+    .map((alteration) => alteration.trim().replaceAll("♯", "#").replaceAll("♭", "b").replace(/^\(|\)$/g, ""))
+    .filter((alteration) => /^[b#](5|6|9|11|13)$/.test(alteration));
+  const alterationText = alterations.length === 0
+    ? ""
+    : alterations.length === 1
+      ? alterations[0]
+      : `(${alterations.join(",")})`;
+  const bass = parts.bass ? normalizeNoteName(parts.bass) : "";
+  const bassText = bass && /^[A-G][#b]{0,2}$/.test(bass) && pitchClass(bass) !== null ? `/${bass}` : "";
+  return `${root}${quality}${extension}${alterationText}${bassText}`;
+}
+
+/**
+ * Transpõe o símbolo do acorde preservando qualidade, extensões,
+ * alterações e baixo invertido. Ex.: transposeChordSymbol("Bbm7", 2) -> "Cm7";
+ * transposeChordSymbol("F#m7b5", -2) -> "Em7b5". Símbolo inválido volta igual.
+ */
+export function transposeChordSymbol(symbol: string, semitones: number): string {
+  const input = symbol.trim().replaceAll("♯", "#").replaceAll("♭", "b");
+  if (!input || !Number.isFinite(semitones) || Math.round(semitones) === 0) return input;
+  let chordPart = input;
+  let bass: string | null = null;
+  const slash = /\/([A-Ga-g][#b]{0,2})$/.exec(input);
+  if (slash) {
+    bass = slash[1];
+    chordPart = input.slice(0, slash.index);
+  }
+  const rootMatch = /^([A-Ga-g][#b]{0,2})(.*)$/.exec(chordPart);
+  if (!rootMatch || pitchClass(rootMatch[1]) === null) return symbol;
+  const root = transposeNote(rootMatch[1], semitones);
+  const bassText = bass ? `/${transposeNote(bass, semitones)}` : "";
+  return `${root}${rootMatch[2]}${bassText}`;
+}
+
+export type KeySignature = { value: string; label: string; accidentals: string[] };
+
+const SHARP_ORDER = ["F#", "C#", "G#", "D#", "A#", "E#", "B#"];
+const FLAT_ORDER = ["Bb", "Eb", "Ab", "Db", "Gb", "Cb", "Fb"];
+
+/** Tonalidades maiores e menores usuais (value = símbolo, ex.: "Bb", "F#m"). */
+export const KEY_SIGNATURES: KeySignature[] = [
+  { value: "C", label: "C maior", accidentals: [] },
+  { value: "G", label: "G maior", accidentals: SHARP_ORDER.slice(0, 1) },
+  { value: "D", label: "D maior", accidentals: SHARP_ORDER.slice(0, 2) },
+  { value: "A", label: "A maior", accidentals: SHARP_ORDER.slice(0, 3) },
+  { value: "E", label: "E maior", accidentals: SHARP_ORDER.slice(0, 4) },
+  { value: "B", label: "B maior", accidentals: SHARP_ORDER.slice(0, 5) },
+  { value: "F", label: "F maior", accidentals: FLAT_ORDER.slice(0, 1) },
+  { value: "Bb", label: "Bb maior", accidentals: FLAT_ORDER.slice(0, 2) },
+  { value: "Eb", label: "Eb maior", accidentals: FLAT_ORDER.slice(0, 3) },
+  { value: "Ab", label: "Ab maior", accidentals: FLAT_ORDER.slice(0, 4) },
+  { value: "Db", label: "Db maior", accidentals: FLAT_ORDER.slice(0, 5) },
+  { value: "Am", label: "A menor", accidentals: [] },
+  { value: "Em", label: "E menor", accidentals: SHARP_ORDER.slice(0, 1) },
+  { value: "Bm", label: "B menor", accidentals: SHARP_ORDER.slice(0, 2) },
+  { value: "F#m", label: "F# menor", accidentals: SHARP_ORDER.slice(0, 3) },
+  { value: "C#m", label: "C# menor", accidentals: SHARP_ORDER.slice(0, 4) },
+  { value: "G#m", label: "G# menor", accidentals: SHARP_ORDER.slice(0, 5) },
+  { value: "Dm", label: "D menor", accidentals: FLAT_ORDER.slice(0, 1) },
+  { value: "Gm", label: "G menor", accidentals: FLAT_ORDER.slice(0, 2) },
+  { value: "Cm", label: "C menor", accidentals: FLAT_ORDER.slice(0, 3) },
+  { value: "Fm", label: "F menor", accidentals: FLAT_ORDER.slice(0, 4) },
+  { value: "Bbm", label: "Bb menor", accidentals: FLAT_ORDER.slice(0, 5) },
+];
+
+export type ChordVoicingStyle = "fechado" | "aberto" | "drop2" | "sem-fundamental";
+
+/** Reduz a abertura fechada a no máximo `max` notas, soltando a 5ª e a 11ª primeiro. */
+function capVoicing(midis: number[], rootMidi: number, max: number): number[] {
+  let notes = [...midis];
+  for (const droppable of [7, 17, 14]) {
+    if (notes.length <= max) break;
+    notes = notes.filter((midi) => midi - rootMidi !== droppable);
+  }
+  return notes.slice(0, max);
+}
+
+/**
+ * Notas (com oitava) de uma abertura do acorde, em registro razoável
+ * para guitarra/metais (aprox. A2–E5). Estilos:
+ * - "fechado": posição fechada a partir da fundamental;
+ * - "aberto": notas alternadas uma oitava acima (abertura larga);
+ * - "drop2": 2ª nota mais aguda da posição fechada uma oitava abaixo;
+ * - "sem-fundamental": sem a fundamental (o baixo sustenta a raiz),
+ *   mantendo 3ª, 7ª e tensões.
+ * Símbolo inválido devolve [].
+ */
+export function chordVoicingNotes(symbol: string, style: ChordVoicingStyle): string[] {
+  const midis = chordToMidiNotes(symbol, 3);
+  if (!midis) return [];
+  const rootMatch = /^([A-Ga-g][#b♯♭]{0,2})/.exec(symbol.trim());
+  const rootPc = rootMatch ? pitchClass(rootMatch[1].replaceAll("♯", "#").replaceAll("♭", "b")) : null;
+  if (rootPc === null) return [];
+  const rootMidi = 48 + rootPc; // fundamental na oitava 3, como chordToMidiNotes(symbol, 3)
+  // Bemóis para raízes com bemol e para qualidades menores/diminutas de
+  // raiz natural (Cm7 -> Eb/G/Bb); sustenidos nos demais casos.
+  const qualityText = symbol.trim().slice(rootMatch?.[1].length ?? 0).toLowerCase();
+  const preferFlats = Boolean(rootMatch && /[b♭]/.test(rootMatch[1]))
+    || (!/[#♯b♭]/.test(rootMatch?.[1] ?? "") && /^(m(?!aj)|min|dim|o|ø|-)/.test(qualityText))
+    // Dominantes de raiz natural pedem a 7ª menor com bemol (C7 -> Bb).
+    || (!/[#♯b♭]/.test(rootMatch?.[1] ?? "") && /^[0-9]/.test(qualityText) && !qualityText.includes("#"));
+  // Baixo invertido (nota abaixo da fundamental) fica fora das aberturas
+  // de guitarra/metais, exceto em "sem-fundamental", onde ele é mantido.
+  const slashBass = midis.filter((midi) => midi < rootMidi);
+  const chordTones = midis.filter((midi) => midi >= rootMidi);
+
+  let notes: number[];
+  if (style === "sem-fundamental") {
+    notes = capVoicing(chordTones.filter((midi) => midi !== rootMidi), rootMidi, 4);
+    if (notes.length + slashBass.length < 3 && !notes.some((midi) => (midi - rootMidi) % 12 === 2)) {
+      notes = [...notes, rootMidi + 14]; // acrescenta a 9ª, típica do rootless
+    }
+    notes = [...slashBass, ...notes];
+  } else if (style === "drop2") {
+    // Quatro vozes essenciais: fundamental, 3ª, 7ª/6ª e a tensão mais próxima.
+    const intervals = chordTones.map((midi) => midi - rootMidi);
+    const pick = (candidates: number[]) => candidates.find((interval) => intervals.includes(interval));
+    const essential = [0, pick([3, 4, 2, 5]), pick([10, 11, 9, 6]), pick([14, 21, 17, 6, 8, 7])]
+      .filter((interval): interval is number => interval !== undefined);
+    notes = [...new Set(essential)].map((interval) => rootMidi + interval).sort((a, b) => a - b);
+    if (notes.length >= 3) notes[notes.length - 2] -= 12;
+  } else if (style === "aberto") {
+    notes = capVoicing(chordTones, rootMidi, 5)
+      .map((midi, index) => (index % 2 === 1 ? midi + 12 : midi));
+  } else {
+    notes = capVoicing(chordTones, rootMidi, 5);
+  }
+
+  notes = [...new Set(notes)].sort((a, b) => a - b);
+  // Registro razoável para guitarra/metais: desloca a abertura inteira,
+  // sem tirar o baixo invertido do lugar (dobra só a nota mais aguda).
+  while (notes.length && notes[notes.length - 1] > 77) {
+    notes = slashBass.length && notes.length > 1
+      ? [...new Set([...notes.slice(0, -1), notes[notes.length - 1] - 12])].sort((a, b) => a - b)
+      : notes.map((midi) => midi - 12);
+  }
+  while (notes.length && notes[0] < 43 && !slashBass.length) notes = notes.map((midi) => midi + 12);
+  return notes.map((midi) => midiToNoteName(midi, preferFlats));
+}

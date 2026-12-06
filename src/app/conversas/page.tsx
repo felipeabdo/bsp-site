@@ -1,0 +1,34 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import ChatPanel from "@/components/ChatPanel";
+import { getCurrentUser } from "@/lib/auth";
+
+export const metadata: Metadata = { title: "Conversas" };
+export const dynamic = "force-dynamic";
+
+export default async function ConversasPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ com?: string }>;
+}) {
+  const user = await getCurrentUser();
+  if (!user) redirect("/entrar");
+
+  const { com } = await searchParams;
+  const initialUserId = com && /^\d+$/.test(com) ? Number(com) : null;
+
+  return (
+    <section className="section-pad py-8 sm:py-12">
+      <div className="container-bsp">
+        <h1 className="font-display text-4xl text-lago sm:text-5xl">Conversas</h1>
+        <p className="mt-2 max-w-2xl font-semibold text-tinta/75">
+          Converse diretamente com outras pessoas do bloco. As mensagens são
+          privadas: só você e a outra pessoa veem a conversa.
+        </p>
+        <div className="mt-6">
+          <ChatPanel currentUserId={user.id} initialUserId={initialUserId} />
+        </div>
+      </div>
+    </section>
+  );
+}

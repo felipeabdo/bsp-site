@@ -1,4 +1,3 @@
-import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicInstrumentSettings, musicSoundSamples } from "@/db/schema";
 import {
@@ -13,6 +12,7 @@ import {
   CC0_SAMPLE_MISSING_VOICES,
   CC0_SAMPLE_PREFIX,
   PUBLIC_CC0_SAMPLES,
+  isMelodicCc0Sample,
   type PublicCc0Sample,
 } from "@/lib/music-sample-library";
 import { getCurrentUser } from "@/lib/auth";
@@ -74,8 +74,11 @@ export async function POST() {
   if (!user) return json({ error: "Entre na sua conta para importar a biblioteca de sons." }, 401);
   if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem importar a biblioteca de sons." }, 403);
 
+  // Só instrumentos melódicos: os sons de percussão (incl. reco-reco) são
+  // os do Felipe e nunca são trocados por esta importação.
+  const melodicSamples = PUBLIC_CC0_SAMPLES.filter(isMelodicCc0Sample);
   // Download and validate the allowlisted files before writing anything to the database.
-  const downloads = await Promise.all(PUBLIC_CC0_SAMPLES.map(async (sample) => {
+  const downloads = await Promise.all(melodicSamples.map(async (sample) => {
     try {
       return { sample, downloaded: await downloadSample(sample), error: null as string | null };
     } catch (error) {
@@ -94,45 +97,9 @@ export async function POST() {
     }, 502);
   }
 
-  // Retira apenas os sons antigos do próprio kit oficial. Gravações enviadas
-  // manualmente (ou com outros nomes) permanecem intactas.
-  const retiredRecoRecoKeys = [
-    "ganza-arroz-ilson-junior",
-    "chocalho-back-camtarn",
-    "chocalho-forward-camtarn",
-  ];
-  const oldGuiraRows = await db.select({
-    voice: musicSoundSamples.voice,
-    slotId: musicSoundSamples.slotId,
-    sampleName: musicSoundSamples.sampleName,
-  }).from(musicSoundSamples).where(eq(musicSoundSamples.voice, "guira"));
-  for (const oldRow of oldGuiraRows) {
-    const belongsToRetiredKit = retiredRecoRecoKeys.some((key) =>
-      oldRow.sampleName?.startsWith(`${CC0_SAMPLE_PREFIX}${key} ·`),
-    );
-    if (!belongsToRetiredKit) continue;
-
-    await db.delete(musicSoundSamples).where(and(
-      eq(musicSoundSamples.voice, "guira"),
-      eq(musicSoundSamples.slotId, oldRow.slotId),
-    ));
-
-    const [oldSettings] = await db.select().from(musicInstrumentSettings)
-      .where(eq(musicInstrumentSettings.voice, "guira")).limit(1);
-    const guiraInstrument = INSTRUMENTS.find((entry) => entry.id === "guira");
-    if (oldSettings && guiraInstrument) {
-      const remainingSlots = normalizeSoundSlots(oldSettings.soundSlots, guiraInstrument)
-        // Se o kit antigo ocupava o slot principal, preservamos seu padrão;
-        // o novo sample CC0 será gravado nele logo abaixo.
-        .filter((slot) => slot.id === "sound-1" || slot.id !== oldRow.slotId);
-      const remainingPattern = remainingSlots[0]?.pattern ?? [...guiraInstrument.pattern];
-      await db.update(musicInstrumentSettings).set({
-        soundSlots: remainingSlots,
-        pattern: remainingPattern,
-        updatedAt: new Date(),
-      }).where(eq(musicInstrumentSettings.voice, "guira"));
-    }
-  }
+  // Importação só aditiva e idempotente: nenhum sample existente é
+  // apagado (nem percussão, nem reco-reco); reimportar atualiza apenas
+  // os slots do próprio kit, identificados pelo rótulo oficial.
 
   const settingsRows = await db.select().from(musicInstrumentSettings);
   const sampleRows = await db.select({ voice: musicSoundSamples.voice, slotId: musicSoundSamples.slotId, sampleName: musicSoundSamples.sampleName }).from(musicSoundSamples);
@@ -148,7 +115,7 @@ export async function POST() {
 
   const importsByVoice = new Map<Voice, number>();
   const failures = downloads.filter((item) => item.error).map((item) => ({ sample: item.sample.title, error: item.error }));
-  const importedSources: { voice: Voice; slotId: string; name: string; sourceUrl: string }[] = [];
+  const importedSources: { voice: Voice; slotId: string; name: string; sourceUrl: string; rootMidi?: number; rootMidiProvisional?: boolean }[] = [];
 
   for (const item of successful) {
     const { sample, downloaded } = item;
@@ -163,8 +130,17 @@ export async function POST() {
 
     let slotId = previousOwnSample?.slotId ?? null;
     let slot = slotId ? slots.find((entry) => entry.id === slotId) ?? null : null;
+    const melodic = isMelodicCc0Sample(sample);
 
-    if (!slotId) {
+    if (!slotId && melodic) {
+      // Melódico entra em slot novo (sugerido se livre), sem tocar nos
+      // slots existentes da voz — o sound-1 sintético continua como base.
+      const suggested = sample.slotId && /^sound-([1-9]|10)$/.test(sample.slotId) ? sample.slotId : null;
+      const suggestedFree = suggested !== null
+        && !slots.some((entry) => entry.id === suggested)
+        && !samplesForVoice.some((entry) => entry.slotId === suggested);
+      slotId = suggestedFree ? suggested : firstFreeSlotId(slots, new Set(samplesForVoice.map((entry) => entry.slotId)));
+    } else if (!slotId) {
       const firstSlot = slots.find((entry) => entry.id === "sound-1");
       const hasLegacySample = Boolean(settingsRow?.sampleData);
       const firstSlotHasManualSample = samplesForVoice.some((entry) => entry.slotId === "sound-1" && !entry.sampleName.startsWith(CC0_SAMPLE_PREFIX));
@@ -189,7 +165,7 @@ export async function POST() {
       else {
         const numericId = Number(slotId.replace("sound-", ""));
         const fresh = createDefaultSoundSlot(instrument, numericId - 1);
-        slot = { ...fresh, id: slotId, pattern: sample.pattern ? [...sample.pattern] : (slots.length ? EMPTY_PATTERN() : [...instrument.pattern]) };
+        slot = { ...fresh, id: slotId, pattern: sample.pattern ? [...sample.pattern] : (melodic || slots.length ? EMPTY_PATTERN() : [...instrument.pattern]) };
         slots.push(slot);
       }
     }
@@ -200,6 +176,7 @@ export async function POST() {
       pitchSemitones: sample.pitchSemitones ?? 0,
       durationSeconds: sample.durationSeconds,
     };
+    if (melodic) slot.sampleRootMidi = sample.rootMidi;
 
     const existingIndex = slots.findIndex((entry) => entry.id === slotId);
     if (existingIndex >= 0) slots[existingIndex] = slot;
@@ -249,7 +226,7 @@ export async function POST() {
     else voiceSamples.push({ voice: sample.voice, slotId, sampleName: ownLabel });
     samplesByVoice.set(sample.voice, voiceSamples);
     importsByVoice.set(sample.voice, (importsByVoice.get(sample.voice) ?? 0) + 1);
-    importedSources.push({ voice: sample.voice, slotId, name: sample.title, sourceUrl: sample.sourceUrl });
+    importedSources.push({ voice: sample.voice, slotId, name: sample.title, sourceUrl: sample.sourceUrl, ...(melodic ? { rootMidi: sample.rootMidi, rootMidiProvisional: sample.rootMidiProvisional ?? false } : {}) });
   }
 
   const importedCount = importedSources.length;
@@ -258,7 +235,7 @@ export async function POST() {
     importedCount,
     importedVoices: Array.from(importsByVoice.entries()).map(([voice, count]) => ({ voice, count })),
     missingVoices: CC0_SAMPLE_MISSING_VOICES,
-    note: "O timbal baiano permanece em síntese: as gravações gratuitas encontradas eram de timbales cubanos, de bateria eletrônica ou não tinham licença compatível com redistribuição em sampler.",
+    note: "Importação aditiva só dos melódicos: nenhum sample existente foi apagado e a percussão (incl. reco-reco) não foi tocada. Baixo, guitarra e metais entram com gravações reais CC0 (pitch conferido). Timbal e voz permanecem em síntese (sem gravação CC0 compatível; voz é só ao vivo).",
     sources: importedSources,
     failures,
   }, importedCount ? 200 : 502);

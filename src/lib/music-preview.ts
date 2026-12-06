@@ -1,13 +1,25 @@
 import {
+  DEFAULT_TRACK_MIXER,
   INSTRUMENTS,
+  mixerAudible,
+  normalizeSongMixer,
   type InstrumentComposition,
+  type NoteTechnique,
+  type SongMixer,
   type SoundSlot,
   type Voice,
   createDefaultSoundSlot,
   normalizeComposition,
+  recoRecoSampleOnsetSeconds,
   type SongArrangement,
   type SongSection,
 } from "./music";
+import {
+  MULTISAMPLES,
+  MULTISAMPLE_MAX_TRANSPOSE,
+  type MultisampleArticulation,
+  type MultisampleEntry,
+} from "./music-multisamples";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "./music-theory";
 
 export type MusicPreviewOptions = {
@@ -20,6 +32,7 @@ export type MusicPreviewOptions = {
   sourceMode?: "synth" | "real";
   playbackLengthSteps?: number;
   onStep?: (step: number) => void;
+  mixer?: SongMixer;
 };
 
 let sharedContext: AudioContext | null = null;
@@ -100,6 +113,8 @@ function triggerSampleVoice(
   durationOverrideSeconds?: number,
   loopForDuration = false,
   baseDurationSeconds?: number,
+  sampleOffsetSeconds = 0,
+  destination?: AudioNode,
 ) {
   const source = ctx.createBufferSource();
   const gain = ctx.createGain();
@@ -129,11 +144,336 @@ function triggerSampleVoice(
   }
 
   source.connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(destination ?? ctx.destination);
   registerActiveSource(source, activeSources);
-  source.start(when);
+  // Pula o silêncio inicial do wav (reco-reco seco: ~57 ms) para o
+  // transiente cair exatamente no passo agendado, como no guira.mp3.
+  const offset = Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001));
+  source.start(when, offset);
   if (safeDuration > 0) source.stop(when + safeDuration);
 }
+/* ------------------------------------------------------------------ */
+/* Playback melódico por sample (baixo/guitarra/metais)               */
+/* ------------------------------------------------------------------ */
+
+// Vozes que tocam a pauta/acordes com gravação real transposta.
+// A voz (canto) não tem sample real e continua em síntese.
+const MELODIC_SAMPLE_VOICES = new Set<Voice>(["baixo", "guitarra", "metais"]);
+// Transposição máxima a partir da raiz gravada; além disso o sample
+// descaracteriza e a nota cai para o fallback de síntese.
+const MELODIC_MAX_TRANSPOSE_SEMITONES = MULTISAMPLE_MAX_TRANSPOSE;
+
+type MelodicSamplePick = { slot: SoundSlot; buffer: AudioBuffer };
+
+/**
+ * Escolhe, entre os slots source="sample" com sampleRootMidi e buffer
+ * carregado, o de raiz mais próxima da nota pedida.
+ */
+function pickMelodicSample(
+  slots: SoundSlot[],
+  bufferForSlot: (slot: SoundSlot) => AudioBuffer | null | undefined,
+  midi: number,
+): MelodicSamplePick | null {
+  let best: MelodicSamplePick | null = null;
+  let bestDistance = Infinity;
+  for (const slot of slots) {
+    if (slot.source !== "sample") continue;
+    const root = slot.sampleRootMidi;
+    if (typeof root !== "number" || !Number.isFinite(root) || root < 0 || root > 127) continue;
+    const distance = Math.abs(midi - root);
+    if (distance > MELODIC_MAX_TRANSPOSE_SEMITONES || distance >= bestDistance) continue;
+    const buffer = bufferForSlot(slot);
+    if (!buffer) continue;
+    best = { slot, buffer };
+    bestDistance = distance;
+  }
+  return best;
+}
+
+function triggerMelodicSample(
+  ctx: AudioContext,
+  when: number,
+  pick: MelodicSamplePick,
+  midi: number,
+  velocity: number,
+  durationSeconds: number,
+  activeSources?: Set<AudioScheduledSourceNode>,
+  options?: { slideFromMidi?: number; hammer?: boolean; gainScale?: number; destination?: AudioNode; technique?: NoteTechnique; techniqueAmount?: number; rootMidi?: number },
+) {
+  const { slot, buffer } = pick;
+  const root = options?.rootMidi ?? slot.sampleRootMidi ?? midi;
+  const semitones = Math.min(24, Math.max(-24, midi - root + slot.samplePlayback.pitchSemitones));
+  const rate = Math.pow(2, semitones / 12);
+  const duration = Math.max(0.03, durationSeconds);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  const technique = options?.technique ?? "none";
+  if (options?.slideFromMidi !== undefined || technique === "slide") {
+    const fromMidi = options?.slideFromMidi ?? midi - 2;
+    const fromSemitones = Math.min(24, Math.max(-24, fromMidi - root + slot.samplePlayback.pitchSemitones));
+    source.playbackRate.setValueAtTime(Math.pow(2, fromSemitones / 12), when);
+    source.playbackRate.exponentialRampToValueAtTime(rate, when + Math.min(0.12, duration * 0.45));
+  } else if (technique === "bend") {
+    const amount = Math.min(2, Math.max(0.5, options?.techniqueAmount ?? 1));
+    const bentRate = rate * Math.pow(2, amount / 12);
+    const rise = Math.min(0.28, duration * 0.45);
+    source.playbackRate.setValueAtTime(rate, when);
+    source.playbackRate.exponentialRampToValueAtTime(bentRate, when + rise);
+    if (duration > rise * 2.2) {
+      source.playbackRate.setValueAtTime(bentRate, when + duration * 0.7);
+      source.playbackRate.exponentialRampToValueAtTime(rate, when + Math.min(duration, duration * 0.7 + 0.18));
+    }
+  } else if (technique === "vibrato") {
+    const points = Math.max(8, Math.floor(duration * 60));
+    const curve = new Float32Array(points);
+    for (let i = 0; i < points; i++) {
+      const time = (i / (points - 1)) * duration;
+      const depth = Math.min(1, Math.max(0, (time - 0.12) / 0.25)) * 0.35;
+      curve[i] = rate * Math.pow(2, (Math.sin(time * 2 * Math.PI * 5.5) * depth) / 12);
+    }
+    source.playbackRate.setValueCurveAtTime(curve, when, duration);
+  } else {
+    source.playbackRate.setValueAtTime(rate, when);
+  }
+  const level = (velocity === 2 ? 0.9 : 0.62) * (options?.gainScale ?? 1) * (options?.hammer ? 0.75 : 1);
+  const gain = ctx.createGain();
+  const fade = Math.min(0.05, duration * 0.25);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(level, when + 0.004);
+  gain.gain.setValueAtTime(level, when + Math.max(0.005, duration - fade));
+  gain.gain.linearRampToValueAtTime(0.0001, when + duration);
+  if (options?.hammer) {
+    // Hammer-on: ataque mais macio, sem nova palhetada/sopro.
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1800, when);
+    source.connect(filter);
+    filter.connect(gain);
+  } else {
+    source.connect(gain);
+  }
+  gain.connect(options?.destination ?? ctx.destination);
+  registerActiveSource(source, activeSources);
+  source.start(when);
+  source.stop(when + duration);
+}
+
+/** Notas MIDI da abertura escolhida (chordVoicings) ou do símbolo do acorde. */
+function voicingOrChordMidis(voicing: string[] | undefined, chordSymbol: string, octave = 3): number[] | null {
+  if (voicing && voicing.length) {
+    const midis = voicing.map((note) => noteToMidi(note)).filter((midi): midi is number => midi !== null);
+    if (midis.length) return midis;
+  }
+  return chordSymbol ? chordToMidiNotes(chordSymbol, octave) : null;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Multisamples reais (baixo/guitarra/metais)                          */
+/* ------------------------------------------------------------------ */
+
+const multisampleBufferCache = new Map<string, Promise<AudioBuffer | null>>();
+
+async function loadMultisample(ctx: AudioContext, entry: MultisampleEntry): Promise<AudioBuffer | null> {
+  const existing = multisampleBufferCache.get(entry.file);
+  if (existing) return existing;
+  const pending = (async () => {
+    try {
+      const response = await fetch(entry.file, { cache: "force-cache" });
+      if (!response.ok) return null;
+      return await ctx.decodeAudioData((await response.arrayBuffer()).slice(0));
+    } catch { return null; }
+  })();
+  multisampleBufferCache.set(entry.file, pending);
+  const buffer = await pending;
+  if (!buffer && multisampleBufferCache.get(entry.file) === pending) multisampleBufferCache.delete(entry.file);
+  return buffer;
+}
+
+export function articulationForTechnique(voice: Voice, technique: NoteTechnique): MultisampleArticulation {
+  if (voice === "baixo" && technique === "ghost") return "ghost";
+  if (voice === "baixo" && (technique === "muted" || technique === "staccato")) return "staccato";
+  if (voice === "guitarra" && technique === "hammer") return "hammer";
+  if (voice === "guitarra" && (technique === "muted" || technique === "staccato")) return "staccato";
+  return "normal";
+}
+
+export type RealNotePick = { entry: MultisampleEntry; transpose: number };
+
+export function pickRealNote(voice: Voice, midi: number, technique: NoteTechnique = "none", dynamic = 3): RealNotePick[] {
+  const articulation = articulationForTechnique(voice, technique);
+  const wantedVelocity = dynamic >= 4 || technique === "accent" ? "f" : dynamic <= 2 ? "p" : null;
+  const candidates = MULTISAMPLES.filter((entry) =>
+    entry.voice === voice && entry.articulation === articulation
+    && Math.abs(midi - entry.rootMidi) <= MULTISAMPLE_MAX_TRANSPOSE);
+  const pool = candidates.length ? candidates
+    : MULTISAMPLES.filter((entry) => entry.voice === voice && entry.articulation === "normal"
+      && Math.abs(midi - entry.rootMidi) <= MULTISAMPLE_MAX_TRANSPOSE);
+  const byInstrument = new Map<string, RealNotePick>();
+  for (const entry of pool) {
+    const distance = Math.abs(midi - entry.rootMidi);
+    const velocityPenalty = wantedVelocity && entry.velocity !== wantedVelocity ? 0.6 : 0;
+    const current = byInstrument.get(entry.instrument);
+    const currentScore = current ? Math.abs(midi - current.entry.rootMidi) + (wantedVelocity && current.entry.velocity !== wantedVelocity ? 0.6 : 0) : Infinity;
+    if (distance + velocityPenalty < currentScore) {
+      byInstrument.set(entry.instrument, { entry, transpose: midi - entry.rootMidi });
+    }
+  }
+  return [...byInstrument.values()];
+}
+
+export function realNoteAvailable(voice: Voice, midi: number, technique: NoteTechnique = "none"): boolean {
+  return pickRealNote(voice, midi, technique).length > 0;
+}
+
+type LoadedRealNote = { pick: RealNotePick; buffer: AudioBuffer };
+const realNoteKey = (voice: Voice, midi: number, technique: NoteTechnique, dynamic: number) =>
+  `${voice}:${midi}:${articulationForTechnique(voice, technique)}:${dynamic >= 4 || technique === "accent" ? "f" : dynamic <= 2 ? "p" : "mf"}`;
+
+async function loadRealNotes(
+  ctx: AudioContext,
+  requests: { voice: Voice; midi: number; technique: NoteTechnique; dynamic: number }[],
+): Promise<Map<string, LoadedRealNote[]>> {
+  const loaded = new Map<string, LoadedRealNote[]>();
+  const jobs = new Map<string, Promise<void>>();
+  for (const request of requests) {
+    const key = realNoteKey(request.voice, request.midi, request.technique, request.dynamic);
+    if (jobs.has(key)) continue;
+    jobs.set(key, (async () => {
+      const picks = pickRealNote(request.voice, request.midi, request.technique, request.dynamic);
+      const notes: LoadedRealNote[] = [];
+      for (const pick of picks) {
+        const buffer = await loadMultisample(ctx, pick.entry);
+        if (buffer) notes.push({ pick, buffer });
+      }
+      loaded.set(key, notes);
+    })());
+  }
+  await Promise.all(jobs.values());
+  return loaded;
+}
+
+function collectCompositionRequests(voice: Voice, comp: InstrumentComposition) {
+  const requests: { voice: Voice; midi: number; technique: NoteTechnique; dynamic: number }[] = [];
+  if (!MELODIC_SAMPLE_VOICES.has(voice)) return requests;
+  comp.notes.forEach((note, i) => {
+    const midi = note?.trim() ? noteToMidi(note.trim()) : null;
+    if (midi !== null) requests.push({ voice, midi, technique: comp.techniques[i] ?? "none", dynamic: comp.dynamics?.[i] ?? 3 });
+  });
+  comp.bassNotes.forEach((note, i) => {
+    const midi = note?.trim() ? noteToMidi(note.trim()) : null;
+    if (midi !== null) requests.push({ voice, midi, technique: comp.bassTechniques[i] ?? "none", dynamic: comp.bassDynamics?.[i] ?? 3 });
+  });
+  comp.chords.forEach((chord, i) => {
+    const midis = voicingOrChordMidis(comp.chordVoicings?.[i], chord?.trim() ?? "", 3) ?? [];
+    midis.forEach((midi) => requests.push({ voice, midi, technique: "none", dynamic: 3 }));
+    const bassMidis = chord?.trim() ? chordToMidiNotes(chord.trim(), 2) ?? [] : [];
+    bassMidis.slice(0, 1).forEach((midi) => requests.push({ voice, midi, technique: "none", dynamic: 3 }));
+  });
+  return requests;
+}
+
+const DYNAMIC_GAIN = [0, 0.32, 0.5, 0.72, 0.92, 1.05];
+
+function triggerRealNote(
+  ctx: AudioContext,
+  when: number,
+  loaded: Map<string, LoadedRealNote[]>,
+  voice: Voice,
+  midi: number,
+  technique: NoteTechnique,
+  dynamic: number,
+  durationSeconds: number,
+  activeSources?: Set<AudioScheduledSourceNode>,
+  options?: { slideFromMidi?: number; techniqueAmount?: number; destination?: AudioNode; gainScale?: number },
+): boolean {
+  const notes = loaded.get(realNoteKey(voice, midi, technique, dynamic)) ?? [];
+  if (!notes.length) return false;
+  const sectionScale = notes.length > 1 ? 0.62 : 1;
+  const softAttack = technique === "pulloff" || technique === "hammer";
+  for (const { pick, buffer } of notes) {
+    const slot = { samplePlayback: { pitchSemitones: 0, durationSeconds: 0 } } as SoundSlot;
+    triggerMelodicSample(ctx, when, { slot, buffer }, midi,
+      dynamic >= 4 ? 2 : 1,
+      technique === "staccato" || technique === "muted" || technique === "ghost"
+        ? Math.min(durationSeconds, 0.32) : durationSeconds,
+      activeSources, {
+        slideFromMidi: options?.slideFromMidi,
+        hammer: softAttack && pick.entry.articulation === "normal",
+        gainScale: (options?.gainScale ?? 1) * sectionScale * (DYNAMIC_GAIN[dynamic] ?? 0.72) / 0.72
+          * (technique === "ghost" ? 0.8 : 1) * (technique === "pulloff" ? 0.78 : 1),
+        destination: options?.destination,
+        technique,
+        techniqueAmount: options?.techniqueAmount,
+        rootMidi: pick.entry.rootMidi,
+      });
+  }
+  return true;
+}
+
+export async function playRealNotesPreview(
+  voice: Voice,
+  midis: number[],
+  options?: { technique?: NoteTechnique; techniqueAmount?: number; strum?: boolean; durationSeconds?: number },
+): Promise<boolean> {
+  const ctx = getAudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const technique = options?.technique ?? "none";
+  const loaded = await loadRealNotes(ctx, midis.map((midi) => ({ voice, midi, technique, dynamic: 4 })));
+  const when = ctx.currentTime + 0.03;
+  const gainScale = 1 / Math.sqrt(Math.max(1, midis.length));
+  let played = false;
+  midis.forEach((midi, index) => {
+    const at = when + (options?.strum ? index * 0.045 : index * 0.012);
+    played = triggerRealNote(ctx, at, loaded, voice, midi, technique, 4,
+      options?.durationSeconds ?? 1.6, undefined,
+      { techniqueAmount: options?.techniqueAmount, gainScale }) || played;
+  });
+  return played;
+}
+
+export function outOfRangeNotes(arrangement: SongArrangement): string[] {
+  const missing = new Set<string>();
+  for (const section of arrangement.sections) {
+    for (const [voiceKey, track] of Object.entries(section.tracks)) {
+      const voice = voiceKey as Voice;
+      if (!track || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
+      const comp = normalizeComposition(track.composition);
+      for (const request of collectCompositionRequests(voice, comp)) {
+        if (!realNoteAvailable(voice, request.midi, request.technique)) {
+          missing.add(`${voice} MIDI ${request.midi}`);
+        }
+      }
+    }
+  }
+  return [...missing];
+}
+
+function createMixerRouting(ctx: AudioContext, mixer: SongMixer) {
+  const master = ctx.createGain();
+  master.gain.value = mixer.masterVolume;
+  master.connect(ctx.destination);
+  const destinations = new Map<Voice, AudioNode>();
+  const destinationFor = (voice: Voice): AudioNode => {
+    const existing = destinations.get(voice);
+    if (existing) return existing;
+    const own = mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER;
+    const gain = ctx.createGain();
+    gain.gain.value = mixerAudible(mixer, voice) ? own.volume : 0;
+    let node: AudioNode = gain;
+    if (typeof ctx.createStereoPanner === "function") {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = own.pan;
+      gain.connect(panner);
+      node = panner;
+    }
+    node.connect(master);
+    destinations.set(voice, gain);
+    return gain;
+  };
+  return { master, destinationFor };
+}
+
 function triggerSynthVoice(
   ctx: AudioContext,
   when: number,
@@ -144,6 +484,7 @@ function triggerSynthVoice(
   durationOverride?: number,
   activeSources?: Set<AudioScheduledSourceNode>,
   sustain = false,
+  destination?: AudioNode,
 ) {
   const baseFreq = overrideFreq ?? synth.pitch;
   const decay = durationOverride ?? synth.decay;
@@ -158,7 +499,7 @@ function triggerSynthVoice(
     when
   );
   filter.Q.setValueAtTime(1.4, when);
-  filter.connect(ctx.destination);
+  filter.connect(destination ?? ctx.destination);
 
   if (toneMix > 0.05) {
     const osc = ctx.createOscillator();
@@ -217,7 +558,7 @@ function triggerSynthVoice(
 
     noise.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
+    noiseGain.connect(destination ?? ctx.destination);
     registerActiveSource(noise, activeSources);
     noise.start(when);
     noise.stop(when + decay + 0.02);
@@ -251,6 +592,11 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
     const loaded = await Promise.all(slots.map(async (slot) => [slot.id, await loadPreviewSample(ctx, options.voice, slot.id)] as const));
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
   }
+  const realNotes = sourceMode === "real"
+    ? await loadRealNotes(ctx, collectCompositionRequests(options.voice, comp))
+    : new Map<string, LoadedRealNote[]>();
+  const routing = createMixerRouting(ctx, normalizeSongMixer(options.mixer));
+  const trackDestination = routing.destinationFor(options.voice);
   if (options.voice === "guira") {
     const missingSamples = slots.filter((slot) => slot.source === "sample" && !sampleBuffers.get(slot.id));
     if (missingSamples.length) throw new Error("Não consegui carregar as gravações reais do reco-reco (seco/arrastado). Confira os slots sound-1 e sound-2 na biblioteca de áudio.");
@@ -262,28 +608,29 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
   let currentStep = 0;
   let nextNoteTime = ctx.currentTime + 0.03;
   let activeChordSymbol = "";
+  let activeChordVoicing: string[] = [];
   let timerId: ReturnType<typeof setInterval> | null = null;
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, when: number) {
     if (advancedGuira) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-      const eventType = master.guiraEvents?.[step] ?? 0;
+      const eventType = step % 3 === 0 ? master.guiraEvents?.[step] ?? 0 : 0;
       if (eventType > 0) {
         const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
-        const rawDuration = master.guiraDurations?.[step] ?? (eventType === 2 ? 2 : 1);
-        const durationBeats = eventType === 2
-          ? Math.min(64, Math.max(2, rawDuration))
-          : Math.min(1, Math.max(1 / 12, rawDuration));
-        const durationSeconds = beatSeconds * durationBeats;
-        const activeUntil = eventType === 2 ? (activeUntilBySlot.get(slot.id) ?? -1) : -1;
-        if (when >= activeUntil) {
-          if (eventType === 2) activeUntilBySlot.set(slot.id, when + durationSeconds);
+        // Fixo, sem duração configurável: seco = 1 dos 16 passos
+        // (0,25 tempo de compasso), arrasto = 2 dos 16 passos (0,5).
+        // Durações salvas antes são ignoradas; o sample toca na
+        // velocidade natural e é cortado no fim do(s) passo(s).
+        const durationSeconds = beatSeconds * (eventType === 2 ? 0.5 : 0.25);
+        const activeUntil = activeUntilBySlot.get("guira") ?? -1;
+        if (when + 1e-9 >= activeUntil) {
+          activeUntilBySlot.set("guira", when + durationSeconds);
           const sample = sourceMode === "real" && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
           if (sample) {
-            triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, eventType === 2, beatSeconds * (eventType === 2 ? 2 : 1));
+            triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, recoRecoSampleOnsetSeconds(slot.id), trackDestination);
           } else {
-            triggerSynthVoice(ctx, when, slot.synth, 1, undefined, undefined, durationSeconds, activeSources, eventType === 2);
+            triggerSynthVoice(ctx, when, slot.synth, 1, undefined, undefined, durationSeconds, activeSources, eventType === 2, trackDestination);
           }
         }
       }
@@ -291,87 +638,108 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
       slots.forEach((slot, slotIdx) => {
         const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
         const velocity = pattern[step] ?? 0;
-        const rawScrapeSteps = options.voice === "guira" ? (slot.scrapeSteps?.[step] ?? 0) : 0;
-        const scrapeSteps = Number.isFinite(rawScrapeSteps) ? Math.min(64, Math.max(0, Math.round(rawScrapeSteps))) : 0;
-        const activeUntil = activeUntilBySlot.get(slot.id) ?? -1;
-        if (when < activeUntil || velocity <= 0) return;
-        const isScrape = scrapeSteps > 0;
-        const scrapeDuration = isScrape ? stepSeconds * scrapeSteps : undefined;
-        if (isScrape && scrapeDuration) activeUntilBySlot.set(slot.id, when + scrapeDuration);
-        const sample = sourceMode === "real" ? sampleBuffers.get(slot.id) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
-        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
+        const isGuira = options.voice === "guira";
+        const isScrape = isGuira && (slot.scrapeSteps?.[step] ?? 0) > 0 && step < 15;
+        const activeKey = isGuira ? "guira" : slot.id;
+        const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
+        if (when + 1e-9 < activeUntil || velocity <= 0) return;
+        // Reco-reco: seco dura exatamente 1 passo, arrasto exatamente 2.
+        const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
+        if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
+        const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
+        const sample = sourceMode === "real" ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
+        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, false, undefined, isGuira ? recoRecoSampleOnsetSeconds(sampleSlotId) : 0, trackDestination);
+        else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
       });
     }
 
     const compositionStep = advancedGuira ? Math.floor(step / 3) : step;
     if (!advancedGuira || step % 3 === 0) {
     const baseSynth = slots[0].synth;
+    // Sample melódico real (baixo/guitarra/metais) no modo "real";
+    // sem slot compatível, cada nota cai para a síntese atual.
+    const melodicPick = (midi: number) => sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(options.voice)
+      ? pickMelodicSample(slots, (slot) => sampleBuffers.get(slot.id), midi)
+      : null;
+    const playWrittenNote = (
+      midi: number,
+      synth: SoundSlot["synth"],
+      tech: NoteTechnique,
+      prevMidi: number | null,
+      duration: number,
+      dynamic = 3,
+      techniqueAmount = 1,
+    ) => {
+      const velocity = dynamic >= 4 ? 2 : 1;
+      if (sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+        triggerRealNote(ctx, when, realNotes, options.voice, midi, tech, dynamic, duration, activeSources, {
+          slideFromMidi: tech === "slide" && prevMidi !== null ? prevMidi : undefined,
+          techniqueAmount, destination: trackDestination,
+        });
+        return;
+      }
+      const pick = melodicPick(midi);
+      if (pick) {
+        triggerMelodicSample(ctx, when, pick, midi, velocity, duration, activeSources, {
+          slideFromMidi: tech === "slide" && prevMidi !== null ? prevMidi : undefined,
+          hammer: tech === "hammer", destination: trackDestination, technique: tech, techniqueAmount,
+        });
+      } else {
+        triggerSynthVoice(ctx, when, synth, velocity, midiToFrequency(midi),
+          tech === "slide" && prevMidi !== null ? midiToFrequency(prevMidi) : undefined,
+          duration, activeSources, false, trackDestination);
+      }
+    };
 
     const trebleNote = comp.notes[compositionStep]?.trim();
     if (trebleNote) {
       const midi = noteToMidi(trebleNote);
-      if (midi !== null) {
-        const freq = midiToFrequency(midi);
-        const tech = comp.techniques[compositionStep];
-        const prevNote = step > 0 ? comp.notes[compositionStep - 1]?.trim() : "";
-        const prevMidi = prevNote ? noteToMidi(prevNote) : null;
-        const slideFrom =
-          tech === "slide" && prevMidi !== null ? midiToFrequency(prevMidi) : undefined;
-        triggerSynthVoice(
-          ctx,
-          when,
-          baseSynth,
-          tech === "hammer" ? 1 : 2,
-          freq,
-          slideFrom,
-          Math.max(baseSynth.decay, stepSeconds * 1.4),
-          activeSources
-        );
+      const prevMidi = compositionStep > 0 ? noteToMidi(comp.notes[compositionStep - 1]?.trim() ?? "") : null;
+      const tied = compositionStep > 0 && comp.ties[compositionStep - 1] && prevMidi === midi;
+      if (midi !== null && !tied) {
+        playWrittenNote(midi, baseSynth, comp.techniques[compositionStep], prevMidi,
+          Math.max(stepSeconds * (comp.durations[compositionStep] ?? 1), stepSeconds * 1.2),
+          comp.dynamics[compositionStep] ?? 3, comp.techniqueAmounts[compositionStep] ?? 1);
       }
     }
 
     const bassNote = comp.bassNotes[compositionStep]?.trim();
     if (bassNote) {
       const midi = noteToMidi(bassNote);
-      if (midi !== null) {
-        const freq = midiToFrequency(midi);
-        const tech = comp.bassTechniques[compositionStep];
-        const prevNote = step > 0 ? comp.bassNotes[compositionStep - 1]?.trim() : "";
-        const prevMidi = prevNote ? noteToMidi(prevNote) : null;
-        const slideFrom =
-          tech === "slide" && prevMidi !== null ? midiToFrequency(prevMidi) : undefined;
-        triggerSynthVoice(
-          ctx,
-          when,
-          { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
-          tech === "hammer" ? 1 : 2,
-          freq,
-          slideFrom,
-          Math.max(baseSynth.decay, stepSeconds * 1.8),
-          activeSources
-        );
+      const prevMidi = compositionStep > 0 ? noteToMidi(comp.bassNotes[compositionStep - 1]?.trim() ?? "") : null;
+      const tied = compositionStep > 0 && comp.bassTies[compositionStep - 1] && prevMidi === midi;
+      if (midi !== null && !tied) {
+        playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
+          comp.bassTechniques[compositionStep], prevMidi,
+          Math.max(stepSeconds * (comp.bassDurations[compositionStep] ?? 1), stepSeconds * 1.4),
+          comp.bassDynamics[compositionStep] ?? 3, comp.bassTechniqueAmounts[compositionStep] ?? 1);
       }
     }
 
-    if (comp.chords[compositionStep]?.trim()) {
-      activeChordSymbol = comp.chords[compositionStep].trim();
+    const writtenChord = comp.chords[compositionStep]?.trim();
+    const writtenVoicing = comp.chordVoicings[compositionStep] ?? [];
+    if (writtenChord) {
+      activeChordSymbol = writtenChord;
+      activeChordVoicing = writtenVoicing;
+    } else if (writtenVoicing.length) {
+      activeChordVoicing = writtenVoicing;
     }
     const strumVelocity = comp.guitarBase[compositionStep] ?? 0;
-    if (strumVelocity > 0 && activeChordSymbol) {
-      const chordMidis = chordToMidiNotes(activeChordSymbol, 3);
+    if (strumVelocity > 0 && (activeChordSymbol || activeChordVoicing.length)) {
+      const chordMidis = voicingOrChordMidis(activeChordVoicing, activeChordSymbol, 3);
       if (chordMidis) {
+        const gainScale = 1 / Math.sqrt(chordMidis.length);
         chordMidis.forEach((midi, idx) => {
-          triggerSynthVoice(
-            ctx,
-            when + idx * 0.012,
-            baseSynth,
-            strumVelocity,
-            midiToFrequency(midi),
-            undefined,
-            Math.max(0.14, stepSeconds * 1.2),
-            activeSources
-          );
+          const at = when + idx * 0.03;
+          const duration = Math.max(0.2, stepSeconds * 1.6);
+          if (sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+            triggerRealNote(ctx, at, realNotes, options.voice, midi, "strum", strumVelocity === 2 ? 4 : 3,
+              duration, activeSources, { gainScale, destination: trackDestination });
+            return;
+          }
+          const pick = melodicPick(midi);
+          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumVelocity, duration, activeSources, { gainScale, destination: trackDestination });
+          else triggerSynthVoice(ctx, at, baseSynth, strumVelocity, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
         });
       }
     }
@@ -381,11 +749,8 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
     const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
     const uiTimer = setTimeout(() => {
       if (!stopped) {
-        if (advancedGuira) {
-          const subdivision = slots[0].guiraSubdivision ?? "straight";
-          const cells = subdivision === "triplet" ? 12 : subdivision === "sextuplet" ? 24 : 16;
-          options.onStep?.(Math.floor(step / (48 / cells)));
-        } else options.onStep?.(step);
+        if (advancedGuira) options.onStep?.(Math.floor(step / 3));
+        else options.onStep?.(step);
       }
     }, delayMs);
     uiTimers.push(uiTimer);
@@ -412,7 +777,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
       }
 
       const stepToPlay = currentStep % stepsPerBar;
-      if (stepToPlay === 0) activeChordSymbol = "";
+      if (stepToPlay === 0) { activeChordSymbol = ""; activeChordVoicing = []; }
       scheduleStep(stepToPlay, nextNoteTime);
 
       nextNoteTime += stepSeconds;
@@ -431,7 +796,9 @@ export type SongPreviewOptions = {
   arrangement: SongArrangement;
   bpm: number;
   sourceMode: "synth" | "real";
-  onPosition?: (sectionIndex: number, step: number) => void;
+  onPosition?: (sectionIndex: number, step: number, bar?: number) => void;
+  loopMode?: "none" | "section" | "song";
+  startSectionIndex?: number;
 };
 
 export async function startSongArrangementPreview(options: SongPreviewOptions): Promise<() => void> {
@@ -444,8 +811,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const sections: SongSection[] = options.arrangement.sections.length
     ? options.arrangement.sections
     : [{ id: "empty", name: "Introdução", bars: 1, tracks: {} }];
+  const startSection = Math.min(sections.length - 1, Math.max(0, options.startSectionIndex ?? 0));
   const timeline: { sectionIndex: number; step: number; bar: number }[] = [];
   sections.forEach((section, sectionIndex) => {
+    if (options.loopMode === "section" && sectionIndex !== startSection) return;
+    if ((!options.loopMode || options.loopMode === "none") && sectionIndex < startSection) return;
     for (let bar = 0; bar < Math.min(64, Math.max(1, section.bars)); bar++) {
       for (let step = 0; step < 48; step++) timeline.push({ sectionIndex, step, bar });
     }
@@ -466,6 +836,12 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     });
     await Promise.all(requests);
   }
+  const realRequests = options.sourceMode === "real"
+    ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) =>
+        track ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
+    : [];
+  const realNotes = await loadRealNotes(ctx, realRequests);
+  const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer));
   const missingRecoSamples = sections.flatMap((section) => {
     const track = section.tracks.guira;
     return track?.soundSlots?.filter((slot) => slot.source === "sample" && !buffers.get(`guira:${slot.id}`)) ?? [];
@@ -480,93 +856,157 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   let timer: ReturnType<typeof setInterval> | null = null;
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
   const activeChords = new Map<string, string>();
+  const activeVoicings = new Map<string, string[]>();
 
   function schedulePosition(position: { sectionIndex: number; step: number; bar: number }, when: number) {
     const section = sections[position.sectionIndex];
     for (const [voiceKey, track] of Object.entries(section.tracks)) {
       if (!track) continue;
       const voice = voiceKey as Voice;
+      const trackDestination = routing.destinationFor(voice);
       const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
-      if (position.step === 0) activeChords.set(`${section.id}:${voice}`, "");
+      if (position.step === 0) { activeChords.set(`${section.id}:${voice}`, ""); activeVoicings.set(`${section.id}:${voice}`, []); }
       const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
       const trackStep = Math.floor(position.step / 3);
       if (advancedGuira) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        const eventType = master.guiraEvents?.[position.step] ?? 0;
+        const eventType = position.step % 3 === 0 ? master.guiraEvents?.[position.step] ?? 0 : 0;
         if (eventType > 0) {
           const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
-          const durationBeats = eventType === 2
-            ? Math.min(64, Math.max(2, master.guiraDurations?.[position.step] ?? 2))
-            : Math.min(1, Math.max(1 / 12, master.guiraDurations?.[position.step] ?? 1));
-          const durationSeconds = beatSeconds * durationBeats;
+          // Fixo: seco = 1 dos 16 passos, arrasto = 2 dos 16 passos.
+          const durationSeconds = beatSeconds * (eventType === 2 ? 0.5 : 0.25);
           const scrapeKey = `${voice}:${slot.id}`;
-          const activeUntil = eventType === 2 ? (activeUntilBySlot.get(scrapeKey) ?? -1) : -1;
-          if (when >= activeUntil) {
-            if (eventType === 2) activeUntilBySlot.set(scrapeKey, when + durationSeconds);
+          const activeUntil = activeUntilBySlot.get("guira") ?? -1;
+          if (when + 1e-9 >= activeUntil) {
+            activeUntilBySlot.set("guira", when + durationSeconds);
             const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
-            if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, eventType === 2, beatSeconds * (eventType === 2 ? 2 : 1));
-            else triggerSynthVoice(ctx, when, slot.synth, 1, undefined, undefined, durationSeconds, activeSources, eventType === 2);
+            if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, recoRecoSampleOnsetSeconds(slot.id), trackDestination);
+            else triggerSynthVoice(ctx, when, slot.synth, 1, undefined, undefined, durationSeconds, activeSources, eventType === 2, trackDestination);
           }
         }
       } else {
         if (position.step % 3 !== 0) continue;
         for (const slot of slots) {
           const velocity = slot.pattern[trackStep] ?? 0;
-          const scrapeSteps = voice === "guira" ? (slot.scrapeSteps?.[trackStep] ?? 0) : 0;
-          const scrapeKey = `${voice}:${slot.id}`;
-          const activeUntil = activeUntilBySlot.get(scrapeKey) ?? -1;
-          if (!velocity || when < activeUntil) continue;
-          const isScrape = scrapeSteps > 0;
-          const scrapeDuration = isScrape ? (60 / bpm / 4) * scrapeSteps : undefined;
-          if (isScrape && scrapeDuration) activeUntilBySlot.set(scrapeKey, when + scrapeDuration);
-          const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
-          if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, isScrape);
-          else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape);
+          const isGuira = voice === "guira";
+          const isScrape = isGuira && (slot.scrapeSteps?.[trackStep] ?? 0) > 0 && trackStep < 15;
+          const scrapeKey = `${voice}:${isScrape ? "sound-2" : slot.id}`;
+          const activeUntil = isGuira ? activeUntilBySlot.get("guira") ?? -1 : -1;
+          if (!velocity || when + 1e-9 < activeUntil) continue;
+          const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
+          if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
+          const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
+          if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, false, undefined, isGuira ? recoRecoSampleOnsetSeconds(isScrape ? "sound-2" : slot.id) : 0, trackDestination);
+          else triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
         }
       }
 
       if (advancedGuira && position.step % 3 !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
       const composition = normalizeComposition(track.composition);
+      // Sample melódico real (baixo/guitarra/metais) no modo "real";
+      // sem slot compatível, cada nota cai para a síntese atual.
+      const melodicPick = (midi: number) => options.sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(voice)
+        ? pickMelodicSample(slots, (slot) => buffers.get(`${voice}:${slot.id}`), midi)
+        : null;
+      const playWrittenNote = (
+        midi: number,
+        synth: SoundSlot["synth"],
+        tech: NoteTechnique,
+        previous: number | null,
+        duration: number,
+        dynamic = 3,
+        techniqueAmount = 1,
+      ) => {
+        if (options.sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(voice)) {
+          triggerRealNote(ctx, when, realNotes, voice, midi, tech, dynamic, duration, activeSources, {
+            slideFromMidi: tech === "slide" && previous !== null ? previous : undefined,
+            techniqueAmount, destination: trackDestination,
+          });
+          return;
+        }
+        const velocity = dynamic >= 4 ? 2 : 1;
+        const pick = melodicPick(midi);
+        if (pick) {
+          triggerMelodicSample(ctx, when, pick, midi, velocity, duration, activeSources, {
+            slideFromMidi: tech === "slide" && previous !== null ? previous : undefined,
+            hammer: tech === "hammer", destination: trackDestination, technique: tech, techniqueAmount,
+          });
+        } else {
+          triggerSynthVoice(ctx, when, synth, velocity, midiToFrequency(midi),
+            tech === "slide" && previous !== null ? midiToFrequency(previous) : undefined,
+            duration, activeSources, false, trackDestination);
+        }
+      };
       const note = composition.notes[trackStep]?.trim();
       if (note) {
         const midi = noteToMidi(note);
-        if (midi !== null) {
-          const previous = trackStep > 0 ? noteToMidi(composition.notes[trackStep - 1]?.trim() ?? "") : null;
-          const slideFrom = composition.techniques[trackStep] === "slide" && previous !== null
-            ? midiToFrequency(previous) : undefined;
-          triggerSynthVoice(ctx, when, baseSynth, composition.techniques[trackStep] === "hammer" ? 1 : 2,
-            midiToFrequency(midi), slideFrom, Math.max(baseSynth.decay, stepSeconds * 1.4), activeSources);
+        const previous = trackStep > 0 ? noteToMidi(composition.notes[trackStep - 1]?.trim() ?? "") : null;
+        const tied = trackStep > 0 && composition.ties[trackStep - 1] && previous === midi;
+        if (midi !== null && !tied) {
+          playWrittenNote(midi, baseSynth, composition.techniques[trackStep], previous,
+            Math.max(stepSeconds * (composition.durations[trackStep] ?? 1), stepSeconds * 1.2),
+            composition.dynamics[trackStep] ?? 3, composition.techniqueAmounts[trackStep] ?? 1);
         }
       }
       const bassNote = composition.bassNotes[trackStep]?.trim();
       if (bassNote) {
         const midi = noteToMidi(bassNote);
-        if (midi !== null) {
-          const previous = trackStep > 0 ? noteToMidi(composition.bassNotes[trackStep - 1]?.trim() ?? "") : null;
-          const slideFrom = composition.bassTechniques[trackStep] === "slide" && previous !== null
-            ? midiToFrequency(previous) : undefined;
-          triggerSynthVoice(ctx, when, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
-            composition.bassTechniques[trackStep] === "hammer" ? 1 : 2,
-            midiToFrequency(midi), slideFrom, Math.max(baseSynth.decay, stepSeconds * 1.8), activeSources);
+        const previous = trackStep > 0 ? noteToMidi(composition.bassNotes[trackStep - 1]?.trim() ?? "") : null;
+        const tied = trackStep > 0 && composition.bassTies[trackStep - 1] && previous === midi;
+        if (midi !== null && !tied) {
+          playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
+            composition.bassTechniques[trackStep], previous,
+            Math.max(stepSeconds * (composition.bassDurations[trackStep] ?? 1), stepSeconds * 1.4),
+            composition.bassDynamics[trackStep] ?? 3, composition.bassTechniqueAmounts[trackStep] ?? 1);
         }
       }
       const chordKey = `${section.id}:${voice}`;
-      if (composition.chords[trackStep]?.trim()) activeChords.set(chordKey, composition.chords[trackStep].trim());
+      const writtenChord = composition.chords[trackStep]?.trim();
+      const writtenVoicing = composition.chordVoicings[trackStep] ?? [];
+      if (writtenChord) {
+        activeChords.set(chordKey, writtenChord);
+        activeVoicings.set(chordKey, writtenVoicing);
+      } else if (writtenVoicing.length) {
+        activeVoicings.set(chordKey, writtenVoicing);
+      }
       const chord = activeChords.get(chordKey) ?? "";
+      const voicing = activeVoicings.get(chordKey) ?? [];
       const strumVelocity = composition.guitarBase[trackStep] ?? 0;
-      if (strumVelocity > 0 && chord) {
-        const chordMidis = chordToMidiNotes(chord, 3);
-        chordMidis?.forEach((midi, index) => triggerSynthVoice(ctx, when + index * 0.012, baseSynth,
-          strumVelocity, midiToFrequency(midi), undefined, Math.max(0.14, stepSeconds * 1.2), activeSources));
+      if (strumVelocity > 0 && (chord || voicing.length)) {
+        const chordMidis = voicingOrChordMidis(voicing, chord, 3);
+        if (chordMidis) {
+          const gainScale = 1 / Math.sqrt(chordMidis.length);
+          chordMidis.forEach((midi, index) => {
+            const at = when + index * 0.03;
+          const duration = Math.max(0.2, stepSeconds * 1.6);
+          if (options.sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(voice)) {
+            triggerRealNote(ctx, at, realNotes, voice, midi, "strum", strumVelocity === 2 ? 4 : 3,
+              duration, activeSources, { gainScale, destination: trackDestination });
+            return;
+          }
+          const pick = melodicPick(midi);
+          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumVelocity, duration, activeSources, { gainScale, destination: trackDestination });
+          else triggerSynthVoice(ctx, at, baseSynth, strumVelocity, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+        });
+        }
       } else if (voice === "baixo" && chord) {
         const notes = chordToMidiNotes(chord, 2);
-        notes?.slice(0, 1).forEach((midi) => triggerSynthVoice(ctx, when, baseSynth, 1, midiToFrequency(midi), undefined, Math.max(0.2, stepSeconds * 1.5), activeSources));
+        notes?.slice(0, 1).forEach((midi) => {
+          const duration = Math.max(0.25, stepSeconds * 1.8);
+          if (options.sourceMode === "real") {
+            triggerRealNote(ctx, when, realNotes, voice, midi, "none", 3, duration, activeSources, { destination: trackDestination });
+            return;
+          }
+          const pick = melodicPick(midi);
+          if (pick) triggerMelodicSample(ctx, when, pick, midi, 1, duration, activeSources, { destination: trackDestination });
+          else triggerSynthVoice(ctx, when, baseSynth, 1, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+        });
       }
     }
     const delay = Math.max(0, (when - ctx.currentTime) * 1000);
-    const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, Math.floor(position.step / 3)); }, delay);
+    const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, Math.floor(position.step / 3), position.bar); }, delay);
     uiTimers.push(ui);
   }
 
@@ -581,12 +1021,16 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
 
   const scheduler = () => {
     if (stopped) return;
-    while (cursor < timeline.length && nextTime < ctx.currentTime + 0.12) {
+    while (nextTime < ctx.currentTime + 0.12) {
+      if (cursor >= timeline.length) {
+        if (options.loopMode === "section" || options.loopMode === "song") cursor = 0;
+        else break;
+      }
       schedulePosition(timeline[cursor], nextTime);
       nextTime += tickSeconds;
       cursor += 1;
     }
-    if (cursor >= timeline.length && timer !== null) {
+    if (cursor >= timeline.length && options.loopMode !== "section" && options.loopMode !== "song" && timer !== null) {
       clearInterval(timer);
       timer = null;
       const remaining = Math.max(0, (nextTime - ctx.currentTime) * 1000);

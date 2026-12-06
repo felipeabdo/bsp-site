@@ -93,7 +93,7 @@ export const INSTRUMENTS: Instrument[] = [
     family: "Percussão · raspagem",
     role: "A textura e o arrasto",
     detail:
-      "Instrumento raspador que alterna ataques secos e fricções contínuas. O arrasto pode atravessar subdivisões e compassos, sustentando a textura até o movimento terminar.",
+      "Instrumento raspador com só 2 toques no painel de 16 passos: o seco ocupa 1 passo e o arrasto ocupa 2 passos.",
     icon: "shaker",
     color: "sol",
     pattern: [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2],
@@ -239,6 +239,22 @@ export const INSPIRATIONS = [
 
 export type SynthWaveform = "sine" | "triangle" | "sawtooth" | "square";
 export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
+
+// Onset real dentro de cada wav do reco-reco (medido nos arquivos de
+// 04-Musicas/souncraft): o seco tem ~57 ms de silêncio antes do
+// transiente, enquanto o arrasto já começa a raspar em ~2 ms.
+// Sem pular esse silêncio, o seco soa ~55 ms atrasado e o arrasto
+// seguinte parece entrar adiantado (ex.: intervalo 4->5 encurta).
+// A reprodução pula esse trecho inicial para o ataque cair no passo.
+export const RECO_RECO_SAMPLE_ONSET_SECONDS: Record<string, number> = {
+  "sound-1": 0.057, // "1 tempo curto seco.wav"
+  "sound-2": 0.002, // "2 tempos arrastado.wav"
+};
+
+export function recoRecoSampleOnsetSeconds(slotId: string): number {
+  return RECO_RECO_SAMPLE_ONSET_SECONDS[slotId] ?? 0;
+}
+
 export type SoundSlot = {
   id: string;
   name: string;
@@ -256,19 +272,41 @@ export type SoundSlot = {
     durationSeconds: number; // 0 = duração original da gravação
   };
   scrapeSteps: number[]; // compatibilidade com estudos antigos
+  // Nota MIDI real da gravação (só para samples melódicos de
+  // baixo/guitarra/metais): o playback transpõe o sample a partir
+  // desta raiz para a nota escrita na pauta/acorde.
+  sampleRootMidi?: number;
   guiraEvents?: number[]; // 48 ticks por compasso: 0 silêncio, 1 seco, 2 arrastado
-  guiraDurations?: number[]; // duração individual de cada evento, em tempos
+  guiraDurations?: number[]; // fixo: seco 0,25 e arrasto 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
   guiraSubdivision?: GuiraSubdivision;
-  guiraDryDurationBeats?: number;
-  guiraDragDurationBeats?: number;
 };
+export type NoteTechnique =
+  | "none" | "slide" | "hammer" | "pulloff" | "bend" | "vibrato"
+  | "ghost" | "muted" | "slap" | "pop" | "harmonic"
+  | "accent" | "staccato" | "strum";
+
+export const NOTE_TECHNIQUES: NoteTechnique[] = [
+  "none", "slide", "hammer", "pulloff", "bend", "vibrato",
+  "ghost", "muted", "slap", "pop", "harmonic", "accent", "staccato", "strum",
+];
+
 export type InstrumentComposition = {
-  notes: string[]; // pauta superior, clave de sol
-  bassNotes: string[]; // pauta inferior, clave de fá
-  techniques: ("none" | "slide" | "hammer")[];
-  bassTechniques: ("none" | "slide" | "hammer")[];
+  notes: string[];
+  bassNotes: string[];
+  techniques: NoteTechnique[];
+  bassTechniques: NoteTechnique[];
+  techniqueAmounts: number[];
+  bassTechniqueAmounts: number[];
+  durations: number[];
+  bassDurations: number[];
+  ties: boolean[];
+  bassTies: boolean[];
+  dynamics: number[];
+  bassDynamics: number[];
   chords: string[];
   guitarBase: number[];
+  keySignature: string;
+  chordVoicings: string[][];
 };
 
 export const EMPTY_COMPOSITION: InstrumentComposition = {
@@ -276,8 +314,18 @@ export const EMPTY_COMPOSITION: InstrumentComposition = {
   bassNotes: Array(16).fill(""),
   techniques: Array(16).fill("none"),
   bassTechniques: Array(16).fill("none"),
+  techniqueAmounts: Array(16).fill(1),
+  bassTechniqueAmounts: Array(16).fill(1),
+  durations: Array(16).fill(1),
+  bassDurations: Array(16).fill(1),
+  ties: Array(16).fill(false),
+  bassTies: Array(16).fill(false),
+  dynamics: Array(16).fill(3),
+  bassDynamics: Array(16).fill(3),
   chords: Array(16).fill(""),
   guitarBase: Array(16).fill(0),
+  keySignature: "C",
+  chordVoicings: Array.from({ length: 16 }, () => [] as string[]),
 };
 
 const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
@@ -312,18 +360,48 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
   const strings = (input: unknown, fallback: string[], maxLength = 12) => Array.isArray(input)
     ? Array.from({ length: 16 }, (_, i) => typeof input[i] === "string" ? input[i].slice(0, maxLength) : "")
     : [...fallback];
-  const techniques = (input: unknown) => Array.isArray(input)
-    ? Array.from({ length: 16 }, (_, i) => input[i] === "slide" || input[i] === "hammer" ? input[i] as "slide" | "hammer" : "none" as const)
+  const techniques = (input: unknown): NoteTechnique[] => Array.isArray(input)
+    ? Array.from({ length: 16 }, (_, i) => NOTE_TECHNIQUES.includes(input[i] as NoteTechnique) ? input[i] as NoteTechnique : "none" as const)
     : Array(16).fill("none" as const);
+  const numbers = (input: unknown, fallback: number, min: number, max: number) => Array.isArray(input)
+    ? Array.from({ length: 16 }, (_, i) => typeof input[i] === "number" && Number.isFinite(input[i]) ? Math.min(max, Math.max(min, input[i])) : fallback)
+    : Array(16).fill(fallback);
+  const booleans = (input: unknown) => Array.isArray(input)
+    ? Array.from({ length: 16 }, (_, i) => input[i] === true)
+    : Array(16).fill(false);
+  const keySignature = typeof data.keySignature === "string"
+    && /^[A-G][#b]?m?$/.test(data.keySignature.trim())
+    ? data.keySignature.trim()
+    : "C";
+  const chordVoicings = Array.isArray(data.chordVoicings)
+    ? Array.from({ length: 16 }, (_, i) => {
+        const voicing = data.chordVoicings?.[i];
+        if (!Array.isArray(voicing)) return [] as string[];
+        return voicing
+          .filter((note): note is string => typeof note === "string" && /^[A-Ga-g][#b♯♭]{0,2}-?\d{1,2}$/.test(note.trim()))
+          .map((note) => note.trim().replaceAll("♯", "#").replaceAll("♭", "b"))
+          .slice(0, 8);
+      })
+    : Array.from({ length: 16 }, () => [] as string[]);
   return {
     notes: strings(data.notes, EMPTY_COMPOSITION.notes, 12),
     bassNotes: strings(data.bassNotes, EMPTY_COMPOSITION.bassNotes, 12),
     techniques: techniques(data.techniques),
     bassTechniques: techniques(data.bassTechniques),
+    techniqueAmounts: numbers(data.techniqueAmounts, 1, 0.5, 2),
+    bassTechniqueAmounts: numbers(data.bassTechniqueAmounts, 1, 0.5, 2),
+    durations: numbers(data.durations, 1, 1, 16).map(Math.round),
+    bassDurations: numbers(data.bassDurations, 1, 1, 16).map(Math.round),
+    ties: booleans(data.ties),
+    bassTies: booleans(data.bassTies),
+    dynamics: numbers(data.dynamics, 3, 1, 5).map(Math.round),
+    bassDynamics: numbers(data.bassDynamics, 3, 1, 5).map(Math.round),
     chords: strings(data.chords, EMPTY_COMPOSITION.chords, 24),
     guitarBase: Array.isArray(data.guitarBase)
       ? Array.from({ length: 16 }, (_, i) => data.guitarBase?.[i] === 1 || data.guitarBase?.[i] === 2 ? data.guitarBase[i] : 0)
       : [...EMPTY_COMPOSITION.guitarBase],
+    keySignature,
+    chordVoicings,
   };
 }
 
@@ -335,7 +413,6 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
     const synth: Partial<SoundSlot["synth"]> = item.synth && typeof item.synth === "object" ? item.synth : {};
     const samplePlayback: Partial<SoundSlot["samplePlayback"]> = item.samplePlayback && typeof item.samplePlayback === "object" ? item.samplePlayback : {};
     const waveform = synth.waveform === "triangle" || synth.waveform === "sawtooth" || synth.waveform === "square" ? synth.waveform : "sine";
-    const subdivision: GuiraSubdivision = item.guiraSubdivision === "triplet" || item.guiraSubdivision === "sextuplet" ? item.guiraSubdivision : "straight";
     return [{
       id: typeof item.id === "string" && /^[a-zA-Z0-9_-]{1,32}$/.test(item.id) ? item.id : `sound-${index + 1}`,
       name: typeof item.name === "string" ? item.name.slice(0, 36) : `Som ${index + 1}`,
@@ -350,7 +427,7 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
       },
       samplePlayback: {
         pitchSemitones: typeof samplePlayback.pitchSemitones === "number" ? Math.min(24, Math.max(-24, samplePlayback.pitchSemitones)) : 0,
-        durationSeconds: typeof samplePlayback.durationSeconds === "number" ? Math.min(8, Math.max(0, samplePlayback.durationSeconds)) : 0,
+        durationSeconds: instrument.id === "guira" ? 0 : typeof samplePlayback.durationSeconds === "number" ? Math.min(8, Math.max(0, samplePlayback.durationSeconds)) : 0,
       },
       scrapeSteps: Array.isArray(item.scrapeSteps)
         ? Array.from({ length: 16 }, (_, i) => {
@@ -358,23 +435,19 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
             return typeof steps === "number" && Number.isFinite(steps) ? Math.min(64, Math.max(0, Math.round(steps))) : 0;
           })
         : Array(16).fill(0),
+      ...(typeof item.sampleRootMidi === "number" && Number.isFinite(item.sampleRootMidi)
+        ? { sampleRootMidi: Math.min(127, Math.max(0, Math.round(item.sampleRootMidi))) }
+        : {}),
       ...(instrument.id === "guira" ? {
         guiraEvents: Array.isArray(item.guiraEvents)
           ? Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 ? item.guiraEvents[i] as number : 0)
           : Array(48).fill(0),
-        guiraDurations: Array.isArray(item.guiraDurations)
-          ? Array.from({ length: 48 }, (_, i) => {
-              const duration = item.guiraDurations?.[i];
-              const eventType = item.guiraEvents?.[i];
-              if (typeof duration !== "number" || !Number.isFinite(duration) || (eventType !== 1 && eventType !== 2)) return 0;
-              const min = eventType === 2 ? 2 : 1 / 12;
-              const max = eventType === 2 ? 64 : 1;
-              return Math.min(max, Math.max(min, Math.round(duration * 12) / 12));
-            })
-          : Array(48).fill(0),
-        guiraSubdivision: subdivision,
-        guiraDryDurationBeats: typeof item.guiraDryDurationBeats === "number" ? Math.min(1, Math.max(1 / 12, Math.round(item.guiraDryDurationBeats * 12) / 12)) : 1,
-        guiraDragDurationBeats: typeof item.guiraDragDurationBeats === "number" ? Math.min(64, Math.max(2, Math.round(item.guiraDragDurationBeats * 12) / 12)) : 2,
+        // Duração NÃO é configurável no reco-reco: seco = 1 dos 16
+        // passos (0,25 tempo de compasso) e arrasto = 2 dos 16 passos
+        // (0,5 tempo de compasso). Qualquer duração salva antes
+        // (ex.: arrasto de 2 tempos de compasso = 8 passos) é ignorada.
+        guiraDurations: Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 2 ? 0.5 : item.guiraEvents?.[i] === 1 ? 0.25 : 0),
+        guiraSubdivision: "straight" as const,
       } : {}),
     }];
   });
@@ -389,40 +462,47 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
   const rawItems = Array.isArray(value) ? value as Partial<SoundSlot>[] : [];
   const rawDry = rawItems.find((slot) => slot?.id === existingDry.id) ?? rawItems[0];
   const hasAdvancedEvents = Array.isArray(rawDry?.guiraEvents) && rawDry.guiraEvents.length === 48;
-  const events = hasAdvancedEvents ? [...(existingDry.guiraEvents ?? Array(48).fill(0))] : Array(48).fill(0);
-  const durations = hasAdvancedEvents ? [...(existingDry.guiraDurations ?? Array(48).fill(0))] : Array(48).fill(0);
-  if (!hasAdvancedEvents) {
+  // Modelo único do reco-reco: painel de 16 passos, só 2 toques.
+  // 1 = seco (ocupa 1 passo), 2 = arrasto (ocupa o passo e o seguinte).
+  const cells = Array(16).fill(0);
+  if (hasAdvancedEvents) {
+    const savedEvents = existingDry.guiraEvents ?? Array(48).fill(0);
+    for (let tick = 0; tick < 48; tick++) {
+      const event = savedEvents[tick];
+      if (event !== 1 && event !== 2) continue;
+      const cell = Math.min(15, Math.round(tick / 3));
+      if (!cells[cell] || event === 2) cells[cell] = event;
+    }
+  } else {
     for (let index = 0; index < 16; index++) {
-      const tick = index * 3;
-      const velocity = existingDry.pattern[index] ?? 0;
-      const oldScrape = existingDry.scrapeSteps[index] ?? 0;
-      if (!velocity) continue;
-      if (oldScrape > 0) {
-        events[tick] = 2;
-        durations[tick] = Math.max(2, oldScrape / 4);
-      } else {
-        events[tick] = 1;
-        durations[tick] = 1;
-      }
+      if (!(existingDry.pattern[index] ?? 0)) continue;
+      cells[index] = (existingDry.scrapeSteps[index] ?? 0) > 0 ? 2 : 1;
     }
   }
-  for (let i = 0; i < 48; i++) {
-    if (!events[i]) durations[i] = 0;
-    else if (!durations[i]) durations[i] = events[i] === 2 ? 2 : 1;
+  for (let index = 0; index < 16; index++) {
+    if (index > 0 && cells[index - 1] === 2) cells[index] = 0; // continuação: sem som próprio
+    if (index === 15 && cells[index] === 2) cells[index] = 1; // arrasto não cabe no passo 16
   }
-
-  const legacyPattern = Array.from({ length: 16 }, (_, cell) => events[cell * 3] === 1 || events[cell * 3] === 2 ? events[cell * 3] : 0);
+  const events = Array(48).fill(0);
+  const durations = Array(48).fill(0);
+  cells.forEach((event, index) => {
+    if (!event) return;
+    events[index * 3] = event;
+    durations[index * 3] = event === 2 ? 0.5 : 0.25;
+  });
+  const legacyPattern = [...cells];
+  // scrapeSteps em passos do painel de 16: arrasto = 2, seco = 0.
+  const legacyScrapeSteps = cells.map((event) => event === 2 ? 2 : 0);
   const dry: SoundSlot = {
     ...existingDry,
     id: "sound-1",
     name: "Seco · 1 tempo",
     source: "sample",
     pattern: legacyPattern,
+    scrapeSteps: legacyScrapeSteps,
     guiraEvents: events,
     guiraDurations: durations,
-    guiraSubdivision: existingDry.guiraSubdivision ?? "straight",
-    guiraDryDurationBeats: existingDry.guiraDryDurationBeats ?? 1,
-    guiraDragDurationBeats: existingDry.guiraDragDurationBeats ?? 2,
+    guiraSubdivision: "straight",
   };
   const drag: SoundSlot = {
     ...existingDrag,
@@ -430,11 +510,14 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
     name: "Arrastado · 2 tempos",
     source: "sample",
     pattern: Array(16).fill(0),
+    scrapeSteps: Array(16).fill(0),
     guiraEvents: Array(48).fill(0),
     guiraDurations: Array(48).fill(0),
     guiraSubdivision: "straight",
   };
-  const extras = normalized.filter((slot) => slot.id !== "sound-1" && slot.id !== "sound-2");
+  const extras = normalized
+    .filter((slot) => slot.id !== "sound-1" && slot.id !== "sound-2")
+    .map((slot) => ({ ...slot, scrapeSteps: slot.scrapeSteps.map((steps) => steps > 0 ? 2 : 0) }));
   return [dry, drag, ...extras].slice(0, 10);
 }
 
@@ -451,7 +534,40 @@ export type SongSection = {
   tracks: Partial<Record<Voice, SongTrack>>;
 };
 
-export type SongArrangement = { sections: SongSection[] };
+export type TrackMixer = { volume: number; pan: number; mute: boolean; solo: boolean };
+export type SongMixer = { masterVolume: number; tracks: Partial<Record<Voice, TrackMixer>> };
+export const DEFAULT_TRACK_MIXER: TrackMixer = { volume: 0.85, pan: 0, mute: false, solo: false };
+export const DEFAULT_SONG_MIXER: SongMixer = { masterVolume: 0.9, tracks: {} };
+
+export function normalizeSongMixer(value: unknown): SongMixer {
+  const data = value && typeof value === "object" ? value as Partial<SongMixer> : {};
+  const rawTracks = data.tracks && typeof data.tracks === "object" ? data.tracks as Record<string, unknown> : {};
+  const tracks: Partial<Record<Voice, TrackMixer>> = {};
+  for (const instrument of INSTRUMENTS) {
+    const raw = rawTracks[instrument.id];
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Partial<TrackMixer>;
+    tracks[instrument.id] = {
+      volume: typeof item.volume === "number" && Number.isFinite(item.volume) ? Math.min(1.5, Math.max(0, item.volume)) : DEFAULT_TRACK_MIXER.volume,
+      pan: typeof item.pan === "number" && Number.isFinite(item.pan) ? Math.min(1, Math.max(-1, item.pan)) : 0,
+      mute: item.mute === true,
+      solo: item.solo === true,
+    };
+  }
+  return {
+    masterVolume: typeof data.masterVolume === "number" && Number.isFinite(data.masterVolume)
+      ? Math.min(1.5, Math.max(0, data.masterVolume)) : DEFAULT_SONG_MIXER.masterVolume,
+    tracks,
+  };
+}
+
+export function mixerAudible(mixer: SongMixer, voice: Voice): boolean {
+  const anySolo = Object.values(mixer.tracks).some((track) => track?.solo);
+  const own = mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER;
+  return !own.mute && (!anySolo || own.solo);
+}
+
+export type SongArrangement = { sections: SongSection[]; mixer: SongMixer };
 
 export function normalizeSongArrangement(value: unknown): SongArrangement {
   const data = value && typeof value === "object" ? value as Partial<SongArrangement> : {};
@@ -494,5 +610,5 @@ export function normalizeSongArrangement(value: unknown): SongArrangement {
     boundedSections.push({ ...section, bars });
     remainingBars -= bars;
   }
-  return { sections: boundedSections.length ? boundedSections : [{ id: "section-1", name: "Introdução", bars: 2, tracks: {} }] };
+  return { sections: boundedSections.length ? boundedSections : [{ id: "section-1", name: "Introdução", bars: 2, tracks: {} }], mixer: normalizeSongMixer(data.mixer) };
 }
