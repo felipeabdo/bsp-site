@@ -494,7 +494,13 @@ function createMixerRouting(
   const master = ctx.createGain();
   master.gain.value = mixer.masterVolume;
   master.connect(ctx.destination);
-  const channels = new Map<Voice, { gain: GainNode; panner: StereoPannerNode | null }>();
+  let masterTarget = mixer.masterVolume;
+  const channels = new Map<Voice, {
+    gain: GainNode;
+    panner: StereoPannerNode | null;
+    targetGain: number;
+    targetPan: number;
+  }>();
 
   const audibleGain = (voice: Voice): number => {
     if (allowedVoices && !allowedVoices.has(voice)) return 0;
@@ -502,20 +508,30 @@ function createMixerRouting(
     return mixerAudible(mixer, voice) ? own.volume : 0;
   };
 
-  // Rampa curta anti-clique: poucos ms até o valor novo.
-  const rampParam = (param: AudioParam, value: number) => {
+  // Suavização curta anti-clique, aplicada SOMENTE ao parâmetro cujo
+  // alvo mudou: mutar uma pista não re-automatiza o master nem os
+  // ganhos/pans das outras pistas, que seguem tocando intocados.
+  const smoothParam = (param: AudioParam, value: number) => {
     const now = ctx.currentTime;
     param.cancelScheduledValues(now);
-    param.setValueAtTime(param.value, now);
-    param.linearRampToValueAtTime(value, now + 0.008);
+    param.setTargetAtTime(value, now, 0.006);
   };
 
   const applyMix = () => {
-    rampParam(master.gain, mixer.masterVolume);
+    if (Math.abs(mixer.masterVolume - masterTarget) > 1e-6) {
+      masterTarget = mixer.masterVolume;
+      smoothParam(master.gain, masterTarget);
+    }
     for (const [voice, channel] of channels) {
-      rampParam(channel.gain.gain, audibleGain(voice));
-      if (channel.panner) {
-        rampParam(channel.panner.pan, (mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER).pan);
+      const targetGain = audibleGain(voice);
+      if (Math.abs(targetGain - channel.targetGain) > 1e-6) {
+        channel.targetGain = targetGain;
+        smoothParam(channel.gain.gain, targetGain);
+      }
+      const targetPan = (mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER).pan;
+      if (channel.panner && Math.abs(targetPan - channel.targetPan) > 1e-6) {
+        channel.targetPan = targetPan;
+        smoothParam(channel.panner.pan, targetPan);
       }
     }
   };
@@ -543,7 +559,7 @@ function createMixerRouting(
       node = panner;
     }
     node.connect(master);
-    channels.set(voice, { gain, panner });
+    channels.set(voice, { gain, panner, targetGain: gain.gain.value, targetPan: own.pan });
     return gain;
   };
 

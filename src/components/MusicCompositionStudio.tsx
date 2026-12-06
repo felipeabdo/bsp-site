@@ -14,6 +14,7 @@ import {
   normalizeSongArrangement,
   type InstrumentComposition,
   type SongArrangement,
+  type SongMixer,
   type SongSection,
   type SongTrack,
   type SoundSlot,
@@ -170,6 +171,24 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const stopPreviewRef = useRef<MusicPreviewHandle | null>(null);
+  // Espelhos síncronos do estado de mixagem: o clique em mute/solo/
+  // chip empurra o estado NOVO para o áudio na hora, sem depender
+  // do useEffect pós-render nem de closure possivelmente antiga.
+  const mixerRef = useRef<SongMixer>(DEFAULT_SONG_MIXER);
+  const selectedListenVoicesRef = useRef<Voice[]>([]);
+  const previewingRef = useRef(false);
+  const previewModeRef = useRef<"individual" | "arrangement" | "selected" | null>(null);
+  function pushLiveMix(nextMixer: SongMixer, nextSelectedVoices?: Voice[]) {
+    if (!previewingRef.current) return;
+    stopPreviewRef.current?.updateMix({
+      mixer: nextMixer,
+      ...(previewModeRef.current === "selected"
+        ? { onlyVoices: nextSelectedVoices ?? selectedListenVoicesRef.current }
+        : previewModeRef.current === "arrangement"
+          ? { onlyVoices: null }
+          : {}),
+    });
+  }
   const historyRef = useRef<{ past: string[]; future: string[]; restoring: boolean }>({ past: [], future: [], restoring: false });
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   useEffect(() => {
@@ -232,9 +251,22 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     ? arrangementVoices
     : arrangementVoices.filter((voice) => listenSelection.includes(voice));
   function toggleListenVoice(voice: Voice) {
-    setListenSelection(selectedListenVoices.includes(voice)
+    const nextSelected = selectedListenVoices.includes(voice)
       ? selectedListenVoices.filter((item) => item !== voice)
-      : [...selectedListenVoices, voice]);
+      : [...selectedListenVoices, voice];
+    selectedListenVoicesRef.current = nextSelected;
+    setListenSelection(nextSelected);
+    pushLiveMix(mixerRef.current, nextSelected);
+  }
+  function selectAllListenVoices() {
+    selectedListenVoicesRef.current = arrangementVoices;
+    setListenSelection(null);
+    pushLiveMix(mixerRef.current, arrangementVoices);
+  }
+  function selectNoListenVoices() {
+    selectedListenVoicesRef.current = [];
+    setListenSelection([]);
+    pushLiveMix(mixerRef.current, []);
   }
 
   const refreshSaved = useCallback(async () => {
@@ -625,23 +657,42 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
 
   const mixer = arrangement.mixer ?? DEFAULT_SONG_MIXER;
   function updateMixer(voice: Voice, patch: Partial<TrackMixer>) {
-    setArrangement((previous) => {
-      const current = previous.mixer ?? DEFAULT_SONG_MIXER;
-      return { ...previous, mixer: { ...current, tracks: { ...current.tracks, [voice]: { ...(current.tracks[voice] ?? DEFAULT_TRACK_MIXER), ...patch } } } };
-    });
+    const current = mixerRef.current;
+    const nextMixer: SongMixer = {
+      ...current,
+      tracks: { ...current.tracks, [voice]: { ...(current.tracks[voice] ?? DEFAULT_TRACK_MIXER), ...patch } },
+    };
+    mixerRef.current = nextMixer;
+    setArrangement((previous) => ({ ...previous, mixer: nextMixer }));
+    // Síncrono no clique: só a pista clicada muda de ganho; as
+    // outras seguem tocando no mesmo compasso.
+    pushLiveMix(nextMixer);
   }
-  // Mixagem ao vivo: qualquer mudança de mute/solo/volume/pan/master
-  // (lanes, mixer, atalhos M/S) e dos chips de seleção é empurrada
-  // para os nós de ganho da reprodução em andamento, sem parar o
-  // play nem perder o compasso.
+  function updateMasterVolume(masterVolume: number) {
+    const nextMixer: SongMixer = { ...mixerRef.current, masterVolume };
+    mixerRef.current = nextMixer;
+    setArrangement((previous) => ({ ...previous, mixer: nextMixer }));
+    pushLiveMix(nextMixer);
+  }
+  // Mixagem ao vivo: o clique já empurra o estado novo de forma
+  // síncrona (updateMixer/chips/master). Este efeito só mantém os
+  // espelhos em dia (carregar composição, trocar de modo) e serve
+  // de rede de segurança; como o roteamento só toca nos parâmetros
+  // cujo alvo mudou, empurrar o mesmo estado de novo é no-op.
   const selectedListenKey = selectedListenVoices.join(",");
   useEffect(() => {
+    mixerRef.current = mixer;
+    selectedListenVoicesRef.current = selectedListenKey ? (selectedListenKey.split(",") as Voice[]) : [];
+    previewingRef.current = previewing;
+    previewModeRef.current = previewMode;
     if (!previewing) return;
     stopPreviewRef.current?.updateMix({
       mixer,
       ...(previewMode === "selected"
         ? { onlyVoices: selectedListenKey ? (selectedListenKey.split(",") as Voice[]) : [] }
-        : {}),
+        : previewMode === "arrangement"
+          ? { onlyVoices: null }
+          : {}),
     });
   }, [previewing, previewMode, mixer, selectedListenKey]);
   function quickStart() {
@@ -734,8 +785,8 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
               return <button key={instrument.id} type="button" aria-pressed={included} aria-label={`${instrument.name}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(instrument.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-creme/15 text-creme/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? "✓" : ""}</span><span>{instrument.name}</span><span aria-hidden="true" className={`w-10 shrink-0 text-left text-[10px] font-bold ${muted ? "opacity-90" : "invisible"}`}>· mudo</span></button>;
             })}
         {arrangementVoices.length > 0 && <>
-          <button type="button" onClick={() => setListenSelection(null)} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Todos</button>
-          <button type="button" onClick={() => setListenSelection([])} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Nenhum</button>
+          <button type="button" onClick={selectAllListenVoices} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Todos</button>
+          <button type="button" onClick={selectNoListenVoices} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Nenhum</button>
         </>}
         <span className="w-full text-[11px] text-creme/55">Volume, pan, mute, solo, master e estes chips podem ser regulados durante a reprodução, sem parar o play.</span>
       </div>
@@ -779,7 +830,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h4 className="font-display text-xl text-lago">Mixer</h4><p className="text-xs text-tinta/55">Volume e posição (pan) de cada naipe, salvos com a composição. Solo isola; mudo silencia. Tudo regulável durante a reprodução, sem parar.</p></div>
         <label className="min-w-0 flex-1 text-xs font-bold text-tinta/70 sm:flex-none">Volume geral (master) · {Math.round(mixer.masterVolume * 100)}%
-          <input className="mt-1 block w-full accent-[#F9834E] sm:w-44" type="range" min="0" max="1.5" step="0.01" value={mixer.masterVolume} onChange={(event) => setArrangement((previous) => ({ ...previous, mixer: { ...(previous.mixer ?? DEFAULT_SONG_MIXER), masterVolume: Number(event.target.value) } }))} aria-label="Volume geral" />
+          <input className="mt-1 block w-full accent-[#F9834E] sm:w-44" type="range" min="0" max="1.5" step="0.01" value={mixer.masterVolume} onChange={(event) => updateMasterVolume(Number(event.target.value))} aria-label="Volume geral" />
         </label>
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
