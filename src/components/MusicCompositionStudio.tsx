@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import {
@@ -135,6 +135,122 @@ function durationLabel(totalBars: number, bpm: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+
+function panLabel(pan: number) {
+  if (Math.abs(pan) < 0.005) return "centro";
+  return pan < 0 ? `L${Math.round(-pan * 100)}` : `R${Math.round(pan * 100)}`;
+}
+
+function knobArcPath(startAngle: number, endAngle: number) {
+  const radius = 16;
+  const point = (angle: number) => {
+    const radians = angle * Math.PI / 180;
+    return `${(22 + radius * Math.sin(radians)).toFixed(2)} ${(22 - radius * Math.cos(radians)).toFixed(2)}`;
+  };
+  if (Math.abs(endAngle - startAngle) < 0.5) return "";
+  return `M ${point(startAngle)} A ${radius} ${radius} 0 ${Math.abs(endAngle - startAngle) > 180 ? 1 : 0} ${endAngle > startAngle ? 1 : 0} ${point(endAngle)}`;
+}
+
+// Rodinha de mixagem da trilha: arrastar para cima/direita aumenta,
+// para baixo/esquerda diminui; roda do mouse e setas também giram;
+// duplo clique/toque volta ao padrão. Cada mudança chama o mesmo
+// updateMixer síncrono dos botões M/S, então vale ao vivo no play
+// e só mexe na pista girada.
+function TrackKnob({ label, shortLabel, value, min, max, step, defaultValue, format, onChange, accent, bipolar = false }: {
+  label: string;
+  shortLabel: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  defaultValue: number;
+  format: (value: number) => string;
+  onChange: (value: number) => void;
+  accent: "lago" | "sol";
+  bipolar?: boolean;
+}) {
+  const dragRef = useRef<{ x: number; y: number; value: number } | null>(null);
+  const lastTapRef = useRef(0);
+  const clampStep = (next: number) => {
+    const clamped = Math.min(max, Math.max(min, next));
+    return Math.round((Math.round((clamped - min) / step) * step + min) * 1000) / 1000;
+  };
+  const emit = (next: number) => {
+    const stepped = clampStep(next);
+    if (Math.abs(stepped - value) > 1e-9) onChange(stepped);
+  };
+  const angle = -135 + ((value - min) / (max - min)) * 270;
+  const arc = bipolar ? knobArcPath(0, angle) : knobArcPath(-135, angle);
+  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    const now = Date.now();
+    if (now - lastTapRef.current < 350) {
+      lastTapRef.current = 0;
+      dragRef.current = null;
+      emit(defaultValue);
+      return;
+    }
+    lastTapRef.current = now;
+    dragRef.current = { x: event.clientX, y: event.clientY, value };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const delta = (drag.y - event.clientY) + (event.clientX - drag.x);
+    const fine = event.shiftKey ? 0.25 : 1;
+    emit(drag.value + (delta / 150) * (max - min) * fine);
+  }
+  function endDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+  function onWheel(event: ReactWheelEvent<HTMLDivElement>) {
+    emit(value + (event.deltaY < 0 ? step * 5 : -step * 5));
+  }
+  function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const keys: Record<string, number> = {
+      ArrowUp: value + step * 5,
+      ArrowRight: value + step * 5,
+      ArrowDown: value - step * 5,
+      ArrowLeft: value - step * 5,
+      PageUp: value + step * 20,
+      PageDown: value - step * 20,
+      Home: min,
+      End: max,
+    };
+    if (event.key in keys) { event.preventDefault(); emit(keys[event.key]); }
+  }
+  return <span className="studio-knob-wrap">
+    <span
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={Math.round(value * 100) / 100}
+      aria-valuetext={format(value)}
+      title={`${label}: ${format(value)} — arraste para girar, duplo clique volta ao padrão`}
+      className={`studio-knob studio-knob-${accent}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onWheel={onWheel}
+      onKeyDown={onKeyDown}
+      onDoubleClick={() => emit(defaultValue)}
+    >
+      <svg viewBox="0 0 44 44" aria-hidden="true" className="studio-knob-svg">
+        <path d={knobArcPath(-135, 135)} className="studio-knob-track" />
+        {arc && <path d={arc} className="studio-knob-arc" />}
+        <circle cx="22" cy="22" r="11.5" className="studio-knob-body" />
+        <line x1="22" y1="22" x2={22 + 9 * Math.sin(angle * Math.PI / 180)} y2={22 - 9 * Math.cos(angle * Math.PI / 180)} className="studio-knob-pointer" />
+        {bipolar && <><text x="3" y="10" className="studio-knob-lr">L</text><text x="36" y="10" className="studio-knob-lr">R</text></>}
+      </svg>
+    </span>
+    <span className="studio-knob-label">{shortLabel} {format(value)}</span>
+  </span>;
+}
+
 export default function MusicCompositionStudio({ instruments }: { instruments: StudioInstrument[] }) {
   const [title, setTitle] = useState("Nova composição BSP");
   const [bpm, setBpm] = useState(BPM_DEFAULT);
@@ -171,6 +287,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const stopPreviewRef = useRef<MusicPreviewHandle | null>(null);
+  const mixerCloseRef = useRef<HTMLButtonElement | null>(null);
   // Espelhos síncronos do estado de mixagem: o clique em mute/solo/
   // chip empurra o estado NOVO para o áudio na hora, sem depender
   // do useEffect pós-render nem de closure possivelmente antiga.
@@ -725,6 +842,21 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // Modal do mixer: Esc fecha, foco vai para o × ao abrir e a
+  // página atrás não rola enquanto ele está aberto.
+  useEffect(() => {
+    if (!mixerOpen) return;
+    mixerCloseRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMixerOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [mixerOpen]);
   const laneVoices = instruments.filter((instrument) =>
     arrangement.sections.some((section) => section.tracks[instrument.id]));
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
@@ -764,7 +896,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : selectedSongId ? "Salvar alterações" : "Salvar composição"}</button>
           <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova">＋ Nova</button>
           <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
-          <button type="button" onClick={() => setMixerOpen((open) => !open)} aria-pressed={mixerOpen} className="btn btn-creme" title="Volume, pan, mute e solo de cada naipe">🎚 Mixer</button>
+          <button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-creme" title="Abrir o mixer: volume, pan L/R, mute e solo de cada naipe">🎚 Mixer</button>
           <label className="text-[11px] font-bold text-creme/75">Repetir
             <select aria-label="Modo de repetição" className="mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
@@ -801,7 +933,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     {message && <p role={isError ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
     {laneVoices.length > 0 && <div className="studio-lanes mt-4 overflow-x-auto rounded-3xl border border-tinta/10 bg-white p-3" aria-label="Linha do tempo da música por naipe">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="text-[11px] text-tinta/55">Clique numa célula para editar aquele naipe naquela parte. M = mudo, S = solo.</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="flex flex-wrap items-center gap-2"><span className="text-[11px] text-tinta/55">Clique numa célula para editar. M = mudo, S = solo. Gire as rodinhas de volume e pan L/R de cada trilha, mesmo durante o play.</span><button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-sol !px-3 !py-1.5 text-xs" title="Abrir o mixer em janela separada">🎚 Mixer</button></span></div>
       <div className="mt-2 space-y-2 sm:min-w-[640px] sm:space-y-1">
         <div className="studio-lane-sections">{arrangement.sections.map((section, index) => <button key={section.id} type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} className={`truncate rounded-full px-2 py-1 text-[11px] font-black ${section.id === activeSectionId ? "bg-lago text-creme" : "bg-areia text-tinta"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`} style={{ flex: section.bars }}>{section.name} · {section.bars}c</button>)}</div>
         {laneVoices.map((instrument) => {
@@ -811,6 +943,8 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
               <span className="min-w-0 flex-1 truncate text-xs font-bold text-tinta">{instrument.name}</span>
               <button type="button" aria-pressed={own.mute} aria-label={`Mudo: ${instrument.name}`} title="Mudo (mute)" onClick={() => updateMixer(instrument.id, { mute: !own.mute })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.mute ? "bg-sol text-creme" : "bg-areia text-tinta/60"}`}>M</button>
               <button type="button" aria-pressed={own.solo} aria-label={`Solo: ${instrument.name}`} title="Solo" onClick={() => updateMixer(instrument.id, { solo: !own.solo })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.solo ? "bg-lago text-creme" : "bg-areia text-tinta/60"}`}>S</button>
+              <TrackKnob label={`Volume de ${instrument.name}`} shortLabel="Vol" value={own.volume} min={0} max={1.5} step={0.01} defaultValue={DEFAULT_TRACK_MIXER.volume} format={(value) => `${Math.round(value * 100)}%`} onChange={(volume) => updateMixer(instrument.id, { volume })} accent="lago" />
+              <TrackKnob label={`Pan de ${instrument.name} (L esquerda, R direita)`} shortLabel="Pan" value={own.pan} min={-1} max={1} step={0.01} defaultValue={0} format={panLabel} onChange={(pan) => updateMixer(instrument.id, { pan })} accent="sol" bipolar />
             </div>
             <div className="studio-lane-cells">
             {arrangement.sections.map((section, index) => {
@@ -826,30 +960,42 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       </div>
     </div>}
 
-    {mixerOpen && <div className="studio-mixer mt-4 rounded-3xl border border-tinta/10 bg-white p-3 sm:p-4" aria-label="Mixer">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h4 className="font-display text-xl text-lago">Mixer</h4><p className="text-xs text-tinta/55">Volume e posição (pan) de cada naipe, salvos com a composição. Solo isola; mudo silencia. Tudo regulável durante a reprodução, sem parar.</p></div>
-        <label className="min-w-0 flex-1 text-xs font-bold text-tinta/70 sm:flex-none">Volume geral (master) · {Math.round(mixer.masterVolume * 100)}%
-          <input className="mt-1 block w-full accent-[#F9834E] sm:w-44" type="range" min="0" max="1.5" step="0.01" value={mixer.masterVolume} onChange={(event) => updateMasterVolume(Number(event.target.value))} aria-label="Volume geral" />
-        </label>
-      </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-        {instruments.map((instrument) => {
-          const own = mixer.tracks[instrument.id] ?? DEFAULT_TRACK_MIXER;
-          return <div key={instrument.id} className={`rounded-2xl border p-3 ${selectedVoice === instrument.id ? "border-lago bg-lago/5" : "border-tinta/10 bg-areia/40"}`}>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setSelectedVoice(instrument.id)} className="min-w-0 flex-1 truncate text-left text-sm font-bold text-tinta">{instrument.name}</button>
-              <button type="button" aria-pressed={own.mute} onClick={() => updateMixer(instrument.id, { mute: !own.mute })} className={`rounded-full px-2 py-1 text-[11px] font-black ${own.mute ? "bg-sol text-creme" : "bg-white text-tinta/60"}`}>Mudo</button>
-              <button type="button" aria-pressed={own.solo} onClick={() => updateMixer(instrument.id, { solo: !own.solo })} className={`rounded-full px-2 py-1 text-[11px] font-black ${own.solo ? "bg-lago text-creme" : "bg-white text-tinta/60"}`}>Solo</button>
-            </div>
-            <label className="mt-2 block text-[11px] font-bold text-tinta/60">Volume · {Math.round(own.volume * 100)}%
-              <input className="w-full accent-[#28799F]" type="range" min="0" max="1.5" step="0.01" value={own.volume} onChange={(event) => updateMixer(instrument.id, { volume: Number(event.target.value) })} aria-label={`Volume de ${instrument.name}`} />
+    {mixerOpen && <div className="studio-mixer-backdrop" onClick={() => setMixerOpen(false)}>
+      <div role="dialog" aria-modal="true" aria-label="Mixer" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">Mixer</h4>
+            <p className="text-xs text-tinta/55">Ajuste fino de cada naipe, salvo com a composição e sincronizado com as rodinhas das trilhas. Solo isola; mudo silencia. Tudo regulável durante a reprodução, sem parar.</p>
+          </div>
+          <button ref={mixerCloseRef} type="button" onClick={() => setMixerOpen(false)} aria-label="Fechar o mixer" title="Fechar (Esc)" className="btn btn-sol !px-3 !py-1.5 text-sm">✕ Fechar</button>
+        </div>
+        <div className="studio-mixer-channels mt-4">
+          {instruments.map((instrument) => {
+            const own = mixer.tracks[instrument.id] ?? DEFAULT_TRACK_MIXER;
+            return <div key={instrument.id} className={`studio-mixer-channel ${selectedVoice === instrument.id ? "studio-mixer-channel-selected" : ""}`}>
+              <button type="button" onClick={() => setSelectedVoice(instrument.id)} className="w-full truncate text-center text-sm font-black text-tinta" title={`Editar ${instrument.name}`}>{instrument.name}</button>
+              <div className="mt-2 flex justify-center gap-1">
+                <button type="button" aria-pressed={own.mute} aria-label={`Mudo: ${instrument.name}`} onClick={() => updateMixer(instrument.id, { mute: !own.mute })} className={`rounded-full px-2 py-1 text-[11px] font-black ${own.mute ? "bg-sol text-creme" : "bg-areia text-tinta/60"}`}>Mudo</button>
+                <button type="button" aria-pressed={own.solo} aria-label={`Solo: ${instrument.name}`} onClick={() => updateMixer(instrument.id, { solo: !own.solo })} className={`rounded-full px-2 py-1 text-[11px] font-black ${own.solo ? "bg-lago text-creme" : "bg-areia text-tinta/60"}`}>Solo</button>
+              </div>
+              <label className="studio-mixer-fader-label">Volume · {Math.round(own.volume * 100)}%
+                <input className="studio-mixer-fader accent-[#28799F]" type="range" min="0" max="1.5" step="0.01" value={own.volume} onChange={(event) => updateMixer(instrument.id, { volume: Number(event.target.value) })} aria-label={`Volume de ${instrument.name}`} />
+              </label>
+              <label className="block text-[11px] font-bold text-tinta/60">Pan · {panLabel(own.pan)}
+                <input className="w-full accent-[#F9834E]" type="range" min="-1" max="1" step="0.05" value={own.pan} onChange={(event) => updateMixer(instrument.id, { pan: Number(event.target.value) })} aria-label={`Pan de ${instrument.name} (L esquerda, R direita)`} />
+                <span className="flex justify-between text-[10px] font-black text-tinta/45" aria-hidden="true"><span>L</span><span>centro</span><span>R</span></span>
+              </label>
+            </div>;
+          })}
+          <div className="studio-mixer-channel studio-mixer-master">
+            <p className="truncate text-center text-sm font-black">Master</p>
+            <p className="mt-2 text-center text-[11px] font-bold text-creme/75">Volume geral</p>
+            <label className="studio-mixer-fader-label !text-creme/85">Master · {Math.round(mixer.masterVolume * 100)}%
+              <input className="studio-mixer-fader accent-[#F9834E]" type="range" min="0" max="1.5" step="0.01" value={mixer.masterVolume} onChange={(event) => updateMasterVolume(Number(event.target.value))} aria-label="Volume geral (master)" />
             </label>
-            <label className="block text-[11px] font-bold text-tinta/60">Pan · {own.pan === 0 ? "centro" : own.pan < 0 ? `esquerda ${Math.round(-own.pan * 100)}%` : `direita ${Math.round(own.pan * 100)}%`}
-              <input className="w-full accent-[#F9834E]" type="range" min="-1" max="1" step="0.05" value={own.pan} onChange={(event) => updateMixer(instrument.id, { pan: Number(event.target.value) })} aria-label={`Pan de ${instrument.name}`} />
-            </label>
-          </div>;
-        })}
+            <p className="text-center text-[10px] font-bold text-creme/65">vale para a música toda</p>
+          </div>
+        </div>
       </div>
     </div>}
 
