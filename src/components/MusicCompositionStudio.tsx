@@ -147,6 +147,9 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"individual" | "arrangement" | "selected" | null>(null);
+  // null = todos os naipes do arranjo selecionados para ouvir.
+  const [listenSelection, setListenSelection] = useState<Voice[] | null>(null);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewSection, setPreviewSection] = useState(-1);
   const [previewStep, setPreviewStep] = useState(-1);
@@ -222,6 +225,17 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const isMelodic = selectedVoice === "baixo" || selectedVoice === "guitarra" || selectedVoice === "metais";
   const totalBars = arrangement.sections.reduce((sum, section) => sum + section.bars, 0);
   const activeVoices = activeSection ? Object.keys(activeSection.tracks) as Voice[] : [];
+  const arrangementVoices = instruments
+    .filter((instrument) => arrangement.sections.some((section) => section.tracks[instrument.id]))
+    .map((instrument) => instrument.id);
+  const selectedListenVoices = listenSelection === null
+    ? arrangementVoices
+    : arrangementVoices.filter((voice) => listenSelection.includes(voice));
+  function toggleListenVoice(voice: Voice) {
+    setListenSelection(selectedListenVoices.includes(voice)
+      ? selectedListenVoices.filter((item) => item !== voice)
+      : [...selectedListenVoices, voice]);
+  }
 
   const refreshSaved = useCallback(async () => {
     const response = await fetch("/api/music/compositions", { cache: "no-store" });
@@ -270,6 +284,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     stopPreviewRef.current?.();
     stopPreviewRef.current = null;
     setPreviewing(false);
+    setPreviewMode(null);
     setPreviewSection(-1);
     setPreviewStep(-1);
     setPreviewBar(-1);
@@ -497,23 +512,44 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     setIsError(false);
   }
 
-  async function playFullSong() {
-    if (previewing) { stopPreview(); return; }
+  async function playPreview(mode: "individual" | "arrangement" | "selected") {
+    if (previewing && previewMode === mode) { stopPreview(); return; }
     if (!arrangement.sections.length || totalBars < 1) return;
+    const onlyVoices = mode === "individual"
+      ? [selectedVoice]
+      : mode === "selected" ? selectedListenVoices : undefined;
+    if (mode === "selected" && selectedListenVoices.length === 0) {
+      setMessage("Selecione pelo menos um instrumento nos chips \u201cOuvir só os selecionados\u201d para tocar a seleção.");
+      setIsError(true);
+      return;
+    }
+    if (mode === "individual" && !arrangementVoices.includes(selectedVoice)) {
+      setMessage(`${selectedInstrument?.name ?? selectedVoice} ainda não está em nenhuma parte da música. Adicione o naipe para ouvir só ele.`);
+      setIsError(true);
+      return;
+    }
+    // Nunca duas reproduções ao mesmo tempo: troca de modo para a anterior.
+    if (previewing) stopPreview();
     try {
       setPreparingPreview(true);
       const missing = sourceMode === "real" ? outOfRangeNotes(normalizeSongArrangement(arrangement)) : [];
+      const modeLabel = mode === "individual"
+        ? `Ouvindo só ${selectedInstrument?.name ?? selectedVoice}.`
+        : mode === "selected"
+          ? `Ouvindo só os selecionados: ${selectedListenVoices.map((voice) => instruments.find((item) => item.id === voice)?.name ?? voice).join(", ")}.`
+          : "Ouvindo o arranjo completo, com todos os instrumentos.";
       setMessage(sourceMode === "real"
         ? missing.length
-          ? `Tocando com gravações reais. Fora da tessitura gravada (ficam em silêncio, sem síntese disfarçada): ${missing.join(", ")}.`
-          : "Tocando com gravações reais nota a nota (baixo, guitarra e seção de metais)."
-        : "Reproduzindo com os timbres sintéticos do estúdio.");
+          ? `${modeLabel} Gravações reais; fora da tessitura gravada ficam em silêncio, sem síntese disfarçada: ${missing.join(", ")}.`
+          : `${modeLabel} Gravações reais nota a nota (baixo, guitarra e seção de metais).`
+        : `${modeLabel} Timbres sintéticos do estúdio.`);
       setIsError(false);
       const stop = await startSongArrangementPreview({
         arrangement: normalizeSongArrangement(arrangement),
         bpm,
         sourceMode,
         loopMode,
+        onlyVoices,
         startSectionIndex: loopMode === "section" ? Math.max(0, arrangement.sections.findIndex((section) => section.id === activeSectionId)) : 0,
         onPosition: (sectionIndex, step, bar) => {
           setPreviewSection(sectionIndex);
@@ -522,11 +558,13 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           if (sectionIndex < 0) {
             stopPreviewRef.current = null;
             setPreviewing(false);
+            setPreviewMode(null);
           }
         },
       });
       stopPreviewRef.current = stop;
       setPreviewing(true);
+      setPreviewMode(mode);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível reproduzir a composição.");
       setIsError(true);
@@ -535,6 +573,9 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     }
   }
 
+  function playFullSong() {
+    return playPreview("arrangement");
+  }
 
   function replaceComposition(next: InstrumentComposition) {
     updateTrack((track) => ({ ...track, composition: next }));
@@ -599,7 +640,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       }
       return { ...section, tracks };
     });
-    setMessage("Base pronta: surdo, caixa, reco-reco, baixo, guitarra e metais nesta parte. Aperte ▶ Ouvir música e ajuste o que quiser.");
+    setMessage("Base pronta: surdo, caixa, reco-reco, baixo, guitarra e metais nesta parte. Aperte ▶ Arranjo completo e ajuste o que quiser.");
     setIsError(false);
   }
   useEffect(() => {
@@ -651,7 +692,9 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <select aria-label="Fonte de áudio da composição" className="mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option></select>
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => void playFullSong()} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing ? "Parar a música" : "Ouvir a música inteira"}>{preparingPreview ? "Carregando…" : previewing ? "■ Parar" : "▶ Ouvir música"}</button>
+          <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedInstrument?.name ?? selectedVoice}`}>{preparingPreview ? "Carregando…" : previewing && previewMode === "individual" ? "■ Parar" : `▶ Só ${selectedInstrument?.name ?? selectedVoice}`}</button>
+          <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "■ Parar" : "▶ Arranjo completo"}</button>
+          <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || selectedListenVoices.length === 0} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "selected" ? "■ Parar" : `▶ Só selecionados (${selectedListenVoices.length})`}</button>
           <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : selectedSongId ? "Salvar alterações" : "Salvar composição"}</button>
           <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova">＋ Nova</button>
           <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
@@ -665,6 +708,21 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="btn btn-creme disabled:opacity-40" title="Desfazer (Ctrl+Z)">↩ Desfazer</button>
           <button type="button" onClick={redo} disabled={!historyCounts.future} className="btn btn-creme disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)">↪ Refazer</button>
         </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Instrumentos selecionados para ouvir">
+        <span className="text-[11px] font-bold text-creme/75">Ouvir só os selecionados:</span>
+        {arrangementVoices.length === 0
+          ? <span className="text-[11px] text-creme/60">adicione instrumentos à música para selecionar</span>
+          : instruments.filter((instrument) => arrangementVoices.includes(instrument.id)).map((instrument) => {
+              const included = selectedListenVoices.includes(instrument.id);
+              const muted = Boolean(mixer.tracks[instrument.id]?.mute);
+              return <button key={instrument.id} type="button" aria-pressed={included} onClick={() => toggleListenVoice(instrument.id)} className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${included ? "bg-sol text-creme" : "bg-creme/15 text-creme/70"}`}>{included ? "✓ " : ""}{instrument.name}{muted ? " · mudo" : ""}</button>;
+            })}
+        {arrangementVoices.length > 0 && <>
+          <button type="button" onClick={() => setListenSelection(null)} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Todos</button>
+          <button type="button" onClick={() => setListenSelection([])} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Nenhum</button>
+        </>}
+        <span className="w-full text-[11px] text-creme/55">Volume, pan, mute, solo e master do mixer continuam valendo nos três modos.</span>
       </div>
       {previewing && <div className="mt-3 flex flex-wrap items-center gap-2" aria-label={`Reproduzindo ${previewSectionName}, passo ${previewStep + 1} de 16`}>
         <span className="min-w-0 break-words text-[11px] font-bold">{previewSectionName}{previewBar >= 0 ? ` · compasso ${previewBar + 1}` : ""} · {previewStep >= 0 ? `passo ${previewStep + 1}/16` : "preparando…"}</span>
@@ -896,8 +954,10 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       </aside>}
     </div>
 
-    <div className="studio-mobile-bar" aria-label="Transporte rápido">
-      <button type="button" onClick={() => void playFullSong()} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing ? "Parar a música" : "Ouvir a música inteira"}>{preparingPreview ? "Carregando…" : previewing ? "■ Parar" : "▶ Ouvir"}</button>
+    <div className="studio-mobile-bar flex-wrap" aria-label="Transporte rápido">
+      <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedInstrument?.name ?? selectedVoice}`}>{previewing && previewMode === "individual" ? "■ Parar" : "▶ Naipe"}</button>
+      <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "■ Parar" : "▶ Arranjo"}</button>
+      <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || selectedListenVoices.length === 0} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{previewing && previewMode === "selected" ? "■ Parar" : `▶ Seleção (${selectedListenVoices.length})`}</button>
       <label className="flex shrink-0 items-center gap-1 text-[11px] font-bold text-creme/80">BPM
         <input className="w-16 rounded-full bg-creme px-2 py-2 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
       </label>

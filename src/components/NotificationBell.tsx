@@ -151,21 +151,34 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-3 w-[min(22rem,calc(100vw-2rem))] animate-fade overflow-hidden rounded-3xl border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
-          <div className="flex items-center justify-between gap-2 bg-lago px-4 py-3 text-creme">
+        <div className="notification-panel absolute right-0 z-50 mt-3 w-[min(22rem,calc(100vw-2rem))] animate-fade overflow-hidden rounded-3xl border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
+          <div className="notification-panel__head flex items-center justify-between gap-2 bg-lago px-4 py-3 text-creme">
             <p className="font-display text-lg leading-none">Notificações</p>
-            {unread > 0 && (
+            <span className="flex shrink-0 items-center gap-2">
+              {unread > 0 && (
+                <button
+                  type="button"
+                  onClick={markAll}
+                  className="rounded-full bg-creme/15 px-3 py-1 text-xs font-extrabold hover:bg-creme/25"
+                >
+                  <span className="notification-panel__mark-all-full">Marcar todas como lidas</span>
+                  <span className="notification-panel__mark-all-short">Ler todas</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={markAll}
-                className="rounded-full bg-creme/15 px-3 py-1 text-xs font-extrabold hover:bg-creme/25"
+                onClick={() => setOpen(false)}
+                aria-label="Fechar notificações"
+                className="notification-panel__close"
               >
-                Marcar todas como lidas
+                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
               </button>
-            )}
+            </span>
           </div>
 
-          <div className="max-h-[24rem] overflow-y-auto">
+          <div className="notification-panel__list max-h-[24rem] overflow-y-auto">
             {!loaded ? (
               <p className="p-4 text-sm font-semibold text-tinta/70">
                 Não foi possível carregar agora. Tente de novo em instantes.
@@ -209,7 +222,7 @@ export default function NotificationBell() {
           <Link
             href="/notificacoes"
             onClick={() => setOpen(false)}
-            className="block border-t-2 border-[#0E2E3E]/10 px-4 py-3 text-center text-sm font-extrabold text-lago hover:bg-sol-100"
+            className="notification-panel__footer block border-t-2 border-[#0E2E3E]/10 px-4 py-3 text-center text-sm font-extrabold text-lago hover:bg-sol-100"
           >
             Ver todas as notificações
           </Link>

@@ -2107,3 +2107,154 @@ textarea.input {
   .studio-lane-name { display: flex; width: 9rem; flex-shrink: 0; align-items: center; gap: 0.25rem; padding-right: 0.25rem; }
   .studio-lane-cells { display: flex; flex: 1 1 auto; gap: 0.25rem; min-width: 0; }
 }
+
+/* ---------- Header mobile: página atual legível e painéis sem corte ----------
+   A pill da fileira principal competia com logo, sino, avatar e menu e
+   truncava até virar uma letra; no celular a página atual ganha faixa
+   própria abaixo do header. Os painéis do sino e do avatar ancoravam no
+   botão (que não fica na borda da tela) e vazavam pela esquerda; no
+   celular viram folha de largura segura abaixo do header. */
+.mobile-page-strip {
+  display: none;
+}
+.notification-panel__close {
+  display: none;
+}
+.notification-panel__mark-all-short {
+  display: none;
+}
+@media (max-width: 767px) {
+  .mobile-current-page {
+    display: none !important;
+  }
+  .mobile-page-strip {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.5rem 1rem;
+    border-top: 1px solid rgba(40, 121, 159, 0.16);
+    background: linear-gradient(90deg, rgba(249, 131, 78, 0.13), rgba(40, 121, 159, 0.08));
+  }
+  .mobile-page-strip__dot {
+    display: block;
+    width: 0.45rem;
+    height: 0.45rem;
+    flex: none;
+    border-radius: 9999px;
+    background: #F9834E;
+    box-shadow: 0 0 0 3px rgba(249, 131, 78, 0.16);
+  }
+  .mobile-page-strip__prefix {
+    flex: none;
+    color: rgba(14, 46, 62, 0.62);
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    line-height: 1;
+    text-transform: uppercase;
+  }
+  .mobile-page-strip__label {
+    min-width: 0;
+    overflow: hidden;
+    color: #28799F;
+    font-size: 1rem;
+    font-weight: 900;
+    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    animation: mobile-page-label-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .notification-panel,
+  .header-user-menu {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    top: calc(6.95rem + env(safe-area-inset-top, 0px));
+    width: auto;
+    max-width: none;
+    margin-top: 0;
+  }
+  .notification-panel {
+    z-index: 60;
+    display: flex;
+    max-height: calc(100dvh - 7.7rem);
+    flex-direction: column;
+  }
+  .notification-panel__head,
+  .notification-panel__footer {
+    flex: none;
+  }
+  .notification-panel__list {
+    min-height: 0;
+    max-height: none;
+    flex: 1 1 auto;
+    overscroll-behavior: contain;
+  }
+  .notification-panel__footer {
+    padding-block: 0.85rem;
+  }
+  .notification-panel__close {
+    display: inline-flex;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: rgba(249, 249, 234, 0.15);
+    color: #F9F9EA;
+  }
+  .notification-panel__mark-all-full {
+    display: none;
+  }
+  .notification-panel__mark-all-short {
+    display: inline;
+  }
+  .header-user-menu {
+    max-height: calc(100dvh - 7.7rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+@media (min-width: 640px) and (max-width: 767px) {
+  .notification-panel,
+  .header-user-menu {
+    top: calc(7.45rem + env(safe-area-inset-top, 0px));
+  }
+  .notification-panel,
+  .header-user-menu {
+    max-height: calc(100dvh - 8.2rem);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-page-strip__label { animation: none; }
+}
+@media (max-width: 380px) {
+  /* Em telas bem estreitas a fileira principal (logo + sino + avatar +
+     menu) precisa encolher um pouco para não estourar nem sem a pill. */
+  .header-logo-mark {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+  .header-logo-wordmark {
+    width: 4.25rem;
+    height: 2.625rem;
+  }
+  .header-user-trigger {
+    width: 3.25rem;
+    height: 3.25rem;
+  }
+  .header-user-avatar {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .header-burger {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 639.98px) {
+  .studio-mobile-bar .btn { min-height: 2.75rem; }
+}

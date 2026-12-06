@@ -121,8 +121,8 @@ export default function Header({ user }: { user: HeaderUser }) {
       >
         <div className="container-bsp flex min-w-0 h-[4.5rem] items-center justify-between gap-2 px-3 sm:h-20 sm:gap-4 sm:px-8">
           <Link href="/" className="group flex shrink-0 items-center gap-2 sm:gap-3" aria-label={`${SITE.name} — início`}>
-            <LogoMark className="h-11 w-11 text-sol transition-transform duration-300 group-hover:scale-105" />
-            <Wordmark className="h-12 w-[78px] text-lago sm:h-14 sm:w-[92px]" />
+            <LogoMark className="header-logo-mark h-11 w-11 text-sol transition-transform duration-300 group-hover:scale-105" />
+            <Wordmark className="header-logo-wordmark h-12 w-[78px] text-lago sm:h-14 sm:w-[92px]" />
           </Link>
 
           <div className="mobile-current-page min-[1181px]:hidden" aria-label={`Página atual: ${currentPageLabel}`}>
@@ -170,7 +170,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                 {menu && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-3 w-64 animate-fade overflow-hidden rounded-3xl border border-[#0E2E3E]/10 bg-white p-2 shadow-[0_16px_40px_rgba(14,46,62,0.12)]"
+                    className="header-user-menu absolute right-0 mt-3 w-64 animate-fade overflow-hidden rounded-3xl border border-[#0E2E3E]/10 bg-white p-2 shadow-[0_16px_40px_rgba(14,46,62,0.12)]"
                   >
                     <div className="mb-1 rounded-2xl bg-lago px-4 py-3 text-creme">
                       <p className="text-xs uppercase tracking-widest opacity-80">Integrante</p>
@@ -213,6 +213,15 @@ export default function Header({ user }: { user: HeaderUser }) {
               </svg>
             </button>
           </div>
+        </div>
+
+        {/* No celular a pill da fileira principal não cabe entre logo, sino,
+            avatar e menu; a página atual vira uma faixa própria abaixo do
+            header, com o nome inteiro legível. */}
+        <div className="mobile-page-strip" aria-label={`Página atual: ${currentPageLabel}`}>
+          <span className="mobile-page-strip__dot" aria-hidden="true" />
+          <span className="mobile-page-strip__prefix">Você está em</span>
+          <strong key={pathname} className="mobile-page-strip__label">{currentPageLabel}</strong>
         </div>
       </header>
 

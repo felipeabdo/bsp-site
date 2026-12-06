@@ -799,7 +799,24 @@ export type SongPreviewOptions = {
   onPosition?: (sectionIndex: number, step: number, bar?: number) => void;
   loopMode?: "none" | "section" | "song";
   startSectionIndex?: number;
+  /** Quando definido, só estes naipes tocam (individual ou seleção).
+   *  Volume/pan/mute/solo/master do mixer continuam valendo. */
+  onlyVoices?: Voice[];
 };
+
+/** Naipes que de fato soam numa prévia: os presentes no arranjo,
+ *  filtrados por onlyVoices quando a seleção é explícita. */
+export function previewVoices(arrangement: SongArrangement, onlyVoices?: Voice[]): Voice[] {
+  const present = new Set<Voice>();
+  for (const section of arrangement.sections) {
+    for (const voice of Object.keys(section.tracks) as Voice[]) {
+      if (section.tracks[voice]) present.add(voice);
+    }
+  }
+  if (!onlyVoices) return [...present];
+  const allowed = new Set(onlyVoices);
+  return [...present].filter((voice) => allowed.has(voice));
+}
 
 export async function startSongArrangementPreview(options: SongPreviewOptions): Promise<() => void> {
   const ctx = getAudioContext();
@@ -821,12 +838,15 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     }
   });
 
+  const allowedVoices = options.onlyVoices ? new Set<Voice>(options.onlyVoices) : null;
+  const voiceAllowed = (voice: Voice) => !allowedVoices || allowedVoices.has(voice);
   const buffers = new Map<string, AudioBuffer | null>();
   if (options.sourceMode === "real" || sections.some((section) => Boolean(section.tracks.guira))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
       Object.entries(section.tracks).forEach(([voiceKey, track]) => {
         const voice = voiceKey as Voice;
+        if (!voiceAllowed(voice)) return;
         track?.soundSlots.forEach((slot) => {
           const key = `${voice}:${slot.id}`;
           if (buffers.has(key)) return;
@@ -838,11 +858,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   }
   const realRequests = options.sourceMode === "real"
     ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) =>
-        track ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
+        track && voiceAllowed(voiceKey as Voice) ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
     : [];
   const realNotes = await loadRealNotes(ctx, realRequests);
   const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer));
-  const missingRecoSamples = sections.flatMap((section) => {
+  const missingRecoSamples = !voiceAllowed("guira") ? [] : sections.flatMap((section) => {
     const track = section.tracks.guira;
     return track?.soundSlots?.filter((slot) => slot.source === "sample" && !buffers.get(`guira:${slot.id}`)) ?? [];
   });
@@ -863,6 +883,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     for (const [voiceKey, track] of Object.entries(section.tracks)) {
       if (!track) continue;
       const voice = voiceKey as Voice;
+      if (!voiceAllowed(voice)) continue;
       const trackDestination = routing.destinationFor(voice);
       const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
