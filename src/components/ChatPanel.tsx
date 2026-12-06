@@ -135,7 +135,10 @@ export default function ChatPanel({
   const [people, setPeople] = useState<Person[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  // Erros separados: falha nas conversas nunca esconde a busca de pessoas,
+  // e falha nas pessoas nunca finge que não há ninguém cadastrado.
+  const [peopleError, setPeopleError] = useState<string | null>(null);
+  const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   // Seletor de "Nova conversa": busca por nome + filtro por instrumento.
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -157,13 +160,36 @@ export default function ChatPanel({
   const initialOpenedRef = useRef(false);
 
   const refreshLists = useCallback(async () => {
-    const [peopleData, conversationsData] = await Promise.all([
+    // Carregamentos independentes: antes era Promise.all, então um erro na
+    // lista de conversas descartava também as pessoas já carregadas e a
+    // busca de nova conversa aparecia vazia mesmo com gente cadastrada.
+    const [peopleResult, conversationsResult] = await Promise.allSettled([
       fetchJson<{ people: Person[] }>("/api/chat/people"),
       fetchJson<{ conversations: ConversationSummary[] }>("/api/chat/conversations"),
     ]);
-    setPeople(peopleData.people);
-    setConversations(conversationsData.conversations);
-    return peopleData.people;
+    let loadedPeople: Person[] = [];
+    if (peopleResult.status === "fulfilled") {
+      loadedPeople = peopleResult.value.people;
+      setPeople(loadedPeople);
+      setPeopleError(null);
+    } else {
+      setPeopleError(
+        peopleResult.reason instanceof Error
+          ? peopleResult.reason.message
+          : "Não foi possível carregar as pessoas.",
+      );
+    }
+    if (conversationsResult.status === "fulfilled") {
+      setConversations(conversationsResult.value.conversations);
+      setConversationsError(null);
+    } else {
+      setConversationsError(
+        conversationsResult.reason instanceof Error
+          ? conversationsResult.reason.message
+          : "Não foi possível carregar as conversas.",
+      );
+    }
+    return loadedPeople;
   }, []);
 
   const openConversation = useCallback(
@@ -215,17 +241,10 @@ export default function ChatPanel({
       try {
         const loadedPeople = await refreshLists();
         if (cancelled) return;
-        setListError(null);
         if (initialUserId && !initialOpenedRef.current) {
           initialOpenedRef.current = true;
           const person = loadedPeople.find((item) => item.id === initialUserId);
           if (person) await openConversation(person);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setListError(
-            error instanceof Error ? error.message : "Não foi possível carregar as conversas.",
-          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -239,12 +258,9 @@ export default function ChatPanel({
   // Polling: lista a cada 5s e mensagens novas da conversa aberta.
   useEffect(() => {
     const timer = window.setInterval(async () => {
-      try {
-        await refreshLists();
-        setListError(null);
-      } catch {
-        // Mantém o que já está na tela; o próximo ciclo tenta de novo.
-      }
+      // refreshLists não lança: cada lista guarda o próprio erro e o
+      // próximo ciclo tenta de novo sem apagar o que já está na tela.
+      await refreshLists();
       const conversationId = activeIdRef.current;
       if (!conversationId) return;
       const last = messagesRef.current[messagesRef.current.length - 1];
@@ -421,9 +437,13 @@ export default function ChatPanel({
               </select>
               <div className="mt-3 flex items-center justify-between gap-2">
                 <p className="text-xs font-bold text-tinta/60" aria-live="polite">
-                  {pickerPeople.length === 1
-                    ? "1 pessoa encontrada"
-                    : `${pickerPeople.length} pessoas encontradas`}
+                  {loading
+                    ? "Carregando pessoas…"
+                    : peopleError
+                      ? "Não foi possível carregar as pessoas"
+                      : pickerPeople.length === 1
+                        ? "1 pessoa encontrada"
+                        : `${pickerPeople.length} pessoas encontradas`}
                 </p>
                 {pickerHasFilters && (
                   <button
@@ -465,19 +485,34 @@ export default function ChatPanel({
           <div className="max-h-[32rem] overflow-y-auto md:max-h-[36rem]">
             {loading ? (
               <p className="p-5 text-sm font-semibold text-tinta/70">Carregando conversas…</p>
-            ) : listError ? (
+            ) : pickerOpen && peopleError ? (
               <div className="p-5">
-                <p className="text-sm font-bold text-sol-600">{listError}</p>
+                <p className="text-sm font-bold text-sol-600">
+                  Não foi possível carregar as pessoas. {peopleError}
+                </p>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     setLoading(true);
-                    refreshLists()
-                      .then(() => setListError(null))
-                      .catch((error: unknown) =>
-                        setListError(error instanceof Error ? error.message : "Erro ao carregar."),
-                      )
-                      .finally(() => setLoading(false));
+                    await refreshLists();
+                    setLoading(false);
+                  }}
+                  className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                >
+                  Tentar de novo
+                </button>
+              </div>
+            ) : !pickerOpen && conversationsError && conversations.length === 0 ? (
+              <div className="p-5">
+                <p className="text-sm font-bold text-sol-600">
+                  Não foi possível carregar as conversas. {conversationsError}
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setLoading(true);
+                    await refreshLists();
+                    setLoading(false);
                   }}
                   className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
                 >

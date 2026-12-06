@@ -152,6 +152,87 @@ export async function getPerson(userId: number): Promise<PublicPerson | null> {
 // Chat
 // ---------------------------------------------------------------------------
 
+/**
+ * Garante as tabelas de chat e notificações (migration 0004, aditiva e
+ * idempotente). A migration era manual via psql e só tinha sido aplicada no
+ * banco local: no publicado, a lista de conversas falhava e derrubava junto
+ * a busca de pessoas. Criar se não existir torna o deploy autossuficiente,
+ * sem alterar nem apagar nenhuma tabela ou cadastro existente.
+ */
+let communicationsSchemaReady: Promise<void> | null = null;
+
+export function ensureCommunicationsSchema(): Promise<void> {
+  if (!communicationsSchemaReady) {
+    communicationsSchemaReady = (async () => {
+      const statements = [
+        `CREATE TABLE IF NOT EXISTS chat_conversations (
+          id SERIAL PRIMARY KEY,
+          user_low_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          user_high_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          CONSTRAINT chat_conversations_pair_order_check CHECK (user_low_id < user_high_id)
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS chat_conversations_pair_idx
+          ON chat_conversations (user_low_id, user_high_id)`,
+        `CREATE INDEX IF NOT EXISTS chat_conversations_low_updated_idx
+          ON chat_conversations (user_low_id, updated_at)`,
+        `CREATE INDEX IF NOT EXISTS chat_conversations_high_updated_idx
+          ON chat_conversations (user_high_id, updated_at)`,
+        `CREATE TABLE IF NOT EXISTS chat_messages (
+          id SERIAL PRIMARY KEY,
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          read_at TIMESTAMP,
+          CONSTRAINT chat_messages_body_length_check
+            CHECK (char_length(btrim(body)) BETWEEN 1 AND 2000)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_messages_conversation_created_idx
+          ON chat_messages (conversation_id, created_at, id)`,
+        `CREATE INDEX IF NOT EXISTS chat_messages_unread_idx
+          ON chat_messages (conversation_id, sender_id) WHERE read_at IS NULL`,
+        `CREATE TABLE IF NOT EXISTS notifications (
+          id SERIAL PRIMARY KEY,
+          author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          audience_type TEXT NOT NULL,
+          audience_label TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          CONSTRAINT notifications_title_length_check
+            CHECK (char_length(btrim(title)) BETWEEN 1 AND 120),
+          CONSTRAINT notifications_body_length_check
+            CHECK (char_length(btrim(body)) BETWEEN 1 AND 2500),
+          CONSTRAINT notifications_audience_type_check
+            CHECK (audience_type IN ('all', 'category', 'instrument', 'users'))
+        )`,
+        `CREATE INDEX IF NOT EXISTS notifications_created_idx
+          ON notifications (created_at)`,
+        `CREATE TABLE IF NOT EXISTS notification_recipients (
+          notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          read_at TIMESTAMP,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (notification_id, user_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS notification_recipients_user_unread_idx
+          ON notification_recipients (user_id) WHERE read_at IS NULL`,
+        `CREATE INDEX IF NOT EXISTS notification_recipients_user_created_idx
+          ON notification_recipients (user_id, created_at)`,
+      ];
+      for (const statement of statements) {
+        await db.execute(sql.raw(statement));
+      }
+    })().catch((error) => {
+      communicationsSchemaReady = null;
+      throw error;
+    });
+  }
+  return communicationsSchemaReady;
+}
+
 export type ChatMessageView = {
   id: number;
   conversationId: number;
@@ -174,6 +255,7 @@ function toMessageView(row: typeof chatMessages.$inferSelect): ChatMessageView {
 
 /** Busca a conversa do par (ordenado) ou cria uma nova. */
 export async function getOrCreateConversation(userId: number, otherId: number) {
+  await ensureCommunicationsSchema();
   const userLowId = Math.min(userId, otherId);
   const userHighId = Math.max(userId, otherId);
   const [created] = await db
@@ -206,6 +288,7 @@ export async function getConversationForParticipant(
   conversationId: number,
   userId: number,
 ): Promise<ConversationAccess> {
+  await ensureCommunicationsSchema();
   const [conversation] = await db
     .select()
     .from(chatConversations)
@@ -231,6 +314,7 @@ export type ConversationSummary = {
 };
 
 export async function listConversations(userId: number): Promise<ConversationSummary[]> {
+  await ensureCommunicationsSchema();
   const rows = await db
     .select()
     .from(chatConversations)
@@ -289,6 +373,7 @@ export async function listConversations(userId: number): Promise<ConversationSum
 }
 
 export async function countUnreadChatMessages(userId: number): Promise<number> {
+  await ensureCommunicationsSchema();
   const [row] = await db
     .select({ total: count() })
     .from(chatMessages)
@@ -313,6 +398,7 @@ export async function markConversationRead(
   conversationId: number,
   userId: number,
 ): Promise<void> {
+  await ensureCommunicationsSchema();
   await db
     .update(chatMessages)
     .set({ readAt: new Date() })
@@ -334,6 +420,7 @@ export async function listMessages(
   conversationId: number,
   options: { afterId?: number | null; since?: Date | null; limit?: number } = {},
 ): Promise<ChatMessageView[]> {
+  await ensureCommunicationsSchema();
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 200);
   if (options.afterId || options.since) {
     const cursor = options.afterId
@@ -361,6 +448,7 @@ export async function sendChatMessage(
   senderId: number,
   body: string,
 ): Promise<ChatMessageView> {
+  await ensureCommunicationsSchema();
   return db.transaction(async (tx) => {
     const [message] = await tx
       .insert(chatMessages)
@@ -481,6 +569,7 @@ export async function createNotification(
   body: string,
   audience: AudienceInput,
 ): Promise<CreateNotificationResult> {
+  await ensureCommunicationsSchema();
   const resolved = await resolveAudience(author.id, audience);
   if (!resolved.ok) return resolved;
   if (resolved.recipientIds.length === 0) {
@@ -534,6 +623,7 @@ export async function listMyNotifications(
   userId: number,
   options: { limit?: number; since?: Date | null } = {},
 ): Promise<{ notifications: NotificationView[]; unreadCount: number }> {
+  await ensureCommunicationsSchema();
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   const conditions = [eq(notificationRecipients.userId, userId)];
   if (options.since) conditions.push(gt(notifications.createdAt, options.since));
@@ -599,6 +689,7 @@ export async function markNotificationRead(
   userId: number,
   notificationId: number,
 ): Promise<boolean> {
+  await ensureCommunicationsSchema();
   const updated = await db
     .update(notificationRecipients)
     .set({ readAt: new Date() })
@@ -626,6 +717,7 @@ export async function markNotificationRead(
 }
 
 export async function markAllNotificationsRead(userId: number): Promise<number> {
+  await ensureCommunicationsSchema();
   const updated = await db
     .update(notificationRecipients)
     .set({ readAt: new Date() })
@@ -653,6 +745,7 @@ export type SentNotificationView = {
 export async function listSentNotifications(
   limit = 20,
 ): Promise<SentNotificationView[]> {
+  await ensureCommunicationsSchema();
   const rows = await db
     .select()
     .from(notifications)
