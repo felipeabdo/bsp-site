@@ -13,12 +13,18 @@ import {
 } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  chatArrangementShares,
+  chatAttachmentChunks,
+  chatAttachments,
   chatConversations,
+  chatMessageReactions,
   chatMessages,
+  musicCompositions,
   notificationRecipients,
   notifications,
   users,
 } from "@/db/schema";
+import { INSTRUMENTS, normalizeSongArrangement, type SongArrangement } from "@/lib/music";
 import type { CurrentUser } from "@/lib/auth";
 import { displayName } from "@/lib/member-utils";
 import { isMusicAdmin } from "@/lib/music-admin";
@@ -43,6 +49,12 @@ export const CHAT_BODY_MAX = 2000;
 export const NOTIFICATION_TITLE_MAX = 120;
 export const NOTIFICATION_BODY_MAX = 2500;
 export const NOTIFICATION_RECIPIENTS_MAX = 500;
+/** Limites de mídia da conversa (foto/vídeo enviados em pedaços). */
+export const CHAT_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+export const CHAT_VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+export const CHAT_ATTACHMENT_CHUNK_BYTES = 512 * 1024;
+export const CHAT_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
+export const CHAT_VIDEO_MIME_TYPES = ["video/mp4", "video/webm", "video/quicktime"] as const;
 
 export const CATEGORIES = ["fundador", "atual", "ex"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -221,6 +233,59 @@ export function ensureCommunicationsSchema(): Promise<void> {
           ON notification_recipients (user_id) WHERE read_at IS NULL`,
         `CREATE INDEX IF NOT EXISTS notification_recipients_user_created_idx
           ON notification_recipients (user_id, created_at)`,
+        // --- Conversas ricas: emojis/reacões, mídia, estudos e
+        // notificações por tipo. Tudo aditivo e idempotente. ---
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text'`,
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_id INTEGER`,
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS arrangement_share_id INTEGER`,
+        `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'aviso'`,
+        `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link_url TEXT`,
+        `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS conversation_id INTEGER`,
+        `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS message_id INTEGER`,
+        `CREATE TABLE IF NOT EXISTS chat_message_reactions (
+          message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          emoji TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (message_id, user_id, emoji)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_message_reactions_message_idx
+          ON chat_message_reactions (message_id)`,
+        `CREATE TABLE IF NOT EXISTS chat_attachments (
+          id SERIAL PRIMARY KEY,
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          uploader_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          message_id INTEGER REFERENCES chat_messages(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          file_name TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          chunk_count INTEGER NOT NULL,
+          caption TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_attachments_conversation_idx
+          ON chat_attachments (conversation_id)`,
+        `CREATE TABLE IF NOT EXISTS chat_attachment_chunks (
+          attachment_id INTEGER NOT NULL REFERENCES chat_attachments(id) ON DELETE CASCADE,
+          chunk_index INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          PRIMARY KEY (attachment_id, chunk_index)
+        )`,
+        `CREATE TABLE IF NOT EXISTS chat_arrangement_shares (
+          id SERIAL PRIMARY KEY,
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          source_composition_id INTEGER,
+          title TEXT NOT NULL,
+          bpm INTEGER NOT NULL DEFAULT 92,
+          arrangement JSONB NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_arrangement_shares_conversation_idx
+          ON chat_arrangement_shares (conversation_id)`,
       ];
       for (const statement of statements) {
         await db.execute(sql.raw(statement));
@@ -233,24 +298,149 @@ export function ensureCommunicationsSchema(): Promise<void> {
   return communicationsSchemaReady;
 }
 
+export type ChatMessageKind = "text" | "photo" | "video" | "arrangement";
+
+export type ChatReactionView = {
+  emoji: string;
+  count: number;
+  userIds: number[];
+  reactedByMe: boolean;
+};
+
+export type ChatAttachmentView = {
+  id: number;
+  kind: "photo" | "video";
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  url: string;
+};
+
+export type ChatArrangementCardView = {
+  shareId: number;
+  title: string;
+  bpm: number;
+  sectionCount: number;
+  voices: string[];
+};
+
 export type ChatMessageView = {
   id: number;
   conversationId: number;
   senderId: number;
   body: string;
+  kind: ChatMessageKind;
+  attachment: ChatAttachmentView | null;
+  arrangement: ChatArrangementCardView | null;
+  reactions: ChatReactionView[];
   createdAt: string;
   readAt: string | null;
 };
 
-function toMessageView(row: typeof chatMessages.$inferSelect): ChatMessageView {
+type MessageRow = typeof chatMessages.$inferSelect;
+
+function messageKind(row: MessageRow): ChatMessageKind {
+  return row.kind === "photo" || row.kind === "video" || row.kind === "arrangement"
+    ? row.kind
+    : "text";
+}
+
+function toMessageView(row: MessageRow): ChatMessageView {
   return {
     id: row.id,
     conversationId: row.conversationId,
     senderId: row.senderId,
     body: row.body,
+    kind: messageKind(row),
+    attachment: null,
+    arrangement: null,
+    reactions: [],
     createdAt: row.createdAt.toISOString(),
     readAt: row.readAt ? row.readAt.toISOString() : null,
   };
+}
+
+/** Completa as mensagens com reações, anexo e cartão de arranjo. */
+async function enrichMessages(
+  rows: MessageRow[],
+  viewerId?: number,
+): Promise<ChatMessageView[]> {
+  const views = rows.map(toMessageView);
+  if (rows.length === 0) return views;
+  const byId = new Map(views.map((view) => [view.id, view]));
+  const messageIds = rows.map((row) => row.id);
+  const attachmentIds = rows
+    .map((row) => row.attachmentId)
+    .filter((id): id is number => typeof id === "number");
+  const shareIds = rows
+    .map((row) => row.arrangementShareId)
+    .filter((id): id is number => typeof id === "number");
+
+  const [reactionRows, attachmentRows, shareRows] = await Promise.all([
+    db
+      .select()
+      .from(chatMessageReactions)
+      .where(inArray(chatMessageReactions.messageId, messageIds))
+      .orderBy(asc(chatMessageReactions.createdAt)),
+    attachmentIds.length
+      ? db.select().from(chatAttachments).where(inArray(chatAttachments.id, attachmentIds))
+      : Promise.resolve([]),
+    shareIds.length
+      ? db
+          .select()
+          .from(chatArrangementShares)
+          .where(inArray(chatArrangementShares.id, shareIds))
+      : Promise.resolve([]),
+  ]);
+
+  for (const reaction of reactionRows) {
+    const view = byId.get(reaction.messageId);
+    if (!view) continue;
+    let group = view.reactions.find((item) => item.emoji === reaction.emoji);
+    if (!group) {
+      group = { emoji: reaction.emoji, count: 0, userIds: [], reactedByMe: false };
+      view.reactions.push(group);
+    }
+    group.count += 1;
+    group.userIds.push(reaction.userId);
+    if (viewerId !== undefined && reaction.userId === viewerId) group.reactedByMe = true;
+  }
+  const attachmentById = new Map(attachmentRows.map((row) => [row.id, row]));
+  const shareById = new Map(shareRows.map((row) => [row.id, row]));
+  for (const row of rows) {
+    const view = byId.get(row.id);
+    if (!view) continue;
+    const attachment = row.attachmentId ? attachmentById.get(row.attachmentId) : undefined;
+    if (attachment && attachment.status === "ready") {
+      view.attachment = {
+        id: attachment.id,
+        kind: attachment.kind === "video" ? "video" : "photo",
+        mimeType: attachment.mimeType,
+        fileName: attachment.fileName,
+        sizeBytes: attachment.sizeBytes,
+        url: `/api/chat/attachments/${attachment.id}`,
+      };
+    }
+    const share = row.arrangementShareId ? shareById.get(row.arrangementShareId) : undefined;
+    if (share) {
+      const arrangement = normalizeSongArrangement(share.arrangement);
+      const voices = new Set<string>();
+      for (const section of arrangement.sections) {
+        for (const voice of Object.keys(section.tracks)) {
+          const instrument = INSTRUMENTS.find((item) => item.id === voice);
+          if (instrument) voices.add(instrument.name);
+        }
+      }
+      view.arrangement = {
+        shareId: share.id,
+        title: share.title,
+        bpm: share.bpm,
+        sectionCount: arrangement.sections.length,
+        voices: [...voices],
+      };
+    }
+  }
+  return views;
 }
 
 /** Busca a conversa do par (ordenado) ou cria uma nova. */
@@ -350,12 +540,18 @@ export async function listConversations(userId: number): Promise<ConversationSum
   ]);
 
   const peopleById = new Map(peopleRows.map((row) => [row.id, toPublicPerson(row)]));
-  const lastByConversation = new Map<number, ChatMessageView>();
+  const lastRows: MessageRow[] = [];
+  const seenConversations = new Set<number>();
   for (const message of messageRows) {
-    if (!lastByConversation.has(message.conversationId)) {
-      lastByConversation.set(message.conversationId, toMessageView(message));
+    if (!seenConversations.has(message.conversationId)) {
+      seenConversations.add(message.conversationId);
+      lastRows.push(message);
     }
   }
+  const lastViews = await enrichMessages(lastRows, userId);
+  const lastByConversation = new Map(
+    lastViews.map((view) => [view.conversationId, view]),
+  );
   const unreadByConversation = new Map(
     unreadRows.map((row) => [row.conversationId, Number(row.total)]),
   );
@@ -399,9 +595,10 @@ export async function markConversationRead(
   userId: number,
 ): Promise<void> {
   await ensureCommunicationsSchema();
+  const now = new Date();
   await db
     .update(chatMessages)
-    .set({ readAt: new Date() })
+    .set({ readAt: now })
     .where(
       and(
         eq(chatMessages.conversationId, conversationId),
@@ -409,6 +606,36 @@ export async function markConversationRead(
         isNull(chatMessages.readAt),
       ),
     );
+  // Abrir a conversa também limpa as notificações dela no sino.
+  const mine = await db
+    .select({ id: notifications.id })
+    .from(notifications)
+    .innerJoin(
+      notificationRecipients,
+      eq(notificationRecipients.notificationId, notifications.id),
+    )
+    .where(
+      and(
+        eq(notifications.conversationId, conversationId),
+        eq(notificationRecipients.userId, userId),
+        isNull(notificationRecipients.readAt),
+      ),
+    );
+  if (mine.length > 0) {
+    await db
+      .update(notificationRecipients)
+      .set({ readAt: now })
+      .where(
+        and(
+          inArray(
+            notificationRecipients.notificationId,
+            mine.map((row) => row.id),
+          ),
+          eq(notificationRecipients.userId, userId),
+          isNull(notificationRecipients.readAt),
+        ),
+      );
+  }
 }
 
 /**
@@ -418,7 +645,12 @@ export async function markConversationRead(
  */
 export async function listMessages(
   conversationId: number,
-  options: { afterId?: number | null; since?: Date | null; limit?: number } = {},
+  options: {
+    afterId?: number | null;
+    since?: Date | null;
+    limit?: number;
+    viewerId?: number;
+  } = {},
 ): Promise<ChatMessageView[]> {
   await ensureCommunicationsSchema();
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 200);
@@ -432,7 +664,7 @@ export async function listMessages(
       .where(and(eq(chatMessages.conversationId, conversationId), cursor))
       .orderBy(asc(chatMessages.id))
       .limit(limit);
-    return rows.map(toMessageView);
+    return enrichMessages(rows, options.viewerId);
   }
   const rows = await db
     .select()
@@ -440,7 +672,97 @@ export async function listMessages(
     .where(eq(chatMessages.conversationId, conversationId))
     .orderBy(desc(chatMessages.id))
     .limit(limit);
-  return rows.reverse().map(toMessageView);
+  return enrichMessages(rows.reverse(), options.viewerId);
+}
+
+type NewChatMessage = {
+  body: string;
+  kind: ChatMessageKind;
+  attachmentId?: number | null;
+  arrangementShareId?: number | null;
+  /** Título da cópia do estudo, para a notificação. */
+  arrangementTitle?: string;
+};
+
+/**
+ * Cria a mensagem e a notificação do destinatário na mesma transação:
+ * mensagem, foto, vídeo e estudo sempre geram exatamente uma notificação,
+ * nunca duplicada pelo polling.
+ */
+async function createChatMessageWithNotification(
+  conversationId: number,
+  senderId: number,
+  input: NewChatMessage,
+): Promise<ChatMessageView> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, senderId);
+  if (!access.ok) throw new Error(access.error);
+  const recipientId = access.otherId;
+  const [sender] = await db
+    .select({
+      firstName: users.firstName,
+      lastName: users.lastName,
+      stageName: users.stageName,
+    })
+    .from(users)
+    .where(eq(users.id, senderId))
+    .limit(1);
+  const senderName = sender ? displayName(sender) : "Alguém do bloco";
+  const notificationKind =
+    input.kind === "photo"
+      ? "foto"
+      : input.kind === "video"
+        ? "video"
+        : input.kind === "arrangement"
+          ? "estudo"
+          : "mensagem";
+  const notificationBody =
+    input.kind === "photo"
+      ? `${senderName} enviou uma foto para você.`
+      : input.kind === "video"
+        ? `${senderName} enviou um vídeo para você.`
+        : input.kind === "arrangement"
+          ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}” para você.`
+          : input.body.slice(0, 180);
+
+  const message = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(chatMessages)
+      .values({
+        conversationId,
+        senderId,
+        body: input.body,
+        kind: input.kind,
+        attachmentId: input.attachmentId ?? null,
+        arrangementShareId: input.arrangementShareId ?? null,
+      })
+      .returning();
+    await tx
+      .update(chatConversations)
+      .set({ updatedAt: created.createdAt })
+      .where(eq(chatConversations.id, conversationId));
+    const [notification] = await tx
+      .insert(notifications)
+      .values({
+        authorId: senderId,
+        title: senderName,
+        body: notificationBody,
+        audienceType: "users",
+        audienceLabel: "Conversa privada",
+        kind: notificationKind,
+        linkUrl: `/conversas?conversa=${conversationId}`,
+        conversationId,
+        messageId: created.id,
+      })
+      .returning({ id: notifications.id });
+    await tx.insert(notificationRecipients).values({
+      notificationId: notification.id,
+      userId: recipientId,
+    });
+    return created;
+  });
+  const [view] = await enrichMessages([message], senderId);
+  return view;
 }
 
 export async function sendChatMessage(
@@ -448,18 +770,510 @@ export async function sendChatMessage(
   senderId: number,
   body: string,
 ): Promise<ChatMessageView> {
-  await ensureCommunicationsSchema();
-  return db.transaction(async (tx) => {
-    const [message] = await tx
-      .insert(chatMessages)
-      .values({ conversationId, senderId, body })
-      .returning();
-    await tx
-      .update(chatConversations)
-      .set({ updatedAt: message.createdAt })
-      .where(eq(chatConversations.id, conversationId));
-    return toMessageView(message);
+  return createChatMessageWithNotification(conversationId, senderId, {
+    body,
+    kind: "text",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Reações com emojis
+// ---------------------------------------------------------------------------
+
+/** Emoji único (com modificadores/ZWJ), sem texto disfarçado. */
+export function cleanReactionEmoji(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const emoji = value.trim();
+  if (emoji.length < 1 || emoji.length > 16) return null;
+  if (/[A-Za-z0-9\s]/.test(emoji)) return null;
+  return /\p{Extended_Pictographic}/u.test(emoji) ? emoji : null;
+}
+
+export type ToggleReactionResult =
+  | { ok: true; reactions: ChatReactionView[]; reacted: boolean }
+  | { ok: false; status: 400 | 403 | 404; error: string };
+
+/** Alterna a reação da pessoa: tocar de novo no mesmo emoji tira. */
+export async function toggleMessageReaction(
+  conversationId: number,
+  messageId: number,
+  userId: number,
+  emoji: string,
+): Promise<ToggleReactionResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, userId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const [message] = await db
+    .select()
+    .from(chatMessages)
+    .where(
+      and(eq(chatMessages.id, messageId), eq(chatMessages.conversationId, conversationId)),
+    )
+    .limit(1);
+  if (!message) return { ok: false, status: 404, error: "Mensagem não encontrada." };
+
+  const deleted = await db
+    .delete(chatMessageReactions)
+    .where(
+      and(
+        eq(chatMessageReactions.messageId, messageId),
+        eq(chatMessageReactions.userId, userId),
+        eq(chatMessageReactions.emoji, emoji),
+      ),
+    )
+    .returning({ messageId: chatMessageReactions.messageId });
+  let reacted = false;
+  if (deleted.length === 0) {
+    await db
+      .insert(chatMessageReactions)
+      .values({ messageId, userId, emoji })
+      .onConflictDoNothing();
+    reacted = true;
+  }
+  const [view] = await enrichMessages([message], userId);
+  return { ok: true, reactions: view.reactions, reacted };
+}
+
+// ---------------------------------------------------------------------------
+// Fotos e vídeos (anexos em pedaços, só para os participantes)
+// ---------------------------------------------------------------------------
+
+export type AttachmentInitInput = {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption: string | null;
+};
+
+export type AttachmentInitResult =
+  | {
+      ok: true;
+      attachmentId: number;
+      kind: "photo" | "video";
+      chunkSize: number;
+      chunkCount: number;
+    }
+  | { ok: false; status: number; error: string };
+
+function attachmentKindForMime(mimeType: string): "photo" | "video" | null {
+  if ((CHAT_PHOTO_MIME_TYPES as readonly string[]).includes(mimeType)) return "photo";
+  if ((CHAT_VIDEO_MIME_TYPES as readonly string[]).includes(mimeType)) return "video";
+  return null;
+}
+
+export async function initChatAttachment(
+  conversationId: number,
+  uploaderId: number,
+  input: AttachmentInitInput,
+): Promise<AttachmentInitResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, uploaderId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const kind = attachmentKindForMime(input.mimeType);
+  if (!kind) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, ou vídeo MP4, WebM ou MOV.",
+    };
+  }
+  const maxBytes = kind === "photo" ? CHAT_PHOTO_MAX_BYTES : CHAT_VIDEO_MAX_BYTES;
+  if (
+    !Number.isSafeInteger(input.sizeBytes) ||
+    input.sizeBytes < 1 ||
+    input.sizeBytes > maxBytes
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        kind === "photo"
+          ? "A foto pode ter no máximo 8 MB."
+          : "O vídeo pode ter no máximo 15 MB.",
+    };
+  }
+  const fileName = input.fileName.trim().slice(0, 160) || (kind === "photo" ? "foto" : "video");
+  const caption = input.caption ? cleanText(input.caption, 500) : null;
+  if (input.caption && !caption) {
+    return { ok: false, status: 400, error: "A legenda pode ter no máximo 500 caracteres." };
+  }
+  // Limpeza oportunista de envios abandonados há mais de um dia.
+  await db.execute(
+    sql`DELETE FROM chat_attachments WHERE status = 'pending' AND created_at < NOW() - INTERVAL '1 day'`,
+  );
+  const chunkCount = Math.ceil(input.sizeBytes / CHAT_ATTACHMENT_CHUNK_BYTES);
+  const [created] = await db
+    .insert(chatAttachments)
+    .values({
+      conversationId,
+      uploaderId,
+      kind,
+      mimeType: input.mimeType,
+      fileName,
+      sizeBytes: input.sizeBytes,
+      chunkCount,
+      caption,
+    })
+    .returning({ id: chatAttachments.id });
+  return {
+    ok: true,
+    attachmentId: created.id,
+    kind,
+    chunkSize: CHAT_ATTACHMENT_CHUNK_BYTES,
+    chunkCount,
+  };
+}
+
+async function getPendingAttachmentForUploader(attachmentId: number, uploaderId: number) {
+  const [attachment] = await db
+    .select()
+    .from(chatAttachments)
+    .where(eq(chatAttachments.id, attachmentId))
+    .limit(1);
+  if (!attachment) return { ok: false as const, status: 404, error: "Anexo não encontrado." };
+  if (attachment.uploaderId !== uploaderId) {
+    return { ok: false as const, status: 403, error: "Este anexo não é seu." };
+  }
+  if (attachment.status !== "pending") {
+    return { ok: false as const, status: 409, error: "Este anexo já foi enviado." };
+  }
+  return { ok: true as const, attachment };
+}
+
+export async function uploadChatAttachmentChunk(
+  attachmentId: number,
+  uploaderId: number,
+  chunkIndex: number,
+  bytes: Buffer,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  await ensureCommunicationsSchema();
+  const found = await getPendingAttachmentForUploader(attachmentId, uploaderId);
+  if (!found.ok) return found;
+  const { attachment } = found;
+  if (
+    !Number.isSafeInteger(chunkIndex) ||
+    chunkIndex < 0 ||
+    chunkIndex >= attachment.chunkCount
+  ) {
+    return { ok: false, status: 400, error: "Pedaço do arquivo inválido." };
+  }
+  const expected =
+    chunkIndex === attachment.chunkCount - 1
+      ? attachment.sizeBytes - CHAT_ATTACHMENT_CHUNK_BYTES * (attachment.chunkCount - 1)
+      : CHAT_ATTACHMENT_CHUNK_BYTES;
+  if (bytes.length !== expected) {
+    return { ok: false, status: 400, error: "Pedaço do arquivo com tamanho inesperado." };
+  }
+  await db
+    .insert(chatAttachmentChunks)
+    .values({ attachmentId, chunkIndex, data: bytes.toString("base64") })
+    .onConflictDoUpdate({
+      target: [chatAttachmentChunks.attachmentId, chatAttachmentChunks.chunkIndex],
+      set: { data: bytes.toString("base64") },
+    });
+  return { ok: true };
+}
+
+/** Confere a assinatura do arquivo, não só o tipo declarado. */
+function magicMatchesMime(mimeType: string, head: Buffer): boolean {
+  const ascii = (start: number, length: number) =>
+    head.subarray(start, start + length).toString("ascii");
+  switch (mimeType) {
+    case "image/jpeg":
+      return head[0] === 0xff && head[1] === 0xd8;
+    case "image/png":
+      return head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    case "image/webp":
+      return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP";
+    case "image/gif":
+      return ascii(0, 4) === "GIF8";
+    case "video/webm":
+      return head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    case "video/mp4":
+    case "video/quicktime":
+      return ascii(4, 4) === "ftyp";
+    default:
+      return false;
+  }
+}
+
+export type CompleteAttachmentResult =
+  | { ok: true; message: ChatMessageView }
+  | { ok: false; status: number; error: string };
+
+export async function completeChatAttachment(
+  attachmentId: number,
+  uploaderId: number,
+): Promise<CompleteAttachmentResult> {
+  await ensureCommunicationsSchema();
+  const found = await getPendingAttachmentForUploader(attachmentId, uploaderId);
+  if (!found.ok) return found;
+  const { attachment } = found;
+  const chunks = await db
+    .select()
+    .from(chatAttachmentChunks)
+    .where(eq(chatAttachmentChunks.attachmentId, attachmentId))
+    .orderBy(asc(chatAttachmentChunks.chunkIndex));
+  if (chunks.length !== attachment.chunkCount) {
+    return { ok: false, status: 400, error: "O envio ficou incompleto. Tente de novo." };
+  }
+  let total = 0;
+  for (const chunk of chunks) total += Buffer.from(chunk.data, "base64").length;
+  if (total !== attachment.sizeBytes) {
+    return { ok: false, status: 400, error: "O arquivo chegou incompleto. Tente de novo." };
+  }
+  const head = Buffer.from(chunks[0].data, "base64").subarray(0, 16);
+  if (!magicMatchesMime(attachment.mimeType, head)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "O conteúdo do arquivo não combina com o formato declarado.",
+    };
+  }
+  const kind = attachment.kind === "video" ? "video" : "photo";
+  const body =
+    attachment.caption ?? (kind === "photo" ? "📷 Foto" : "🎬 Vídeo");
+  const message = await createChatMessageWithNotification(
+    attachment.conversationId,
+    uploaderId,
+    { body, kind, attachmentId: attachment.id },
+  );
+  await db
+    .update(chatAttachments)
+    .set({ status: "ready", messageId: message.id })
+    .where(eq(chatAttachments.id, attachment.id));
+  const [view] = await enrichMessages(
+    [
+      {
+        id: message.id,
+        conversationId: attachment.conversationId,
+        senderId: uploaderId,
+        body,
+        kind,
+        attachmentId: attachment.id,
+        arrangementShareId: null,
+        createdAt: new Date(message.createdAt),
+        readAt: null,
+      },
+    ],
+    uploaderId,
+  );
+  return { ok: true, message: view };
+}
+
+export type AttachmentDownload =
+  | { ok: true; bytes: Buffer; mimeType: string; fileName: string; kind: "photo" | "video" }
+  | { ok: false; status: number; error: string };
+
+/** Arquivo somente para os dois participantes da conversa. */
+export async function getChatAttachmentForParticipant(
+  attachmentId: number,
+  userId: number,
+): Promise<AttachmentDownload> {
+  await ensureCommunicationsSchema();
+  const [attachment] = await db
+    .select()
+    .from(chatAttachments)
+    .where(eq(chatAttachments.id, attachmentId))
+    .limit(1);
+  if (!attachment || attachment.status !== "ready") {
+    return { ok: false, status: 404, error: "Arquivo não encontrado." };
+  }
+  const access = await getConversationForParticipant(attachment.conversationId, userId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const chunks = await db
+    .select()
+    .from(chatAttachmentChunks)
+    .where(eq(chatAttachmentChunks.attachmentId, attachmentId))
+    .orderBy(asc(chatAttachmentChunks.chunkIndex));
+  const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk.data, "base64")));
+  return {
+    ok: true,
+    bytes,
+    mimeType: attachment.mimeType,
+    fileName: attachment.fileName,
+    kind: attachment.kind === "video" ? "video" : "photo",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Estudos/arranjos compartilhados (cópia do momento do envio)
+// ---------------------------------------------------------------------------
+
+export type ShareArrangementResult =
+  | { ok: true; conversationId: number; message: ChatMessageView }
+  | { ok: false; status: number; error: string };
+
+async function createArrangementShareMessage(input: {
+  conversationId: number;
+  senderId: number;
+  recipientId: number;
+  title: string;
+  bpm: number;
+  arrangement: SongArrangement;
+  note: string | null;
+  sourceCompositionId: number | null;
+}): Promise<ChatMessageView> {
+  await ensureCommunicationsSchema();
+  const [share] = await db
+    .insert(chatArrangementShares)
+    .values({
+      conversationId: input.conversationId,
+      senderId: input.senderId,
+      recipientId: input.recipientId,
+      sourceCompositionId: input.sourceCompositionId,
+      title: input.title,
+      bpm: input.bpm,
+      arrangement: input.arrangement,
+    })
+    .returning({ id: chatArrangementShares.id });
+  return createChatMessageWithNotification(input.conversationId, input.senderId, {
+    body: input.note ?? `🎼 Estudo: ${input.title}`,
+    kind: "arrangement",
+    arrangementShareId: share.id,
+    arrangementTitle: input.title,
+  });
+}
+
+function cleanArrangementInput(raw: unknown): SongArrangement | null {
+  if (!raw || typeof raw !== "object") return null;
+  const sections = (raw as { sections?: unknown }).sections;
+  if (!Array.isArray(sections) || sections.length < 1 || sections.length > 32) return null;
+  return normalizeSongArrangement(raw);
+}
+
+/** Envia o estudo atual do estúdio para uma pessoa escolhida. */
+export async function shareArrangementToPerson(input: {
+  sender: CurrentUser;
+  recipientId: number;
+  title: unknown;
+  bpm: unknown;
+  arrangement: unknown;
+  note: unknown;
+}): Promise<ShareArrangementResult> {
+  await ensureCommunicationsSchema();
+  if (input.recipientId === input.sender.id) {
+    return { ok: false, status: 400, error: "Escolha outra pessoa para receber o estudo." };
+  }
+  const recipient = await getPerson(input.recipientId);
+  if (!recipient) return { ok: false, status: 404, error: "Pessoa não encontrada." };
+  const title = cleanText(input.title, 100);
+  if (!title) return { ok: false, status: 400, error: "Dê um nome para o estudo." };
+  const bpm =
+    typeof input.bpm === "number" && Number.isFinite(input.bpm)
+      ? Math.round(input.bpm)
+      : 92;
+  if (bpm < 40 || bpm > 220) {
+    return { ok: false, status: 400, error: "O andamento deve estar entre 40 e 220 BPM." };
+  }
+  const arrangement = cleanArrangementInput(input.arrangement);
+  if (!arrangement) {
+    return { ok: false, status: 400, error: "O estudo precisa conter ao menos uma parte." };
+  }
+  const note = input.note ? cleanText(input.note, 500) : null;
+  if (input.note && !note) {
+    return { ok: false, status: 400, error: "O recado pode ter no máximo 500 caracteres." };
+  }
+  const conversation = await getOrCreateConversation(input.sender.id, input.recipientId);
+  const message = await createArrangementShareMessage({
+    conversationId: conversation.id,
+    senderId: input.sender.id,
+    recipientId: input.recipientId,
+    title,
+    bpm,
+    arrangement,
+    note,
+    sourceCompositionId: null,
+  });
+  return { ok: true, conversationId: conversation.id, message };
+}
+
+/** Anexa um arranjo salvo próprio a partir da conversa. */
+export async function shareSavedCompositionInConversation(input: {
+  conversationId: number;
+  sender: CurrentUser;
+  compositionId: number;
+  note: unknown;
+}): Promise<ShareArrangementResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(input.conversationId, input.sender.id);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const [composition] = await db
+    .select()
+    .from(musicCompositions)
+    .where(eq(musicCompositions.id, input.compositionId))
+    .limit(1);
+  if (!composition) return { ok: false, status: 404, error: "Arranjo salvo não encontrado." };
+  if (composition.createdBy !== input.sender.memberId) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Você só pode enviar estudos salvos por você.",
+    };
+  }
+  const note = input.note ? cleanText(input.note, 500) : null;
+  if (input.note && !note) {
+    return { ok: false, status: 400, error: "O recado pode ter no máximo 500 caracteres." };
+  }
+  const message = await createArrangementShareMessage({
+    conversationId: input.conversationId,
+    senderId: input.sender.id,
+    recipientId: access.otherId,
+    title: composition.title,
+    bpm: composition.bpm,
+    arrangement: normalizeSongArrangement(composition.arrangement),
+    note,
+    sourceCompositionId: composition.id,
+  });
+  return { ok: true, conversationId: input.conversationId, message };
+}
+
+export type ArrangementShareView = {
+  shareId: number;
+  conversationId: number;
+  title: string;
+  bpm: number;
+  arrangement: SongArrangement;
+  sender: PublicPerson | null;
+  recipient: PublicPerson | null;
+  createdAt: string;
+};
+
+/** Abre o estudo somente para remetente e destinatário. */
+export async function getArrangementShareForParticipant(
+  shareId: number,
+  userId: number,
+): Promise<
+  | { ok: true; share: ArrangementShareView }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureCommunicationsSchema();
+  const [share] = await db
+    .select()
+    .from(chatArrangementShares)
+    .where(eq(chatArrangementShares.id, shareId))
+    .limit(1);
+  if (!share) return { ok: false, status: 404, error: "Estudo não encontrado." };
+  if (share.senderId !== userId && share.recipientId !== userId) {
+    return { ok: false, status: 403, error: "Este estudo não foi enviado para você." };
+  }
+  const [sender, recipient] = await Promise.all([
+    getPerson(share.senderId),
+    getPerson(share.recipientId),
+  ]);
+  return {
+    ok: true,
+    share: {
+      shareId: share.id,
+      conversationId: share.conversationId,
+      title: share.title,
+      bpm: share.bpm,
+      arrangement: normalizeSongArrangement(share.arrangement),
+      sender,
+      recipient,
+      createdAt: share.createdAt.toISOString(),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -590,6 +1404,7 @@ export async function createNotification(
         body,
         audienceType: audience.type,
         audienceLabel: resolved.label,
+        kind: "aviso",
       })
       .returning({ id: notifications.id });
     await tx.insert(notificationRecipients).values(
@@ -608,15 +1423,28 @@ export async function createNotification(
   };
 }
 
+export type NotificationKind = "aviso" | "mensagem" | "foto" | "video" | "estudo";
+
 export type NotificationView = {
   id: number;
   title: string;
   body: string;
   audienceLabel: string;
   authorName: string | null;
+  author: PublicPerson | null;
+  kind: NotificationKind;
+  linkUrl: string | null;
+  conversationId: number | null;
+  messageId: number | null;
   createdAt: string;
   readAt: string | null;
 };
+
+function notificationKind(value: string): NotificationKind {
+  return value === "mensagem" || value === "foto" || value === "video" || value === "estudo"
+    ? value
+    : "aviso";
+}
 
 /** Notificações da própria pessoa (somente as dela), mais recentes primeiro. */
 export async function listMyNotifications(
@@ -635,11 +1463,26 @@ export async function listMyNotifications(
         title: notifications.title,
         body: notifications.body,
         audienceLabel: notifications.audienceLabel,
+        kind: notifications.kind,
+        linkUrl: notifications.linkUrl,
+        conversationId: notifications.conversationId,
+        messageId: notifications.messageId,
         createdAt: notifications.createdAt,
         readAt: notificationRecipients.readAt,
+        authorId: users.id,
+        authorMemberId: users.memberId,
         authorFirstName: users.firstName,
         authorLastName: users.lastName,
         authorStageName: users.stageName,
+        authorCategory: users.category,
+        authorInstrument: users.instrument,
+        authorSilhouette: users.silhouette,
+        authorBodyPhotoType: users.bodyPhotoType,
+        authorHasBody: sql<boolean>`(${users.photoBody} is not null)`.as("author_has_body"),
+        authorHasPortrait: sql<boolean>`(${users.photoPortrait} is not null)`.as(
+          "author_has_portrait",
+        ),
+        authorPhotoVersion: users.photoVersion,
       })
       .from(notificationRecipients)
       .innerJoin(
@@ -662,21 +1505,39 @@ export async function listMyNotifications(
   ]);
 
   return {
-    notifications: rows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      body: row.body,
-      audienceLabel: row.audienceLabel,
-      authorName: row.authorFirstName
-        ? displayName({
-            firstName: row.authorFirstName,
-            lastName: row.authorLastName ?? "",
-            stageName: row.authorStageName,
-          })
-        : null,
-      createdAt: row.createdAt.toISOString(),
-      readAt: row.readAt ? row.readAt.toISOString() : null,
-    })),
+    notifications: rows.map((row) => {
+      const author: PublicPerson | null =
+        row.authorId && row.authorMemberId && row.authorFirstName
+          ? toPublicPerson({
+              id: row.authorId,
+              memberId: row.authorMemberId,
+              firstName: row.authorFirstName,
+              lastName: row.authorLastName ?? "",
+              stageName: row.authorStageName,
+              category: row.authorCategory ?? "atual",
+              instrument: row.authorInstrument,
+              silhouette: row.authorSilhouette ?? "m",
+              bodyPhotoType: row.authorBodyPhotoType ?? "full",
+              hasBody: Boolean(row.authorHasBody),
+              hasPortrait: Boolean(row.authorHasPortrait),
+              photoVersion: row.authorPhotoVersion ?? 0,
+            })
+          : null;
+      return {
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        audienceLabel: row.audienceLabel,
+        authorName: author?.displayName ?? null,
+        author,
+        kind: notificationKind(row.kind),
+        linkUrl: row.linkUrl,
+        conversationId: row.conversationId,
+        messageId: row.messageId,
+        createdAt: row.createdAt.toISOString(),
+        readAt: row.readAt ? row.readAt.toISOString() : null,
+      };
+    }),
     unreadCount: Number(unread[0]?.total ?? 0),
   };
 }
@@ -749,6 +1610,7 @@ export async function listSentNotifications(
   const rows = await db
     .select()
     .from(notifications)
+    .where(eq(notifications.kind, "aviso"))
     .orderBy(desc(notifications.createdAt), desc(notifications.id))
     .limit(Math.min(Math.max(limit, 1), 50));
   if (rows.length === 0) return [];

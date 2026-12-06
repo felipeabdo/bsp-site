@@ -30,6 +30,16 @@ type StudioInstrument = {
   soundSlots: SoundSlot[];
   composition: InstrumentComposition;
 };
+type SharePerson = {
+  id: number;
+  memberId: string;
+  displayName: string;
+  category: string;
+  instrument: string | null;
+  hasPortrait: boolean;
+  photoVersion: number;
+};
+
 type SavedSong = {
   id: number;
   title: string;
@@ -273,6 +283,17 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [previewBar, setPreviewBar] = useState(-1);
   const [loopMode, setLoopMode] = useState<"none" | "section" | "song">("none");
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [sharePayload, setSharePayload] = useState<{
+    title: string;
+    bpm: number;
+    arrangement: SongArrangement;
+  } | null>(null);
+  const [sharePeople, setSharePeople] = useState<SharePerson[]>([]);
+  const [shareSearch, setShareSearch] = useState("");
+  const [shareNote, setShareNote] = useState("");
+  const [shareLoading, setShareLoading] = useState(false);
+  const [shareSendingId, setShareSendingId] = useState<number | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
   const [transportCompact, setTransportCompact] = useState(false);
   const [editorTab, setEditorTab] = useState<"grade" | "pauta" | "acordes">("grade");
   // No celular o inspetor nasce fechado para o editor aparecer primeiro.
@@ -678,6 +699,71 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     setIsError(false);
   }
 
+  async function openShareStudy(payload: {
+    title: string;
+    bpm: number;
+    arrangement: SongArrangement;
+  }) {
+    setSharePayload(payload);
+    setShareSearch("");
+    setShareNote("");
+    setShareError(null);
+    setShareLoading(true);
+    try {
+      const response = await fetch("/api/chat/people", { cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as {
+        people?: SharePerson[];
+        error?: string;
+      };
+      if (!response.ok) throw new Error(data.error || "Não foi possível carregar as pessoas.");
+      setSharePeople(data.people ?? []);
+    } catch (error) {
+      setShareError(
+        error instanceof Error ? error.message : "Não foi possível carregar as pessoas.",
+      );
+    } finally {
+      setShareLoading(false);
+    }
+  }
+
+  async function sendShareStudy(person: SharePerson) {
+    if (!sharePayload || shareSendingId !== null) return;
+    setShareSendingId(person.id);
+    setShareError(null);
+    try {
+      const response = await fetch("/api/chat/share-arrangement", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipientId: person.id,
+          title: sharePayload.title,
+          bpm: sharePayload.bpm,
+          arrangement: sharePayload.arrangement,
+          note: shareNote.trim() || null,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        conversationId?: number;
+        error?: string;
+      };
+      if (!response.ok) throw new Error(data.error || "Não foi possível enviar o estudo.");
+      setSharePayload(null);
+      setMessage(
+        `Estudo “${sharePayload.title}” enviado para ${person.displayName}. ` +
+          `Ele aparece na conversa privada de vocês e na notificação dela.`,
+      );
+      setIsError(false);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      window.dispatchEvent(new Event("bsp:chat-changed"));
+    } catch (error) {
+      setShareError(
+        error instanceof Error ? error.message : "Não foi possível enviar o estudo.",
+      );
+    } finally {
+      setShareSendingId(null);
+    }
+  }
+
   async function playPreview(mode: "individual" | "arrangement" | "selected") {
     if (previewing && previewMode === mode) { stopPreview(); return; }
     if (!arrangement.sections.length || totalBars < 1) return;
@@ -914,6 +1000,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova">＋ Nova</button>
           <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
           <button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-creme" title="Abrir o mixer: volume, pan L/R, mute e solo de cada naipe">🎚 Mixer</button>
+          <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="btn btn-creme" title="Enviar este estudo em privado para uma pessoa">🎼 Enviar estudo</button>
           <label className="studio-transport-repeat text-[11px] font-bold text-creme/75">Repetir
             <select aria-label="Modo de repetição" className="studio-transport-select mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
@@ -1183,10 +1270,55 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
 
         <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <div className="flex items-center justify-between gap-2"><div><h4 className="font-display text-xl text-lago">Composições salvas</h4><p className="text-xs text-tinta/55">Rascunhos privados do estúdio, separados dos arranjos públicos.</p></div><button type="button" onClick={() => void refreshSaved()} disabled={loading} className="text-xs font-bold text-lago underline">Atualizar</button></div>
-          {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-3 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} title="Excluir composição" className="px-2 text-sm font-bold text-sol-700">×</button></div>)}</div> : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
+          {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-3 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement })} aria-label={`Enviar ${song.title} para uma pessoa`} title="Enviar estudo em privado" className="shrink-0 rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme">Enviar</button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} title="Excluir composição" className="px-2 text-sm font-bold text-sol-700">×</button></div>)}</div> : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
         </div>
       </aside>}
     </div>
+
+    {sharePayload && <div className="studio-mixer-backdrop" onClick={() => shareSendingId === null && setSharePayload(null)}>
+      <div role="dialog" aria-modal="true" aria-label="Enviar estudo para uma pessoa" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">Enviar estudo</h4>
+            <p className="text-xs text-tinta/55">“{sharePayload.title}” · {sharePayload.bpm} BPM · {sharePayload.arrangement.sections.length} partes. Vai uma cópia do momento do envio, em conversa privada, com notificação para a pessoa.</p>
+          </div>
+          <button type="button" onClick={() => setSharePayload(null)} disabled={shareSendingId !== null} aria-label="Fechar envio de estudo" className="btn btn-sol !px-3 !py-1.5 text-sm disabled:opacity-40">✕ Fechar</button>
+        </div>
+        <label className="mt-4 block text-xs font-extrabold uppercase tracking-wide text-tinta/60">Buscar pessoa
+          <input type="search" value={shareSearch} onChange={(event) => setShareSearch(event.target.value)} placeholder="Digite um nome ou instrumento…" className="input mt-1 !py-2.5" />
+        </label>
+        <label className="mt-3 block text-xs font-extrabold uppercase tracking-wide text-tinta/60">Recado opcional
+          <input value={shareNote} maxLength={500} onChange={(event) => setShareNote(event.target.value)} placeholder="Ex.: dá uma olhada nesta virada 🎼" className="input mt-1 !py-2.5" />
+        </label>
+        {shareError && <p role="alert" className="mt-3 rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-700">{shareError}</p>}
+        {shareLoading ? <p className="mt-4 text-sm font-semibold text-tinta/65">Carregando pessoas…</p> : (
+          <ul className="mt-4 max-h-80 space-y-2 overflow-y-auto">
+            {sharePeople
+              .filter((person) => {
+                const term = shareSearch.trim().toLocaleLowerCase("pt-BR");
+                if (!term) return true;
+                return `${person.displayName} ${person.instrument ?? ""}`.toLocaleLowerCase("pt-BR").includes(term);
+              })
+              .map((person) => (
+                <li key={person.id} className="flex min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3">
+                  {person.hasPortrait ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`/api/photo/${person.memberId}/portrait?v=${person.photoVersion}`} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" loading="lazy" />
+                  ) : (
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lago font-extrabold text-creme" aria-hidden="true">{person.displayName.trim().charAt(0).toLocaleUpperCase("pt-BR")}</span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-extrabold text-tinta">{person.displayName}</span>
+                    <span className="block truncate text-xs font-semibold text-tinta/60">{person.instrument ?? "Sem instrumento informado"}</span>
+                  </span>
+                  <button type="button" disabled={shareSendingId !== null} onClick={() => void sendShareStudy(person)} className="btn btn-sol shrink-0 !px-4 !py-2 text-sm disabled:opacity-40">{shareSendingId === person.id ? "Enviando…" : "Enviar"}</button>
+                </li>
+              ))}
+            {sharePeople.length === 0 && !shareError && <li className="rounded-3xl bg-creme p-4 text-sm font-semibold text-tinta/70">Nenhuma outra pessoa cadastrada para receber o estudo.</li>}
+          </ul>
+        )}
+      </div>
+    </div>}
 
     <div className="studio-mobile-bar flex-wrap" aria-label="Transporte rápido">
       <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedInstrument?.name ?? selectedVoice}`}>{previewing && previewMode === "individual" ? "■ Parar" : "▶ Naipe"}</button>

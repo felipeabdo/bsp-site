@@ -227,6 +227,10 @@ export const chatMessages = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     body: text("body").notNull(),
+    // text | photo | video | arrangement (aditivo; mensagens antigas = text)
+    kind: text("kind").notNull().default("text"),
+    attachmentId: integer("attachment_id"),
+    arrangementShareId: integer("arrangement_share_id"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     readAt: timestamp("read_at"),
   },
@@ -257,6 +261,11 @@ export const notifications = pgTable(
     body: text("body").notNull(),
     audienceType: text("audience_type").notNull(), // all | category | instrument | users
     audienceLabel: text("audience_label").notNull(),
+    // aviso | mensagem | foto | video | estudo (aditivo; antigos = aviso)
+    kind: text("kind").notNull().default("aviso"),
+    linkUrl: text("link_url"),
+    conversationId: integer("conversation_id"),
+    messageId: integer("message_id"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
@@ -295,4 +304,93 @@ export const notificationRecipients = pgTable(
       .where(sql`${t.readAt} is null`),
     index("notification_recipients_user_created_idx").on(t.userId, t.createdAt),
   ],
+);
+
+/** Reação com emoji a uma mensagem; uma por pessoa/emoji/mensagem. */
+export const chatMessageReactions = pgTable(
+  "chat_message_reactions",
+  {
+    messageId: integer("message_id")
+      .notNull()
+      .references(() => chatMessages.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emoji: text("emoji").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.userId, t.emoji] }),
+    index("chat_message_reactions_message_idx").on(t.messageId),
+  ],
+);
+
+/**
+ * Foto/vídeo de uma conversa. O arquivo fica em partes base64 no banco
+ * (mesmo espírito das fotos de perfil e samples), enviado em pedaços
+ * para não esbarrar no limite de corpo da requisição do servidor
+ * publicado. Só os participantes da conversa acessam.
+ */
+export const chatAttachments = pgTable(
+  "chat_attachments",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    uploaderId: integer("uploader_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    messageId: integer("message_id").references(() => chatMessages.id, {
+      onDelete: "cascade",
+    }),
+    kind: text("kind").notNull(), // photo | video
+    mimeType: text("mime_type").notNull(),
+    fileName: text("file_name").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    chunkCount: integer("chunk_count").notNull(),
+    caption: text("caption"),
+    status: text("status").notNull().default("pending"), // pending | ready
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("chat_attachments_conversation_idx").on(t.conversationId)],
+);
+
+export const chatAttachmentChunks = pgTable(
+  "chat_attachment_chunks",
+  {
+    attachmentId: integer("attachment_id")
+      .notNull()
+      .references(() => chatAttachments.id, { onDelete: "cascade" }),
+    chunkIndex: integer("chunk_index").notNull(),
+    data: text("data").notNull(), // base64 do pedaço
+  },
+  (t) => [primaryKey({ columns: [t.attachmentId, t.chunkIndex] })],
+);
+
+/**
+ * Estudo/arranjo enviado numa conversa: cópia (snapshot) do arranjo no
+ * momento do envio, para o destinatário ver exatamente o que foi enviado
+ * mesmo se o autor editar ou excluir o original depois.
+ */
+export const chatArrangementShares = pgTable(
+  "chat_arrangement_shares",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    senderId: integer("sender_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    recipientId: integer("recipient_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sourceCompositionId: integer("source_composition_id"),
+    title: text("title").notNull(),
+    bpm: integer("bpm").notNull().default(92),
+    arrangement: jsonb("arrangement").$type<unknown>().notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("chat_arrangement_shares_conversation_idx").on(t.conversationId)],
 );

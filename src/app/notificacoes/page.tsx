@@ -19,8 +19,8 @@ export default async function NotificacoesPage() {
       <div className="container-bsp">
         <h1 className="font-display text-4xl text-lago sm:text-5xl">Notificações</h1>
         <p className="mt-2 max-w-2xl font-semibold text-tinta/75">
-          Avisos enviados pela administração para você. Marque como lidas para
-          limpar o contador do sino.
+          Mensagens, fotos, vídeos, estudos e avisos para você, tudo organizado
+          por tipo. Toque numa notificação para abrir o conteúdo.
         </p>
 
         <div className="mt-6">

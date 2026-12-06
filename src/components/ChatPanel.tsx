@@ -15,13 +15,64 @@ type Person = {
   photoVersion: number;
 };
 
+type ChatReaction = {
+  emoji: string;
+  count: number;
+  userIds: number[];
+  reactedByMe: boolean;
+};
+
 type ChatMessage = {
   id: number;
   conversationId: number;
   senderId: number;
   body: string;
+  kind?: "text" | "photo" | "video" | "arrangement";
+  attachment?: {
+    id: number;
+    kind: "photo" | "video";
+    mimeType: string;
+    fileName: string;
+    sizeBytes: number;
+    url: string;
+  } | null;
+  arrangement?: {
+    shareId: number;
+    title: string;
+    bpm: number;
+    sectionCount: number;
+    voices: string[];
+  } | null;
+  reactions?: ChatReaction[];
   createdAt: string;
   readAt: string | null;
+};
+
+type SavedArrangement = {
+  id: number;
+  title: string;
+  bpm: number;
+  arrangement: { sections?: unknown[] };
+  updatedAt: string;
+};
+
+type ArrangementShare = {
+  shareId: number;
+  conversationId: number;
+  title: string;
+  bpm: number;
+  arrangement: {
+    sections: {
+      id: string;
+      name: string;
+      bars: number;
+      tracks: Record<string, { composition?: { chords?: string[] } } | undefined>;
+    }[];
+    mixer?: unknown;
+  };
+  sender: Person | null;
+  recipient: Person | null;
+  createdAt: string;
 };
 
 type ConversationSummary = {
@@ -40,6 +91,53 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 const POLL_MS = 5000;
 const BODY_MAX = 2000;
+const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+
+const EMOJI_CATEGORIES: { label: string; emojis: { emoji: string; name: string }[] }[] = [
+  {
+    label: "Favoritos",
+    emojis: [
+      ["😀", "sorriso"], ["😂", "risada"], ["🥰", "apaixonado"], ["😍", "olhos de coração"],
+      ["🤩", "estrela"], ["😎", "óculos de sol"], ["🥳", "festa"], ["😴", "sono"],
+      ["🤔", "pensando"], ["👍", "positivo"], ["👏", "palmas"], ["🙏", "obrigado"],
+      ["❤️", "coração"], ["🔥", "fogo"], ["🎉", "celebração"], ["✨", "brilho"],
+    ].map(([emoji, name]) => ({ emoji, name })),
+  },
+  {
+    label: "Música e bloco",
+    emojis: [
+      ["🥁", "tambor"], ["🎺", "trompete"], ["🎷", "saxofone"], ["🎸", "guitarra"],
+      ["🎤", "microfone"], ["🎵", "nota musical"], ["🎶", "notas musicais"], ["🎼", "partitura"],
+      ["💃", "dança"], ["🕺", "dançando"], ["🎭", "máscaras"], ["🎪", "circo"],
+      ["🌞", "sol"], ["🌴", "palmeira"], ["🏖️", "praia"], ["🍻", "cerveja"],
+    ].map(([emoji, name]) => ({ emoji, name })),
+  },
+  {
+    label: "Gestos",
+    emojis: [
+      ["👋", "oi"], ["🤝", "aperto de mão"], ["✌️", "paz"], ["🤙", "aloha"],
+      ["💪", "força"], ["🫶", "mãos de coração"], ["👀", "olhos"], ["🙌", "mãos para cima"],
+      ["👌", "ok"], ["🤌", "pinça"], ["☝️", "apontando"], ["🫡", "saudação"],
+    ].map(([emoji, name]) => ({ emoji, name })),
+  },
+  {
+    label: "Sentimentos",
+    emojis: [
+      ["😊", "feliz"], ["😁", "sorrisão"], ["🤣", "gargalhada"], ["😅", "alívio"],
+      ["😢", "triste"], ["😭", "choro"], ["😱", "susto"], ["🥹", "emocionado"],
+      ["😤", "determinado"], ["🤯", "explodindo"], ["🥵", "calor"], ["🤠", "caubói"],
+    ].map(([emoji, name]) => ({ emoji, name })),
+  },
+];
+
+const QUICK_REACTIONS = ["❤️", "😂", "👍", "👏", "🔥", "🥁", "😮", "🙏"];
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
 
 function personSubtitle(person: Person) {
   const parts = [person.instrument, CATEGORY_LABEL[person.category] ?? person.category];
@@ -128,9 +226,11 @@ function Avatar({ person, className = "h-11 w-11" }: { person: Person; className
 export default function ChatPanel({
   currentUserId,
   initialUserId,
+  initialConversationId,
 }: {
   currentUserId: number;
   initialUserId?: number | null;
+  initialConversationId?: number | null;
 }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -153,6 +253,27 @@ export default function ChatPanel({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiSearch, setEmojiSearch] = useState("");
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [reactionFor, setReactionFor] = useState<number | null>(null);
+  const [pendingFile, setPendingFile] = useState<{
+    file: File;
+    url: string;
+    kind: "photo" | "video";
+  } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<ChatMessage | null>(null);
+  const [savedPickerOpen, setSavedPickerOpen] = useState(false);
+  const [savedArrangements, setSavedArrangements] = useState<SavedArrangement[]>([]);
+  const [savedLoading, setSavedLoading] = useState(false);
+  const [savedError, setSavedError] = useState<string | null>(null);
+  const [arrangementShare, setArrangementShare] = useState<ArrangementShare | null>(null);
+  const [arrangementLoading, setArrangementLoading] = useState(false);
+  const [arrangementPlaying, setArrangementPlaying] = useState(false);
+  const draftRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const arrangementStopRef = useRef<(() => void) | null>(null);
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const activeIdRef = useRef<number | null>(null);
@@ -189,7 +310,13 @@ export default function ChatPanel({
           : "Não foi possível carregar as conversas.",
       );
     }
-    return loadedPeople;
+    return {
+      people: loadedPeople,
+      conversations:
+        conversationsResult.status === "fulfilled"
+          ? conversationsResult.value.conversations
+          : [],
+    };
   }, []);
 
   const openConversation = useCallback(
@@ -239,12 +366,19 @@ export default function ChatPanel({
     let cancelled = false;
     (async () => {
       try {
-        const loadedPeople = await refreshLists();
+        const loaded = await refreshLists();
         if (cancelled) return;
-        if (initialUserId && !initialOpenedRef.current) {
+        if (!initialOpenedRef.current && (initialConversationId || initialUserId)) {
           initialOpenedRef.current = true;
-          const person = loadedPeople.find((item) => item.id === initialUserId);
-          if (person) await openConversation(person);
+          const summary = initialConversationId
+            ? loaded.conversations.find((item) => item.id === initialConversationId)
+            : undefined;
+          const person =
+            summary?.other ??
+            (initialUserId
+              ? loaded.people.find((item) => item.id === initialUserId)
+              : undefined);
+          if (person) await openConversation(person, summary?.id);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -253,7 +387,7 @@ export default function ChatPanel({
     return () => {
       cancelled = true;
     };
-  }, [initialUserId, openConversation, refreshLists]);
+  }, [initialConversationId, initialUserId, openConversation, refreshLists]);
 
   // Polling: lista a cada 5s e mensagens novas da conversa aberta.
   useEffect(() => {
@@ -263,18 +397,29 @@ export default function ChatPanel({
       await refreshLists();
       const conversationId = activeIdRef.current;
       if (!conversationId) return;
-      const last = messagesRef.current[messagesRef.current.length - 1];
       try {
+        // Recarrega as mais recentes: assim reações e "lida" de mensagens
+        // antigas também atualizam, não só mensagens novas.
         const data = await fetchJson<{ messages: ChatMessage[] }>(
-          `/api/chat/conversations/${conversationId}/messages${last ? `?afterId=${last.id}` : ""}`,
+          `/api/chat/conversations/${conversationId}/messages`,
         );
-        if (activeIdRef.current !== conversationId || data.messages.length === 0) return;
-        const known = new Set(messagesRef.current.map((message) => message.id));
-        const fresh = data.messages.filter((message) => !known.has(message.id));
-        if (fresh.length === 0) return;
-        const merged = [...messagesRef.current, ...fresh];
-        messagesRef.current = merged;
-        setMessages(merged);
+        if (activeIdRef.current !== conversationId) return;
+        const previous = messagesRef.current;
+        const changed =
+          data.messages.length !== previous.length ||
+          data.messages.some((message, index) => {
+            const old = previous[index];
+            return (
+              !old ||
+              old.id !== message.id ||
+              old.readAt !== message.readAt ||
+              JSON.stringify(old.reactions ?? []) !==
+                JSON.stringify(message.reactions ?? [])
+            );
+          });
+        if (!changed) return;
+        messagesRef.current = data.messages;
+        setMessages(data.messages);
         window.dispatchEvent(new Event("bsp:chat-changed"));
       } catch {
         // Silencioso no polling; erros aparecem ao abrir/enviar.
@@ -343,9 +488,179 @@ export default function ChatPanel({
     });
   }, [conversations, search]);
 
+  function appendMessage(message: ChatMessage) {
+    if (!messagesRef.current.some((item) => item.id === message.id)) {
+      const merged = [...messagesRef.current, message];
+      messagesRef.current = merged;
+      setMessages(merged);
+    }
+  }
+
+  function insertEmoji(emoji: string) {
+    const textarea = draftRef.current;
+    const start = textarea?.selectionStart ?? draft.length;
+    const end = textarea?.selectionEnd ?? draft.length;
+    const next = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`.slice(0, BODY_MAX);
+    setDraft(next);
+    window.requestAnimationFrame(() => {
+      const position = Math.min(start + emoji.length, next.length);
+      draftRef.current?.focus();
+      draftRef.current?.setSelectionRange(position, position);
+    });
+  }
+
+  function chooseFile(file: File | undefined) {
+    if (!file) return;
+    setAttachOpen(false);
+    setSendError(null);
+    const isPhoto = file.type.startsWith("image/");
+    const isVideo = file.type.startsWith("video/");
+    if (!isPhoto && !isVideo) {
+      setSendError("Escolha uma foto ou um vídeo.");
+      return;
+    }
+    const max = isPhoto ? PHOTO_MAX_BYTES : VIDEO_MAX_BYTES;
+    if (file.size > max) {
+      setSendError(
+        isPhoto
+          ? "A foto pode ter no máximo 8 MB. Escolha uma menor."
+          : "O vídeo pode ter no máximo 15 MB. Escolha um mais curto ou menor.",
+      );
+      return;
+    }
+    if (pendingFile) URL.revokeObjectURL(pendingFile.url);
+    setPendingFile({
+      file,
+      url: URL.createObjectURL(file),
+      kind: isPhoto ? "photo" : "video",
+    });
+    draftRef.current?.focus();
+  }
+
+  function removePendingFile() {
+    if (pendingFile) URL.revokeObjectURL(pendingFile.url);
+    setPendingFile(null);
+    setUploadProgress(null);
+  }
+
+  async function uploadPendingFile(conversationId: number): Promise<ChatMessage> {
+    if (!pendingFile) throw new Error("Nenhum arquivo selecionado.");
+    const { file } = pendingFile;
+    const init = await fetchJson<{
+      attachmentId: number;
+      chunkSize: number;
+      chunkCount: number;
+    }>(`/api/chat/conversations/${conversationId}/attachments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        caption: draft.trim() || null,
+      }),
+    });
+    for (let index = 0; index < init.chunkCount; index += 1) {
+      const slice = file.slice(
+        index * init.chunkSize,
+        Math.min(file.size, (index + 1) * init.chunkSize),
+      );
+      const response = await fetch(
+        `/api/chat/attachments/${init.attachmentId}/chunks/${index}`,
+        { method: "PUT", body: slice, cache: "no-store" },
+      );
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "O envio do arquivo falhou. Tente de novo.");
+      }
+      setUploadProgress(Math.round(((index + 1) / init.chunkCount) * 100));
+    }
+    const completed = await fetchJson<{ message: ChatMessage }>(
+      `/api/chat/attachments/${init.attachmentId}/complete`,
+      { method: "POST" },
+    );
+    return completed.message;
+  }
+
   async function sendMessage() {
     const text = draft.trim();
-    if (!text || !activeConversationId || sending) return;
+    if ((!text && !pendingFile) || !activeConversationId || sending) return;
+    setSending(true);
+    setSendError(null);
+    setEmojiOpen(false);
+    setAttachOpen(false);
+    try {
+      if (pendingFile) {
+        const message = await uploadPendingFile(activeConversationId);
+        appendMessage(message);
+        removePendingFile();
+      } else {
+        const data = await fetchJson<{ message: ChatMessage }>(
+          `/api/chat/conversations/${activeConversationId}/messages`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ body: text }),
+          },
+        );
+        appendMessage(data.message);
+      }
+      setDraft("");
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      refreshLists().catch(() => undefined);
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
+    } finally {
+      setSending(false);
+      setUploadProgress(null);
+    }
+  }
+
+  async function toggleReaction(message: ChatMessage, emoji: string) {
+    if (!activeConversationId) return;
+    setReactionFor(null);
+    try {
+      const data = await fetchJson<{ reactions: ChatReaction[] }>(
+        `/api/chat/conversations/${activeConversationId}/messages/${message.id}/reactions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ emoji }),
+        },
+      );
+      const merged = messagesRef.current.map((item) =>
+        item.id === message.id ? { ...item, reactions: data.reactions } : item,
+      );
+      messagesRef.current = merged;
+      setMessages(merged);
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Não foi possível reagir.");
+    }
+  }
+
+  async function openSavedPicker() {
+    setAttachOpen(false);
+    setSavedPickerOpen(true);
+    setSavedLoading(true);
+    setSavedError(null);
+    try {
+      const data = await fetchJson<{ compositions: SavedArrangement[] }>(
+        "/api/music/compositions",
+      );
+      setSavedArrangements(data.compositions ?? []);
+    } catch (error) {
+      setSavedError(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível carregar seus estudos salvos.",
+      );
+    } finally {
+      setSavedLoading(false);
+    }
+  }
+
+  async function sendSavedArrangement(song: SavedArrangement) {
+    if (!activeConversationId || sending) return;
     setSending(true);
     setSendError(null);
     try {
@@ -354,22 +669,95 @@ export default function ChatPanel({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body: text }),
+          body: JSON.stringify({
+            kind: "arrangement",
+            compositionId: song.id,
+            body: draft.trim() || null,
+          }),
         },
       );
-      if (!messagesRef.current.some((message) => message.id === data.message.id)) {
-        const merged = [...messagesRef.current, data.message];
-        messagesRef.current = merged;
-        setMessages(merged);
-      }
+      appendMessage(data.message);
       setDraft("");
+      setSavedPickerOpen(false);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
-      setSendError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível enviar o estudo.",
+      );
     } finally {
       setSending(false);
     }
   }
+
+  async function openArrangement(shareId: number) {
+    setArrangementLoading(true);
+    setSendError(null);
+    try {
+      const data = await fetchJson<{ share: ArrangementShare }>(
+        `/api/chat/arrangements/${shareId}`,
+      );
+      setArrangementShare(data.share);
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível abrir o estudo.",
+      );
+    } finally {
+      setArrangementLoading(false);
+    }
+  }
+
+  function stopArrangement() {
+    arrangementStopRef.current?.();
+    arrangementStopRef.current = null;
+    setArrangementPlaying(false);
+  }
+
+  async function playArrangement() {
+    if (!arrangementShare) return;
+    if (arrangementPlaying) {
+      stopArrangement();
+      return;
+    }
+    try {
+      const { startSongArrangementPreview } = await import("@/lib/music-preview");
+      const handle = await startSongArrangementPreview({
+        arrangement: arrangementShare.arrangement as never,
+        bpm: arrangementShare.bpm,
+        sourceMode: "real",
+        loopMode: "none",
+      });
+      arrangementStopRef.current = () => handle.stop();
+      setArrangementPlaying(true);
+      const totalBars = arrangementShare.arrangement.sections.reduce(
+        (sum, section) => sum + Math.max(1, section.bars),
+        0,
+      );
+      const durationMs = totalBars * 4 * (60000 / arrangementShare.bpm) + 500;
+      window.setTimeout(() => {
+        if (arrangementStopRef.current) stopArrangement();
+      }, durationMs);
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível ouvir o estudo.",
+      );
+    }
+  }
+
+  const visibleEmojiCategories = useMemo(() => {
+    const term = normalizeText(emojiSearch);
+    if (!term) return EMOJI_CATEGORIES;
+    return EMOJI_CATEGORIES.map((category) => ({
+      ...category,
+      emojis: category.emojis.filter(
+        (item) =>
+          normalizeText(item.name).includes(term) ||
+          normalizeText(category.label).includes(term),
+      ),
+    })).filter((category) => category.emojis.length > 0);
+  }, [emojiSearch]);
+
+  useEffect(() => () => arrangementStopRef.current?.(), []);
 
   function closeThread() {
     setActiveConversationId(null);
@@ -681,26 +1069,197 @@ export default function ChatPanel({
                 ) : (
                   messages.map((message) => {
                     const mine = message.senderId === currentUserId;
+                    const caption =
+                      message.kind === "photo" && message.body !== "📷 Foto"
+                        ? message.body
+                        : message.kind === "video" && message.body !== "🎬 Vídeo"
+                          ? message.body
+                          : message.kind === "arrangement" &&
+                              !message.body.startsWith("🎼 Estudo:")
+                            ? message.body
+                            : null;
                     return (
                       <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                        <div
-                          className={`min-w-0 max-w-[85%] rounded-3xl px-4 py-2.5 sm:max-w-[75%] ${
-                            mine
-                              ? "rounded-br-md bg-lago text-creme"
-                              : "rounded-bl-md border border-[#0E2E3E]/12 bg-white"
-                          }`}
-                        >
-                          <p className="whitespace-pre-wrap break-words text-[0.95rem] leading-snug">
-                            {message.body}
-                          </p>
-                          <p
-                            className={`mt-1 text-right text-[0.7rem] font-semibold ${
-                              mine ? "text-creme/70" : "text-tinta/50"
+                        <div className="relative min-w-0 max-w-[88%] sm:max-w-[75%]">
+                          <div
+                            className={`min-w-0 rounded-3xl px-3 py-2.5 ${
+                              mine
+                                ? "rounded-br-md bg-lago text-creme"
+                                : "rounded-bl-md border border-[#0E2E3E]/12 bg-white"
                             }`}
                           >
-                            {formatWhen(message.createdAt)}
-                            {mine && message.readAt ? " · lida" : ""}
-                          </p>
+                            {message.attachment && (
+                              <button
+                                type="button"
+                                onClick={() => setLightbox(message)}
+                                className="block w-full min-w-0 overflow-hidden rounded-2xl text-left"
+                                aria-label={
+                                  message.attachment.kind === "photo"
+                                    ? "Abrir foto em tamanho maior"
+                                    : "Abrir vídeo"
+                                }
+                              >
+                                {message.attachment.kind === "photo" ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={message.attachment.url}
+                                    alt={caption ?? "Foto enviada na conversa"}
+                                    className="max-h-72 w-full object-cover"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <span className="relative block bg-black">
+                                    <video
+                                      src={message.attachment.url}
+                                      className="max-h-72 w-full"
+                                      preload="metadata"
+                                      muted
+                                      playsInline
+                                    />
+                                    <span className="absolute inset-0 flex items-center justify-center">
+                                      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-xl text-white">
+                                        ▶
+                                      </span>
+                                    </span>
+                                  </span>
+                                )}
+                                <span
+                                  className={`block truncate px-1 pt-1.5 text-xs font-bold ${
+                                    mine ? "text-creme/80" : "text-tinta/60"
+                                  }`}
+                                >
+                                  {message.attachment.kind === "photo" ? "📷" : "🎬"}{" "}
+                                  {message.attachment.fileName} ·{" "}
+                                  {formatBytes(message.attachment.sizeBytes)}
+                                </span>
+                              </button>
+                            )}
+                            {message.arrangement && (
+                              <div
+                                className={`rounded-2xl p-3 ${
+                                  mine ? "bg-creme/15" : "bg-sol-100/80"
+                                }`}
+                              >
+                                <p className="text-xs font-extrabold uppercase tracking-wide opacity-75">
+                                  🎼 Estudo privado
+                                </p>
+                                <p className="mt-0.5 break-words font-display text-lg leading-tight">
+                                  {message.arrangement.title}
+                                </p>
+                                <p className="mt-1 text-xs font-semibold opacity-80">
+                                  {message.arrangement.bpm} BPM ·{" "}
+                                  {message.arrangement.sectionCount}{" "}
+                                  {message.arrangement.sectionCount === 1 ? "parte" : "partes"}
+                                  {message.arrangement.voices.length
+                                    ? ` · ${message.arrangement.voices.join(", ")}`
+                                    : ""}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => openArrangement(message.arrangement!.shareId)}
+                                  disabled={arrangementLoading}
+                                  className={`mt-2.5 rounded-full px-4 py-2 text-sm font-extrabold transition enabled:hover:-translate-y-0.5 disabled:opacity-50 ${
+                                    mine
+                                      ? "bg-sol text-white"
+                                      : "bg-lago text-creme"
+                                  }`}
+                                >
+                                  {arrangementLoading ? "Abrindo…" : "Abrir estudo"}
+                                </button>
+                              </div>
+                            )}
+                            {message.kind !== "photo" &&
+                              message.kind !== "video" &&
+                              message.kind !== "arrangement" && (
+                                <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
+                                  {message.body}
+                                </p>
+                              )}
+                            {caption && (
+                              <p className="mt-1.5 whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
+                                {caption}
+                              </p>
+                            )}
+                            <p
+                              className={`mt-1 px-1 text-right text-[0.7rem] font-semibold ${
+                                mine ? "text-creme/70" : "text-tinta/50"
+                              }`}
+                            >
+                              {formatWhen(message.createdAt)}
+                              {mine && message.readAt ? " · lida" : ""}
+                            </p>
+                          </div>
+
+                          {(message.reactions?.length ?? 0) > 0 && (
+                            <div
+                              className={`mt-1 flex flex-wrap gap-1 ${
+                                mine ? "justify-end" : "justify-start"
+                              }`}
+                            >
+                              {message.reactions!.map((reaction) => {
+                                const who = reaction.userIds
+                                  .map((id) =>
+                                    id === currentUserId
+                                      ? "Você"
+                                      : activePerson?.displayName ?? "Outra pessoa",
+                                  )
+                                  .join(" e ");
+                                return (
+                                  <button
+                                    key={reaction.emoji}
+                                    type="button"
+                                    title={`${who} reagiu com ${reaction.emoji}. Toque para ${reaction.reactedByMe ? "tirar a sua" : "reagir também"}.`}
+                                    aria-label={`${reaction.emoji}, ${reaction.count} ${reaction.count === 1 ? "reação" : "reações"} de ${who}`}
+                                    aria-pressed={reaction.reactedByMe}
+                                    onClick={() => toggleReaction(message, reaction.emoji)}
+                                    className={`rounded-full border px-2 py-0.5 text-sm font-bold shadow-sm transition hover:-translate-y-0.5 ${
+                                      reaction.reactedByMe
+                                        ? "border-sol bg-sol-100"
+                                        : "border-[#0E2E3E]/15 bg-white"
+                                    }`}
+                                  >
+                                    {reaction.emoji}
+                                    {reaction.count > 1 ? ` ${reaction.count}` : ""}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div className={`mt-0.5 flex ${mine ? "justify-end" : "justify-start"}`}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReactionFor(reactionFor === message.id ? null : message.id)
+                              }
+                              aria-expanded={reactionFor === message.id}
+                              aria-label="Reagir a esta mensagem"
+                              className="rounded-full px-2 py-0.5 text-xs font-extrabold text-tinta/55 transition hover:bg-white hover:text-lago"
+                            >
+                              ☺ Reagir
+                            </button>
+                          </div>
+                          {reactionFor === message.id && (
+                            <div
+                              className={`absolute bottom-full z-20 mb-1 flex max-w-[calc(100vw-3rem)] flex-wrap gap-1 rounded-full border border-[#0E2E3E]/12 bg-white p-1.5 shadow-[0_12px_30px_rgba(14,46,62,0.22)] ${
+                                mine ? "right-0" : "left-0"
+                              }`}
+                              role="group"
+                              aria-label="Escolha uma reação"
+                            >
+                              {QUICK_REACTIONS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => toggleReaction(message, emoji)}
+                                  aria-label={`Reagir com ${emoji}`}
+                                  className="flex h-9 w-9 items-center justify-center rounded-full text-lg transition hover:scale-110 hover:bg-sol-100"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -708,13 +1267,199 @@ export default function ChatPanel({
                 )}
               </div>
 
-              <div className="border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
+              <div className="relative border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
                 {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
+
+                {emojiOpen && (
+                  <div className="absolute bottom-full left-3 right-3 z-30 mb-2 max-h-80 overflow-y-auto rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4 sm:right-auto sm:w-96">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="search"
+                        value={emojiSearch}
+                        onChange={(event) => setEmojiSearch(event.target.value)}
+                        placeholder="Buscar emoji…"
+                        aria-label="Buscar emoji"
+                        className="box-border min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEmojiOpen(false)}
+                        aria-label="Fechar emojis"
+                        className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    {visibleEmojiCategories.length === 0 ? (
+                      <p className="p-3 text-sm font-semibold text-tinta/65">
+                        Nenhum emoji com esse nome.
+                      </p>
+                    ) : (
+                      visibleEmojiCategories.map((category) => (
+                        <div key={category.label} className="mt-3">
+                          <p className="text-xs font-extrabold uppercase tracking-wide text-tinta/55">
+                            {category.label}
+                          </p>
+                          <div className="mt-1 grid grid-cols-8 gap-0.5">
+                            {category.emojis.map((item) => (
+                              <button
+                                key={`${category.label}-${item.emoji}`}
+                                type="button"
+                                title={item.name}
+                                aria-label={`Inserir emoji ${item.name}`}
+                                onClick={() => insertEmoji(item.emoji)}
+                                className="flex h-10 items-center justify-center rounded-xl text-xl transition hover:scale-110 hover:bg-sol-100"
+                              >
+                                {item.emoji}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {attachOpen && (
+                  <div className="absolute bottom-full left-3 z-30 mb-2 w-[min(18rem,calc(100vw-2rem))] rounded-3xl border border-[#0E2E3E]/12 bg-white p-2 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4">
+                    <p className="px-2 pb-1 pt-1 text-xs font-extrabold uppercase tracking-wide text-tinta/55">
+                      Anexar à conversa
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachOpen(false);
+                        setEmojiOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
+                    >
+                      <span className="text-xl" aria-hidden="true">😀</span>
+                      <span>
+                        Emoji
+                        <span className="block text-xs font-semibold text-tinta/60">
+                          Inserir na mensagem
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
+                    >
+                      <span className="text-xl" aria-hidden="true">📷</span>
+                      <span>
+                        Foto ou vídeo
+                        <span className="block text-xs font-semibold text-tinta/60">
+                          Foto até 8 MB · vídeo até 15 MB
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openSavedPicker}
+                      className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
+                    >
+                      <span className="text-xl" aria-hidden="true">🎼</span>
+                      <span>
+                        Estudo / arranjo
+                        <span className="block text-xs font-semibold text-tinta/60">
+                          Enviar um estudo salvo do estúdio
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
+                  className="hidden"
+                  aria-label="Escolher foto ou vídeo"
+                  onChange={(event) => {
+                    chooseFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+
+                {pendingFile && (
+                  <div className="mb-2 flex min-w-0 items-center gap-3 rounded-3xl border border-[#0E2E3E]/12 bg-creme p-2.5">
+                    {pendingFile.kind === "photo" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={pendingFile.url}
+                        alt="Prévia da foto escolhida"
+                        className="h-14 w-14 shrink-0 rounded-2xl object-cover"
+                      />
+                    ) : (
+                      <video
+                        src={pendingFile.url}
+                        className="h-14 w-20 shrink-0 rounded-2xl bg-black object-cover"
+                        preload="metadata"
+                        muted
+                        playsInline
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-extrabold">{pendingFile.file.name}</p>
+                      <p className="text-xs font-semibold text-tinta/60">
+                        {pendingFile.kind === "photo" ? "Foto" : "Vídeo"} ·{" "}
+                        {formatBytes(pendingFile.file.size)}
+                        {uploadProgress !== null ? ` · enviando ${uploadProgress}%` : " · pronta para enviar"}
+                      </p>
+                      {uploadProgress !== null && (
+                        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white">
+                          <div
+                            className="h-full rounded-full bg-sol transition-all"
+                            style={{ width: `${uploadProgress}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={removePendingFile}
+                      disabled={sending}
+                      aria-label="Remover arquivo escolhido"
+                      className="shrink-0 rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold disabled:opacity-40"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex min-w-0 items-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachOpen((value) => !value);
+                      setEmojiOpen(false);
+                    }}
+                    aria-expanded={attachOpen}
+                    aria-label="Anexar emoji, foto, vídeo ou estudo"
+                    title="Anexar"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl font-extrabold text-lago transition hover:-translate-y-0.5"
+                  >
+                    ＋
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmojiOpen((value) => !value);
+                      setAttachOpen(false);
+                    }}
+                    aria-expanded={emojiOpen}
+                    aria-label="Escolher emoji"
+                    title="Emojis"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5"
+                  >
+                    😀
+                  </button>
                   <label className="sr-only" htmlFor="chat-draft">
                     Mensagem para {activePerson.displayName}
                   </label>
                   <textarea
+                    ref={draftRef}
                     id="chat-draft"
                     value={draft}
                     onChange={(event) => setDraft(event.target.value.slice(0, BODY_MAX))}
@@ -725,16 +1470,24 @@ export default function ChatPanel({
                       }
                     }}
                     rows={2}
-                    placeholder="Escreva sua mensagem… (Enter envia)"
+                    placeholder={
+                      pendingFile
+                        ? "Legenda opcional… (Enter envia)"
+                        : "Escreva sua mensagem… (Enter envia)"
+                    }
                     className="min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-[0.95rem] font-semibold outline-none focus:border-lago"
                   />
                   <button
                     type="button"
                     onClick={sendMessage}
-                    disabled={sending || draft.trim().length === 0}
+                    disabled={sending || (!draft.trim() && !pendingFile)}
                     className="shrink-0 rounded-full bg-sol px-4 py-3 font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:px-5"
                   >
-                    {sending ? "Enviando…" : "Enviar"}
+                    {sending
+                      ? uploadProgress !== null
+                        ? `${uploadProgress}%`
+                        : "Enviando…"
+                      : "Enviar"}
                   </button>
                 </div>
                 <p className="mt-1.5 text-right text-xs font-semibold text-tinta/50">
@@ -753,6 +1506,234 @@ export default function ChatPanel({
           )}
         </section>
       </div>
+      {lightbox?.attachment && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.attachment.kind === "photo" ? "Foto da conversa" : "Vídeo da conversa"}
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="max-h-full w-full max-w-3xl overflow-y-auto rounded-[2rem] bg-white p-3 shadow-2xl sm:p-4"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <p className="min-w-0 truncate font-extrabold">
+                {lightbox.attachment.kind === "photo" ? "📷" : "🎬"}{" "}
+                {lightbox.attachment.fileName}
+              </p>
+              <button
+                type="button"
+                onClick={() => setLightbox(null)}
+                aria-label="Fechar"
+                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+              >
+                ✕ Fechar
+              </button>
+            </div>
+            {lightbox.attachment.kind === "photo" ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={lightbox.attachment.url}
+                alt="Foto enviada na conversa"
+                className="max-h-[75dvh] w-full rounded-3xl object-contain"
+              />
+            ) : (
+              <video
+                src={lightbox.attachment.url}
+                className="max-h-[75dvh] w-full rounded-3xl bg-black"
+                controls
+                autoPlay
+                playsInline
+              />
+            )}
+            <p className="mt-2 text-xs font-semibold text-tinta/55">
+              {formatBytes(lightbox.attachment.sizeBytes)} · visível só para vocês dois
+            </p>
+          </div>
+        </div>
+      )}
+
+      {savedPickerOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enviar estudo salvo"
+          onClick={() => setSavedPickerOpen(false)}
+        >
+          <div
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-2xl sm:rounded-[2rem]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-2xl text-lago">Enviar estudo</h3>
+                <p className="mt-1 text-sm font-semibold text-tinta/65">
+                  Escolha um arranjo salvo do estúdio. Vai uma cópia do momento
+                  do envio, só para {activePerson?.displayName ?? "a outra pessoa"}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSavedPickerOpen(false)}
+                aria-label="Fechar"
+                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+              >
+                ✕
+              </button>
+            </div>
+            {savedLoading ? (
+              <p className="mt-4 font-semibold text-tinta/65">Carregando seus estudos…</p>
+            ) : savedError ? (
+              <div className="mt-4 rounded-3xl bg-sol-100 p-4">
+                <p className="font-bold text-sol-700">{savedError}</p>
+                <button
+                  type="button"
+                  onClick={openSavedPicker}
+                  className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                >
+                  Tentar de novo
+                </button>
+              </div>
+            ) : savedArrangements.length === 0 ? (
+              <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
+                Nenhum estudo salvo ainda. Salve uma composição no estúdio
+                musical e ela aparece aqui para enviar.
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2">
+                {savedArrangements.map((song) => (
+                  <li
+                    key={song.id}
+                    className="flex min-w-0 items-center gap-3 rounded-3xl border border-[#0E2E3E]/10 bg-creme/70 p-3"
+                  >
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lago text-xl text-creme" aria-hidden="true">
+                      🎼
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-extrabold">{song.title}</span>
+                      <span className="block text-xs font-semibold text-tinta/60">
+                        {song.bpm} BPM · {song.arrangement.sections?.length ?? 0} partes
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => sendSavedArrangement(song)}
+                      className="shrink-0 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-40"
+                    >
+                      Enviar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {draft.trim() && (
+              <p className="mt-3 text-xs font-semibold text-tinta/55">
+                O texto escrito na conversa vai junto como recado do estudo.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {arrangementShare && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Estudo ${arrangementShare.title}`}
+          onClick={() => {
+            stopArrangement();
+            setArrangementShare(null);
+          }}
+        >
+          <div
+            className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-2xl sm:rounded-[2rem]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-sol-700">
+                  🎼 Estudo privado
+                </p>
+                <h3 className="mt-0.5 break-words font-display text-3xl leading-tight text-lago">
+                  {arrangementShare.title}
+                </h3>
+                <p className="mt-1 text-sm font-semibold text-tinta/65">
+                  {arrangementShare.bpm} BPM
+                  {arrangementShare.sender
+                    ? ` · enviado por ${arrangementShare.sender.displayName}`
+                    : ""}
+                  {" · "}cópia do momento do envio
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopArrangement();
+                  setArrangementShare(null);
+                }}
+                aria-label="Fechar estudo"
+                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+              >
+                ✕ Fechar
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={playArrangement}
+              className="mt-4 w-full rounded-full bg-sol px-5 py-3 font-extrabold text-white transition hover:-translate-y-0.5 sm:w-auto"
+            >
+              {arrangementPlaying ? "■ Parar" : "▶ Ouvir o arranjo"}
+            </button>
+
+            <div className="mt-4 space-y-2">
+              {arrangementShare.arrangement.sections.map((section, index) => {
+                const voices = Object.keys(section.tracks);
+                const chords = [
+                  ...new Set(
+                    Object.values(section.tracks).flatMap(
+                      (track) => track?.composition?.chords?.filter(Boolean) ?? [],
+                    ),
+                  ),
+                ];
+                return (
+                  <div
+                    key={`${section.id}-${index}`}
+                    className="rounded-3xl border border-[#0E2E3E]/10 bg-creme/70 p-3.5"
+                  >
+                    <p className="font-extrabold">
+                      {index + 1}. {section.name}
+                      <span className="ml-2 text-xs font-bold text-tinta/55">
+                        {section.bars} {section.bars === 1 ? "compasso" : "compassos"}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-tinta/70">
+                      {voices.length
+                        ? voices
+                            .map((voice) => voice.charAt(0).toUpperCase() + voice.slice(1))
+                            .join(" · ")
+                        : "Sem naipes nesta parte"}
+                    </p>
+                    {chords.length > 0 && (
+                      <p className="mt-1 text-xs font-bold text-lago">
+                        Acordes: {chords.join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-xs font-semibold text-tinta/55">
+              Este estudo só abre para quem enviou e para quem recebeu.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

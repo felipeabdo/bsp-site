@@ -9,13 +9,15 @@ export const dynamic = "force-dynamic";
 export default async function ConversasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ com?: string }>;
+  searchParams: Promise<{ com?: string; conversa?: string }>;
 }) {
   const user = await getCurrentUser();
   if (!user) redirect("/entrar");
 
-  const { com } = await searchParams;
+  const { com, conversa } = await searchParams;
   const initialUserId = com && /^\d+$/.test(com) ? Number(com) : null;
+  const initialConversationId =
+    conversa && /^\d+$/.test(conversa) ? Number(conversa) : null;
 
   return (
     <section className="section-pad py-8 sm:py-12">
@@ -26,7 +28,7 @@ export default async function ConversasPage({
           privadas: só você e a outra pessoa veem a conversa.
         </p>
         <div className="mt-6 min-w-0 max-w-full">
-          <ChatPanel currentUserId={user.id} initialUserId={initialUserId} />
+          <ChatPanel currentUserId={user.id} initialUserId={initialUserId} initialConversationId={initialConversationId} />
         </div>
       </div>
     </section>

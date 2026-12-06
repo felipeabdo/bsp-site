@@ -3,15 +3,96 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+export type NotificationKind = "aviso" | "mensagem" | "foto" | "video" | "estudo";
+
+export type NotificationAuthor = {
+  id: number;
+  memberId: string;
+  displayName: string;
+  category: string;
+  instrument: string | null;
+  hasPortrait: boolean;
+  photoVersion: number;
+};
+
 export type NotificationItem = {
   id: number;
   title: string;
   body: string;
   audienceLabel: string;
   authorName: string | null;
+  author?: NotificationAuthor | null;
+  kind?: NotificationKind;
+  linkUrl?: string | null;
+  conversationId?: number | null;
+  messageId?: number | null;
   createdAt: string;
   readAt: string | null;
 };
+
+export const NOTIFICATION_KIND_LABEL: Record<NotificationKind, string> = {
+  aviso: "Aviso",
+  mensagem: "Mensagem",
+  foto: "Foto",
+  video: "Vídeo",
+  estudo: "Estudo",
+};
+
+const NOTIFICATION_KIND_ICON: Record<NotificationKind, string> = {
+  aviso: "📣",
+  mensagem: "💬",
+  foto: "📷",
+  video: "🎬",
+  estudo: "🎼",
+};
+
+function kindOf(item: NotificationItem): NotificationKind {
+  return item.kind ?? "aviso";
+}
+
+function initialsOf(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  return `${words[0][0] ?? "?"}${words.length > 1 ? words[words.length - 1][0] ?? "" : ""}`.toLocaleUpperCase("pt-BR");
+}
+
+/** Foto de quem enviou, com selo do tipo; aviso da administração ganha ícone. */
+function NotificationAvatar({ item }: { item: NotificationItem }) {
+  const kind = kindOf(item);
+  const author = item.author;
+  const src = author?.hasPortrait
+    ? `/api/photo/${author.memberId}/portrait?v=${author.photoVersion}`
+    : null;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showPhoto = src !== null && failedSrc !== src;
+  return (
+    <span className="relative shrink-0" aria-hidden="true">
+      <span
+        className={`flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-[#0E2E3E]/15 font-extrabold ${
+          showPhoto ? "bg-lago-100" : "bg-lago text-creme"
+        }`}
+      >
+        {showPhoto ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt=""
+            className="block h-full w-full object-cover object-center"
+            loading="lazy"
+            onError={() => setFailedSrc(src)}
+          />
+        ) : author ? (
+          <span className="text-sm leading-none">{initialsOf(author.displayName)}</span>
+        ) : (
+          <span className="text-lg leading-none">{NOTIFICATION_KIND_ICON[kind]}</span>
+        )}
+      </span>
+      <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-sol-100 text-[0.65rem] leading-none">
+        {NOTIFICATION_KIND_ICON[kind]}
+      </span>
+    </span>
+  );
+}
 
 const POLL_MS = 30000;
 
@@ -192,25 +273,31 @@ export default function NotificationBell() {
                 {items.map((item) => (
                   <li key={item.id} className="border-b border-[#0E2E3E]/10 last:border-b-0">
                     <Link
-                      href="/notificacoes"
+                      href={item.linkUrl ?? "/notificacoes"}
                       onClick={() => {
                         markOne(item);
                         setOpen(false);
                       }}
                       className={`block px-4 py-3 hover:bg-sol-100 ${item.readAt ? "" : "bg-sol-100/60"}`}
                     >
-                      <span className="flex items-start gap-2">
-                        {!item.readAt && (
-                          <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-sol" aria-label="Não lida" />
-                        )}
-                        <span className="min-w-0">
-                          <span className="block truncate font-extrabold">{item.title}</span>
+                      <span className="flex min-w-0 items-start gap-3">
+                        <NotificationAvatar item={item} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline gap-2">
+                            <span className="min-w-0 flex-1 truncate font-extrabold">{item.title}</span>
+                            <span className="shrink-0 rounded-full bg-lago/10 px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-lago">
+                              {NOTIFICATION_KIND_LABEL[kindOf(item)]}
+                            </span>
+                          </span>
                           <span className="line-clamp-2 block text-sm text-tinta/75">{item.body}</span>
                           <span className="mt-0.5 block text-xs font-semibold text-tinta/50">
                             {formatWhen(item.createdAt)}
-                            {item.authorName ? ` · ${item.authorName}` : ""}
+                            {!item.readAt ? " · não lida" : ""}
                           </span>
                         </span>
+                        {!item.readAt && (
+                          <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-sol" aria-label="Não lida" />
+                        )}
                       </span>
                     </Link>
                   </li>
@@ -233,7 +320,34 @@ export default function NotificationBell() {
 }
 
 /** Lista completa da página /notificacoes, com leitura individual e em lote. */
+type NotificationFilter = "todas" | "mensagens" | "midia" | "estudos" | "avisos";
+
+const NOTIFICATION_FILTERS: { id: NotificationFilter; label: string }[] = [
+  { id: "todas", label: "Todas" },
+  { id: "mensagens", label: "Mensagens" },
+  { id: "midia", label: "Fotos e vídeos" },
+  { id: "estudos", label: "Estudos" },
+  { id: "avisos", label: "Avisos" },
+];
+
+function matchesFilter(item: NotificationItem, filter: NotificationFilter) {
+  const kind = kindOf(item);
+  switch (filter) {
+    case "mensagens":
+      return kind === "mensagem";
+    case "midia":
+      return kind === "foto" || kind === "video";
+    case "estudos":
+      return kind === "estudo";
+    case "avisos":
+      return kind === "aviso";
+    default:
+      return true;
+  }
+}
+
 export function NotificationList() {
+  const [filter, setFilter] = useState<NotificationFilter>("todas");
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -341,34 +455,85 @@ export function NotificationList() {
         )}
       </div>
 
-      {items.length === 0 ? (
+      <div
+        className="flex flex-wrap gap-2 border-b border-[#0E2E3E]/10 px-5 py-3"
+        role="group"
+        aria-label="Filtrar notificações por tipo"
+      >
+        {NOTIFICATION_FILTERS.map((option) => {
+          const total = items.filter((item) => matchesFilter(item, option.id)).length;
+          const active = filter === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setFilter(option.id)}
+              aria-pressed={active}
+              className={`rounded-full px-3.5 py-1.5 text-sm font-extrabold transition ${
+                active
+                  ? "bg-lago text-creme"
+                  : "border border-[#0E2E3E]/20 bg-white hover:bg-sol-100"
+              }`}
+            >
+              {option.label} · {total}
+            </button>
+          );
+        })}
+      </div>
+
+      {items.filter((item) => matchesFilter(item, filter)).length === 0 ? (
         <p className="p-6 font-semibold text-tinta/70">
-          Nenhuma notificação ainda. Quando a administração enviar um aviso para você,
-          ele aparece aqui e no sino do cabeçalho.
+          {items.length === 0
+            ? "Nenhuma notificação ainda. Mensagens, fotos, vídeos, estudos e avisos para você aparecem aqui e no sino do cabeçalho."
+            : "Nenhuma notificação desse tipo por aqui."}
         </p>
       ) : (
         <ul>
-          {items.map((item) => (
+          {items
+            .filter((item) => matchesFilter(item, filter))
+            .map((item) => (
             <li
               key={item.id}
               className={`border-b border-[#0E2E3E]/10 p-5 last:border-b-0 ${
                 item.readAt ? "" : "bg-sol-100/60"
               }`}
             >
-              <div className="flex items-start gap-3">
-                {!item.readAt && (
-                  <span className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-sol" aria-label="Não lida" />
-                )}
+              <div className="flex min-w-0 items-start gap-3">
+                <NotificationAvatar item={item} />
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-extrabold">{item.title}</h3>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h3 className="min-w-0 font-extrabold">{item.title}</h3>
+                    <span className="shrink-0 rounded-full bg-lago/10 px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-lago">
+                      {NOTIFICATION_KIND_LABEL[kindOf(item)]}
+                    </span>
+                    {!item.readAt && (
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-sol" aria-label="Não lida" />
+                    )}
+                  </div>
                   <p className="mt-1 whitespace-pre-wrap break-words text-[0.95rem] text-tinta/85">
                     {item.body}
                   </p>
                   <p className="mt-2 text-xs font-semibold text-tinta/50">
                     {formatWhen(item.createdAt)}
-                    {item.authorName ? ` · enviado por ${item.authorName}` : ""} ·{" "}
-                    {item.audienceLabel}
+                    {kindOf(item) === "aviso"
+                      ? `${item.authorName ? ` · enviado por ${item.authorName}` : ""} · ${item.audienceLabel}`
+                      : ""}
                   </p>
+                  {item.linkUrl && (
+                    <Link
+                      href={item.linkUrl}
+                      onClick={() => markOne(item)}
+                      className="mt-2.5 inline-block rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition hover:-translate-y-0.5"
+                    >
+                      {kindOf(item) === "estudo"
+                        ? "Abrir conversa e estudo"
+                        : kindOf(item) === "foto"
+                          ? "Ver foto na conversa"
+                          : kindOf(item) === "video"
+                            ? "Ver vídeo na conversa"
+                            : "Abrir conversa"}
+                    </Link>
+                  )}
                 </div>
                 {!item.readAt && (
                   <button

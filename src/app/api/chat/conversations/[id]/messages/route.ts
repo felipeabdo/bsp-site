@@ -9,6 +9,7 @@ import {
   markConversationRead,
   parsePositiveInt,
   sendChatMessage,
+  shareSavedCompositionInConversation,
 } from "@/lib/communications";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +40,7 @@ export async function GET(req: Request, context: Context) {
   const limit = parsePositiveInt(url.searchParams.get("limit") ?? undefined) ?? undefined;
 
   const [messages, other] = await Promise.all([
-    listMessages(conversationId, { afterId, since, limit }),
+    listMessages(conversationId, { afterId, since, limit, viewerId: user.id }),
     getPerson(access.otherId),
   ]);
   await markConversationRead(conversationId, user.id);
@@ -57,6 +58,18 @@ export async function POST(req: Request, context: Context) {
   if (!access.ok) return json({ error: access.error }, access.status);
 
   const body = await readBody(req);
+  if (body.kind === "arrangement") {
+    const compositionId = parsePositiveInt(body.compositionId);
+    if (!compositionId) return json({ error: "Escolha um estudo salvo para enviar." }, 400);
+    const result = await shareSavedCompositionInConversation({
+      conversationId,
+      sender: user,
+      compositionId,
+      note: body.body ?? null,
+    });
+    if (!result.ok) return json({ error: result.error }, result.status);
+    return json({ message: result.message }, 201);
+  }
   const text = cleanText(body.body, CHAT_BODY_MAX);
   if (!text) {
     return json(
