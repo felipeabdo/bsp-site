@@ -1,4 +1,6 @@
 import { and, eq } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { db } from "@/db";
 import { musicInstrumentSettings, musicSoundSamples } from "@/db/schema";
 import { INSTRUMENTS, type Voice } from "@/lib/music";
@@ -23,9 +25,25 @@ async function adminError() {
   const user = await getCurrentUser();
   return isMusicAdmin(user) ? null : json({ error: "Apenas administradores autorizados podem gerenciar gravações." }, user ? 403 : 401);
 }
+const GUIRA_BUNDLED_FILES: Record<string, string> = {
+  "sound-1": "1 tempo curto seco.wav",
+  "sound-2": "2 tempos arrastado.wav",
+};
+
+function isGuiraBaseSlot(target: { voice: Voice; slotId: string }) {
+  return target.voice === "guira" && target.slotId in GUIRA_BUNDLED_FILES;
+}
+
 export async function GET(_req: Request, ctx: Ctx) {
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
+  // Guira: os dois sons reais aprovados são embarcados no repositório
+  // e têm prioridade sobre qualquer sample antigo guardado no banco
+  // publicado (era a textura antiga do kit CC0 que soava lá).
+  if (isGuiraBaseSlot(target)) {
+    const bytes = await readFile(join(process.cwd(), "public", "audio", "guira", GUIRA_BUNDLED_FILES[target.slotId]));
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "audio/wav", "Content-Length": String(bytes.byteLength), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+  }
   const [row] = await db.select({ data: musicSoundSamples.sampleData, mime: musicSoundSamples.sampleMime, name: musicSoundSamples.sampleName })
     .from(musicSoundSamples).where(and(eq(musicSoundSamples.voice, target.voice), eq(musicSoundSamples.slotId, target.slotId))).limit(1);
   if (row) {
@@ -48,6 +66,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (denied) return denied;
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
+  if (isGuiraBaseSlot(target)) return json({ error: "Os sons seco e arrastado da Guira são fixos e embarcados no site; não podem ser trocados pelo editor." }, 409);
   let form: FormData;
   try { form = await req.formData(); } catch { return json({ error: "Envie um arquivo de áudio válido." }, 400); }
   const file = form.get("file");
@@ -67,6 +86,7 @@ export async function DELETE(_req: Request, ctx: Ctx) {
   if (denied) return denied;
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
+  if (isGuiraBaseSlot(target)) return json({ error: "Os sons seco e arrastado da Guira são fixos e embarcados no site; não podem ser removidos pelo editor." }, 409);
   await db.delete(musicSoundSamples).where(and(eq(musicSoundSamples.voice, target.voice), eq(musicSoundSamples.slotId, target.slotId)));
   if (target.slotId === "sound-1") await db.update(musicInstrumentSettings)
     .set({ sampleData: null, sampleMime: null, sampleName: null, updatedAt: new Date() })

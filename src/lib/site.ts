@@ -44,7 +44,7 @@ export const INSTRUMENT_OPTIONS = [
   "Repinique",
   "Timbal",
   "Caixa",
-  "Guira / Ganzá",
+  "Guira",
   "Percussão geral",
   "Guitarra",
   "Baixo",

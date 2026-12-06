@@ -128,7 +128,7 @@ export default function PrivateAssignments() {
   }
 
   function renderGuiraPattern(slot: SoundSlot, isPlaying: boolean) {
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Reco-reco · seco ocupa 1 dos 16 tempos · arrasto ocupa 2 dos 16 tempos</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Guira · seco ocupa 1 dos 16 tempos · arrasto ocupa 2 dos 16 tempos</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
       const event = slot.guiraEvents?.[index * 3] ?? 0;
       const isContinuation = index > 0 && (slot.guiraEvents?.[(index - 1) * 3] ?? 0) === 2;
       const active = isPlaying && step === index;

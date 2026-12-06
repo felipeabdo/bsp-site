@@ -67,7 +67,7 @@ export function ProfileForm({ user }: { user: U }) {
     whatsapp: v(user.whatsapp), showContact: user.showContact, address: v(user.address), city: v(user.city),
     state: v(user.state), zip: v(user.zip), emergencyName: v(user.emergencyName), emergencyPhone: v(user.emergencyPhone),
     bloodType: v(user.bloodType), shirtSize: v(user.shirtSize), category: user.category, leftYear: user.leftYear ? String(user.leftYear) : "",
-    instrument: v(user.instrument), instagram: v(user.instagram), bio: v(user.bio),
+    instrument: v(user.instrument) === "Guira / Ganzá" ? "Guira" : v(user.instrument), instagram: v(user.instagram), bio: v(user.bio),
   });
   const [msg, setMsg] = useState({ ok: true, text: "" });
   const [saving, setSaving] = useState(false);

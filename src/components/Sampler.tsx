@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, recoRecoSampleOnsetSeconds, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, guiraSampleOnsetSeconds, guiraSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -186,7 +186,7 @@ function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, v
     gain.gain.linearRampToValueAtTime(0.0001, at + maxDurationSeconds);
   }
   source.connect(gain); gain.connect(out);
-  // Pula o silêncio inicial do wav do reco-reco (seco: ~57 ms) para
+  // Pula o silêncio inicial do wav da Guira (seco: ~57 ms) para
   // o ataque cair no passo, sem o arrasto seguinte parecer adiantado.
   source.start(at, Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001)));
   const stopAfter = maxDurationSeconds && maxDurationSeconds > 0 ? maxDurationSeconds : slot.samplePlayback.durationSeconds;
@@ -392,7 +392,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     const pending = samplePromisesRef.current.get(key); if (pending) return pending;
     const task = (async () => {
       try {
-        const response = await fetch(`/api/music/${voice}/sounds/${slotId}/sample`, { cache: "no-store" });
+        const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "no-store" });
         if (!response.ok) return null;
         const bytes = await response.arrayBuffer();
         const decoded = await ctx.decodeAudioData(bytes.slice(0));
@@ -457,8 +457,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const slot = config.soundSlots.find((item) => item.id === (event === 2 ? "sound-2" : "sound-1")) ?? master;
               const stepSeconds = 60 / bpmRef.current / 4;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slot.id}`) : null;
-              if (sample) playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), recoRecoSampleOnsetSeconds(slot.id));
-              else playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
+              if (sample) playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), guiraSampleOnsetSeconds(slot.id));
             }
           } else for (const sound of config.soundSlots) {
             const velocity = sound.pattern[currentStep] ?? 0;

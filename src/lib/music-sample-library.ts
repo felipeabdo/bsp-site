@@ -181,18 +181,8 @@ export const PUBLIC_CC0_SAMPLES: PublicCc0Sample[] = [
     durationSeconds: 0.50,
   },
 
-  // RECO-RECO: textura real CC0 de raspagem. O ataque seco usa um recorte
-  // curto da gravação; o arrasto sustenta/repete a mesma textura pelo tempo
-  // escolhido no sequenciador.
-  {
-    key: "reco-reco-texture-andrescompovigo",
-    voice: "guira",
-    title: "Reco-reco · raspagem real",
-    creator: "andrescompovigo",
-    sourceUrl: "https://freesound.org/people/andrescompovigo/sounds/219634/",
-    audioUrl: "https://cdn.freesound.org/samples/andrescompovigo/3172b105021b09a480c2a340b7330673f330c2c6.wav",
-    durationSeconds: 15.0,
-  },
+  // Guira: sem entrada no kit CC0. Os dois sons reais aprovados
+  // (seco/arrastado) são embarcados em public/audio/guira.
 
   // AGOGÔ: real high and low bell strikes from an acoustic agogo sample set.
   {
@@ -356,4 +346,4 @@ export const MELODIC_CC0_CANDIDATES: MelodicCc0Candidate[] = [];
  * Vozes sem sample CC0 importável nesta biblioteca: timbal (sem gravação
  * compatível) e voz (sem sample real; continua síntese/só ao vivo).
  */
-export const CC0_SAMPLE_MISSING_VOICES: Voice[] = ["timbal", "voz"];
+export const CC0_SAMPLE_MISSING_VOICES: Voice[] = ["guira", "timbal", "voz"];

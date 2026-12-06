@@ -89,7 +89,7 @@ export const INSTRUMENTS: Instrument[] = [
   },
   {
     id: "guira",
-    name: "Reco-reco",
+    name: "Guira",
     family: "Percussão · raspagem",
     role: "A textura e o arrasto",
     detail:
@@ -240,19 +240,32 @@ export const INSPIRATIONS = [
 export type SynthWaveform = "sine" | "triangle" | "sawtooth" | "square";
 export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
 
-// Onset real dentro de cada wav do reco-reco (medido nos arquivos de
+// Sons reais da Guira, embarcados no repositório para o site
+// publicado tocar exatamente os mesmos wavs aprovados localmente.
+// Antes eles existiam só no banco local; no banco publicado os slots
+// guardavam a textura antiga do kit CC0, e era ela que soava.
+export const GUIRA_SAMPLE_URLS: Record<string, string> = {
+  "sound-1": "/audio/guira/1%20tempo%20curto%20seco.wav",
+  "sound-2": "/audio/guira/2%20tempos%20arrastado.wav",
+};
+
+export function guiraSampleUrl(voice: Voice, slotId: string): string | null {
+  return voice === "guira" ? GUIRA_SAMPLE_URLS[slotId] ?? null : null;
+}
+
+// Onset real dentro de cada wav da Guira (medido nos arquivos de
 // 04-Musicas/souncraft): o seco tem ~57 ms de silêncio antes do
 // transiente, enquanto o arrasto já começa a raspar em ~2 ms.
 // Sem pular esse silêncio, o seco soa ~55 ms atrasado e o arrasto
 // seguinte parece entrar adiantado (ex.: intervalo 4->5 encurta).
 // A reprodução pula esse trecho inicial para o ataque cair no passo.
-export const RECO_RECO_SAMPLE_ONSET_SECONDS: Record<string, number> = {
+export const GUIRA_SAMPLE_ONSET_SECONDS: Record<string, number> = {
   "sound-1": 0.057, // "1 tempo curto seco.wav"
   "sound-2": 0.002, // "2 tempos arrastado.wav"
 };
 
-export function recoRecoSampleOnsetSeconds(slotId: string): number {
-  return RECO_RECO_SAMPLE_ONSET_SECONDS[slotId] ?? 0;
+export function guiraSampleOnsetSeconds(slotId: string): number {
+  return GUIRA_SAMPLE_ONSET_SECONDS[slotId] ?? 0;
 }
 
 export type SoundSlot = {
@@ -442,7 +455,7 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
         guiraEvents: Array.isArray(item.guiraEvents)
           ? Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 ? item.guiraEvents[i] as number : 0)
           : Array(48).fill(0),
-        // Duração NÃO é configurável no reco-reco: seco = 1 dos 16
+        // Duração NÃO é configurável na Guira: seco = 1 dos 16
         // passos (0,25 tempo de compasso) e arrasto = 2 dos 16 passos
         // (0,5 tempo de compasso). Qualquer duração salva antes
         // (ex.: arrasto de 2 tempos de compasso = 8 passos) é ignorada.
@@ -462,7 +475,7 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
   const rawItems = Array.isArray(value) ? value as Partial<SoundSlot>[] : [];
   const rawDry = rawItems.find((slot) => slot?.id === existingDry.id) ?? rawItems[0];
   const hasAdvancedEvents = Array.isArray(rawDry?.guiraEvents) && rawDry.guiraEvents.length === 48;
-  // Modelo único do reco-reco: painel de 16 passos, só 2 toques.
+  // Modelo único da Guira: painel de 16 passos, só 2 toques.
   // 1 = seco (ocupa 1 passo), 2 = arrasto (ocupa o passo e o seguinte).
   const cells = Array(16).fill(0);
   if (hasAdvancedEvents) {

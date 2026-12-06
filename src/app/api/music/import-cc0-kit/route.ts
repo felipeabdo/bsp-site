@@ -74,7 +74,7 @@ export async function POST() {
   if (!user) return json({ error: "Entre na sua conta para importar a biblioteca de sons." }, 401);
   if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem importar a biblioteca de sons." }, 403);
 
-  // Só instrumentos melódicos: os sons de percussão (incl. reco-reco) são
+  // Só instrumentos melódicos: os sons de percussão (incl. Guira) são
   // os do Felipe e nunca são trocados por esta importação.
   const melodicSamples = PUBLIC_CC0_SAMPLES.filter(isMelodicCc0Sample);
   // Download and validate the allowlisted files before writing anything to the database.
@@ -98,7 +98,7 @@ export async function POST() {
   }
 
   // Importação só aditiva e idempotente: nenhum sample existente é
-  // apagado (nem percussão, nem reco-reco); reimportar atualiza apenas
+  // apagado (nem percussão, nem Guira); reimportar atualiza apenas
   // os slots do próprio kit, identificados pelo rótulo oficial.
 
   const settingsRows = await db.select().from(musicInstrumentSettings);
@@ -235,7 +235,7 @@ export async function POST() {
     importedCount,
     importedVoices: Array.from(importsByVoice.entries()).map(([voice, count]) => ({ voice, count })),
     missingVoices: CC0_SAMPLE_MISSING_VOICES,
-    note: "Importação aditiva só dos melódicos: nenhum sample existente foi apagado e a percussão (incl. reco-reco) não foi tocada. Baixo, guitarra e metais entram com gravações reais CC0 (pitch conferido). Timbal e voz permanecem em síntese (sem gravação CC0 compatível; voz é só ao vivo).",
+    note: "Importação aditiva só dos melódicos: nenhum sample existente foi apagado e a percussão (incl. Guira) não foi tocada. Baixo, guitarra e metais entram com gravações reais CC0 (pitch conferido). Timbal e voz permanecem em síntese (sem gravação CC0 compatível; voz é só ao vivo).",
     sources: importedSources,
     failures,
   }, importedCount ? 200 : 502);

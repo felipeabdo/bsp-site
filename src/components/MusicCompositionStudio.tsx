@@ -39,7 +39,7 @@ type SavedSong = {
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 
-// Reco-reco no estúdio de composição: só 2 toques.
+// Guira no estúdio de composição: só 2 toques.
 // Seco = 1 dos 16 tempos (pattern 1, sem arrasto). Arrastado = 2 dos
 // 16 tempos (scrapeSteps 2; pattern 1 ao editar, 2 após
 // normalizar uma composição salva) e ocupa o passo em que começa
@@ -67,7 +67,7 @@ function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
 
 // Eventos de reprodução derivados do painel de 16 passos: seco dura
 // 1 passo (0,25 tempo de compasso) e arrastado dura 2 passos (0,5),
-// como as raspadas curta e longa do guirá — o próximo ataque pode
+// como as raspadas curta e longa do Guira — o próximo ataque pode
 // vir logo depois da continuação, sem sobreposição.
 function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
   const guiraEvents = Array(48).fill(0);
@@ -118,7 +118,7 @@ function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
   const soundSlots = instrument.soundSlots.length
     ? instrument.soundSlots.map((slot) => {
         const copied = { ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))], guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined, guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined, synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } };
-        // No estúdio de composição o reco-reco segue o painel de
+        // No estúdio de composição o Guira segue o painel de
         // 16 passos (seco 1 passo, arrastado 2 passos), mesmo que o
         // arranjo público traga arrastos longos do editor avançado.
         return instrument.id === "guira" ? syncGuiraSlot(copied) : copied;
@@ -214,7 +214,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   );
   const currentTrack = activeSection?.tracks[selectedVoice] ?? null;
   const currentSlot = currentTrack?.soundSlots.find((slot) => slot.id === selectedSlotId) ?? currentTrack?.soundSlots[0] ?? null;
-  // O reco-reco tem 2 slots no banco (sound-1 seco, sound-2 arrastado),
+  // O Guira tem 2 slots no banco (sound-1 seco, sound-2 arrastado),
   // mas um só painel de 16 passos: os dois toques vivem no slot mestre
   // sound-1. O padrão do sound-2 é zerado ao normalizar, então editar
   // a grade com ele selecionado perderia os toques ao salvar.
@@ -383,7 +383,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         if (index === 15) {
           // O arrastado ocupa 2 tempos e não cabe no passo 16:
           // volta para silêncio e explica o motivo.
-          setMessage("O arrastado do reco-reco ocupa 2 tempos e não cabe no passo 16. O toque voltou para silêncio — para um arrasto, comece no passo 15.");
+          setMessage("O arrastado da Guira ocupa 2 tempos e não cabe no passo 16. O toque voltou para silêncio — para um arrasto, comece no passo 15.");
           setIsError(false);
           next = 0;
         } else {
@@ -447,7 +447,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   function loadSong(song: SavedSong) {
     stopPreview();
     const normalized = normalizeSongArrangement(song.arrangement);
-    // Reco-reco carregado segue o painel de 16 passos: eventos
+    // Guira carregado segue o painel de 16 passos: eventos
     // derivados do pattern (seco 1 passo, arrastado 2 passos).
     const synced: SongArrangement = {
       mixer: normalized.mixer,
@@ -640,7 +640,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       }
       return { ...section, tracks };
     });
-    setMessage("Base pronta: surdo, caixa, reco-reco, baixo, guitarra e metais nesta parte. Aperte ▶ Arranjo completo e ajuste o que quiser.");
+    setMessage("Base pronta: surdo, caixa, Guira, baixo, guitarra e metais nesta parte. Aperte ▶ Arranjo completo e ajuste o que quiser.");
     setIsError(false);
   }
   useEffect(() => {
@@ -868,7 +868,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           {visibleTab === "grade" && <div className="mt-4">
             {currentTrack.soundSlots.length > 0 ? <>
               {selectedVoice === "guira"
-                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Reco-reco · seco (1 tempo) + arrastado (2 tempos)</span></p>
+                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Guira · seco (1 tempo) + arrastado (2 tempos)</span></p>
                 : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
               {gridSlot && <>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · 16 passos</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
@@ -892,7 +892,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
                   return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateCell(index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value > 0 && !isContinuation} className={`step-pad ${cellClass} ${playing ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
                 })}</div>
                 {selectedVoice === "guira" ? <div className="mt-4 rounded-xl bg-areia p-3">
-                  <p className="text-xs font-extrabold text-lago">Reco-reco · só 2 toques</p>
+                  <p className="text-xs font-extrabold text-lago">Guira · só 2 toques</p>
                   <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 dos 16 tempos) → <strong>arrastado</strong> (2 dos 16 tempos) → silêncio. O arrastado ocupa o passo clicado e o próximo — o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque (no celular, a seta ⤵/⤴ mostra quando ele continua na linha de baixo). No passo 16 só cabe o seco, porque não há um 17º passo.</p>
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span>□ Silêncio</span><span className="text-lago">■ Seco · 1 tempo</span><span className="text-sol-700">■ Arrastado · 2 tempos</span></div>
                 </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento.</p>}
