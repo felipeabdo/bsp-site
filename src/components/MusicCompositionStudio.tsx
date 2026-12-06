@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type WheelEvent as ReactWheelEvent } from "react";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import {
@@ -289,74 +289,22 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [isError, setIsError] = useState(false);
   const stopPreviewRef = useRef<MusicPreviewHandle | null>(null);
   const mixerCloseRef = useRef<HTMLButtonElement | null>(null);
-  const compositionRef = useRef<HTMLElement | null>(null);
-  const transportRef = useRef<HTMLDivElement | null>(null);
-  const transportSentinelRef = useRef<HTMLDivElement | null>(null);
   const transportCompactRef = useRef(false);
-  // Transporte compacto ao rolar: a sentinela fica logo antes do box
-  // sticky e não muda de posição quando o box encolhe. Entrar no modo
-  // compacto exige rolar 56px além do ponto em que o box gruda; sair
-  // exige voltar até 16px desse ponto. Essa histerese de 40px evita
-  // oscilação na fronteira. Só a classe muda: nenhum controle é
-  // remontado, então foco e valor de nome/BPM são preservados.
-  useEffect(() => {
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const sentinel = transportSentinelRef.current;
-      const transport = transportRef.current;
-      if (!sentinel || !transport) return;
-      let next = false;
-      if (!window.matchMedia("(max-width: 639.98px)").matches) {
-        const stickyTop = Number.parseFloat(window.getComputedStyle(transport).top) || 130;
-        const sentinelTop = sentinel.getBoundingClientRect().top;
-        next = transportCompactRef.current
-          ? sentinelTop < stickyTop - 16
-          : sentinelTop < stickyTop - 56;
-      }
-      if (next !== transportCompactRef.current) {
-        transportCompactRef.current = next;
-        setTransportCompact(next);
-      }
-    };
-    const schedule = () => {
-      if (!frame) frame = window.requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
-    return () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-    };
-  }, []);
-  // Publica a altura real do box azul numa variável CSS. A coluna
-  // Estrutura/Instrumentos usa esse valor para grudar sempre abaixo
-  // do transporte, inclusive durante a animação para compacto, sem
-  // nunca passar por baixo dele. ResizeObserver acompanha cada
-  // quadro da transição; o resize cobre navegadores sem ele.
-  useEffect(() => {
-    const composition = compositionRef.current;
-    const transport = transportRef.current;
-    if (!composition || !transport) return;
-    const publishTransportSize = () => {
-      const rect = transport.getBoundingClientRect();
-      const stickyTop = Number.parseFloat(window.getComputedStyle(transport).top);
-      composition.style.setProperty("--studio-transport-height", `${rect.height}px`);
-      if (Number.isFinite(stickyTop)) {
-        composition.style.setProperty("--studio-transport-top", `${stickyTop}px`);
-      }
-    };
-    publishTransportSize();
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(publishTransportSize) : null;
-    observer?.observe(transport);
-    window.addEventListener("resize", publishTransportSize);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", publishTransportSize);
-    };
-  }, []);
+  // Transporte compacto ao rolar: quem rola é a região abaixo do box
+  // azul (app-shell), nunca a página por baixo dele. Entrar no modo
+  // compacto exige rolar 56px dentro dessa região; sair exige voltar
+  // até 16px do topo dela. Essa histerese de 40px evita oscilação na
+  // fronteira. Só a classe muda: nenhum controle é remontado, então
+  // foco e valor de nome/BPM são preservados.
+  const handleStudioScroll = (event: ReactUIEvent<HTMLDivElement>) => {
+    if (window.matchMedia("(max-width: 639.98px)").matches) return;
+    const scrollTop = event.currentTarget.scrollTop;
+    const next = transportCompactRef.current ? scrollTop > 16 : scrollTop > 56;
+    if (next !== transportCompactRef.current) {
+      transportCompactRef.current = next;
+      setTransportCompact(next);
+    }
+  };
   // Espelhos síncronos do estado de mixagem: o clique em mute/solo/
   // chip empurra o estado NOVO para o áudio na hora, sem depender
   // do useEffect pós-render nem de closure possivelmente antiga.
@@ -937,10 +885,9 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   ];
   const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : "grade";
 
-  return <section ref={compositionRef} className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
+  return <section className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
     {/* Transporte: sempre visível; compacta ao rolar pelos instrumentos. */}
-    <div ref={transportSentinelRef} className="studio-transport-sentinel" aria-hidden="true" />
-    <div ref={transportRef} id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-3xl bg-tinta p-3 text-creme shadow-lg sm:p-4 ${transportCompact ? "studio-transport-compact" : ""}`}>
+    <div id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-3xl bg-tinta p-3 text-creme shadow-lg sm:p-4 ${transportCompact ? "studio-transport-compact" : ""}`}>
       <div className="studio-transport-main flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="studio-transport-heading min-w-0">
           <h3 id="full-song-title" className="font-display text-xl leading-none sm:text-2xl">Compor uma música inteira</h3>
@@ -1000,6 +947,9 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       {activeVoices.length === 0 && <button type="button" onClick={quickStart} className="studio-transport-base btn btn-sol mt-3">✨ Base pronta — montar os naipes desta parte</button>}
     </div>
 
+    {/* Tudo depois do box azul vive nesta região de rolagem própria,
+        abaixo dele no fluxo: nada pode passar por baixo do box. */}
+    <div className="studio-scroll-region" onScroll={handleStudioScroll}>
     {message && <p role={isError ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
     {laneVoices.length > 0 && <div className="studio-lanes mt-4 overflow-x-auto rounded-3xl border border-tinta/10 bg-white p-3" aria-label="Linha do tempo da música por naipe">
@@ -1247,6 +1197,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       </label>
       <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : "Salvar"}</button>
       <button type="button" onClick={() => document.getElementById("studio-composition-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais ↑</button>
+    </div>
     </div>
   </section>;
 }
