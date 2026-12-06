@@ -1909,10 +1909,17 @@ textarea.input {
 }
 
 /* ---------- Estúdio musical: estação horizontal ---------- */
-/* Transporte sempre visível abaixo do cabeçalho + abas de configurações. */
+/* Transporte sempre visível abaixo do cabeçalho + abas de configurações.
+   A altura real do box é publicada em --studio-transport-height pelo
+   componente; a coluna Estrutura usa esse valor para nunca ficar
+   coberta pelo box, nem na versão normal nem na compacta. */
+.studio-composition {
+  --studio-transport-top: calc(68px + 3.9rem);
+  --studio-transport-height: 21rem;
+}
 .studio-transport {
   position: sticky;
-  top: calc(68px + 3.9rem);
+  top: var(--studio-transport-top);
   z-index: 20;
   transition: padding 0.28s ease, border-radius 0.28s ease, box-shadow 0.28s ease;
 }
@@ -1939,125 +1946,143 @@ textarea.input {
    rodapé, por isso o modo compacto só vale a partir de 640px. */
 @media (min-width: 640px) {
   .studio-transport-compact {
-    padding: 0.55rem 0.7rem !important;
-    border-radius: 1.35rem;
+    padding: 0.38rem 0.55rem !important;
+    border-radius: 1.15rem;
     box-shadow: 0 12px 28px rgba(14, 46, 62, 0.28);
   }
   .studio-transport-compact .studio-transport-main {
-    gap: 0.35rem 0.55rem;
+    gap: 0.25rem 0.45rem;
   }
   .studio-transport-compact .studio-transport-heading {
-    flex: 0 1 12.5rem;
+    flex: 0 1 11.5rem;
   }
   .studio-transport-compact .studio-transport-heading h3 {
-    font-size: 1.02rem;
+    font-size: 0.94rem;
   }
   .studio-transport-compact .studio-transport-meta {
-    margin-top: 0.15rem;
-    font-size: 0.62rem;
-    line-height: 1.15;
+    margin-top: 0.05rem;
+    font-size: 0.58rem;
+    line-height: 1.1;
   }
   .studio-transport-compact .studio-transport-name {
-    flex: 1 1 12rem;
-    max-width: 18rem;
-    font-size: 0.62rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 1 1 13rem;
+    max-width: 17rem;
+    font-size: 0.58rem;
   }
   .studio-transport-compact .studio-transport-name-input {
-    min-height: 2rem;
-    margin-top: 0.1rem;
-    padding: 0.38rem 0.65rem !important;
-    font-size: 0.8rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 1.75rem;
+    margin-top: 0;
+    padding: 0.3rem 0.55rem !important;
+    font-size: 0.76rem;
   }
   .studio-transport-compact .studio-transport-bpm {
-    width: 11.5rem;
-    font-size: 0.62rem;
+    display: grid;
+    grid-template-columns: minmax(3.5rem, 1fr) auto;
+    align-items: center;
+    column-gap: 0.35rem;
+    width: 12rem;
+    font-size: 0.58rem;
   }
   .studio-transport-compact .studio-transport-bpm-label {
-    gap: 0.35rem;
+    grid-column: 1 / -1;
+    gap: 0.28rem;
   }
   .studio-transport-compact .studio-transport-bpm-number {
-    width: 3.4rem;
-    padding: 0.2rem 0.35rem;
-    font-size: 0.8rem;
+    width: 3.1rem;
+    padding: 0.12rem 0.3rem;
+    font-size: 0.76rem;
   }
   .studio-transport-compact .studio-transport-bpm-range {
-    height: 1rem;
-    margin-top: 0.05rem;
+    height: 0.8rem;
+    margin-top: 0;
   }
   .studio-transport-compact .studio-transport-bpm-presets {
-    gap: 0.25rem;
+    gap: 0.2rem;
   }
   .studio-transport-compact .studio-transport-bpm-presets button {
-    min-height: 1.15rem;
-    padding: 0.12rem 0.4rem;
-    font-size: 0.58rem;
+    min-height: 1rem;
+    padding: 0.08rem 0.35rem;
+    font-size: 0.55rem;
   }
   .studio-transport-compact .studio-transport-source,
   .studio-transport-compact .studio-transport-repeat {
-    font-size: 0.62rem;
+    font-size: 0.58rem;
+  }
+  .studio-transport-compact .studio-transport-source {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .studio-transport-compact .studio-transport-source .studio-transport-select {
+    margin-top: 0;
   }
   .studio-transport-compact .studio-transport-select {
-    min-height: 2rem;
-    margin-top: 0.1rem;
-    padding: 0.38rem 0.65rem;
-    font-size: 0.72rem;
+    min-height: 1.75rem;
+    margin-top: 0.05rem;
+    padding: 0.3rem 0.55rem;
+    font-size: 0.68rem;
   }
   .studio-transport-compact .studio-transport-repeat {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.28rem;
   }
   .studio-transport-compact .studio-transport-repeat .studio-transport-select {
     margin-top: 0;
   }
   .studio-transport-compact .studio-transport-actions {
-    flex: 1 1 26rem;
+    flex: 1 1 24rem;
     min-width: 0;
-    gap: 0.35rem;
+    gap: 0.28rem;
   }
   .studio-transport-compact .btn {
-    min-height: 2rem;
-    padding: 0.42rem 0.62rem;
-    font-size: 0.74rem;
+    min-height: 1.75rem;
+    padding: 0.34rem 0.48rem;
+    font-size: 0.69rem;
     box-shadow: 0 5px 14px rgba(14, 46, 62, 0.12);
   }
   .studio-transport-compact .studio-transport-chips {
-    gap: 0.3rem;
-    margin-top: 0.45rem;
+    gap: 0.24rem;
+    margin-top: 0.3rem;
   }
   .studio-transport-compact .studio-transport-chips > span:first-child {
-    font-size: 0.65rem;
+    font-size: 0.6rem;
   }
   .studio-transport-compact [data-transport-chip="true"],
   .studio-transport-compact [data-transport-chip-action="true"] {
-    min-height: 1.8rem;
-    padding: 0.32rem 0.55rem;
-    font-size: 0.7rem;
+    min-height: 1.5rem;
+    padding: 0.24rem 0.45rem;
+    font-size: 0.66rem;
   }
   .studio-transport-compact .studio-transport-help {
     display: none;
   }
   .studio-transport-compact .studio-transport-progress {
-    gap: 0.45rem;
-    margin-top: 0.45rem;
+    gap: 0.35rem;
+    margin-top: 0.3rem;
   }
   .studio-transport-compact .studio-transport-progress > span {
-    font-size: 0.65rem;
+    font-size: 0.6rem;
   }
   .studio-transport-compact .studio-transport-progress > div > span {
-    height: 0.35rem;
+    height: 0.3rem;
   }
   .studio-transport-compact .studio-transport-base {
-    margin-top: 0.45rem;
+    margin-top: 0.3rem;
   }
 }
 @media (min-width: 640px) and (max-width: 900px) {
-  .studio-transport-compact .studio-transport-heading { flex-basis: 10rem; }
-  .studio-transport-compact .studio-transport-name { flex-basis: 10rem; }
-  .studio-transport-compact .studio-transport-bpm { width: 10rem; }
+  .studio-transport-compact .studio-transport-heading { flex-basis: 9rem; }
+  .studio-transport-compact .studio-transport-name { flex-basis: 9rem; }
+  .studio-transport-compact .studio-transport-bpm { width: 11rem; }
   .studio-transport-compact .btn {
-    padding-inline: 0.58rem;
-    font-size: 0.72rem;
+    padding-inline: 0.48rem;
+    font-size: 0.68rem;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2071,20 +2096,75 @@ textarea.input {
   gap: 1rem;
   align-items: start;
 }
+/* Coluna Estrutura + Instrumentos: em telas largas ela gruda logo
+   abaixo do box azul, usando a altura medida dele. Assim o título
+   Estrutura e o botão + Parte nunca passam por baixo do transporte;
+   quem rola é o conteúdo interno dos cartões. */
+.studio-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.studio-rail-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.studio-rail-card-header {
+  flex: 0 0 auto;
+}
+@media (min-width: 1024px) {
+  .studio-rail {
+    position: sticky;
+    top: calc(var(--studio-transport-top) + var(--studio-transport-height) + 1rem);
+    max-height: calc(100vh - var(--studio-transport-top) - var(--studio-transport-height) - 2rem);
+    max-height: calc(100dvh - var(--studio-transport-top) - var(--studio-transport-height) - 2rem);
+    overflow: hidden;
+    overscroll-behavior: contain;
+    transition: top 0.28s ease, max-height 0.28s ease;
+  }
+  .studio-rail-structure {
+    flex: 0 1 auto;
+    max-height: min(calc((100dvh - var(--studio-transport-top) - var(--studio-transport-height) - 3rem) * 0.42), 18rem);
+  }
+  .studio-rail-instruments {
+    flex: 1 1 auto;
+  }
+  .studio-rail-structure-list,
+  .studio-rail-instruments-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding-right: 0.25rem;
+    scrollbar-width: thin;
+  }
+  .studio-rail-structure-list > *,
+  .studio-rail-instruments-list > * {
+    flex: 0 0 auto;
+  }
+}
 @media (min-width: 1280px) {
   .studio-grid { grid-template-columns: 15rem minmax(0, 1fr) 19rem; }
   .studio-grid-no-inspector { grid-template-columns: 15rem minmax(0, 1fr); }
-  .studio-rail, .studio-inspector {
+  .studio-inspector {
     position: sticky;
-    top: calc(68px + 3.9rem + 8.5rem);
-    max-height: calc(100vh - 68px - 3.9rem - 9.5rem);
+    top: calc(var(--studio-transport-top) + var(--studio-transport-height) + 1rem);
+    max-height: calc(100vh - var(--studio-transport-top) - var(--studio-transport-height) - 2rem);
+    max-height: calc(100dvh - var(--studio-transport-top) - var(--studio-transport-height) - 2rem);
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
+    transition: top 0.28s ease, max-height 0.28s ease;
   }
 }
 @media (min-width: 1024px) and (max-width: 1279.98px) {
   .studio-grid { grid-template-columns: 13rem minmax(0, 1fr); }
   .studio-inspector { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio-rail, .studio-inspector { transition: none; }
 }
 .studio-rail-list {
   display: flex;

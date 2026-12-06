@@ -289,6 +289,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [isError, setIsError] = useState(false);
   const stopPreviewRef = useRef<MusicPreviewHandle | null>(null);
   const mixerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const compositionRef = useRef<HTMLElement | null>(null);
   const transportRef = useRef<HTMLDivElement | null>(null);
   const transportSentinelRef = useRef<HTMLDivElement | null>(null);
   const transportCompactRef = useRef(false);
@@ -328,6 +329,32 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
       if (frame) window.cancelAnimationFrame(frame);
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
+    };
+  }, []);
+  // Publica a altura real do box azul numa variável CSS. A coluna
+  // Estrutura/Instrumentos usa esse valor para grudar sempre abaixo
+  // do transporte, inclusive durante a animação para compacto, sem
+  // nunca passar por baixo dele. ResizeObserver acompanha cada
+  // quadro da transição; o resize cobre navegadores sem ele.
+  useEffect(() => {
+    const composition = compositionRef.current;
+    const transport = transportRef.current;
+    if (!composition || !transport) return;
+    const publishTransportSize = () => {
+      const rect = transport.getBoundingClientRect();
+      const stickyTop = Number.parseFloat(window.getComputedStyle(transport).top);
+      composition.style.setProperty("--studio-transport-height", `${rect.height}px`);
+      if (Number.isFinite(stickyTop)) {
+        composition.style.setProperty("--studio-transport-top", `${stickyTop}px`);
+      }
+    };
+    publishTransportSize();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(publishTransportSize) : null;
+    observer?.observe(transport);
+    window.addEventListener("resize", publishTransportSize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", publishTransportSize);
     };
   }, []);
   // Espelhos síncronos do estado de mixagem: o clique em mute/solo/
@@ -910,7 +937,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   ];
   const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : "grade";
 
-  return <section className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
+  return <section ref={compositionRef} className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
     {/* Transporte: sempre visível; compacta ao rolar pelos instrumentos. */}
     <div ref={transportSentinelRef} className="studio-transport-sentinel" aria-hidden="true" />
     <div ref={transportRef} id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-3xl bg-tinta p-3 text-creme shadow-lg sm:p-4 ${transportCompact ? "studio-transport-compact" : ""}`}>
@@ -1058,13 +1085,13 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
 
     <div className={`studio-grid mt-4 ${inspectorOpen ? "" : "studio-grid-no-inspector"}`}>
       {/* Esquerda: estrutura + trilhas */}
-      <aside className="studio-rail min-w-0 space-y-4" aria-label="Partes e instrumentos">
-        <div className="rounded-3xl border border-tinta/10 bg-white p-3">
-          <div className="flex items-center justify-between gap-2">
+      <aside className="studio-rail min-w-0" aria-label="Partes e instrumentos">
+        <div className="studio-rail-card studio-rail-structure rounded-3xl border border-tinta/10 bg-white p-3">
+          <div className="studio-rail-card-header flex items-center justify-between gap-2">
             <h4 className="font-display text-lg text-lago">Estrutura</h4>
             <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40">＋ Parte</button>
           </div>
-          <div className="studio-rail-list mt-2">
+          <div className="studio-rail-list studio-rail-structure-list mt-2">
             {arrangement.sections.map((section, index) => <div key={section.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${section.id === activeSectionId ? "border-lago bg-lago/5 ring-1 ring-lago/15" : "border-tinta/10 bg-areia/50"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}>
               <span className="flex flex-col">
                 <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} title="Mover para cima" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25">↑</button>
@@ -1078,10 +1105,12 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           </div>
         </div>
 
-        <div className="rounded-3xl border border-tinta/10 bg-white p-3">
-          <h4 className="font-display text-lg text-lago">Instrumentos{activeSection ? ` · ${activeSection.name}` : ""}</h4>
-          <p className="text-[11px] text-tinta/55">Toque num instrumento para editar. O ＋ inclui o naipe nesta parte, a partir da configuração pública.</p>
-          <div className="studio-rail-list mt-2">
+        <div className="studio-rail-card studio-rail-instruments rounded-3xl border border-tinta/10 bg-white p-3">
+          <div className="studio-rail-card-header">
+            <h4 className="font-display text-lg text-lago">Instrumentos{activeSection ? ` · ${activeSection.name}` : ""}</h4>
+            <p className="text-[11px] text-tinta/55">Toque num instrumento para editar. O ＋ inclui o naipe nesta parte, a partir da configuração pública.</p>
+          </div>
+          <div className="studio-rail-list studio-rail-instruments-list mt-2">
             {instruments.map((instrument) => {
               const inSection = Boolean(activeSection?.tracks[instrument.id]);
               return <div key={instrument.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${selectedVoice === instrument.id ? "border-lago bg-lago/5" : "border-tinta/10"} ${inSection ? "" : "opacity-60"}`}>
