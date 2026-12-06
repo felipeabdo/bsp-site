@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MemberImage } from "@/components/silhouettes";
 
 type Person = {
   id: number;
@@ -47,6 +46,15 @@ function personSubtitle(person: Person) {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** Busca sem diferenciar acentos nem maiúsculas ("jessica" acha "Jéssica"). */
+function normalizeText(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 function formatWhen(iso: string) {
   const date = new Date(iso);
   const today = new Date();
@@ -67,13 +75,52 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+const AVATAR_COLORS = [
+  "bg-lago text-creme",
+  "bg-sol text-white",
+  "bg-[#2E7D6B] text-white",
+  "bg-[#7A4E9E] text-white",
+  "bg-[#B5533C] text-white",
+  "bg-[#38618C] text-white",
+];
+
+function initialsOf(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  const first = words[0][0] ?? "?";
+  const last = words.length > 1 ? words[words.length - 1][0] ?? "" : "";
+  return `${first}${last}`.toLocaleUpperCase("pt-BR");
+}
+
+/**
+ * Foto de perfil redonda, como Facebook/Instagram. Sem foto (ou se a imagem
+ * falhar ao carregar), mostra avatar de reserva com as iniciais da pessoa,
+ * nunca imagem quebrada.
+ */
 function Avatar({ person, className = "h-11 w-11" }: { person: Person; className?: string }) {
+  const src = person.hasPortrait
+    ? `/api/photo/${person.memberId}/portrait?v=${person.photoVersion}`
+    : null;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showPhoto = src !== null && failedSrc !== src;
+  const color = AVATAR_COLORS[Math.abs(person.id) % AVATAR_COLORS.length];
   return (
     <span
-      className={`relative block shrink-0 overflow-hidden rounded-full border border-[#0E2E3E]/15 bg-lago-100 ${className}`}
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#0E2E3E]/15 font-extrabold ${showPhoto ? "bg-lago-100" : color} ${className}`}
       aria-hidden="true"
     >
-      <MemberImage member={person} kind="portrait" className="block h-full w-full object-cover object-center" />
+      {showPhoto ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt=""
+          className="block h-full w-full object-cover object-center"
+          loading="lazy"
+          onError={() => setFailedSrc(src)}
+        />
+      ) : (
+        <span className="text-sm leading-none">{initialsOf(person.displayName)}</span>
+      )}
     </span>
   );
 }
@@ -90,6 +137,10 @@ export default function ChatPanel({
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  // Seletor de "Nova conversa": busca por nome + filtro por instrumento.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [instrumentFilter, setInstrumentFilter] = useState("all");
 
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [activePerson, setActivePerson] = useState<Person | null>(null);
@@ -117,6 +168,7 @@ export default function ChatPanel({
 
   const openConversation = useCallback(
     async (person: Person, knownConversationId?: number) => {
+      setPickerOpen(false);
       setThreadError(null);
       setSendError(null);
       setActivePerson(person);
@@ -229,29 +281,51 @@ export default function ChatPanel({
     return map;
   }, [conversations]);
 
-  const visiblePeople = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const filtered = term
-      ? people.filter(
-          (person) =>
-            person.displayName.toLowerCase().includes(term) ||
-            (person.instrument ?? "").toLowerCase().includes(term),
-        )
-      : people;
-    // Conversas recentes primeiro (na ordem da lista), depois o restante A–Z.
-    const recentIds = conversations
-      .map((conversation) => conversation.other?.id)
-      .filter((id): id is number => typeof id === "number");
-    const rank = new Map(recentIds.map((id, index) => [id, index]));
-    return [...filtered].sort((a, b) => {
-      const rankA = rank.get(a.id);
-      const rankB = rank.get(b.id);
-      if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
-      if (rankA !== undefined) return -1;
-      if (rankB !== undefined) return 1;
-      return a.displayName.localeCompare(b.displayName, "pt-BR");
+  const instruments = useMemo(() => {
+    const values = new Set<string>();
+    for (const person of people) {
+      if (person.instrument?.trim()) values.add(person.instrument.trim());
+    }
+    return [...values].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [people]);
+
+  const hasPeopleWithoutInstrument = useMemo(
+    () => people.some((person) => !person.instrument?.trim()),
+    [people],
+  );
+
+  /** Pessoas do seletor de nova conversa: nome + instrumento, ou todas. */
+  const pickerPeople = useMemo(() => {
+    const term = normalizeText(pickerSearch);
+    return people
+      .filter((person) => {
+        if (term && !normalizeText(person.displayName).includes(term)) return false;
+        if (instrumentFilter === "all") return true;
+        if (instrumentFilter === "__none__") return !person.instrument?.trim();
+        return person.instrument?.trim() === instrumentFilter;
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, "pt-BR"));
+  }, [people, pickerSearch, instrumentFilter]);
+
+  const pickerHasFilters = pickerSearch.trim() !== "" || instrumentFilter !== "all";
+
+  function clearPickerFilters() {
+    setPickerSearch("");
+    setInstrumentFilter("all");
+  }
+
+  /** Conversas já existentes, filtráveis por nome ou naipe. */
+  const visibleConversations = useMemo(() => {
+    const term = normalizeText(search);
+    if (!term) return conversations;
+    return conversations.filter((conversation) => {
+      if (!conversation.other) return false;
+      return (
+        normalizeText(conversation.other.displayName).includes(term) ||
+        normalizeText(conversation.other.instrument ?? "").includes(term)
+      );
     });
-  }, [people, conversations, search]);
+  }, [conversations, search]);
 
   async function sendMessage() {
     const text = draft.trim();
@@ -294,24 +368,99 @@ export default function ChatPanel({
   return (
     <div className="overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
       <div className="grid md:grid-cols-[20rem_1fr]">
-        {/* Lista de pessoas / conversas */}
+        {/* Lista de conversas / seletor de nova conversa */}
         <aside
           className={`border-[#0E2E3E]/15 md:block md:border-r-2 ${threadOpen ? "hidden" : "block"}`}
-          aria-label="Pessoas e conversas"
+          aria-label={pickerOpen ? "Nova conversa" : "Suas conversas"}
         >
-          <div className="border-b-2 border-[#0E2E3E]/10 p-4">
-            <label className="sr-only" htmlFor="chat-search">
-              Buscar pessoa
-            </label>
-            <input
-              id="chat-search"
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Buscar por nome ou naipe…"
-              className="w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-sm font-semibold outline-none focus:border-lago"
-            />
-          </div>
+          {pickerOpen ? (
+            <div className="border-b-2 border-[#0E2E3E]/10 p-4">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                >
+                  ← Voltar
+                </button>
+                <h2 className="font-display text-xl text-lago">Nova conversa</h2>
+              </div>
+              <p className="mt-2 text-sm font-semibold text-tinta/70">
+                Escolha uma pessoa para conversar em privado. Só vocês dois veem as
+                mensagens.
+              </p>
+              <label className="mt-3 block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="chat-picker-search">
+                Buscar por nome
+              </label>
+              <input
+                id="chat-picker-search"
+                type="search"
+                value={pickerSearch}
+                onChange={(event) => setPickerSearch(event.target.value)}
+                placeholder="Digite um nome…"
+                className="mt-1 w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+              />
+              <label className="mt-3 block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="chat-picker-instrument">
+                Instrumento / naipe
+              </label>
+              <select
+                id="chat-picker-instrument"
+                value={instrumentFilter}
+                onChange={(event) => setInstrumentFilter(event.target.value)}
+                className="mt-1 w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+              >
+                <option value="all">Todas as pessoas</option>
+                {instruments.map((instrument) => (
+                  <option key={instrument} value={instrument}>
+                    {instrument}
+                  </option>
+                ))}
+                {hasPeopleWithoutInstrument && (
+                  <option value="__none__">Sem instrumento informado</option>
+                )}
+              </select>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-tinta/60" aria-live="polite">
+                  {pickerPeople.length === 1
+                    ? "1 pessoa encontrada"
+                    : `${pickerPeople.length} pessoas encontradas`}
+                </p>
+                {pickerHasFilters && (
+                  <button
+                    type="button"
+                    onClick={clearPickerFilters}
+                    className="shrink-0 rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme"
+                  >
+                    Limpar filtros
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="border-b-2 border-[#0E2E3E]/10 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-xl text-lago">Suas conversas</h2>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="shrink-0 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition hover:-translate-y-0.5"
+                >
+                  + Nova conversa
+                </button>
+              </div>
+              <label className="sr-only" htmlFor="chat-search">
+                Buscar conversa por nome ou naipe
+              </label>
+              <input
+                id="chat-search"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Buscar conversa por nome ou naipe…"
+                className="mt-3 w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+              />
+            </div>
+          )}
 
           <div className="max-h-[32rem] overflow-y-auto md:max-h-[36rem]">
             {loading ? (
@@ -335,22 +484,82 @@ export default function ChatPanel({
                   Tentar de novo
                 </button>
               </div>
-            ) : visiblePeople.length === 0 ? (
-              <p className="p-5 text-sm font-semibold text-tinta/70">
-                {search.trim()
-                  ? "Ninguém encontrado com esse nome ou naipe."
-                  : "Ainda não há outras pessoas cadastradas para conversar."}
-              </p>
+            ) : pickerOpen ? (
+              pickerPeople.length === 0 ? (
+                <div className="p-5">
+                  <p className="text-sm font-semibold text-tinta/70">
+                    {people.length === 0
+                      ? "Ainda não há outras pessoas cadastradas para conversar."
+                      : "Ninguém encontrado com esse nome e instrumento. Tente outro nome ou veja todas as pessoas."}
+                  </p>
+                  {pickerHasFilters && (
+                    <button
+                      type="button"
+                      onClick={clearPickerFilters}
+                      className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                    >
+                      Limpar filtros e ver todas
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <ul>
+                  {pickerPeople.map((person) => {
+                    const conversation = conversationByPerson.get(person.id);
+                    return (
+                      <li key={person.id}>
+                        <button
+                          type="button"
+                          onClick={() => openConversation(person, conversation?.id)}
+                          className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sol-100"
+                          aria-label={`${conversation ? "Continuar conversa" : "Começar conversa"} com ${person.displayName}`}
+                        >
+                          <Avatar person={person} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-extrabold">
+                              {person.displayName}
+                            </span>
+                            <span className="block truncate text-xs font-semibold text-tinta/60">
+                              {personSubtitle(person)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme">
+                            {conversation ? "Continuar" : "Conversar"}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            ) : visibleConversations.length === 0 ? (
+              <div className="p-5">
+                <p className="text-sm font-semibold text-tinta/70">
+                  {search.trim()
+                    ? "Nenhuma conversa encontrada com esse nome ou naipe."
+                    : "Você ainda não tem conversas. Comece uma nova conversa com alguém do bloco."}
+                </p>
+                {!search.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="mt-3 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white"
+                  >
+                    + Nova conversa
+                  </button>
+                )}
+              </div>
             ) : (
               <ul>
-                {visiblePeople.map((person) => {
-                  const conversation = conversationByPerson.get(person.id);
+                {visibleConversations.map((conversation) => {
+                  const person = conversation.other;
+                  if (!person) return null;
                   const isActive = activePerson?.id === person.id;
                   return (
-                    <li key={person.id}>
+                    <li key={conversation.id}>
                       <button
                         type="button"
-                        onClick={() => openConversation(person, conversation?.id)}
+                        onClick={() => openConversation(person, conversation.id)}
                         aria-current={isActive ? "true" : undefined}
                         className={`flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sol-100 ${
                           isActive ? "bg-sol-100" : ""
@@ -360,7 +569,7 @@ export default function ChatPanel({
                         <span className="min-w-0 flex-1">
                           <span className="flex items-baseline justify-between gap-2">
                             <span className="truncate font-extrabold">{person.displayName}</span>
-                            {conversation?.lastMessage && (
+                            {conversation.lastMessage && (
                               <span className="shrink-0 text-xs font-semibold text-tinta/60">
                                 {formatWhen(conversation.lastMessage.createdAt)}
                               </span>
@@ -369,7 +578,7 @@ export default function ChatPanel({
                           <span className="block truncate text-xs font-semibold text-tinta/60">
                             {personSubtitle(person)}
                           </span>
-                          {conversation?.lastMessage && (
+                          {conversation.lastMessage ? (
                             <span
                               className={`block truncate text-sm ${
                                 conversation.unreadCount > 0 ? "font-extrabold" : "text-tinta/70"
@@ -378,9 +587,13 @@ export default function ChatPanel({
                               {conversation.lastMessage.senderId === currentUserId ? "Você: " : ""}
                               {conversation.lastMessage.body}
                             </span>
+                          ) : (
+                            <span className="block truncate text-sm text-tinta/70">
+                              Conversa iniciada. Mande a primeira mensagem!
+                            </span>
                           )}
                         </span>
-                        {conversation && conversation.unreadCount > 0 && (
+                        {conversation.unreadCount > 0 && (
                           <span
                             className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-sol px-1.5 text-xs font-extrabold text-white"
                             aria-label={`${conversation.unreadCount} mensagens não lidas`}
@@ -497,8 +710,9 @@ export default function ChatPanel({
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
               <p className="max-w-sm font-semibold text-tinta/70">
-                Escolha uma pessoa na lista para começar ou continuar uma conversa.
-                As conversas são privadas: só vocês dois veem as mensagens.
+                Toque em “Nova conversa” para buscar uma pessoa pelo nome ou pelo
+                instrumento, ou escolha uma conversa na lista. As conversas são
+                privadas: só vocês dois veem as mensagens.
               </p>
             </div>
           )}
