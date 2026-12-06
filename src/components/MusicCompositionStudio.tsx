@@ -273,6 +273,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [previewBar, setPreviewBar] = useState(-1);
   const [loopMode, setLoopMode] = useState<"none" | "section" | "song">("none");
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [transportCompact, setTransportCompact] = useState(false);
   const [editorTab, setEditorTab] = useState<"grade" | "pauta" | "acordes">("grade");
   // No celular o inspetor nasce fechado para o editor aparecer primeiro.
   const isMobileStudio = useSyncExternalStore(
@@ -288,6 +289,47 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const [isError, setIsError] = useState(false);
   const stopPreviewRef = useRef<MusicPreviewHandle | null>(null);
   const mixerCloseRef = useRef<HTMLButtonElement | null>(null);
+  const transportRef = useRef<HTMLDivElement | null>(null);
+  const transportSentinelRef = useRef<HTMLDivElement | null>(null);
+  const transportCompactRef = useRef(false);
+  // Transporte compacto ao rolar: a sentinela fica logo antes do box
+  // sticky e não muda de posição quando o box encolhe. Entrar no modo
+  // compacto exige rolar 56px além do ponto em que o box gruda; sair
+  // exige voltar até 16px desse ponto. Essa histerese de 40px evita
+  // oscilação na fronteira. Só a classe muda: nenhum controle é
+  // remontado, então foco e valor de nome/BPM são preservados.
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const sentinel = transportSentinelRef.current;
+      const transport = transportRef.current;
+      if (!sentinel || !transport) return;
+      let next = false;
+      if (!window.matchMedia("(max-width: 639.98px)").matches) {
+        const stickyTop = Number.parseFloat(window.getComputedStyle(transport).top) || 130;
+        const sentinelTop = sentinel.getBoundingClientRect().top;
+        next = transportCompactRef.current
+          ? sentinelTop < stickyTop - 16
+          : sentinelTop < stickyTop - 56;
+      }
+      if (next !== transportCompactRef.current) {
+        transportCompactRef.current = next;
+        setTransportCompact(next);
+      }
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, []);
   // Espelhos síncronos do estado de mixagem: o clique em mute/solo/
   // chip empurra o estado NOVO para o áudio na hora, sem depender
   // do useEffect pós-render nem de closure possivelmente antiga.
@@ -869,27 +911,28 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
   const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : "grade";
 
   return <section className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
-    {/* Transporte: sempre visível */}
-    <div id="studio-composition-transport" className="studio-transport rounded-3xl bg-tinta p-3 text-creme shadow-lg sm:p-4">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div className="min-w-0">
+    {/* Transporte: sempre visível; compacta ao rolar pelos instrumentos. */}
+    <div ref={transportSentinelRef} className="studio-transport-sentinel" aria-hidden="true" />
+    <div ref={transportRef} id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-3xl bg-tinta p-3 text-creme shadow-lg sm:p-4 ${transportCompact ? "studio-transport-compact" : ""}`}>
+      <div className="studio-transport-main flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="studio-transport-heading min-w-0">
           <h3 id="full-song-title" className="font-display text-xl leading-none sm:text-2xl">Compor uma música inteira</h3>
-          <p className="mt-1 text-[11px] text-creme/70">{arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}{previewing && previewSectionName ? ` · tocando ${previewSectionName}` : ""}</p>
+          <p className="studio-transport-meta mt-1 text-[11px] text-creme/70">{arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}{previewing && previewSectionName ? ` · tocando ${previewSectionName}` : ""}</p>
         </div>
-        <label className="min-w-0 flex-1 text-[11px] font-bold text-creme/75 sm:min-w-44">Nome da composição
-          <input className="input mt-0.5 !bg-creme !py-2 !text-tinta" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Santo Pecado — abertura" />
+        <label className="studio-transport-name min-w-0 flex-1 text-[11px] font-bold text-creme/75 sm:min-w-44">Nome da composição
+          <input className="studio-transport-name-input input mt-0.5 !bg-creme !py-2 !text-tinta" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Santo Pecado — abertura" />
         </label>
-        <div className="w-full text-[11px] font-bold text-creme/75 sm:w-44">
-          <label className="flex items-center gap-2">BPM da música toda
-            <input className="w-16 rounded-full bg-creme px-2 py-1 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
+        <div className="studio-transport-bpm w-full text-[11px] font-bold text-creme/75 sm:w-44">
+          <label className="studio-transport-bpm-label flex items-center gap-2">BPM da música toda
+            <input className="studio-transport-bpm-number w-16 rounded-full bg-creme px-2 py-1 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
           </label>
-          <input className="mt-1 w-full accent-[#F9834E]" type="range" min="40" max="220" value={bpm} onChange={(event) => setBpm(Number(event.target.value))} aria-label="Andamento em BPM" />
-          <div className="flex gap-1">{[72, 92, 112].map((preset) => <button key={preset} type="button" onClick={() => setBpm(preset)} className={`rounded-full px-2 py-0.5 text-[10px] font-black ${bpm === preset ? "bg-sol text-creme" : "bg-creme/15 text-creme"}`}>{preset}</button>)}</div>
+          <input className="studio-transport-bpm-range mt-1 w-full accent-[#F9834E]" type="range" min="40" max="220" value={bpm} onChange={(event) => setBpm(Number(event.target.value))} aria-label="Andamento em BPM" />
+          <div className="studio-transport-bpm-presets flex gap-1">{[72, 92, 112].map((preset) => <button key={preset} type="button" onClick={() => setBpm(preset)} className={`rounded-full px-2 py-0.5 text-[10px] font-black ${bpm === preset ? "bg-sol text-creme" : "bg-creme/15 text-creme"}`}>{preset}</button>)}</div>
         </div>
-        <label className="text-[11px] font-bold text-creme/75">Fonte da prévia
-          <select aria-label="Fonte de áudio da composição" className="mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option></select>
+        <label className="studio-transport-source text-[11px] font-bold text-creme/75">Fonte da prévia
+          <select aria-label="Fonte de áudio da composição" className="studio-transport-select mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option></select>
         </label>
-        <div className="flex flex-wrap gap-2">
+        <div className="studio-transport-actions flex flex-wrap gap-2">
           <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedInstrument?.name ?? selectedVoice}`}>{preparingPreview ? "Carregando…" : previewing && previewMode === "individual" ? "■ Parar" : `▶ Só ${selectedInstrument?.name ?? selectedVoice}`}</button>
           <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "■ Parar" : "▶ Arranjo completo"}</button>
           <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "selected" ? "■ Parar" : `▶ Só selecionados (${selectedListenVoices.length})`}</button>
@@ -897,8 +940,8 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova">＋ Nova</button>
           <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
           <button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-creme" title="Abrir o mixer: volume, pan L/R, mute e solo de cada naipe">🎚 Mixer</button>
-          <label className="text-[11px] font-bold text-creme/75">Repetir
-            <select aria-label="Modo de repetição" className="mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
+          <label className="studio-transport-repeat text-[11px] font-bold text-creme/75">Repetir
+            <select aria-label="Modo de repetição" className="studio-transport-select mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
             </select>
           </label>
@@ -907,27 +950,27 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <button type="button" onClick={redo} disabled={!historyCounts.future} className="btn btn-creme disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)">↪ Refazer</button>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Instrumentos selecionados para ouvir">
+      <div className="studio-transport-chips mt-3 flex flex-wrap items-center gap-1.5" aria-label="Instrumentos selecionados para ouvir">
         <span className="text-[11px] font-bold text-creme/75">Ouvir só os selecionados:</span>
         {arrangementVoices.length === 0
           ? <span className="text-[11px] text-creme/60">adicione instrumentos à música para selecionar</span>
           : instruments.filter((instrument) => arrangementVoices.includes(instrument.id)).map((instrument) => {
               const included = selectedListenVoices.includes(instrument.id);
               const muted = Boolean(mixer.tracks[instrument.id]?.mute);
-              return <button key={instrument.id} type="button" aria-pressed={included} aria-label={`${instrument.name}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(instrument.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-creme/15 text-creme/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? "✓" : ""}</span><span>{instrument.name}</span><span aria-hidden="true" className={`w-10 shrink-0 text-left text-[10px] font-bold ${muted ? "opacity-90" : "invisible"}`}>· mudo</span></button>;
+              return <button key={instrument.id} type="button" aria-pressed={included} data-transport-chip="true" aria-label={`${instrument.name}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(instrument.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-creme/15 text-creme/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? "✓" : ""}</span><span>{instrument.name}</span><span aria-hidden="true" className={`w-10 shrink-0 text-left text-[10px] font-bold ${muted ? "opacity-90" : "invisible"}`}>· mudo</span></button>;
             })}
         {arrangementVoices.length > 0 && <>
-          <button type="button" onClick={selectAllListenVoices} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Todos</button>
-          <button type="button" onClick={selectNoListenVoices} className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Nenhum</button>
+          <button type="button" onClick={selectAllListenVoices} data-transport-chip-action="true" className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Todos</button>
+          <button type="button" onClick={selectNoListenVoices} data-transport-chip-action="true" className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Nenhum</button>
         </>}
-        <span className="w-full text-[11px] text-creme/55">Volume, pan, mute, solo, master e estes chips podem ser regulados durante a reprodução, sem parar o play.</span>
+        <span className="studio-transport-help w-full text-[11px] text-creme/55">Volume, pan, mute, solo, master e estes chips podem ser regulados durante a reprodução, sem parar o play.</span>
       </div>
-      {previewing && <div className="mt-3 flex flex-wrap items-center gap-2" aria-label={`Reproduzindo ${previewSectionName}, passo ${previewStep + 1} de 16`}>
+      {previewing && <div className="studio-transport-progress mt-3 flex flex-wrap items-center gap-2" aria-label={`Reproduzindo ${previewSectionName}, passo ${previewStep + 1} de 16`}>
         <span className="min-w-0 break-words text-[11px] font-bold">{previewSectionName}{previewBar >= 0 ? ` · compasso ${previewBar + 1}` : ""} · {previewStep >= 0 ? `passo ${previewStep + 1}/16` : "preparando…"}</span>
         <div className="flex min-w-0 flex-1 gap-1">{Array.from({ length: 16 }, (_, index) => <span key={index} className={`h-2 flex-1 rounded ${previewStep === index ? "bg-sol" : index % 4 === 0 ? "bg-creme/40" : "bg-creme/15"}`} />)}</div>
       </div>}
-      <p className="mt-2 text-[11px] text-creme/60">Comece fácil: “Base pronta” monta os naipes, ▶ ouve, Salvar guarda. Avançado: Mixer (volume/pan/mute/solo), pauta com técnicas e acordes nas abas do instrumento. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer. No modo real, baixo/guitarra/metais tocam gravações nota a nota; fora da tessitura gravada a nota fica em silêncio e é avisada, sem síntese disfarçada.</p>
-      {activeVoices.length === 0 && <button type="button" onClick={quickStart} className="btn btn-sol mt-3">✨ Base pronta — montar os naipes desta parte</button>}
+      <p className="studio-transport-help mt-2 text-[11px] text-creme/60">Comece fácil: “Base pronta” monta os naipes, ▶ ouve, Salvar guarda. Avançado: Mixer (volume/pan/mute/solo), pauta com técnicas e acordes nas abas do instrumento. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer. No modo real, baixo/guitarra/metais tocam gravações nota a nota; fora da tessitura gravada a nota fica em silêncio e é avisada, sem síntese disfarçada.</p>
+      {activeVoices.length === 0 && <button type="button" onClick={quickStart} className="studio-transport-base btn btn-sol mt-3">✨ Base pronta — montar os naipes desta parte</button>}
     </div>
 
     {message && <p role={isError ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
