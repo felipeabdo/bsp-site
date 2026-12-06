@@ -231,6 +231,9 @@ export const chatMessages = pgTable(
     kind: text("kind").notNull().default("text"),
     attachmentId: integer("attachment_id"),
     arrangementShareId: integer("arrangement_share_id"),
+    // 'sent' saiu do aparelho, 'delivered' chegou ao outro lado, 'read' lida.
+    deliveryStatus: text("delivery_status").notNull().default("sent"),
+    deliveredAt: timestamp("delivered_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     readAt: timestamp("read_at"),
   },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 type Person = {
   id: number;
@@ -46,6 +46,14 @@ type ChatMessage = {
   reactions?: ChatReaction[];
   createdAt: string;
   readAt: string | null;
+  /** 'sent' saiu, 'delivered' chegou ao outro lado, 'read' foi lida. */
+  deliveryStatus: "sent" | "delivered" | "read";
+  deliveredAt: string | null;
+  /** Só local: mensagem otimista, ainda sem confirmação do servidor. */
+  pending?: boolean;
+  /** Só local: o envio falhou e pode ser tentado de novo. */
+  failed?: boolean;
+  clientId?: string;
 };
 
 type SavedArrangement = {
@@ -131,7 +139,7 @@ const EMOJI_CATEGORIES: { label: string; emojis: { emoji: string; name: string }
   },
 ];
 
-const QUICK_REACTIONS = ["❤️", "😂", "👍", "👏", "🔥", "🥁", "😮", "🙏"];
+const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -195,7 +203,15 @@ function initialsOf(name: string) {
  * falhar ao carregar), mostra avatar de reserva com as iniciais da pessoa,
  * nunca imagem quebrada.
  */
-function Avatar({ person, className = "h-11 w-11" }: { person: Person; className?: string }) {
+function Avatar({
+  person,
+  className = "h-11 w-11",
+  initialsClassName = "text-sm leading-none",
+}: {
+  person: Person;
+  className?: string;
+  initialsClassName?: string;
+}) {
   const src = person.hasPortrait
     ? `/api/photo/${person.memberId}/portrait?v=${person.photoVersion}`
     : null;
@@ -217,8 +233,74 @@ function Avatar({ person, className = "h-11 w-11" }: { person: Person; className
           onError={() => setFailedSrc(src)}
         />
       ) : (
-        <span className="text-sm leading-none">{initialsOf(person.displayName)}</span>
+        <span className={initialsClassName}>{initialsOf(person.displayName)}</span>
       )}
+    </span>
+  );
+}
+
+/**
+ * Checks de entrega estilo WhatsApp, só nas mensagens que eu enviei:
+ * ✓ cinza = saiu do aparelho (chegou ao servidor), ✓✓ cinza = entregue
+ * ao outro lado, ✓✓ azul = lida. Enquanto envia, um reloginho; se
+ * falhar, um ponto de atenção (o botão "Tentar de novo" fica na bolha).
+ */
+function DeliveryTicks({
+  status,
+  pending,
+  failed,
+}: {
+  status: "sent" | "delivered" | "read";
+  pending?: boolean;
+  failed?: boolean;
+}) {
+  const label = pending
+    ? "Enviando…"
+    : failed
+      ? "Não enviada"
+      : status === "read"
+        ? "Lida"
+        : status === "delivered"
+          ? "Entregue"
+          : "Enviada";
+  const color =
+    status === "read" ? "text-sky-300" : "text-creme/70";
+  if (pending) {
+    return (
+      <span role="img" aria-label={label} title={label} className="inline-flex items-center text-creme/70">
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="8" cy="8" r="6.2" />
+          <path d="M8 4.8V8l2.2 1.4" />
+        </svg>
+      </span>
+    );
+  }
+  if (failed) {
+    return (
+      <span role="img" aria-label={label} title={label} className="inline-flex items-center text-[#FFB4A2]">
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="8" cy="8" r="6.2" />
+          <path d="M8 4.8v3.4" />
+          <circle cx="8" cy="11.4" r="0.4" fill="currentColor" stroke="none" />
+        </svg>
+      </span>
+    );
+  }
+  if (status === "sent") {
+    return (
+      <span aria-label={label} title={label} className={`inline-flex items-center ${color}`}>
+        <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2.5 8.5l3.5 3.5 7-8" />
+        </svg>
+      </span>
+    );
+  }
+  return (
+    <span aria-label={label} title={label} className={`inline-flex items-center ${color}`}>
+      <svg viewBox="0 0 20 16" className="h-4 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M1.5 8.5l3.5 3.5L11 5" />
+        <path d="M7 8.5l3.5 3.5L16.5 5" />
+      </svg>
     </span>
   );
 }
@@ -257,6 +339,36 @@ export default function ChatPanel({
   const [emojiSearch, setEmojiSearch] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactionFor, setReactionFor] = useState<number | null>(null);
+  const [reactionAnchor, setReactionAnchor] = useState<{ top: number; placeAbove: boolean } | null>(null);
+  const [reactionFullOpen, setReactionFullOpen] = useState(false);
+  const [reactionEmojiSearch, setReactionEmojiSearch] = useState("");
+  const messageRefs = useRef(new Map<number, HTMLDivElement>());
+  const tempIdRef = useRef(-1);
+  const readInFlightRef = useRef(false);
+  const pendingTextsRef = useRef(new Set<string>());
+
+  /**
+   * Marca como lida no servidor, mas só com a conversa aberta e a aba
+   * visível — nunca por polling em segundo plano ou pela lista de conversas.
+   */
+  const markThreadRead = useCallback(async (conversationId: number) => {
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    if (readInFlightRef.current) return;
+    readInFlightRef.current = true;
+    try {
+      await fetch(`/api/chat/conversations/${conversationId}/read`, {
+        method: "POST",
+        cache: "no-store",
+      });
+    } catch {
+      // Silencioso; o próximo ciclo tenta de novo.
+    } finally {
+      readInFlightRef.current = false;
+    }
+  }, []);
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const [pendingFile, setPendingFile] = useState<{
     file: File;
     url: string;
@@ -349,6 +461,9 @@ export default function ChatPanel({
         if (activeIdRef.current !== conversationId) return;
         setMessages(data.messages);
         messagesRef.current = data.messages;
+        // A conversa está aberta e visível: marca como lidas as mensagens
+        // recebidas (o GET acima só marcou "entregue").
+        void markThreadRead(conversationId);
         // O histórico lido limpa o selo do cabeçalho e os contadores da lista.
         window.dispatchEvent(new Event("bsp:chat-changed"));
         refreshLists().catch(() => undefined);
@@ -358,7 +473,7 @@ export default function ChatPanel({
         setThreadLoading(false);
       }
     },
-    [refreshLists],
+    [refreshLists, markThreadRead],
   );
 
   // Carga inicial (+ abertura direta via /conversas?com=<id>).
@@ -398,35 +513,81 @@ export default function ChatPanel({
       const conversationId = activeIdRef.current;
       if (!conversationId) return;
       try {
-        // Recarrega as mais recentes: assim reações e "lida" de mensagens
-        // antigas também atualizam, não só mensagens novas.
+        // Recarrega as mais recentes: assim reações, entrega e "lida" de
+        // mensagens antigas também atualizam, não só mensagens novas.
         const data = await fetchJson<{ messages: ChatMessage[] }>(
           `/api/chat/conversations/${conversationId}/messages`,
         );
         if (activeIdRef.current !== conversationId) return;
         const previous = messagesRef.current;
-        const changed =
-          data.messages.length !== previous.length ||
-          data.messages.some((message, index) => {
-            const old = previous[index];
-            return (
-              !old ||
-              old.id !== message.id ||
-              old.readAt !== message.readAt ||
-              JSON.stringify(old.reactions ?? []) !==
-                JSON.stringify(message.reactions ?? [])
-            );
-          });
-        if (!changed) return;
-        messagesRef.current = data.messages;
-        setMessages(data.messages);
+        // Mescla com as mensagens otimistas locais: o polling pode trazer
+        // a confirmada antes da resposta do POST resolver, e a otimista
+        // viraria duplicata. Descarta a otimista quando existe uma
+        // confirmada gêmea (mesmo autor, tipo e texto, criada perto); a
+        // que falhou continua visível até tentar de novo.
+        const fetched = data.messages;
+        const fetchedIds = new Set(fetched.map((item) => item.id));
+        const keptLocal = previous.filter((local) => {
+          if (fetchedIds.has(local.id)) return false;
+          if (!local.pending && !local.failed) return false;
+          if (local.failed) return true;
+          const hasTwin = fetched.some(
+            (server) =>
+              server.id > 0 &&
+              server.senderId === local.senderId &&
+              server.kind === local.kind &&
+              server.body === local.body &&
+              Math.abs(
+                new Date(server.createdAt).getTime() - new Date(local.createdAt).getTime(),
+              ) < 120_000,
+          );
+          return !hasTwin;
+        });
+        const merged = [...fetched, ...keptLocal];
+        const signature = (list: ChatMessage[]) =>
+          JSON.stringify(
+            list.map((message) => [
+              message.id,
+              message.deliveryStatus,
+              message.readAt,
+              message.pending ? 1 : 0,
+              message.failed ? 1 : 0,
+              JSON.stringify(message.reactions ?? []),
+            ]),
+          );
+        if (signature(merged) === signature(previous)) return;
+        messagesRef.current = merged;
+        setMessages(merged);
         window.dispatchEvent(new Event("bsp:chat-changed"));
+        // Chegou mensagem nova do outro lado e a conversa está aberta:
+        // marca como lida (a aba precisa estar visível; senão, o
+        // visibilitychange marca quando voltar).
+        const hasIncomingUnread = merged.some(
+          (message) =>
+            message.senderId !== currentUserId && message.deliveryStatus !== "read",
+        );
+        if (hasIncomingUnread) void markThreadRead(conversationId);
       } catch {
         // Silencioso no polling; erros aparecem ao abrir/enviar.
       }
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refreshLists]);
+  }, [refreshLists, currentUserId, markThreadRead]);
+
+  // Ao voltar para a aba com a conversa aberta, marca o que chegou como lido.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const conversationId = activeIdRef.current;
+      if (!conversationId) return;
+      const hasIncomingUnread = messagesRef.current.some(
+        (message) => message.senderId !== currentUserId && message.deliveryStatus !== "read",
+      );
+      if (hasIncomingUnread) void markThreadRead(conversationId);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [currentUserId, markThreadRead]);
 
   // Rola para a última mensagem quando o histórico muda.
   useEffect(() => {
@@ -494,6 +655,28 @@ export default function ChatPanel({
       messagesRef.current = merged;
       setMessages(merged);
     }
+  }
+
+  /** Troca a mensagem otimista pela confirmada do servidor, sem duplicar. */
+  function replaceMessage(tempId: number, confirmed: ChatMessage) {
+    const merged = messagesRef.current
+      .map((item) => (item.id === tempId ? confirmed : item))
+      .filter(
+        (item, index, list) =>
+          item.id !== confirmed.id || list.findIndex((other) => other.id === confirmed.id) === index,
+      );
+    messagesRef.current = merged;
+    setMessages(merged);
+  }
+
+  /** Marca a otimista como falha, sem apagar o texto: dá para tentar de novo. */
+  function markMessageFailed(tempId: number, message: string) {
+    const merged = messagesRef.current.map((item) =>
+      item.id === tempId ? { ...item, pending: false, failed: true } : item,
+    );
+    messagesRef.current = merged;
+    setMessages(merged);
+    setSendError(message);
   }
 
   function insertEmoji(emoji: string) {
@@ -584,41 +767,110 @@ export default function ChatPanel({
 
   async function sendMessage() {
     const text = draft.trim();
-    if ((!text && !pendingFile) || !activeConversationId || sending) return;
-    setSending(true);
+    if ((!text && !pendingFile) || !activeConversationId) return;
     setSendError(null);
     setEmojiOpen(false);
     setAttachOpen(false);
-    try {
-      if (pendingFile) {
+    if (pendingFile) {
+      // Foto/vídeo: o upload em pedaços já mostra o progresso; sem otimista.
+      setSending(true);
+      try {
         const message = await uploadPendingFile(activeConversationId);
         appendMessage(message);
         removePendingFile();
-      } else {
-        const data = await fetchJson<{ message: ChatMessage }>(
-          `/api/chat/conversations/${activeConversationId}/messages`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ body: text }),
-          },
-        );
-        appendMessage(data.message);
+        setDraft("");
+        window.dispatchEvent(new Event("bsp:notifications-changed"));
+        refreshLists().catch(() => undefined);
+      } catch (error) {
+        setSendError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
+      } finally {
+        setSending(false);
+        setUploadProgress(null);
       }
-      setDraft("");
+      return;
+    }
+    // Texto: aparece na hora (otimista) e é confirmado pelo servidor.
+    // O guarda evita duplicar se o mesmo texto for enviado duas vezes
+    // seguidas antes da primeira resposta chegar.
+    if (pendingTextsRef.current.has(text)) return;
+    pendingTextsRef.current.add(text);
+    const conversationId = activeConversationId;
+    const tempId = tempIdRef.current;
+    tempIdRef.current -= 1;
+    const optimistic: ChatMessage = {
+      id: tempId,
+      conversationId,
+      senderId: currentUserId,
+      body: text,
+      kind: "text",
+      attachment: null,
+      arrangement: null,
+      reactions: [],
+      createdAt: new Date().toISOString(),
+      readAt: null,
+      deliveryStatus: "sent",
+      deliveredAt: null,
+      pending: true,
+      clientId: `local-${conversationId}-${tempId}`,
+    };
+    appendMessage(optimistic);
+    setDraft("");
+    try {
+      const data = await fetchJson<{ message: ChatMessage }>(
+        `/api/chat/conversations/${conversationId}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: text }),
+        },
+      );
+      replaceMessage(tempId, data.message);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
-      setSendError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
+      markMessageFailed(
+        tempId,
+        error instanceof Error ? error.message : "Não foi possível enviar a mensagem.",
+      );
     } finally {
-      setSending(false);
-      setUploadProgress(null);
+      pendingTextsRef.current.delete(text);
+    }
+  }
+
+  /** Tenta de novo uma mensagem de texto que falhou, sem perder o texto. */
+  async function retrySend(message: ChatMessage) {
+    if (!activeConversationId || message.kind !== "text") return;
+    const merged = messagesRef.current.map((item) =>
+      item.id === message.id ? { ...item, pending: true, failed: false } : item,
+    );
+    messagesRef.current = merged;
+    setMessages(merged);
+    setSendError(null);
+    try {
+      const data = await fetchJson<{ message: ChatMessage }>(
+        `/api/chat/conversations/${activeConversationId}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: message.body }),
+        },
+      );
+      replaceMessage(message.id, data.message);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      refreshLists().catch(() => undefined);
+    } catch (error) {
+      markMessageFailed(
+        message.id,
+        error instanceof Error ? error.message : "Não foi possível enviar a mensagem.",
+      );
     }
   }
 
   async function toggleReaction(message: ChatMessage, emoji: string) {
     if (!activeConversationId) return;
     setReactionFor(null);
+    setReactionAnchor(null);
+    setReactionFullOpen(false);
     try {
       const data = await fetchJson<{ reactions: ChatReaction[] }>(
         `/api/chat/conversations/${activeConversationId}/messages/${message.id}/reactions`,
@@ -637,6 +889,77 @@ export default function ChatPanel({
       setSendError(error instanceof Error ? error.message : "Não foi possível reagir.");
     }
   }
+
+  function openReactionPicker(message: ChatMessage, anchorEl?: HTMLElement | null) {
+    const rect = anchorEl?.getBoundingClientRect();
+    const pillHeight = 64;
+    const margin = 8;
+    const placeAbove = rect ? rect.top >= pillHeight + margin + 8 : true;
+    const rawTop = rect
+      ? placeAbove
+        ? rect.top - margin - pillHeight
+        : rect.bottom + margin
+      : Math.max(8, window.innerHeight / 2 - 32);
+    const top = Math.min(Math.max(8, rawTop), Math.max(8, window.innerHeight - pillHeight - 8));
+    setReactionFor(message.id);
+    setReactionAnchor({ top, placeAbove });
+    setReactionFullOpen(false);
+    setReactionEmojiSearch("");
+    setEmojiOpen(false);
+    setAttachOpen(false);
+  }
+
+  function closeReactionPicker() {
+    setReactionFor(null);
+    setReactionAnchor(null);
+    setReactionFullOpen(false);
+  }
+
+  function reactWith(emoji: string) {
+    const message = messagesRef.current.find((item) => item.id === reactionFor);
+    if (message) void toggleReaction(message, emoji);
+  }
+
+  function cancelLongPress() {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  }
+
+  function startLongPress(event: ReactPointerEvent, message: ChatMessage) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, a, input, textarea, video")) return;
+    longPressStartRef.current = { x: event.clientX, y: event.clientY };
+    cancelLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      openReactionPicker(message, messageRefs.current.get(message.id) ?? undefined);
+    }, 550);
+  }
+
+  function moveLongPress(event: ReactPointerEvent) {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) cancelLongPress();
+  }
+
+  useEffect(() => {
+    if (reactionFor === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeReactionPicker();
+    };
+    const scroller = scrollRef.current;
+    scroller?.addEventListener("scroll", closeReactionPicker, { capture: true });
+    window.addEventListener("resize", closeReactionPicker);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      scroller?.removeEventListener("scroll", closeReactionPicker, { capture: true });
+      window.removeEventListener("resize", closeReactionPicker);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [reactionFor]);
 
   async function openSavedPicker() {
     setAttachOpen(false);
@@ -756,6 +1079,27 @@ export default function ChatPanel({
       ),
     })).filter((category) => category.emojis.length > 0);
   }, [emojiSearch]);
+
+  const reactionVisibleEmojiCategories = useMemo(() => {
+    const term = normalizeText(reactionEmojiSearch);
+    if (!term) return EMOJI_CATEGORIES;
+    return EMOJI_CATEGORIES.map((category) => ({
+      ...category,
+      emojis: category.emojis.filter(
+        (item) =>
+          normalizeText(item.name).includes(term) ||
+          normalizeText(category.label).includes(term),
+      ),
+    })).filter((category) => category.emojis.length > 0);
+  }, [reactionEmojiSearch]);
+
+  const reactionMessage = useMemo(
+    () =>
+      reactionFor === null
+        ? null
+        : messages.find((item) => item.id === reactionFor) ?? null,
+    [messages, reactionFor],
+  );
 
   useEffect(() => () => arrangementStopRef.current?.(), []);
 
@@ -1067,8 +1411,9 @@ export default function ChatPanel({
                     Nenhuma mensagem ainda. Mande um olá para {activePerson.displayName}!
                   </p>
                 ) : (
-                  messages.map((message) => {
+                  messages.map((message, index) => {
                     const mine = message.senderId === currentUserId;
+                    const isLast = index === messages.length - 1;
                     const caption =
                       message.kind === "photo" && message.body !== "📷 Foto"
                         ? message.body
@@ -1080,7 +1425,19 @@ export default function ChatPanel({
                             : null;
                     return (
                       <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                        <div className="relative min-w-0 max-w-[88%] sm:max-w-[75%]">
+                        <div
+                          ref={(el) => {
+                            if (el) messageRefs.current.set(message.id, el);
+                            else messageRefs.current.delete(message.id);
+                          }}
+                          onPointerDown={(event) => startLongPress(event, message)}
+                          onPointerMove={moveLongPress}
+                          onPointerUp={cancelLongPress}
+                          onPointerCancel={cancelLongPress}
+                          onPointerLeave={cancelLongPress}
+                          onContextMenu={(event) => event.preventDefault()}
+                          className="relative min-w-0 max-w-[88%] sm:max-w-[75%]"
+                        >
                           <div
                             className={`min-w-0 rounded-3xl px-3 py-2.5 ${
                               mine
@@ -1181,13 +1538,30 @@ export default function ChatPanel({
                               </p>
                             )}
                             <p
-                              className={`mt-1 px-1 text-right text-[0.7rem] font-semibold ${
+                              className={`mt-1 flex items-center justify-end gap-1 px-1 text-right text-[0.7rem] font-semibold ${
                                 mine ? "text-creme/70" : "text-tinta/50"
                               }`}
                             >
-                              {formatWhen(message.createdAt)}
-                              {mine && message.readAt ? " · lida" : ""}
+                              <span>{formatWhen(message.createdAt)}</span>
+                              {mine && (
+                                <DeliveryTicks
+                                  status={message.deliveryStatus ?? "sent"}
+                                  pending={message.pending}
+                                  failed={message.failed}
+                                />
+                              )}
                             </p>
+                            {mine && message.failed && (
+                              <p className="mt-1 px-1 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => void retrySend(message)}
+                                  className="rounded-full bg-white/20 px-2 py-0.5 text-xs font-extrabold text-creme underline"
+                                >
+                                  Não enviada · Tentar de novo
+                                </button>
+                              </p>
+                            )}
                           </div>
 
                           {(message.reactions?.length ?? 0) > 0 && (
@@ -1229,8 +1603,10 @@ export default function ChatPanel({
                           <div className={`mt-0.5 flex ${mine ? "justify-end" : "justify-start"}`}>
                             <button
                               type="button"
-                              onClick={() =>
-                                setReactionFor(reactionFor === message.id ? null : message.id)
+                              onClick={(event) =>
+                                reactionFor === message.id
+                                  ? closeReactionPicker()
+                                  : openReactionPicker(message, event.currentTarget)
                               }
                               aria-expanded={reactionFor === message.id}
                               aria-label="Reagir a esta mensagem"
@@ -1239,27 +1615,21 @@ export default function ChatPanel({
                               ☺ Reagir
                             </button>
                           </div>
-                          {reactionFor === message.id && (
-                            <div
-                              className={`absolute bottom-full z-20 mb-1 flex max-w-[calc(100vw-3rem)] flex-wrap gap-1 rounded-full border border-[#0E2E3E]/12 bg-white p-1.5 shadow-[0_12px_30px_rgba(14,46,62,0.22)] ${
-                                mine ? "right-0" : "left-0"
-                              }`}
-                              role="group"
-                              aria-label="Escolha uma reação"
-                            >
-                              {QUICK_REACTIONS.map((emoji) => (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  onClick={() => toggleReaction(message, emoji)}
-                                  aria-label={`Reagir com ${emoji}`}
-                                  className="flex h-9 w-9 items-center justify-center rounded-full text-lg transition hover:scale-110 hover:bg-sol-100"
-                                >
-                                  {emoji}
-                                </button>
-                              ))}
-                            </div>
-                          )}
+
+                          {isLast &&
+                            mine &&
+                            message.deliveryStatus === "read" &&
+                            !message.pending &&
+                            activePerson && (
+                              <div className="mt-1 flex items-center justify-end gap-1.5 pr-1">
+                                <Avatar
+                                  person={activePerson}
+                                  className="h-5 w-5"
+                                  initialsClassName="text-[9px] leading-none"
+                                />
+                                <span className="text-xs font-bold text-tinta/55">Visto</span>
+                              </div>
+                            )}
                         </div>
                       </div>
                     );
@@ -1734,6 +2104,112 @@ export default function ChatPanel({
           </div>
         </div>
       )}
+      {reactionFor !== null && reactionMessage && (
+            <>
+              <div
+                className="fixed inset-0 z-[70]"
+                aria-hidden="true"
+                onClick={closeReactionPicker}
+              />
+              <div
+                role="group"
+                aria-label="Escolha uma reação"
+                style={{ top: reactionAnchor?.top ?? 96 }}
+                className="fixed left-1/2 z-[71] flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full bg-[#262626]/95 p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.45)] ring-1 ring-white/10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {QUICK_REACTIONS.map((emoji) => {
+                  const mine = reactionMessage.reactions?.find(
+                    (reaction) => reaction.emoji === emoji,
+                  )?.reactedByMe;
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => reactWith(emoji)}
+                      aria-label={`Reagir com ${emoji}`}
+                      aria-pressed={mine ?? false}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xl transition hover:scale-110 hover:bg-white/15 sm:h-12 sm:w-12 sm:text-3xl ${
+                        mine ? "bg-white/20 ring-2 ring-white/60" : ""
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setReactionFullOpen(true)}
+                  aria-label="Mais emojis"
+                  title="Mais emojis"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-xl font-extrabold text-white transition hover:scale-110 hover:bg-white/20 sm:h-12 sm:w-12 sm:text-2xl"
+                >
+                  ＋
+                </button>
+              </div>
+              {reactionFullOpen && (
+                <div
+                  className="fixed inset-0 z-[72]"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Escolher emoji para reagir"
+                  onClick={closeReactionPicker}
+                >
+                  <div
+                    className="absolute inset-x-0 bottom-0 max-h-[72dvh] overflow-y-auto rounded-t-[2rem] bg-white p-4 shadow-2xl sm:bottom-6 sm:left-1/2 sm:right-auto sm:w-[26rem] sm:-translate-x-1/2 sm:rounded-[2rem]"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="font-display text-xl text-lago">Reagir com emoji</h3>
+                      <button
+                        type="button"
+                        onClick={closeReactionPicker}
+                        aria-label="Fechar emojis"
+                        className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                      >
+                        ✕ Fechar
+                      </button>
+                    </div>
+                    <input
+                      type="search"
+                      value={reactionEmojiSearch}
+                      onChange={(event) => setReactionEmojiSearch(event.target.value)}
+                      placeholder="Buscar emoji…"
+                      aria-label="Buscar emoji"
+                      className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                    />
+                    {reactionVisibleEmojiCategories.length === 0 ? (
+                      <p className="mt-4 text-sm font-semibold text-tinta/70">
+                        Nenhum emoji com esse nome.
+                      </p>
+                    ) : (
+                      reactionVisibleEmojiCategories.map((category) => (
+                        <div key={category.label} className="mt-4">
+                          <p className="text-xs font-extrabold uppercase tracking-wide text-tinta/55">
+                            {category.label}
+                          </p>
+                          <div className="mt-2 grid grid-cols-8 gap-1">
+                            {category.emojis.map((item) => (
+                              <button
+                                key={`${category.label}-${item.emoji}`}
+                                type="button"
+                                aria-label={`Reagir com ${item.name}`}
+                                title={item.name}
+                                onClick={() => reactWith(item.emoji)}
+                                className="flex aspect-square items-center justify-center rounded-full text-2xl transition hover:scale-110 hover:bg-sol-100"
+                              >
+                                {item.emoji}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+      )}
+
     </div>
   );
 }

@@ -235,6 +235,33 @@ export function ensureCommunicationsSchema(): Promise<void> {
           ON notification_recipients (user_id, created_at)`,
         // --- Conversas ricas: emojis/reacões, mídia, estudos e
         // notificações por tipo. Tudo aditivo e idempotente. ---
+        // --- Confirmação de entrega/leitura: status explícito por mensagem
+        // ('sent' saiu do aparelho, 'delivered' chegou ao outro lado,
+        // 'read' foi lida). O bloco DO só roda na primeira vez, então o
+        // backfill nunca toca mensagens novas: lidas ficam 'read' e as
+        // demais ficam 'delivered', sem inventar leitura que não houve. ---
+        `DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'chat_messages' AND column_name = 'delivery_status'
+            ) THEN
+              ALTER TABLE chat_messages ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'sent';
+              ALTER TABLE chat_messages ADD COLUMN delivered_at TIMESTAMP;
+              UPDATE chat_messages SET delivery_status = 'read' WHERE read_at IS NOT NULL;
+              UPDATE chat_messages SET delivery_status = 'delivered',
+                delivered_at = COALESCE(delivered_at, created_at) WHERE read_at IS NULL;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'chat_messages_delivery_status_check'
+            ) THEN
+              ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_delivery_status_check
+                CHECK (delivery_status IN ('sent', 'delivered', 'read'));
+            END IF;
+          END $$`,
+        `CREATE INDEX IF NOT EXISTS chat_messages_delivery_idx
+          ON chat_messages (conversation_id, sender_id, delivery_status)`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text'`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_id INTEGER`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS arrangement_share_id INTEGER`,
@@ -324,6 +351,8 @@ export type ChatArrangementCardView = {
   voices: string[];
 };
 
+export type ChatMessageDeliveryStatus = "sent" | "delivered" | "read";
+
 export type ChatMessageView = {
   id: number;
   conversationId: number;
@@ -335,6 +364,9 @@ export type ChatMessageView = {
   reactions: ChatReactionView[];
   createdAt: string;
   readAt: string | null;
+  /** 'sent' saiu, 'delivered' chegou ao outro lado, 'read' foi lida. */
+  deliveryStatus: ChatMessageDeliveryStatus;
+  deliveredAt: string | null;
 };
 
 type MessageRow = typeof chatMessages.$inferSelect;
@@ -346,6 +378,10 @@ function messageKind(row: MessageRow): ChatMessageKind {
 }
 
 function toMessageView(row: MessageRow): ChatMessageView {
+  const deliveryStatus =
+    row.deliveryStatus === "delivered" || row.deliveryStatus === "read"
+      ? row.deliveryStatus
+      : "sent";
   return {
     id: row.id,
     conversationId: row.conversationId,
@@ -357,6 +393,8 @@ function toMessageView(row: MessageRow): ChatMessageView {
     reactions: [],
     createdAt: row.createdAt.toISOString(),
     readAt: row.readAt ? row.readAt.toISOString() : null,
+    deliveryStatus,
+    deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
   };
 }
 
@@ -590,6 +628,29 @@ export async function countUnreadChatMessages(userId: number): Promise<number> {
   return Number(row?.total ?? 0);
 }
 
+/**
+ * Marca como entregues as mensagens que o outro lado já buscou.
+ * "Entregue" = o destinatário pediu o histórico depois do envio; nunca
+ * é o próprio remetente recarregando a conversa. Só avança de 'sent'
+ * para 'delivered'; mensagem já lida continua 'read'.
+ */
+export async function markConversationDelivered(
+  conversationId: number,
+  userId: number,
+): Promise<void> {
+  await ensureCommunicationsSchema();
+  await db
+    .update(chatMessages)
+    .set({ deliveryStatus: "delivered", deliveredAt: new Date() })
+    .where(
+      and(
+        eq(chatMessages.conversationId, conversationId),
+        ne(chatMessages.senderId, userId),
+        eq(chatMessages.deliveryStatus, "sent"),
+      ),
+    );
+}
+
 export async function markConversationRead(
   conversationId: number,
   userId: number,
@@ -598,7 +659,7 @@ export async function markConversationRead(
   const now = new Date();
   await db
     .update(chatMessages)
-    .set({ readAt: now })
+    .set({ readAt: now, deliveryStatus: "read" })
     .where(
       and(
         eq(chatMessages.conversationId, conversationId),
@@ -1054,6 +1115,8 @@ export async function completeChatAttachment(
         arrangementShareId: null,
         createdAt: new Date(message.createdAt),
         readAt: null,
+        deliveryStatus: "sent",
+        deliveredAt: null,
       },
     ],
     uploaderId,

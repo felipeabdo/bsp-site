@@ -6,7 +6,7 @@ import {
   getConversationForParticipant,
   getPerson,
   listMessages,
-  markConversationRead,
+  markConversationDelivered,
   parsePositiveInt,
   sendChatMessage,
   shareSavedCompositionInConversation,
@@ -19,7 +19,9 @@ type Context = { params: Promise<{ id: string }> };
 /**
  * Histórico da conversa (somente participantes).
  * Polling leve: ?afterId=<última mensagem> ou ?since=<ISO> devolve só as novas.
- * Ler o histórico marca as mensagens recebidas como lidas.
+ * Buscar o histórico marca as mensagens recebidas como entregues; "lida"
+ * só é marcada quando a conversa é aberta/está visível (POST /read),
+ * nunca por este GET em segundo plano.
  */
 export async function GET(req: Request, context: Context) {
   const user = await getCurrentUser();
@@ -43,7 +45,9 @@ export async function GET(req: Request, context: Context) {
     listMessages(conversationId, { afterId, since, limit, viewerId: user.id }),
     getPerson(access.otherId),
   ]);
-  await markConversationRead(conversationId, user.id);
+  // O destinatário buscou o histórico: as mensagens dele passam a
+  // "entregue". "Lida" continua dependendo do POST /read explícito.
+  await markConversationDelivered(conversationId, user.id);
   return json({ conversationId, other, messages });
 }
 
