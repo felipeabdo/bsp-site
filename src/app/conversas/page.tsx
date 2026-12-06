@@ -25,7 +25,7 @@ export default async function ConversasPage({
           Converse diretamente com outras pessoas do bloco. As mensagens são
           privadas: só você e a outra pessoa veem a conversa.
         </p>
-        <div className="mt-6">
+        <div className="mt-6 min-w-0 max-w-full">
           <ChatPanel currentUserId={user.id} initialUserId={initialUserId} />
         </div>
       </div>

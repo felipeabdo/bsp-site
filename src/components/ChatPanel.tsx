@@ -382,16 +382,16 @@ export default function ChatPanel({
   const threadOpen = activePerson !== null;
 
   return (
-    <div className="overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
-      <div className="grid md:grid-cols-[20rem_1fr]">
+    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[20rem_minmax(0,1fr)]">
         {/* Lista de conversas / seletor de nova conversa */}
         <aside
-          className={`border-[#0E2E3E]/15 md:block md:border-r-2 ${threadOpen ? "hidden" : "block"}`}
+          className={`min-w-0 max-w-full border-[#0E2E3E]/15 md:block md:border-r-2 ${threadOpen ? "hidden" : "block"}`}
           aria-label={pickerOpen ? "Nova conversa" : "Suas conversas"}
         >
           {pickerOpen ? (
             <div className="border-b-2 border-[#0E2E3E]/10 p-4">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setPickerOpen(false)}
@@ -399,7 +399,7 @@ export default function ChatPanel({
                 >
                   ← Voltar
                 </button>
-                <h2 className="font-display text-xl text-lago">Nova conversa</h2>
+                <h2 className="min-w-0 font-display text-xl text-lago">Nova conversa</h2>
               </div>
               <p className="mt-2 text-sm font-semibold text-tinta/70">
                 Escolha uma pessoa para conversar em privado. Só vocês dois veem as
@@ -414,7 +414,7 @@ export default function ChatPanel({
                 value={pickerSearch}
                 onChange={(event) => setPickerSearch(event.target.value)}
                 placeholder="Digite um nome…"
-                className="mt-1 w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
               />
               <label className="mt-3 block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="chat-picker-instrument">
                 Instrumento / naipe
@@ -423,7 +423,7 @@ export default function ChatPanel({
                 id="chat-picker-instrument"
                 value={instrumentFilter}
                 onChange={(event) => setInstrumentFilter(event.target.value)}
-                className="mt-1 w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
               >
                 <option value="all">Todas as pessoas</option>
                 {instruments.map((instrument) => (
@@ -435,7 +435,7 @@ export default function ChatPanel({
                   <option value="__none__">Sem instrumento informado</option>
                 )}
               </select>
-              <div className="mt-3 flex items-center justify-between gap-2">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-bold text-tinta/60" aria-live="polite">
                   {loading
                     ? "Carregando pessoas…"
@@ -458,8 +458,8 @@ export default function ChatPanel({
             </div>
           ) : (
             <div className="border-b-2 border-[#0E2E3E]/10 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-xl text-lago">Suas conversas</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="min-w-0 font-display text-xl text-lago">Suas conversas</h2>
                 <button
                   type="button"
                   onClick={() => setPickerOpen(true)}
@@ -477,12 +477,12 @@ export default function ChatPanel({
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Buscar conversa por nome ou naipe…"
-                className="mt-3 w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                className="mt-3 box-border w-full min-w-0 max-w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
               />
             </div>
           )}
 
-          <div className="max-h-[32rem] overflow-y-auto md:max-h-[36rem]">
+          <div className="max-h-[32rem] min-w-0 max-w-full overflow-x-hidden overflow-y-auto md:max-h-[36rem]">
             {loading ? (
               <p className="p-5 text-sm font-semibold text-tinta/70">Carregando conversas…</p>
             ) : pickerOpen && peopleError ? (
@@ -497,7 +497,7 @@ export default function ChatPanel({
                     await refreshLists();
                     setLoading(false);
                   }}
-                  className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                  className="mt-3 max-w-full rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
                 >
                   Tentar de novo
                 </button>
@@ -514,7 +514,7 @@ export default function ChatPanel({
                     await refreshLists();
                     setLoading(false);
                   }}
-                  className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                  className="mt-3 max-w-full rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
                 >
                   Tentar de novo
                 </button>
@@ -531,7 +531,7 @@ export default function ChatPanel({
                     <button
                       type="button"
                       onClick={clearPickerFilters}
-                      className="mt-3 rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                      className="mt-3 max-w-full rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
                     >
                       Limpar filtros e ver todas
                     </button>
@@ -546,7 +546,7 @@ export default function ChatPanel({
                         <button
                           type="button"
                           onClick={() => openConversation(person, conversation?.id)}
-                          className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sol-100"
+                          className="flex w-full min-w-0 max-w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-sol-100 sm:px-4"
                           aria-label={`${conversation ? "Continuar conversa" : "Começar conversa"} com ${person.displayName}`}
                         >
                           <Avatar person={person} />
@@ -578,7 +578,7 @@ export default function ChatPanel({
                   <button
                     type="button"
                     onClick={() => setPickerOpen(true)}
-                    className="mt-3 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white"
+                    className="mt-3 max-w-full rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white"
                   >
                     + Nova conversa
                   </button>
@@ -596,7 +596,7 @@ export default function ChatPanel({
                         type="button"
                         onClick={() => openConversation(person, conversation.id)}
                         aria-current={isActive ? "true" : undefined}
-                        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-sol-100 ${
+                        className={`flex w-full min-w-0 max-w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-sol-100 sm:px-4 ${
                           isActive ? "bg-sol-100" : ""
                         }`}
                       >
@@ -647,21 +647,21 @@ export default function ChatPanel({
 
         {/* Conversa aberta */}
         <section
-          className={`min-h-[32rem] flex-col md:flex md:min-h-[36rem] ${threadOpen ? "flex" : "hidden"}`}
+          className={`min-h-[32rem] min-w-0 max-w-full flex-col md:flex md:min-h-[36rem] ${threadOpen ? "flex" : "hidden"}`}
           aria-label={activePerson ? `Conversa com ${activePerson.displayName}` : "Conversa"}
         >
           {activePerson ? (
             <>
-              <header className="flex items-center gap-3 border-b-2 border-[#0E2E3E]/10 p-4">
+              <header className="flex min-w-0 items-center gap-3 border-b-2 border-[#0E2E3E]/10 p-4">
                 <button
                   type="button"
                   onClick={closeThread}
-                  className="rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold md:hidden"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold md:hidden"
                 >
                   ← Voltar
                 </button>
                 <Avatar person={activePerson} className="h-10 w-10" />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate font-extrabold">{activePerson.displayName}</p>
                   <p className="truncate text-xs font-semibold text-tinta/60">
                     {personSubtitle(activePerson)}
@@ -669,7 +669,7 @@ export default function ChatPanel({
                 </div>
               </header>
 
-              <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto bg-creme/60 p-4">
+              <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
                 {threadLoading ? (
                   <p className="text-sm font-semibold text-tinta/70">Carregando mensagens…</p>
                 ) : threadError ? (
@@ -684,7 +684,7 @@ export default function ChatPanel({
                     return (
                       <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
                         <div
-                          className={`max-w-[85%] rounded-3xl px-4 py-2.5 sm:max-w-[75%] ${
+                          className={`min-w-0 max-w-[85%] rounded-3xl px-4 py-2.5 sm:max-w-[75%] ${
                             mine
                               ? "rounded-br-md bg-lago text-creme"
                               : "rounded-bl-md border border-[#0E2E3E]/12 bg-white"
@@ -710,7 +710,7 @@ export default function ChatPanel({
 
               <div className="border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
                 {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
-                <div className="flex items-end gap-2">
+                <div className="flex min-w-0 items-end gap-2">
                   <label className="sr-only" htmlFor="chat-draft">
                     Mensagem para {activePerson.displayName}
                   </label>
@@ -726,13 +726,13 @@ export default function ChatPanel({
                     }}
                     rows={2}
                     placeholder="Escreva sua mensagem… (Enter envia)"
-                    className="min-h-11 flex-1 resize-none rounded-3xl border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-[0.95rem] font-semibold outline-none focus:border-lago"
+                    className="min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-[0.95rem] font-semibold outline-none focus:border-lago"
                   />
                   <button
                     type="button"
                     onClick={sendMessage}
                     disabled={sending || draft.trim().length === 0}
-                    className="shrink-0 rounded-full bg-sol px-5 py-3 font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-40"
+                    className="shrink-0 rounded-full bg-sol px-4 py-3 font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:px-5"
                   >
                     {sending ? "Enviando…" : "Enviar"}
                   </button>
