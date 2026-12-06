@@ -36,6 +36,33 @@ export type MusicPreviewOptions = {
   mixer?: SongMixer;
 };
 
+/** Atualização de mixagem aplicada durante a reprodução, sem parar
+ *  o transporte: mixer novo e/ou nova seleção de naipes audíveis
+ *  (onlyVoices null = todos). */
+export type LiveMixUpdate = {
+  mixer?: SongMixer;
+  onlyVoices?: Voice[] | null;
+};
+
+/** Controle de uma reprodução em andamento. Continua chamável como
+ *  a antiga função stop() para os chamadores existentes, e expõe
+ *  updateMix para regular mute/solo/volume/pan/master e a seleção
+ *  de naipes ao vivo, no meio do play. */
+export type MusicPreviewHandle = (() => void) & {
+  stop: () => void;
+  updateMix: (update: LiveMixUpdate) => void;
+};
+
+function makePreviewHandle(
+  stop: () => void,
+  updateMix: (update: LiveMixUpdate) => void,
+): MusicPreviewHandle {
+  const handle = (() => stop()) as MusicPreviewHandle;
+  handle.stop = stop;
+  handle.updateMix = updateMix;
+  return handle;
+}
+
 let sharedContext: AudioContext | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
 const sampleBufferCache = new Map<string, Promise<AudioBuffer | null>>();
@@ -450,29 +477,86 @@ export function outOfRangeNotes(arrangement: SongArrangement): string[] {
   return [...missing];
 }
 
-function createMixerRouting(ctx: AudioContext, mixer: SongMixer) {
+/**
+ * Roteamento persistente da sessão de reprodução: um ganho (+ pan)
+ * por pista ligado ao master. Todos os eventos — inclusive os já
+ * agendados na janela de lookahead — passam por esses nós, então
+ * updateMix regula mute/solo/volume/pan/master e a seleção de
+ * naipes imediatamente, sem parar nem reiniciar o playhead.
+ */
+function createMixerRouting(
+  ctx: AudioContext,
+  initialMixer: SongMixer,
+  initialOnlyVoices?: Voice[] | null,
+) {
+  let mixer = normalizeSongMixer(initialMixer);
+  let allowedVoices = initialOnlyVoices ? new Set<Voice>(initialOnlyVoices) : null;
   const master = ctx.createGain();
   master.gain.value = mixer.masterVolume;
   master.connect(ctx.destination);
-  const destinations = new Map<Voice, AudioNode>();
+  const channels = new Map<Voice, { gain: GainNode; panner: StereoPannerNode | null }>();
+
+  const audibleGain = (voice: Voice): number => {
+    if (allowedVoices && !allowedVoices.has(voice)) return 0;
+    const own = mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER;
+    return mixerAudible(mixer, voice) ? own.volume : 0;
+  };
+
+  // Rampa curta anti-clique: poucos ms até o valor novo.
+  const rampParam = (param: AudioParam, value: number) => {
+    const now = ctx.currentTime;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(param.value, now);
+    param.linearRampToValueAtTime(value, now + 0.008);
+  };
+
+  const applyMix = () => {
+    rampParam(master.gain, mixer.masterVolume);
+    for (const [voice, channel] of channels) {
+      rampParam(channel.gain.gain, audibleGain(voice));
+      if (channel.panner) {
+        rampParam(channel.panner.pan, (mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER).pan);
+      }
+    }
+  };
+
+  const updateMix = (update: LiveMixUpdate) => {
+    if (update.mixer) mixer = normalizeSongMixer(update.mixer);
+    if ("onlyVoices" in update) {
+      allowedVoices = update.onlyVoices ? new Set<Voice>(update.onlyVoices) : null;
+    }
+    applyMix();
+  };
+
   const destinationFor = (voice: Voice): AudioNode => {
-    const existing = destinations.get(voice);
-    if (existing) return existing;
+    const existing = channels.get(voice);
+    if (existing) return existing.gain;
     const own = mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER;
     const gain = ctx.createGain();
-    gain.gain.value = mixerAudible(mixer, voice) ? own.volume : 0;
+    gain.gain.value = audibleGain(voice);
+    let panner: StereoPannerNode | null = null;
     let node: AudioNode = gain;
     if (typeof ctx.createStereoPanner === "function") {
-      const panner = ctx.createStereoPanner();
+      panner = ctx.createStereoPanner();
       panner.pan.value = own.pan;
       gain.connect(panner);
       node = panner;
     }
     node.connect(master);
-    destinations.set(voice, gain);
+    channels.set(voice, { gain, panner });
     return gain;
   };
-  return { master, destinationFor };
+
+  const dispose = () => {
+    for (const channel of channels.values()) {
+      try { channel.gain.disconnect(); } catch { /* já desconectado */ }
+      try { channel.panner?.disconnect(); } catch { /* já desconectado */ }
+    }
+    channels.clear();
+    try { master.disconnect(); } catch { /* já desconectado */ }
+  };
+
+  return { master, destinationFor, updateMix, dispose };
 }
 
 function triggerSynthVoice(
@@ -566,7 +650,7 @@ function triggerSynthVoice(
   }
 }
 
-export async function startMusicPreview(options: MusicPreviewOptions): Promise<() => void> {
+export async function startMusicPreview(options: MusicPreviewOptions): Promise<MusicPreviewHandle> {
   const ctx = getAudioContext();
   if (ctx.state === "suspended") {
     await ctx.resume();
@@ -596,7 +680,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
   const realNotes = sourceMode === "real"
     ? await loadRealNotes(ctx, collectCompositionRequests(options.voice, comp))
     : new Map<string, LoadedRealNote[]>();
-  const routing = createMixerRouting(ctx, normalizeSongMixer(options.mixer));
+  const routing = createMixerRouting(ctx, normalizeSongMixer(options.mixer), [options.voice]);
   const trackDestination = routing.destinationFor(options.voice);
   if (options.voice === "guira") {
     const missingSamples = slots.filter((slot) => slot.source === "sample" && !sampleBuffers.get(slot.id));
@@ -761,6 +845,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
     if (timerId !== null) clearInterval(timerId);
     uiTimers.forEach(clearTimeout);
     stopActiveSources(activeSources, ctx);
+    routing.dispose();
     options.onStep?.(-1);
   }
 
@@ -787,7 +872,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<(
   scheduler();
   timerId = setInterval(scheduler, 25);
 
-  return stop;
+  return makePreviewHandle(stop, routing.updateMix);
 }
 
 
@@ -798,9 +883,13 @@ export type SongPreviewOptions = {
   onPosition?: (sectionIndex: number, step: number, bar?: number) => void;
   loopMode?: "none" | "section" | "song";
   startSectionIndex?: number;
-  /** Quando definido, só estes naipes tocam (individual ou seleção).
+  /** Quando definido, só estes naipes soam (individual ou seleção).
    *  Volume/pan/mute/solo/master do mixer continuam valendo. */
   onlyVoices?: Voice[];
+  /** Seleção ao vivo: agenda e carrega todos os naipes presentes e
+   *  controla quem soa pelo ganho da pista, para os chips de
+   *  "só selecionados" entrarem/saírem durante o play via updateMix. */
+  liveSelection?: boolean;
 };
 
 /** Naipes que de fato soam numa prévia: os presentes no arranjo,
@@ -817,7 +906,7 @@ export function previewVoices(arrangement: SongArrangement, onlyVoices?: Voice[]
   return [...present].filter((voice) => allowed.has(voice));
 }
 
-export async function startSongArrangementPreview(options: SongPreviewOptions): Promise<() => void> {
+export async function startSongArrangementPreview(options: SongPreviewOptions): Promise<MusicPreviewHandle> {
   const ctx = getAudioContext();
   if (ctx.state === "suspended") await ctx.resume();
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
@@ -837,15 +926,20 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     }
   });
 
-  const allowedVoices = options.onlyVoices ? new Set<Voice>(options.onlyVoices) : null;
-  const voiceAllowed = (voice: Voice) => !allowedVoices || allowedVoices.has(voice);
+  const initialAllowedVoices = options.onlyVoices ? new Set<Voice>(options.onlyVoices) : null;
+  // Com seleção ao vivo, todos os naipes presentes são carregados e
+  // agendados; quem soa é decidido pelo ganho da pista (updateMix),
+  // então incluir um naipe no meio do play não exige recarregar nada.
+  const scheduleAllVoices = !initialAllowedVoices || options.liveSelection === true;
+  const voiceScheduled = (voice: Voice) =>
+    scheduleAllVoices || (initialAllowedVoices?.has(voice) ?? false);
   const buffers = new Map<string, AudioBuffer | null>();
   if (options.sourceMode === "real" || sections.some((section) => Boolean(section.tracks.guira))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
       Object.entries(section.tracks).forEach(([voiceKey, track]) => {
         const voice = voiceKey as Voice;
-        if (!voiceAllowed(voice)) return;
+        if (!voiceScheduled(voice)) return;
         track?.soundSlots.forEach((slot) => {
           const key = `${voice}:${slot.id}`;
           if (buffers.has(key)) return;
@@ -857,11 +951,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   }
   const realRequests = options.sourceMode === "real"
     ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) =>
-        track && voiceAllowed(voiceKey as Voice) ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
+        track && voiceScheduled(voiceKey as Voice) ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
     : [];
   const realNotes = await loadRealNotes(ctx, realRequests);
-  const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer));
-  const missingGuiraSamples = !voiceAllowed("guira") ? [] : sections.flatMap((section) => {
+  const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer), options.onlyVoices ?? null);
+  const missingGuiraSamples = !voiceScheduled("guira") ? [] : sections.flatMap((section) => {
     const track = section.tracks.guira;
     return track?.soundSlots?.filter((slot) => slot.source === "sample" && !buffers.get(`guira:${slot.id}`)) ?? [];
   });
@@ -882,7 +976,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     for (const [voiceKey, track] of Object.entries(section.tracks)) {
       if (!track) continue;
       const voice = voiceKey as Voice;
-      if (!voiceAllowed(voice)) continue;
+      if (!voiceScheduled(voice)) continue;
       const trackDestination = routing.destinationFor(voice);
       const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
@@ -1035,6 +1129,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     if (timer !== null) clearInterval(timer);
     uiTimers.forEach(clearTimeout);
     stopActiveSources(activeSources, ctx);
+    routing.dispose();
     options.onPosition?.(-1, -1);
   }
 
@@ -1060,5 +1155,5 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
 
   scheduler();
   timer = setInterval(scheduler, 25);
-  return stop;
+  return makePreviewHandle(stop, routing.updateMix);
 }
