@@ -2115,7 +2115,7 @@ export default function ChatPanel({
                 role="group"
                 aria-label="Escolha uma reação"
                 style={{ top: reactionAnchor?.top ?? 96 }}
-                className="fixed left-1/2 z-[71] flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full bg-[#262626]/95 p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.45)] ring-1 ring-white/10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="fixed left-1/2 z-[71] flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full bg-lago p-1.5 shadow-[0_18px_45px_rgba(14,46,62,0.28)] ring-1 ring-white/25 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
                 {QUICK_REACTIONS.map((emoji) => {
                   const mine = reactionMessage.reactions?.find(
@@ -2129,7 +2129,7 @@ export default function ChatPanel({
                       aria-label={`Reagir com ${emoji}`}
                       aria-pressed={mine ?? false}
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xl transition hover:scale-110 hover:bg-white/15 sm:h-12 sm:w-12 sm:text-3xl ${
-                        mine ? "bg-white/20 ring-2 ring-white/60" : ""
+                        mine ? "bg-sol ring-2 ring-creme/80" : ""
                       }`}
                     >
                       {emoji}
@@ -2141,7 +2141,7 @@ export default function ChatPanel({
                   onClick={() => setReactionFullOpen(true)}
                   aria-label="Mais emojis"
                   title="Mais emojis"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-xl font-extrabold text-white transition hover:scale-110 hover:bg-white/20 sm:h-12 sm:w-12 sm:text-2xl"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sol text-xl font-extrabold text-creme transition hover:scale-110 hover:brightness-110 sm:h-12 sm:w-12 sm:text-2xl"
                 >
                   ＋
                 </button>
@@ -2155,7 +2155,7 @@ export default function ChatPanel({
                   onClick={closeReactionPicker}
                 >
                   <div
-                    className="absolute inset-x-0 bottom-0 max-h-[72dvh] overflow-y-auto rounded-t-[2rem] bg-white p-4 shadow-2xl sm:bottom-6 sm:left-1/2 sm:right-auto sm:w-[26rem] sm:-translate-x-1/2 sm:rounded-[2rem]"
+                    className="absolute inset-x-0 bottom-0 max-h-[72dvh] overflow-y-auto rounded-t-[2rem] border border-[#0E2E3E]/12 bg-white p-4 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:bottom-6 sm:left-1/2 sm:right-auto sm:w-[26rem] sm:-translate-x-1/2 sm:rounded-[2rem]"
                     onClick={(event) => event.stopPropagation()}
                   >
                     <div className="flex items-center justify-between gap-3">
