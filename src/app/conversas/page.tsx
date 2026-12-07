@@ -19,15 +19,16 @@ export default async function ConversasPage({
   const initialConversationId =
     conversa && /^\d+$/.test(conversa) ? Number(conversa) : null;
 
-  // O texto de explicação do chat vive dentro do ChatPanel: ele só
-  // aparece na primeira vez que a pessoa entra no chat — depois da
-  // primeira mensagem enviada ou recebida, some para sempre (guardado
-  // no aparelho, por pessoa). O título fica aqui, sempre visível.
+  // O título grande "Conversas" e o texto de explicação vivem dentro do
+  // ChatPanel: só aparecem na primeira vez que a pessoa entra no chat —
+  // depois da primeira mensagem enviada ou recebida, somem para sempre
+  // (guardado no aparelho, por pessoa), e o chat ocupa a janela toda
+  // para cima. A faixa "Você está em Conversas" do cabeçalho do site
+  // continua sempre visível e é o indicativo da página.
   return (
     <section className="section-pad py-8 sm:py-12">
       <div className="container-bsp">
-        <h1 className="font-display text-4xl text-lago sm:text-5xl">Conversas</h1>
-        <div className="mt-6 min-w-0 max-w-full">
+        <div className="min-w-0 max-w-full">
           <ChatPanel currentUserId={user.id} initialUserId={initialUserId} initialConversationId={initialConversationId} />
         </div>
       </div>

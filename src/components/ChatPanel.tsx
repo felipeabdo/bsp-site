@@ -851,6 +851,8 @@ export default function ChatPanel({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   // Busca por texto dentro da conversa aberta (com destaque e pulo).
+  // Ela vive dentro da janela de mídia (um só botão no cabeçalho abre
+  // a janela); o cabeçalho da conversa não tem mais botão de busca.
   const [threadSearchOpen, setThreadSearchOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
   const [threadSearchIndex, setThreadSearchIndex] = useState(0);
@@ -2264,6 +2266,33 @@ export default function ChatPanel({
     messageRefs.current.get(target.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
+  /**
+   * Pula para uma ocorrência da busca a partir da janela de mídia:
+   * fecha a janela e pula. A busca continua ativa (destaque e anel na
+   * mensagem) até a pessoa limpar na janela de mídia ou mandar algo.
+   */
+  function jumpToThreadMatchFromMedia(index: number) {
+    setMediaOpen(false);
+    jumpToThreadMatch(index);
+  }
+
+  /** Fecha a janela de mídia e cancela a busca feita dentro dela. */
+  function closeMedia() {
+    setMediaOpen(false);
+    setThreadSearch("");
+    setThreadSearchOpen(false);
+    setThreadSearchIndex(0);
+    setThreadSearchFocusId(null);
+  }
+
+  /** Limpa a busca da conversa (a pessoa voltou a conversar). */
+  function clearThreadSearch() {
+    setThreadSearchOpen(false);
+    setThreadSearch("");
+    setThreadSearchIndex(0);
+    setThreadSearchFocusId(null);
+  }
+
   /** Ao digitar o termo, pula para a primeira ocorrência. */
   function onThreadSearchChange(value: string) {
     setThreadSearch(value);
@@ -2708,6 +2737,7 @@ export default function ChatPanel({
     const text = draft.trim();
     if ((!text && !pendingFile) || !activeConversationId) return;
     setSendError(null);
+    clearThreadSearch();
     setEmojiOpen(false);
     setAttachOpen(false);
     if (pendingFile) {
@@ -2802,6 +2832,7 @@ export default function ChatPanel({
     setEmojiOpen(false);
     setStickerOpen(false);
     setSendError(null);
+    clearThreadSearch();
     setSending(true);
     try {
       const data = await fetchJson<{ message: ChatMessage }>(
@@ -3020,6 +3051,7 @@ export default function ChatPanel({
     setStickerOpen(false);
     setImportPreview(null);
     setSendError(null);
+    clearThreadSearch();
     setSending(true);
     try {
       const message = await uploadStickerFile(file, stickerName);
@@ -3476,6 +3508,7 @@ export default function ChatPanel({
     if (!activeConversationId || sending) return;
     setSending(true);
     setSendError(null);
+    clearThreadSearch();
     try {
       // O recado que acompanha o estudo também é cifrado (o arranjo em
       // si é um artefato do estúdio e continua com título/metadados no
@@ -3701,6 +3734,12 @@ export default function ChatPanel({
 
   return (
     <>
+      {/* Título grande: some junto com o texto de explicação, depois da
+          primeira mensagem enviada ou recebida (mesma regra: showIntro).
+          A faixa "Você está em Conversas" do cabeçalho continua sempre. */}
+      {showIntro && (
+        <h1 className="font-display text-4xl text-lago sm:text-5xl">Conversas</h1>
+      )}
       {showIntro && (
         <div className="mb-4 rounded-[2rem] border border-[#0E2E3E]/10 bg-white p-5 shadow-[0_16px_40px_rgba(14,46,62,0.12)] sm:p-6">
           <p className="font-display text-xl text-lago">Como funciona o chat do bloco</p>
@@ -3726,6 +3765,8 @@ export default function ChatPanel({
       )}
     <div
       className={`w-full min-w-0 max-w-full overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)] ${
+        showIntro ? "mt-6" : ""
+      } ${
         fixedMode
           ? "sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col sm:top-20 sm:h-[calc(100dvh-6.5rem)]"
           : ""
@@ -4134,56 +4175,11 @@ export default function ChatPanel({
                 >
                   ← Voltar
                 </button>
+                {/* Cabeçalho limpo: Voltar, foto/nome e um só botão (mídia).
+                    A busca por texto vive dentro da janela de mídia e o
+                    Backup fica na lista de conversas. No grupo, tocar no
+                    nome/foto abre o gerenciamento do grupo. */}
                 {activeGroup ? (
-                  <GroupAvatar group={activeGroup} className="h-10 w-10" />
-                ) : (
-                  activePerson && <Avatar person={activePerson} className="h-10 w-10" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-extrabold">
-                    {activeGroup ? activeGroup.name : activePerson?.displayName}
-                  </p>
-                  <p className="truncate text-xs font-semibold text-tinta/60">
-                    {activeGroup
-                      ? `${activeGroup.members.length} ${
-                          activeGroup.members.length === 1 ? "pessoa" : "pessoas"
-                        }`
-                      : activePerson
-                        ? personSubtitle(activePerson)
-                        : ""}
-                    {activeConversationId !== null &&
-                      e2eeByConv[activeConversationId] === true &&
-                      " · 🔒 Criptografada"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setThreadSearchOpen((value) => !value);
-                    if (!threadSearchOpen) {
-                      window.setTimeout(
-                        () => document.getElementById("chat-thread-search")?.focus(),
-                        0,
-                      );
-                    }
-                  }}
-                  aria-expanded={threadSearchOpen}
-                  aria-label="Buscar nesta conversa"
-                  title="Buscar nesta conversa"
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
-                >
-                  🔍
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMediaOpen(true)}
-                  aria-label="Ver fotos, vídeos, figurinhas e arquivos da conversa"
-                  title="Mídia da conversa"
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
-                >
-                  🖼️
-                </button>
-                {activeGroup && (
                   <button
                     type="button"
                     onClick={() => {
@@ -4194,81 +4190,50 @@ export default function ChatPanel({
                       void refreshGroupInfo(activeGroup.id);
                       void refreshPeople();
                     }}
-                    aria-label="Ver e gerenciar o grupo"
-                    title="Grupo"
-                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                    aria-label={`Ver e gerenciar o grupo ${activeGroup.name}`}
+                    title="Ver e gerenciar o grupo"
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
-                    👥
+                    <GroupAvatar group={activeGroup} className="h-10 w-10 shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-extrabold">{activeGroup.name}</span>
+                      <span className="block truncate text-xs font-semibold text-tinta/60">
+                        {`${activeGroup.members.length} ${
+                          activeGroup.members.length === 1 ? "pessoa" : "pessoas"
+                        }`}
+                        {activeConversationId !== null &&
+                          e2eeByConv[activeConversationId] === true &&
+                          " · 🔒 Criptografada"}
+                      </span>
+                    </span>
+                    <span aria-hidden="true" className="shrink-0 text-lg font-extrabold text-tinta/40">
+                      ›
+                    </span>
                   </button>
+                ) : (
+                  <>
+                    {activePerson && <Avatar person={activePerson} className="h-10 w-10" />}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-extrabold">{activePerson?.displayName}</p>
+                      <p className="truncate text-xs font-semibold text-tinta/60">
+                        {activePerson ? personSubtitle(activePerson) : ""}
+                        {activeConversationId !== null &&
+                          e2eeByConv[activeConversationId] === true &&
+                          " · 🔒 Criptografada"}
+                      </p>
+                    </div>
+                  </>
                 )}
                 <button
                   type="button"
-                  onClick={() => setBackupOpen(true)}
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold"
-                  title="Backup e privacidade das conversas"
+                  onClick={() => setMediaOpen(true)}
+                  aria-label="Ver fotos, vídeos, figurinhas e arquivos da conversa"
+                  title="Mídia da conversa"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
                 >
-                  🔒 Backup
+                  🖼️
                 </button>
               </header>
-
-              {threadSearchOpen && (
-                <div className="flex shrink-0 items-center gap-2 border-b-2 border-[#0E2E3E]/10 bg-white p-3">
-                  <label className="sr-only" htmlFor="chat-thread-search">
-                    Buscar nesta conversa
-                  </label>
-                  <input
-                    id="chat-thread-search"
-                    type="search"
-                    value={threadSearch}
-                    onChange={(event) => onThreadSearchChange(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        jumpToThreadMatch(threadSearchIndex + 1);
-                      }
-                    }}
-                    placeholder="Buscar nesta conversa…"
-                    className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
-                  />
-                  <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
-                    {threadSearch.trim()
-                      ? threadMatches.length === 0
-                        ? "Nada encontrado"
-                        : `${threadSearchIndex + 1} de ${threadMatches.length}`
-                      : `${messages.length} mensagens`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => jumpToThreadMatch(threadSearchIndex - 1)}
-                    disabled={threadMatches.length === 0}
-                    aria-label="Ocorrência anterior"
-                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => jumpToThreadMatch(threadSearchIndex + 1)}
-                    disabled={threadMatches.length === 0}
-                    aria-label="Próxima ocorrência"
-                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setThreadSearchOpen(false);
-                      setThreadSearch("");
-                      setThreadSearchFocusId(null);
-                    }}
-                    aria-label="Fechar busca"
-                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
 
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
                 {threadLoading ? (
@@ -6186,37 +6151,94 @@ export default function ChatPanel({
 
       {mediaOpen && (
         <div
-          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
+          className="fixed inset-0 z-[80] bg-white"
           role="dialog"
           aria-modal="true"
           aria-label="Mídia da conversa"
-          onClick={() => setMediaOpen(false)}
         >
-          <div
-            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-2xl sm:rounded-[2rem]"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="font-display text-2xl text-lago">Mídia da conversa</h3>
-                <p className="mt-1 truncate text-sm font-semibold text-tinta/65">
-                  {activeGroup ? `Grupo ${activeGroup.name}` : activePerson?.displayName}
-                </p>
+          <div className="flex h-full w-full flex-col">
+            <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-4 sm:p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-display text-2xl text-lago">Mídia da conversa</h3>
+                  <p className="mt-1 truncate text-sm font-semibold text-tinta/65">
+                    {activeGroup ? `Grupo ${activeGroup.name}` : activePerson?.displayName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeMedia()}
+                  aria-label="Fechar mídia"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMediaOpen(false)}
-                aria-label="Fechar mídia"
-                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+              {/* Busca por texto dentro da conversa: fica aqui, dentro da
+                  janela de mídia — o cabeçalho da conversa não tem mais
+                  botão de busca. Enter ou ↓ pula para a próxima. */}
+              <div className="mt-4 flex items-center gap-2">
+                <label className="sr-only" htmlFor="chat-media-search">
+                  Buscar nesta conversa
+                </label>
+                <input
+                  id="chat-media-search"
+                  type="search"
+                  value={threadSearch}
+                  onChange={(event) => {
+                    onThreadSearchChange(event.target.value);
+                    setThreadSearchOpen(event.target.value.trim() !== "");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      jumpToThreadMatchFromMedia(threadSearchIndex + 1);
+                    }
+                  }}
+                  placeholder="Buscar nesta conversa…"
+                  className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
+                />
+                <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
+                  {threadSearch.trim()
+                    ? threadMatches.length === 0
+                      ? "Nada encontrado"
+                      : `${threadSearchIndex + 1} de ${threadMatches.length}`
+                    : `${messages.length} mensagens`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => jumpToThreadMatchFromMedia(threadSearchIndex - 1)}
+                  disabled={threadMatches.length === 0}
+                  aria-label="Ocorrência anterior"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToThreadMatchFromMedia(threadSearchIndex + 1)}
+                  disabled={threadMatches.length === 0}
+                  aria-label="Próxima ocorrência"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                >
+                  ↓
+                </button>
+                {threadSearch.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => clearThreadSearch()}
+                    aria-label="Limpar busca"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <div
+                className="mt-4 flex gap-1 rounded-full bg-creme p-1"
+                role="tablist"
+                aria-label="Fotos, vídeos, figurinhas ou arquivos"
               >
-                ✕
-              </button>
-            </div>
-            <div
-              className="mt-4 flex gap-1 rounded-full bg-creme p-1"
-              role="tablist"
-              aria-label="Fotos, vídeos, figurinhas ou arquivos"
-            >
               {(
                 [
                   ["photo", `📷 Fotos (${mediaCounts.photo})`],
@@ -6239,6 +6261,8 @@ export default function ChatPanel({
                 </button>
               ))}
             </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
             {mediaItems.filter((item) => item.kind === mediaTab).length === 0 ? (
               <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
                 {mediaTab === "photo"
@@ -6250,7 +6274,7 @@ export default function ChatPanel({
                       : "Nenhum arquivo nesta conversa ainda."}
               </p>
             ) : (
-              <ul className="mt-4 grid grid-cols-3 gap-2">
+              <ul className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
                 {mediaItems
                   .filter((item) => item.kind === mediaTab)
                   .map((item) => {
@@ -6314,6 +6338,7 @@ export default function ChatPanel({
             <p className="mt-3 text-xs font-semibold text-tinta/55">
               Toque numa mídia para pular para a mensagem na conversa.
             </p>
+            </div>
           </div>
         </div>
       )}
