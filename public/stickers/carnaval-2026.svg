@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" >
+<title>Carnaval 2026, 17 de fevereiro</title>
+
+<circle cx="100" cy="100" r="92" fill="#F9834E"/>
+<circle cx="100" cy="100" r="92" fill="none" stroke="#F9F9EA" stroke-width="3" opacity="0.55"/>
+<text x="100" y="86" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="33" font-style="italic" font-weight="900" fill="#F9F9EA">Carnaval</text>
+<text x="100" y="138" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="900" fill="#FFFFFF">2026</text>
+<rect x="60" y="152" width="80" height="22" rx="11" fill="#28799F"/>
+<text x="100" y="167" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="800" letter-spacing="1" fill="#F9F9EA">17 FEV</text>
+
+</svg>

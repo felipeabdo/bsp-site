@@ -9,6 +9,7 @@ import {
   markConversationDelivered,
   parsePositiveInt,
   sendChatMessage,
+  sendChatSticker,
   shareSavedCompositionInConversation,
 } from "@/lib/communications";
 
@@ -62,6 +63,16 @@ export async function POST(req: Request, context: Context) {
   if (!access.ok) return json({ error: access.error }, access.status);
 
   const body = await readBody(req);
+  if (body.kind === "sticker") {
+    // Figurinha do bloco: só id da lista oficial; o servidor valida.
+    const result = await sendChatSticker(
+      conversationId,
+      user.id,
+      typeof body.stickerId === "string" ? body.stickerId : "",
+    );
+    if (!result.ok) return json({ error: result.error }, result.status);
+    return json({ message: result.message }, 201);
+  }
   if (body.kind === "arrangement") {
     const compositionId = parsePositiveInt(body.compositionId);
     if (!compositionId) return json({ error: "Escolha um estudo salvo para enviar." }, 400);

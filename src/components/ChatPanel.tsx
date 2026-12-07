@@ -1,6 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  BSP_STICKERS,
+  BSP_TRIDENT_REACTION,
+  bspStickerById,
+  parseStickerReaction,
+  stickerReactionValue,
+  type BspSticker,
+} from "@/lib/stickers";
 
 type Person = {
   id: number;
@@ -27,7 +35,9 @@ type ChatMessage = {
   conversationId: number;
   senderId: number;
   body: string;
-  kind?: "text" | "photo" | "video" | "arrangement";
+  kind?: "text" | "photo" | "video" | "arrangement" | "sticker";
+  /** Slug da figurinha oficial (só quando kind === "sticker"). */
+  stickerId?: string | null;
   attachment?: {
     id: number;
     kind: "photo" | "video";
@@ -249,10 +259,13 @@ function DeliveryTicks({
   status,
   pending,
   failed,
+  onLight,
 }: {
   status: "sent" | "delivered" | "read";
   pending?: boolean;
   failed?: boolean;
+  /** Fundo claro (figurinha sem bolha): checks escuros em vez de claros. */
+  onLight?: boolean;
 }) {
   const label = pending
     ? "Enviando…"
@@ -264,10 +277,16 @@ function DeliveryTicks({
           ? "Entregue"
           : "Enviada";
   const color =
-    status === "read" ? "text-sky-300" : "text-creme/70";
+    status === "read"
+      ? onLight
+        ? "text-lago"
+        : "text-sky-300"
+      : onLight
+        ? "text-tinta/60"
+        : "text-creme/70";
   if (pending) {
     return (
-      <span role="img" aria-label={label} title={label} className="inline-flex items-center text-creme/70">
+      <span role="img" aria-label={label} title={label} className={`inline-flex items-center ${onLight ? "text-tinta/60" : "text-creme/70"}`}>
         <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
           <circle cx="8" cy="8" r="6.2" />
           <path d="M8 4.8V8l2.2 1.4" />
@@ -305,6 +324,58 @@ function DeliveryTicks({
   );
 }
 
+/**
+ * Figurinha do bloco. Quando existe variante para fundo escuro (tridente
+ * creme), mostra a laranja no claro e a creme no escuro (.dark no <html>).
+ */
+function StickerImg({
+  sticker,
+  className,
+  alt,
+}: {
+  sticker: BspSticker;
+  className?: string;
+  alt?: string;
+}) {
+  const label = alt ?? sticker.name;
+  const hidden = alt === "";
+  if (!sticker.darkFile) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={sticker.file}
+        alt={label}
+        aria-hidden={hidden || undefined}
+        className={className}
+        loading="lazy"
+        draggable={false}
+      />
+    );
+  }
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={sticker.file}
+        alt={label}
+        aria-hidden={hidden || undefined}
+        className={`${className ?? ""} dark:hidden`}
+        loading="lazy"
+        draggable={false}
+      />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={sticker.darkFile}
+        alt=""
+        aria-hidden="true"
+        className={`${className ?? ""} hidden dark:block`}
+        loading="lazy"
+        draggable={false}
+      />
+    </>
+  );
+}
+
 export default function ChatPanel({
   currentUserId,
   initialUserId,
@@ -337,6 +408,7 @@ export default function ChatPanel({
   const [sendError, setSendError] = useState<string | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiSearch, setEmojiSearch] = useState("");
+  const [emojiTab, setEmojiTab] = useState<"emojis" | "bloco">("emojis");
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactionFor, setReactionFor] = useState<number | null>(null);
   const [reactionAnchor, setReactionAnchor] = useState<{ top: number; placeAbove: boolean } | null>(null);
@@ -595,6 +667,15 @@ export default function ChatPanel({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, activeConversationId]);
 
+  // O campo de mensagem cresce com o texto (até 160px) em vez de cortar
+  // o placeholder e o conteúdo dentro de uma altura fixa.
+  useEffect(() => {
+    const el = draftRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
+
   const conversationByPerson = useMemo(() => {
     const map = new Map<number, ConversationSummary>();
     for (const conversation of conversations) {
@@ -834,6 +915,33 @@ export default function ChatPanel({
       );
     } finally {
       pendingTextsRef.current.delete(text);
+    }
+  }
+
+  /** Envia uma figurinha do bloco (sem bolha de texto, grande). */
+  async function sendSticker(sticker: BspSticker) {
+    if (!activeConversationId || sending) return;
+    setEmojiOpen(false);
+    setSendError(null);
+    setSending(true);
+    try {
+      const data = await fetchJson<{ message: ChatMessage }>(
+        `/api/chat/conversations/${activeConversationId}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "sticker", stickerId: sticker.id }),
+        },
+      );
+      appendMessage(data.message);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      refreshLists().catch(() => undefined);
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível enviar a figurinha.",
+      );
+    } finally {
+      setSending(false);
     }
   }
 
@@ -1080,6 +1188,26 @@ export default function ChatPanel({
     })).filter((category) => category.emojis.length > 0);
   }, [emojiSearch]);
 
+  const visibleStickers = useMemo(() => {
+    const term = normalizeText(emojiSearch);
+    if (!term) return BSP_STICKERS;
+    return BSP_STICKERS.filter(
+      (sticker) =>
+        normalizeText(sticker.name).includes(term) ||
+        normalizeText("bloco").includes(term),
+    );
+  }, [emojiSearch]);
+
+  const reactionVisibleStickers = useMemo(() => {
+    const term = normalizeText(reactionEmojiSearch);
+    if (!term) return BSP_STICKERS;
+    return BSP_STICKERS.filter(
+      (sticker) =>
+        normalizeText(sticker.name).includes(term) ||
+        normalizeText("bloco").includes(term),
+    );
+  }, [reactionEmojiSearch]);
+
   const reactionVisibleEmojiCategories = useMemo(() => {
     const term = normalizeText(reactionEmojiSearch);
     if (!term) return EMOJI_CATEGORIES;
@@ -1100,6 +1228,11 @@ export default function ChatPanel({
         : messages.find((item) => item.id === reactionFor) ?? null,
     [messages, reactionFor],
   );
+
+  const tridentReactedByMe =
+    reactionMessage?.reactions?.find(
+      (reaction) => reaction.emoji === BSP_TRIDENT_REACTION,
+    )?.reactedByMe ?? false;
 
   useEffect(() => () => arrangementStopRef.current?.(), []);
 
@@ -1352,6 +1485,7 @@ export default function ChatPanel({
                               }`}
                             >
                               {conversation.lastMessage.senderId === currentUserId ? "Você: " : ""}
+                              {conversation.lastMessage.kind === "sticker" ? "🔱 " : ""}
                               {conversation.lastMessage.body}
                             </span>
                           ) : (
@@ -1414,6 +1548,10 @@ export default function ChatPanel({
                   messages.map((message, index) => {
                     const mine = message.senderId === currentUserId;
                     const isLast = index === messages.length - 1;
+                    const sticker =
+                      message.kind === "sticker"
+                        ? bspStickerById(message.stickerId ?? "") ?? null
+                        : null;
                     const caption =
                       message.kind === "photo" && message.body !== "📷 Foto"
                         ? message.body
@@ -1439,12 +1577,28 @@ export default function ChatPanel({
                           className="relative min-w-0 max-w-[88%] sm:max-w-[75%]"
                         >
                           <div
-                            className={`min-w-0 rounded-3xl px-3 py-2.5 ${
-                              mine
-                                ? "rounded-br-md bg-lago text-creme"
-                                : "rounded-bl-md border border-[#0E2E3E]/12 bg-white"
-                            }`}
+                            className={
+                              message.kind === "sticker"
+                                ? "min-w-0 px-1 py-1"
+                                : `min-w-0 rounded-3xl px-3 py-2.5 ${
+                                    mine
+                                      ? "rounded-br-md bg-lago text-creme"
+                                      : "rounded-bl-md border border-[#0E2E3E]/12 bg-white"
+                                  }`
+                            }
                           >
+                            {message.kind === "sticker" && sticker && (
+                              <StickerImg
+                                sticker={sticker}
+                                alt={`Figurinha do bloco: ${sticker.name}`}
+                                className="h-36 w-36 sm:h-40 sm:w-40"
+                              />
+                            )}
+                            {message.kind === "sticker" && !sticker && (
+                              <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
+                                {message.body}
+                              </p>
+                            )}
                             {message.attachment && (
                               <button
                                 type="button"
@@ -1527,7 +1681,8 @@ export default function ChatPanel({
                             )}
                             {message.kind !== "photo" &&
                               message.kind !== "video" &&
-                              message.kind !== "arrangement" && (
+                              message.kind !== "arrangement" &&
+                              message.kind !== "sticker" && (
                                 <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                   {message.body}
                                 </p>
@@ -1539,7 +1694,9 @@ export default function ChatPanel({
                             )}
                             <p
                               className={`mt-1 flex items-center justify-end gap-1 px-1 text-right text-[0.7rem] font-semibold ${
-                                mine ? "text-creme/70" : "text-tinta/50"
+                                mine && message.kind !== "sticker"
+                                  ? "text-creme/70"
+                                  : "text-tinta/50"
                               }`}
                             >
                               <span>{formatWhen(message.createdAt)}</span>
@@ -1548,6 +1705,7 @@ export default function ChatPanel({
                                   status={message.deliveryStatus ?? "sent"}
                                   pending={message.pending}
                                   failed={message.failed}
+                                  onLight={message.kind === "sticker"}
                                 />
                               )}
                             </p>
@@ -1578,21 +1736,33 @@ export default function ChatPanel({
                                       : activePerson?.displayName ?? "Outra pessoa",
                                   )
                                   .join(" e ");
+                                const reactionSticker = parseStickerReaction(reaction.emoji);
+                                const reactionLabel = reactionSticker
+                                  ? `${reactionSticker.name} (figurinha do bloco)`
+                                  : reaction.emoji;
                                 return (
                                   <button
                                     key={reaction.emoji}
                                     type="button"
-                                    title={`${who} reagiu com ${reaction.emoji}. Toque para ${reaction.reactedByMe ? "tirar a sua" : "reagir também"}.`}
-                                    aria-label={`${reaction.emoji}, ${reaction.count} ${reaction.count === 1 ? "reação" : "reações"} de ${who}`}
+                                    title={`${who} reagiu com ${reactionLabel}. Toque para ${reaction.reactedByMe ? "tirar a sua" : "reagir também"}.`}
+                                    aria-label={`${reactionLabel}, ${reaction.count} ${reaction.count === 1 ? "reação" : "reações"} de ${who}`}
                                     aria-pressed={reaction.reactedByMe}
                                     onClick={() => toggleReaction(message, reaction.emoji)}
-                                    className={`rounded-full border px-2 py-0.5 text-sm font-bold shadow-sm transition hover:-translate-y-0.5 ${
+                                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-sm font-bold shadow-sm transition hover:-translate-y-0.5 ${
                                       reaction.reactedByMe
                                         ? "border-sol bg-sol-100"
                                         : "border-[#0E2E3E]/15 bg-white"
                                     }`}
                                   >
-                                    {reaction.emoji}
+                                    {reactionSticker ? (
+                                      <StickerImg
+                                        sticker={reactionSticker}
+                                        alt=""
+                                        className="h-5 w-5"
+                                      />
+                                    ) : (
+                                      reaction.emoji
+                                    )}
                                     {reaction.count > 1 ? ` ${reaction.count}` : ""}
                                   </button>
                                 );
@@ -1660,7 +1830,71 @@ export default function ChatPanel({
                         ✕
                       </button>
                     </div>
-                    {visibleEmojiCategories.length === 0 ? (
+                    <div
+                      className="mt-3 flex gap-1 rounded-full bg-creme p-1"
+                      role="tablist"
+                      aria-label="Emojis ou figurinhas do bloco"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={emojiTab === "emojis"}
+                        onClick={() => setEmojiTab("emojis")}
+                        className={`flex-1 rounded-full px-3 py-1.5 text-sm font-extrabold transition ${
+                          emojiTab === "emojis" ? "bg-lago text-creme" : "text-tinta/65"
+                        }`}
+                      >
+                        😀 Emojis
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={emojiTab === "bloco"}
+                        onClick={() => setEmojiTab("bloco")}
+                        className={`flex-1 rounded-full px-3 py-1.5 text-sm font-extrabold transition ${
+                          emojiTab === "bloco" ? "bg-lago text-creme" : "text-tinta/65"
+                        }`}
+                      >
+                        🔱 Bloco
+                      </button>
+                    </div>
+                    {emojiTab === "bloco" ? (
+                      visibleStickers.length === 0 ? (
+                        <p className="p-3 text-sm font-semibold text-tinta/65">
+                          Nenhuma figurinha com esse nome.
+                        </p>
+                      ) : (
+                        <div className="mt-3">
+                          <p className="text-xs font-extrabold uppercase tracking-wide text-tinta/55">
+                            Figurinhas do bloco
+                          </p>
+                          <div className="mt-1 grid grid-cols-3 gap-2">
+                            {visibleStickers.map((sticker) => (
+                              <button
+                                key={sticker.id}
+                                type="button"
+                                title={sticker.name}
+                                aria-label={`Enviar figurinha ${sticker.name}`}
+                                onClick={() => void sendSticker(sticker)}
+                                className="flex flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                              >
+                                <StickerImg
+                                  sticker={sticker}
+                                  alt=""
+                                  className="h-16 w-16"
+                                />
+                                <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                  {sticker.name}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-xs font-semibold text-tinta/55">
+                            Tocar numa figurinha envia ela grande na conversa.
+                          </p>
+                        </div>
+                      )
+                    ) : visibleEmojiCategories.length === 0 ? (
                       <p className="p-3 text-sm font-semibold text-tinta/65">
                         Nenhum emoji com esse nome.
                       </p>
@@ -1798,70 +2032,74 @@ export default function ChatPanel({
                   </div>
                 )}
 
-                <div className="flex min-w-0 items-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachOpen((value) => !value);
-                      setEmojiOpen(false);
-                    }}
-                    aria-expanded={attachOpen}
-                    aria-label="Anexar emoji, foto, vídeo ou estudo"
-                    title="Anexar"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl font-extrabold text-lago transition hover:-translate-y-0.5"
-                  >
-                    ＋
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmojiOpen((value) => !value);
-                      setAttachOpen(false);
-                    }}
-                    aria-expanded={emojiOpen}
-                    aria-label="Escolher emoji"
-                    title="Emojis"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5"
-                  >
-                    😀
-                  </button>
-                  <label className="sr-only" htmlFor="chat-draft">
-                    Mensagem para {activePerson.displayName}
-                  </label>
-                  <textarea
-                    ref={draftRef}
-                    id="chat-draft"
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value.slice(0, BODY_MAX))}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        sendMessage();
-                      }
-                    }}
-                    rows={2}
-                    placeholder={
-                      pendingFile
-                        ? "Legenda opcional… (Enter envia)"
-                        : "Escreva sua mensagem… (Enter envia)"
-                    }
-                    className="min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-[0.95rem] font-semibold outline-none focus:border-lago"
-                  />
-                  <button
-                    type="button"
-                    onClick={sendMessage}
-                    disabled={sending || (!draft.trim() && !pendingFile)}
-                    className="shrink-0 rounded-full bg-sol px-4 py-3 font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-40 sm:px-5"
-                  >
-                    {sending
-                      ? uploadProgress !== null
-                        ? `${uploadProgress}%`
-                        : "Enviando…"
-                      : "Enviar"}
-                  </button>
+                <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
+                  <div className="order-2 flex shrink-0 items-center gap-2 sm:order-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachOpen((value) => !value);
+                        setEmojiOpen(false);
+                      }}
+                      aria-expanded={attachOpen}
+                      aria-label="Anexar emoji, foto, vídeo ou estudo"
+                      title="Anexar"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl font-extrabold text-lago transition hover:-translate-y-0.5"
+                    >
+                      ＋
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmojiOpen((value) => !value);
+                        setAttachOpen(false);
+                      }}
+                      aria-expanded={emojiOpen}
+                      aria-label="Escolher emoji"
+                      title="Emojis"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5"
+                    >
+                      😀
+                    </button>
+                  </div>
+                  <div className="order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
+                    <label className="sr-only" htmlFor="chat-draft">
+                      Mensagem para {activePerson.displayName}
+                    </label>
+                    <textarea
+                      ref={draftRef}
+                      id="chat-draft"
+                      value={draft}
+                      onChange={(event) => setDraft(event.target.value.slice(0, BODY_MAX))}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          sendMessage();
+                        }
+                      }}
+                      rows={1}
+                      placeholder={pendingFile ? "Legenda opcional…" : "Escreva sua mensagem…"}
+                      className="max-h-40 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-3xl border border-[#0E2E3E]/20 bg-creme px-3 py-2.5 text-[0.95rem] font-semibold leading-snug outline-none focus:border-lago sm:px-4"
+                    />
+                    <button
+                      type="button"
+                      onClick={sendMessage}
+                      disabled={sending || (!draft.trim() && !pendingFile)}
+                      aria-label="Enviar mensagem"
+                      className="h-11 shrink-0 rounded-full bg-sol px-3 text-sm font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-sol/60 disabled:text-white/85 sm:px-5 sm:text-base"
+                    >
+                      {sending
+                        ? uploadProgress !== null
+                          ? `${uploadProgress}%`
+                          : "Enviando…"
+                        : "Enviar"}
+                    </button>
+                  </div>
                 </div>
-                <p className="mt-1.5 text-right text-xs font-semibold text-tinta/50">
-                  {draft.length}/{BODY_MAX}
+                <p className="mt-1.5 flex items-center justify-between gap-2 px-1 text-xs font-semibold text-tinta/50">
+                  <span>Enter envia · Shift+Enter quebra a linha</span>
+                  <span className="shrink-0 tabular-nums">
+                    {draft.length}/{BODY_MAX}
+                  </span>
                 </p>
               </div>
             </>
@@ -2117,6 +2355,22 @@ export default function ChatPanel({
                 style={{ top: reactionAnchor?.top ?? 96 }}
                 className="fixed left-1/2 z-[71] flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full bg-lago p-1.5 shadow-[0_18px_45px_rgba(14,46,62,0.28)] ring-1 ring-white/25 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
+                <button
+                  type="button"
+                  onClick={() => reactWith(BSP_TRIDENT_REACTION)}
+                  aria-label="Reagir com o tridente do bloco"
+                  aria-pressed={tridentReactedByMe}
+                  title="Tridente do bloco"
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:scale-110 hover:bg-white/15 sm:h-12 sm:w-12 ${
+                    tridentReactedByMe ? "bg-sol ring-2 ring-creme/80" : ""
+                  }`}
+                >
+                  <StickerImg
+                    sticker={BSP_STICKERS[0]}
+                    alt=""
+                    className="h-6 w-6 sm:h-8 sm:w-8"
+                  />
+                </button>
                 {QUICK_REACTIONS.map((emoji) => {
                   const mine = reactionMessage.reactions?.find(
                     (reaction) => reaction.emoji === emoji,
@@ -2177,12 +2431,50 @@ export default function ChatPanel({
                       aria-label="Buscar emoji"
                       className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
                     />
-                    {reactionVisibleEmojiCategories.length === 0 ? (
+                    {reactionVisibleEmojiCategories.length === 0 &&
+                    reactionVisibleStickers.length === 0 ? (
                       <p className="mt-4 text-sm font-semibold text-tinta/70">
                         Nenhum emoji com esse nome.
                       </p>
                     ) : (
-                      reactionVisibleEmojiCategories.map((category) => (
+                      <>
+                        {reactionVisibleStickers.length > 0 && (
+                          <div className="mt-4">
+                            <p className="text-xs font-extrabold uppercase tracking-wide text-tinta/55">
+                              Bloco
+                            </p>
+                            <div className="mt-2 grid grid-cols-6 gap-1">
+                              {reactionVisibleStickers.map((sticker) => {
+                                const mine = reactionMessage.reactions?.find(
+                                  (reaction) =>
+                                    reaction.emoji === stickerReactionValue(sticker.id),
+                                )?.reactedByMe;
+                                return (
+                                  <button
+                                    key={sticker.id}
+                                    type="button"
+                                    aria-label={`Reagir com ${sticker.name}`}
+                                    aria-pressed={mine ?? false}
+                                    title={sticker.name}
+                                    onClick={() =>
+                                      reactWith(stickerReactionValue(sticker.id))
+                                    }
+                                    className={`flex aspect-square items-center justify-center rounded-full p-1 transition hover:scale-110 hover:bg-sol-100 ${
+                                      mine ? "bg-sol-100 ring-2 ring-sol" : ""
+                                    }`}
+                                  >
+                                    <StickerImg
+                                      sticker={sticker}
+                                      alt=""
+                                      className="h-9 w-9"
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      {reactionVisibleEmojiCategories.map((category) => (
                         <div key={category.label} className="mt-4">
                           <p className="text-xs font-extrabold uppercase tracking-wide text-tinta/55">
                             {category.label}
@@ -2202,7 +2494,8 @@ export default function ChatPanel({
                             ))}
                           </div>
                         </div>
-                      ))
+                      ))}
+                      </>
                     )}
                   </div>
                 </div>

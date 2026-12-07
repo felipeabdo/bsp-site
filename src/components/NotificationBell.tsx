@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type NotificationKind = "aviso" | "mensagem" | "foto" | "video" | "estudo";
+export type NotificationKind =
+  | "aviso"
+  | "mensagem"
+  | "foto"
+  | "video"
+  | "estudo"
+  | "figurinha";
 
 export type NotificationAuthor = {
   id: number;
@@ -36,6 +42,7 @@ export const NOTIFICATION_KIND_LABEL: Record<NotificationKind, string> = {
   foto: "Foto",
   video: "Vídeo",
   estudo: "Estudo",
+  figurinha: "Figurinha",
 };
 
 const NOTIFICATION_KIND_ICON: Record<NotificationKind, string> = {
@@ -44,6 +51,7 @@ const NOTIFICATION_KIND_ICON: Record<NotificationKind, string> = {
   foto: "📷",
   video: "🎬",
   estudo: "🎼",
+  figurinha: "🔱",
 };
 
 function kindOf(item: NotificationItem): NotificationKind {
@@ -334,7 +342,7 @@ function matchesFilter(item: NotificationItem, filter: NotificationFilter) {
   const kind = kindOf(item);
   switch (filter) {
     case "mensagens":
-      return kind === "mensagem";
+      return kind === "mensagem" || kind === "figurinha";
     case "midia":
       return kind === "foto" || kind === "video";
     case "estudos":

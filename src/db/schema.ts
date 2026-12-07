@@ -229,6 +229,8 @@ export const chatMessages = pgTable(
     body: text("body").notNull(),
     // text | photo | video | arrangement (aditivo; mensagens antigas = text)
     kind: text("kind").notNull().default("text"),
+    // Slug da figurinha oficial (só quando kind === "sticker"); null no resto.
+    stickerId: text("sticker_id"),
     attachmentId: integer("attachment_id"),
     arrangementShareId: integer("arrangement_share_id"),
     // 'sent' saiu do aparelho, 'delivered' chegou ao outro lado, 'read' lida.

@@ -28,6 +28,12 @@ import { INSTRUMENTS, normalizeSongArrangement, type SongArrangement } from "@/l
 import type { CurrentUser } from "@/lib/auth";
 import { displayName } from "@/lib/member-utils";
 import { isMusicAdmin } from "@/lib/music-admin";
+import {
+  bspStickerById,
+  isBspStickerId,
+  parseStickerReaction,
+  stickerDisplayText,
+} from "@/lib/stickers";
 
 /**
  * Chat entre logados + notificações da administração.
@@ -263,6 +269,7 @@ export function ensureCommunicationsSchema(): Promise<void> {
         `CREATE INDEX IF NOT EXISTS chat_messages_delivery_idx
           ON chat_messages (conversation_id, sender_id, delivery_status)`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text'`,
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sticker_id TEXT`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_id INTEGER`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS arrangement_share_id INTEGER`,
         `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'aviso'`,
@@ -325,7 +332,7 @@ export function ensureCommunicationsSchema(): Promise<void> {
   return communicationsSchemaReady;
 }
 
-export type ChatMessageKind = "text" | "photo" | "video" | "arrangement";
+export type ChatMessageKind = "text" | "photo" | "video" | "arrangement" | "sticker";
 
 export type ChatReactionView = {
   emoji: string;
@@ -359,6 +366,8 @@ export type ChatMessageView = {
   senderId: number;
   body: string;
   kind: ChatMessageKind;
+  /** Slug da figurinha oficial (só quando kind === "sticker"). */
+  stickerId: string | null;
   attachment: ChatAttachmentView | null;
   arrangement: ChatArrangementCardView | null;
   reactions: ChatReactionView[];
@@ -372,7 +381,10 @@ export type ChatMessageView = {
 type MessageRow = typeof chatMessages.$inferSelect;
 
 function messageKind(row: MessageRow): ChatMessageKind {
-  return row.kind === "photo" || row.kind === "video" || row.kind === "arrangement"
+  return row.kind === "photo" ||
+    row.kind === "video" ||
+    row.kind === "arrangement" ||
+    row.kind === "sticker"
     ? row.kind
     : "text";
 }
@@ -388,6 +400,10 @@ function toMessageView(row: MessageRow): ChatMessageView {
     senderId: row.senderId,
     body: row.body,
     kind: messageKind(row),
+    stickerId:
+      messageKind(row) === "sticker" && typeof row.stickerId === "string"
+        ? row.stickerId
+        : null,
     attachment: null,
     arrangement: null,
     reactions: [],
@@ -739,6 +755,7 @@ export async function listMessages(
 type NewChatMessage = {
   body: string;
   kind: ChatMessageKind;
+  stickerId?: string | null;
   attachmentId?: number | null;
   arrangementShareId?: number | null;
   /** Título da cópia do estudo, para a notificação. */
@@ -776,7 +793,9 @@ async function createChatMessageWithNotification(
         ? "video"
         : input.kind === "arrangement"
           ? "estudo"
-          : "mensagem";
+          : input.kind === "sticker"
+            ? "figurinha"
+            : "mensagem";
   const notificationBody =
     input.kind === "photo"
       ? `${senderName} enviou uma foto para você.`
@@ -784,7 +803,9 @@ async function createChatMessageWithNotification(
         ? `${senderName} enviou um vídeo para você.`
         : input.kind === "arrangement"
           ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}” para você.`
-          : input.body.slice(0, 180);
+          : input.kind === "sticker"
+            ? `${senderName} enviou uma figurinha do bloco para você.`
+            : input.body.slice(0, 180);
 
   const message = await db.transaction(async (tx) => {
     const [created] = await tx
@@ -794,6 +815,7 @@ async function createChatMessageWithNotification(
         senderId,
         body: input.body,
         kind: input.kind,
+        stickerId: input.stickerId ?? null,
         attachmentId: input.attachmentId ?? null,
         arrangementShareId: input.arrangementShareId ?? null,
       })
@@ -837,6 +859,34 @@ export async function sendChatMessage(
   });
 }
 
+export type SendStickerResult =
+  | { ok: true; message: ChatMessageView }
+  | { ok: false; status: 400 | 403 | 404; error: string };
+
+/**
+ * Envia uma figurinha do bloco. Só aceita id da lista oficial
+ * (src/lib/stickers.ts): caminho arbitrário e URL externa nunca passam.
+ * A privacidade é a mesma da mensagem: só os dois participantes veem.
+ */
+export async function sendChatSticker(
+  conversationId: number,
+  senderId: number,
+  stickerId: string,
+): Promise<SendStickerResult> {
+  const sticker = bspStickerById(stickerId);
+  if (!sticker) {
+    return { ok: false, status: 400, error: "Escolha uma figurinha do bloco." };
+  }
+  const access = await getConversationForParticipant(conversationId, senderId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const message = await createChatMessageWithNotification(conversationId, senderId, {
+    body: stickerDisplayText(sticker),
+    kind: "sticker",
+    stickerId: sticker.id,
+  });
+  return { ok: true, message };
+}
+
 // ---------------------------------------------------------------------------
 // Reações com emojis
 // ---------------------------------------------------------------------------
@@ -845,9 +895,20 @@ export async function sendChatMessage(
 export function cleanReactionEmoji(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const emoji = value.trim();
+  // Reação personalizada do bloco: "sticker:<id>" só da lista oficial.
+  if (emoji.startsWith("sticker:")) {
+    return isBspStickerId(emoji.slice("sticker:".length)) ? emoji : null;
+  }
   if (emoji.length < 1 || emoji.length > 16) return null;
   if (/[A-Za-z0-9\s]/.test(emoji)) return null;
   return /\p{Extended_Pictographic}/u.test(emoji) ? emoji : null;
+}
+
+/** Nome legível de uma reação, para título/aria-label ("tridente do bloco"). */
+export function reactionLabel(emoji: string): string {
+  const sticker = parseStickerReaction(emoji);
+  if (sticker) return `${sticker.name} (figurinha do bloco)`;
+  return emoji;
 }
 
 export type ToggleReactionResult =
@@ -864,6 +925,9 @@ export async function toggleMessageReaction(
   await ensureCommunicationsSchema();
   const access = await getConversationForParticipant(conversationId, userId);
   if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  if (!cleanReactionEmoji(emoji)) {
+    return { ok: false, status: 400, error: "Escolha uma reação válida." };
+  }
   const [message] = await db
     .select()
     .from(chatMessages)
@@ -1111,6 +1175,7 @@ export async function completeChatAttachment(
         senderId: uploaderId,
         body,
         kind,
+        stickerId: null,
         attachmentId: attachment.id,
         arrangementShareId: null,
         createdAt: new Date(message.createdAt),
@@ -1486,7 +1551,13 @@ export async function createNotification(
   };
 }
 
-export type NotificationKind = "aviso" | "mensagem" | "foto" | "video" | "estudo";
+export type NotificationKind =
+  | "aviso"
+  | "mensagem"
+  | "foto"
+  | "video"
+  | "estudo"
+  | "figurinha";
 
 export type NotificationView = {
   id: number;
@@ -1504,7 +1575,11 @@ export type NotificationView = {
 };
 
 function notificationKind(value: string): NotificationKind {
-  return value === "mensagem" || value === "foto" || value === "video" || value === "estudo"
+  return value === "mensagem" ||
+    value === "foto" ||
+    value === "video" ||
+    value === "estudo" ||
+    value === "figurinha"
     ? value
     : "aviso";
 }
