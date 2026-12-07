@@ -56,6 +56,9 @@ import { searchGiphy, type GiphyStickerResult } from "@/lib/giphy";
 // recebe; o servidor vira correio temporário e o histórico principal vive
 // aqui, no aparelho — por isso a conversa pinta na hora ao abrir.
 import ChatBackupPanel from "@/components/ChatBackupPanel";
+// Identidade visual do bloco: a espiral/onda oficial do manual (vetor
+// original, não redesenhado) marca o botão de mídias da conversa.
+import { Spiral } from "@/components/art";
 import {
   decryptBytes,
   decryptText,
@@ -808,6 +811,45 @@ function StickerImg({
   );
 }
 
+/**
+ * Seta de voltar com a identidade do bloco: o traço ondula como a
+ * espiral/onda do manual, em vez da seta reta genérica. A ponta continua
+ * apontando para a esquerda e o texto "Voltar" continua ao lado, para a
+ * seta seguir óbvia e legível no celular.
+ */
+function WaveBackArrow({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12c-3 0-3-4.5-6-4.5S12 16 9 16c-2 0-2.5-2-5-4" />
+      <path d="M8.5 7.5 4 12l4.5 4.5" />
+    </svg>
+  );
+}
+
+/** Ícone de maximizar: quatro cantos apontando para fora. */
+function ExpandIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 9V4h5" />
+      <path d="M20 9V4h-5" />
+      <path d="M20 15v5h-5" />
+      <path d="M4 15v5h5" />
+    </svg>
+  );
+}
+
+/** Ícone de voltar ao tamanho normal: quatro cantos apontando para dentro. */
+function CompressIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 4v5H4" />
+      <path d="M15 4v5h5" />
+      <path d="M20 15v5h-5" />
+      <path d="M4 15v5h5" />
+    </svg>
+  );
+}
+
 export default function ChatPanel({
   currentUserId,
   initialUserId,
@@ -859,6 +901,15 @@ export default function ChatPanel({
   const [threadSearchFocusId, setThreadSearchFocusId] = useState<number | null>(null);
   // Mídia da conversa separada por tipo (fotos, vídeos, figurinhas, arquivos).
   const [mediaOpen, setMediaOpen] = useState(false);
+  // Janela maximizada: ocupa o canvas todo (tela cheia); o mesmo botão
+  // (ou Esc) volta ao tamanho normal.
+  const [maximized, setMaximized] = useState(false);
+  // Referência do painel para medir a altura real da janela (ver o efeito
+  // de ajuste logo abaixo de `fixedMode`).
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  // True depois da primeira medição: só então a rolagem da página é
+  // travada, para nunca prender a página com a altura antiga.
+  const [panelFitted, setPanelFitted] = useState(false);
   const [mediaTab, setMediaTab] = useState<"photo" | "video" | "sticker" | "file">("photo");
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiSearch, setEmojiSearch] = useState("");
@@ -2214,6 +2265,91 @@ export default function ChatPanel({
 
   /** Layout fixo estilo WhatsApp quando o texto de explicação some. */
   const fixedMode = !showIntro;
+
+  /** No modo maximizado a janela vira tela cheia: o layout fixo vale também. */
+  const layoutFixed = fixedMode || maximized;
+
+  /**
+   * Altura medida da janela de conversa (a causa do compositor cortado).
+   *
+   * O cálculo antigo era `100dvh − 5.5rem` no celular e `100dvh − 6.5rem`
+   * no desktop, mas a janela começa abaixo do cabeçalho do site + da faixa
+   * "Você está em" (só no celular, ~35px) + do respiro da seção — medido:
+   * ~139px no celular (<640px), ~163px entre 640–767px e 128px no
+   * desktop. Com `100dvh − 88px`, a janela terminava ~51px abaixo da dobra
+   * no celular (e ~24px no desktop): a linha ＋/😀/Figurinhas ficava fora
+   * da tela. Em vez de outro número fixo, a altura é medida de verdade:
+   * `innerHeight − topo real do painel − 12px de respiro`, remarcada a
+   * cada resize, rotação, rolagem e mudança da viewport visual (teclado do
+   * celular). Com a altura exata, a página não rola: só as mensagens
+   * rolam, dentro do espaço delas.
+   */
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!fixedMode || maximized) {
+      if (panel) panel.style.height = "";
+      return;
+    }
+    if (!panel) return;
+    const BOTTOM_GAP = 12;
+    let raf = 0;
+    const fit = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const top = panel.getBoundingClientRect().top;
+        const height = Math.max(240, window.innerHeight - top - BOTTOM_GAP);
+        panel.style.height = `${height}px`;
+        setPanelFitted(true);
+      });
+    };
+    fit();
+    const visualViewport = window.visualViewport;
+    window.addEventListener("resize", fit);
+    window.addEventListener("orientationchange", fit);
+    window.addEventListener("scroll", fit, { passive: true });
+    visualViewport?.addEventListener("resize", fit);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", fit);
+      window.removeEventListener("orientationchange", fit);
+      window.removeEventListener("scroll", fit);
+      visualViewport?.removeEventListener("resize", fit);
+      panel.style.height = "";
+      setPanelFitted(false);
+    };
+  }, [fixedMode, maximized]);
+
+  /**
+   * Sem rolagem na página enquanto a janela de conversa está ajustada
+   * (ou maximizada): o rodapé do site fica abaixo da dobra e a página não
+   * rola; só as mensagens rolam, dentro da janela. O travamento só entra
+   * depois da primeira medição, para nunca prender a página com a altura
+   * antiga. Ao sair de Conversas (ou voltar ao modo com texto de
+   * explicação), a rolagem volta.
+   */
+  useEffect(() => {
+    if (!((fixedMode && panelFitted) || maximized)) return;
+    const root = document.documentElement;
+    const body = document.body;
+    const prevRoot = root.style.overflow;
+    const prevBody = body.style.overflow;
+    root.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = prevRoot;
+      body.style.overflow = prevBody;
+    };
+  }, [fixedMode, panelFitted, maximized]);
+
+  /** Esc sai da tela cheia e volta a janela ao tamanho normal. */
+  useEffect(() => {
+    if (!maximized) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMaximized(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [maximized]);
 
   /** Nome de quem enviou (grupo: membro; direta: a outra pessoa). */
   function nameOf(userId: number): string {
@@ -3710,6 +3846,10 @@ export default function ChatPanel({
    */
   function closeThread(options?: { history?: "push" | "none" }) {
     setActiveConversationId(null);
+    // Fechar a conversa volta a janela ao tamanho normal: o botão de
+    // maximizar vive no cabeçalho da conversa, e sem ele a pessoa ficaria
+    // presa na tela cheia (só o Esc sairia).
+    setMaximized(false);
     activeIdRef.current = null;
     setActivePerson(null);
     setActiveGroup(null);
@@ -3764,23 +3904,32 @@ export default function ChatPanel({
         </div>
       )}
     <div
-      className={`w-full min-w-0 max-w-full overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)] ${
+      ref={panelRef}
+      className={`w-full min-w-0 max-w-full overflow-hidden bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)] ${
         showIntro ? "mt-6" : ""
       } ${
-        fixedMode
-          ? "sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col sm:top-20 sm:h-[calc(100dvh-6.5rem)]"
-          : ""
+        maximized
+          ? // Tela cheia: cobre o cabeçalho e o resto da página; a altura
+            // vem do inset-0 (o efeito de medição limpa a altura inline).
+            "fixed inset-0 z-[70] flex flex-col"
+          : `rounded-[2rem] border border-[#0E2E3E]/10 ${
+              layoutFixed
+                ? // Altura de reserva antes da primeira medição (o efeito
+                  // de ajuste troca pela altura medida de verdade).
+                  "sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col sm:top-20 sm:h-[calc(100dvh-6.5rem)]"
+                : ""
+            }`
       }`}
     >
       <div
         className={`grid min-w-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[20rem_minmax(0,1fr)] ${
-          fixedMode ? "min-h-0 flex-1" : ""
+          layoutFixed ? "min-h-0 flex-1" : ""
         }`}
       >
         {/* Lista de conversas / seletor de nova conversa */}
         <aside
           className={`min-w-0 max-w-full border-[#0E2E3E]/15 md:border-r-2 ${
-            fixedMode
+            layoutFixed
               ? `min-h-0 flex-col ${threadOpen ? "hidden md:flex" : "flex"}`
               : `md:block ${threadOpen ? "hidden" : "block"}`
           }`}
@@ -3792,9 +3941,10 @@ export default function ChatPanel({
                 <button
                   type="button"
                   onClick={() => setPickerOpen(false)}
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
                 >
-                  ← Voltar
+                  <WaveBackArrow className="h-5 w-5 text-sol" />
+                  Voltar
                 </button>
                 <h2 className="min-w-0 font-display text-xl text-lago">Nova conversa</h2>
               </div>
@@ -3942,7 +4092,7 @@ export default function ChatPanel({
 
           <div
             className={
-              fixedMode
+              layoutFixed
                 ? "min-h-0 min-w-0 max-w-full flex-1 overflow-x-hidden overflow-y-auto"
                 : "max-h-[32rem] min-w-0 max-w-full overflow-x-hidden overflow-y-auto md:max-h-[36rem]"
             }
@@ -4155,7 +4305,7 @@ export default function ChatPanel({
         {/* Conversa aberta */}
         <section
           className={`min-w-0 max-w-full flex-col ${
-            fixedMode ? "min-h-0" : "min-h-[32rem] md:min-h-[36rem]"
+            layoutFixed ? "min-h-0" : "min-h-[32rem] md:min-h-[36rem]"
           } md:flex ${threadOpen ? "flex" : "hidden"}`}
           aria-label={
             activeGroup
@@ -4171,9 +4321,11 @@ export default function ChatPanel({
                 <button
                   type="button"
                   onClick={() => closeThread()}
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold md:hidden"
+                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold md:hidden"
+                  aria-label="Voltar para a lista de conversas"
                 >
-                  ← Voltar
+                  <WaveBackArrow className="h-5 w-5 text-sol" />
+                  Voltar
                 </button>
                 {/* Cabeçalho limpo: Voltar, foto/nome e um só botão (mídia).
                     A busca por texto vive dentro da janela de mídia e o
@@ -4224,14 +4376,34 @@ export default function ChatPanel({
                     </div>
                   </>
                 )}
+                {/* Botão de mídias com a identidade do bloco: a espiral/onda
+                    oficial do manual (vetor original, não redesenhado) +
+                    a palavra "Mídias", para seguir óbvio que aqui ficam as
+                    fotos, vídeos, figurinhas e arquivos da conversa. Em
+                    tela bem estreita (<400px) só a espiral aparece, para
+                    o nome da pessoa continuar cabendo. */}
                 <button
                   type="button"
                   onClick={() => setMediaOpen(true)}
                   aria-label="Ver fotos, vídeos, figurinhas e arquivos da conversa"
                   title="Mídia da conversa"
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
                 >
-                  🖼️
+                  <Spiral className="h-5 w-5 text-sol" />
+                  <span className="hidden min-[400px]:inline">Mídias</span>
+                </button>
+                {/* Maximizar: a janela ocupa o canvas todo; o mesmo botão
+                    (ou Esc) volta ao tamanho normal. O compositor continua
+                    sempre visível nos dois estados. */}
+                <button
+                  type="button"
+                  onClick={() => setMaximized((value) => !value)}
+                  aria-label={maximized ? "Voltar a janela ao tamanho normal" : "Maximizar a janela da conversa"}
+                  title={maximized ? "Voltar ao tamanho normal" : "Maximizar conversa"}
+                  aria-pressed={maximized}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 text-lago transition hover:-translate-y-0.5"
+                >
+                  {maximized ? <CompressIcon className="h-5 w-5" /> : <ExpandIcon className="h-5 w-5" />}
                 </button>
               </header>
 
@@ -4673,7 +4845,7 @@ export default function ChatPanel({
                 )}
               </div>
 
-              <div className="relative shrink-0 border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
+              <div className="relative shrink-0 border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4 [@media(max-height:480px)]:p-2">
                 {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
                 {cryptoNotice && (
                   <p className="mb-2 rounded-2xl bg-[#FFF4E0] px-3 py-2 text-sm font-bold text-[#7A4A00]">
@@ -5660,7 +5832,7 @@ export default function ChatPanel({
                     </button>
                   </div>
                 </div>
-                <p className="mt-1.5 flex items-center justify-between gap-2 px-1 text-xs font-semibold text-tinta/50">
+                <p className="mt-1.5 flex items-center justify-between gap-2 px-1 text-xs font-semibold text-tinta/50 [@media(max-height:480px)]:hidden">
                   <span>Enter envia · Shift+Enter quebra a linha</span>
                   <span className="shrink-0 tabular-nums">
                     {draft.length}/{BODY_MAX}
