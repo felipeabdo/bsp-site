@@ -237,6 +237,10 @@ export const chatMessages = pgTable(
     // 'sent' saiu do aparelho, 'delivered' chegou ao outro lado, 'read' lida.
     deliveryStatus: text("delivery_status").notNull().default("sent"),
     deliveredAt: timestamp("delivered_at"),
+    // Apagada pelo remetente: a linha vira aviso discreto e o conteúdo,
+    // a mídia e o arranjo somem para os dois lados (nunca é apagada de
+    // verdade, para a ordem da conversa e o polling não quebrarem).
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     readAt: timestamp("read_at"),
   },

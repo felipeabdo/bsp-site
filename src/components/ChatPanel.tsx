@@ -83,6 +83,8 @@ type ChatMessage = {
   /** 'sent' saiu, 'delivered' chegou ao outro lado, 'read' foi lida. */
   deliveryStatus: "sent" | "delivered" | "read";
   deliveredAt: string | null;
+  /** Apagada pelo remetente: o corpo vem vazio; mostra só o aviso. */
+  deletedAt?: string | null;
   /** Só local: mensagem otimista, ainda sem confirmação do servidor. */
   pending?: boolean;
   /** Só local: o envio falhou e pode ser tentado de novo. */
@@ -467,6 +469,9 @@ export default function ChatPanel({
   const creatorInputRef = useRef<HTMLInputElement>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactionFor, setReactionFor] = useState<number | null>(null);
+  /** Mensagem aguardando confirmação de apagar (modal). */
+  const [deleteTarget, setDeleteTarget] = useState<ChatMessage | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [reactionAnchor, setReactionAnchor] = useState<{ top: number; placeAbove: boolean } | null>(null);
   const [reactionFullOpen, setReactionFullOpen] = useState(false);
   const [reactionEmojiSearch, setReactionEmojiSearch] = useState("");
@@ -678,6 +683,7 @@ export default function ChatPanel({
               message.id,
               message.deliveryStatus,
               message.readAt,
+              message.deletedAt ?? null,
               message.pending ? 1 : 0,
               message.failed ? 1 : 0,
               JSON.stringify(message.reactions ?? []),
@@ -1362,6 +1368,35 @@ export default function ChatPanel({
     }
   }
 
+  /** Apaga a própria mensagem (com confirmação no modal): some para os
+   * dois lados e vira o aviso discreto. O outro lado recebe pelo
+   * polling, sem precisar recarregar. */
+  async function deleteMessage(message: ChatMessage) {
+    if (!activeConversationId || deleting) return;
+    setDeleting(true);
+    setSendError(null);
+    try {
+      const data = await fetchJson<{ message: ChatMessage }>(
+        `/api/chat/conversations/${activeConversationId}/messages/${message.id}`,
+        { method: "DELETE" },
+      );
+      const merged = messagesRef.current.map((item) =>
+        item.id === message.id ? data.message : item,
+      );
+      messagesRef.current = merged;
+      setMessages(merged);
+      setDeleteTarget(null);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      refreshLists().catch(() => undefined);
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível apagar a mensagem.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   function openReactionPicker(message: ChatMessage, anchorEl?: HTMLElement | null) {
     const rect = anchorEl?.getBoundingClientRect();
     const pillHeight = 64;
@@ -1402,6 +1437,8 @@ export default function ChatPanel({
   }
 
   function startLongPress(event: ReactPointerEvent, message: ChatMessage) {
+    // Aviso de mensagem apagada não abre nada: não há o que reagir.
+    if (message.deletedAt) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const target = event.target as HTMLElement;
     if (target.closest("button, a, input, textarea, video")) return;
@@ -1433,6 +1470,16 @@ export default function ChatPanel({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [reactionFor]);
+
+  // Fecha o modal de apagar com Escape.
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDeleteTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteTarget]);
 
   async function openSavedPicker() {
     setAttachOpen(false);
@@ -1867,9 +1914,21 @@ export default function ChatPanel({
                                 conversation.unreadCount > 0 ? "font-extrabold" : "text-tinta/70"
                               }`}
                             >
-                              {conversation.lastMessage.senderId === currentUserId ? "Você: " : ""}
-                              {conversation.lastMessage.kind === "sticker" ? "🔱 " : ""}
-                              {conversation.lastMessage.body}
+                              {conversation.lastMessage.deletedAt ? (
+                                <span className="italic">
+                                  {conversation.lastMessage.senderId === currentUserId
+                                    ? "Você apagou esta mensagem"
+                                    : "Mensagem apagada"}
+                                </span>
+                              ) : (
+                                <>
+                                  {conversation.lastMessage.senderId === currentUserId
+                                    ? "Você: "
+                                    : ""}
+                                  {conversation.lastMessage.kind === "sticker" ? "🔱 " : ""}
+                                  {conversation.lastMessage.body}
+                                </>
+                              )}
                             </span>
                           ) : (
                             <span className="block truncate text-sm text-tinta/70">
@@ -1944,6 +2003,25 @@ export default function ChatPanel({
                               !message.body.startsWith("🎼 Estudo:")
                             ? message.body
                             : null;
+                    // Mensagem apagada: aviso discreto no lugar, sem
+                    // conteúdo, mídia, arranjo, reações, checks ou "Visto".
+                    if (message.deletedAt) {
+                      return (
+                        <div
+                          key={message.id}
+                          className={`flex ${mine ? "justify-end" : "justify-start"}`}
+                        >
+                          <div className="min-w-0 max-w-[88%] sm:max-w-[75%]">
+                            <p className="rounded-2xl border border-dashed border-[#0E2E3E]/25 px-3 py-2 text-[0.85rem] font-semibold italic text-tinta/50">
+                              {mine ? "Você apagou esta mensagem" : "Mensagem apagada"}
+                              <span className="ml-2 text-[0.7rem] font-semibold not-italic">
+                                {formatWhen(message.createdAt)}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    }
                     return (
                       <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
                         <div
@@ -2197,10 +2275,24 @@ export default function ChatPanel({
                             >
                               ☺ Reagir
                             </button>
+                            {mine && !message.pending && !message.failed && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeReactionPicker();
+                                  setDeleteTarget(message);
+                                }}
+                                aria-label="Apagar esta mensagem"
+                                className="rounded-full px-2 py-0.5 text-xs font-extrabold text-tinta/55 transition hover:bg-white hover:text-sol-600"
+                              >
+                                Apagar
+                              </button>
+                            )}
                           </div>
 
                           {isLast &&
                             mine &&
+                            !message.deletedAt &&
                             message.deliveryStatus === "read" &&
                             !message.pending &&
                             activePerson && (
@@ -2939,6 +3031,59 @@ export default function ChatPanel({
           )}
         </section>
       </div>
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Apagar mensagem"
+          onClick={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-[2rem] bg-white p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 className="font-display text-2xl text-lago">Apagar mensagem?</h3>
+            <p className="mt-2 text-sm font-semibold text-tinta/70">
+              A mensagem some para você e para{" "}
+              {activePerson?.displayName ?? "a outra pessoa"}. Não dá para
+              desfazer.
+            </p>
+            <p className="mt-2 text-sm font-semibold text-tinta/70">
+              {deleteTarget.kind === "photo"
+                ? "A foto apagada não pode mais ser aberta nem baixada."
+                : deleteTarget.kind === "video"
+                  ? "O vídeo apagado não pode mais ser aberto nem baixado."
+                  : deleteTarget.kind === "arrangement"
+                    ? "O estudo apagado não pode mais ser aberto."
+                    : deleteTarget.kind === "sticker"
+                      ? "A figurinha apagada some da conversa."
+                      : "O texto apagado some da conversa."}
+            </p>
+            <div className="mt-5 flex min-w-0 gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 px-4 py-2.5 text-sm font-extrabold disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void deleteMessage(deleteTarget)}
+                disabled={deleting}
+                className="min-w-0 flex-1 rounded-full bg-sol px-4 py-2.5 text-sm font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-50"
+              >
+                {deleting ? "Apagando…" : "Apagar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {lightbox?.attachment && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-3 sm:p-6"

@@ -298,6 +298,9 @@ export function ensureCommunicationsSchema(): Promise<void> {
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sticker_id TEXT`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS attachment_id INTEGER`,
         `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS arrangement_share_id INTEGER`,
+        // Apagar a própria mensagem: só marca a hora; o conteúdo some na
+        // visão (toMessageView) e a mídia/arranjo são removidos na exclusão.
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP`,
         `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'aviso'`,
         `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link_url TEXT`,
         `ALTER TABLE notifications ADD COLUMN IF NOT EXISTS conversation_id INTEGER`,
@@ -444,6 +447,11 @@ export type ChatMessageView = {
   /** 'sent' saiu, 'delivered' chegou ao outro lado, 'read' foi lida. */
   deliveryStatus: ChatMessageDeliveryStatus;
   deliveredAt: string | null;
+  /**
+   * Apagada pelo remetente: o corpo, a mídia, o arranjo e as reações já
+   * vêm vazios do servidor; o cliente mostra só o aviso discreto.
+   */
+  deletedAt: string | null;
 };
 
 type MessageRow = typeof chatMessages.$inferSelect;
@@ -462,14 +470,17 @@ function toMessageView(row: MessageRow): ChatMessageView {
     row.deliveryStatus === "delivered" || row.deliveryStatus === "read"
       ? row.deliveryStatus
       : "sent";
+  // Mensagem apagada: o conteúdo original nunca sai do servidor — nem
+  // texto, nem legenda de foto/vídeo. O cliente só recebe o aviso.
+  const deleted = row.deletedAt !== null && row.deletedAt !== undefined;
   return {
     id: row.id,
     conversationId: row.conversationId,
     senderId: row.senderId,
-    body: row.body,
+    body: deleted ? "" : row.body,
     kind: messageKind(row),
     stickerId:
-      messageKind(row) === "sticker" && typeof row.stickerId === "string"
+      !deleted && messageKind(row) === "sticker" && typeof row.stickerId === "string"
         ? row.stickerId
         : null,
     attachment: null,
@@ -479,6 +490,7 @@ function toMessageView(row: MessageRow): ChatMessageView {
     readAt: row.readAt ? row.readAt.toISOString() : null,
     deliveryStatus,
     deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+    deletedAt: deleted && row.deletedAt ? row.deletedAt.toISOString() : null,
   };
 }
 
@@ -517,7 +529,7 @@ async function enrichMessages(
 
   for (const reaction of reactionRows) {
     const view = byId.get(reaction.messageId);
-    if (!view) continue;
+    if (!view || view.deletedAt) continue;
     let group = view.reactions.find((item) => item.emoji === reaction.emoji);
     if (!group) {
       group = { emoji: reaction.emoji, count: 0, userIds: [], reactedByMe: false };
@@ -531,7 +543,9 @@ async function enrichMessages(
   const shareById = new Map(shareRows.map((row) => [row.id, row]));
   for (const row of rows) {
     const view = byId.get(row.id);
-    if (!view) continue;
+    // Apagada: sem anexo, sem arranjo e sem reações — nada do conteúdo
+    // original volta a aparecer, nem por polling antigo.
+    if (!view || view.deletedAt) continue;
     const attachment = row.attachmentId ? attachmentById.get(row.attachmentId) : undefined;
     if (attachment && attachment.status === "ready") {
       view.attachment = {
@@ -962,6 +976,109 @@ export async function sendChatSticker(
   return { ok: true, message };
 }
 
+export type DeleteMessageResult =
+  | { ok: true; message: ChatMessageView; alreadyDeleted: boolean }
+  | { ok: false; status: 403 | 404; error: string };
+
+/**
+ * Apaga a própria mensagem, para os dois lados da conversa.
+ *
+ * Só quem enviou apaga — o outro participante recebe 403, mesmo
+ * adivinhando o id, e ninguém apaga mensagem de outra conversa: a
+ * mensagem precisa pertencer à conversa informada. Não há como apagar
+ * a conversa inteira por aqui: é sempre uma mensagem, por id.
+ *
+ * A linha vira aviso discreto (deleted_at): o texto some da visão, as
+ * reações são removidas, o anexo (foto/vídeo/figurinha pessoal, com os
+ * pedaços) e a cópia do estudo são apagados de verdade, então não dá
+ * mais para baixar o arquivo nem abrir o arranjo pelo link antigo. A
+ * mensagem apagada deixa de contar como não lida (read_at preenchido)
+ * e a notificação que ela gerou é marcada como lida e tem o corpo
+ * trocado por "Mensagem apagada", sem mostrar o conteúdo original.
+ * Apagar de novo é idempotente: devolve o mesmo aviso, sem erro.
+ */
+export async function deleteChatMessage(
+  conversationId: number,
+  messageId: number,
+  userId: number,
+): Promise<DeleteMessageResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, userId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const [message] = await db
+    .select()
+    .from(chatMessages)
+    .where(
+      and(eq(chatMessages.id, messageId), eq(chatMessages.conversationId, conversationId)),
+    )
+    .limit(1);
+  if (!message) return { ok: false, status: 404, error: "Mensagem não encontrada." };
+  if (message.senderId !== userId) {
+    return { ok: false, status: 403, error: "Só quem enviou pode apagar a mensagem." };
+  }
+  if (message.deletedAt) {
+    const [view] = await enrichMessages([message], userId);
+    return { ok: true, message: view, alreadyDeleted: true };
+  }
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    // Reações somem junto com a mensagem.
+    await tx
+      .delete(chatMessageReactions)
+      .where(eq(chatMessageReactions.messageId, messageId));
+    // Anexo some de verdade: sem a linha, os pedaços caem em cascata e
+    // o download passa a responder 404.
+    if (message.attachmentId) {
+      await tx
+        .delete(chatAttachments)
+        .where(eq(chatAttachments.id, message.attachmentId));
+    }
+    // Cópia do estudo some: abrir o arranjo antigo passa a dar 404.
+    if (message.arrangementShareId) {
+      await tx
+        .delete(chatArrangementShares)
+        .where(eq(chatArrangementShares.id, message.arrangementShareId));
+    }
+    // Aviso no lugar + fora da contagem de não lidas. O deliveryStatus
+    // vai para 'read' junto com o read_at para os contadores e o
+    // "Visto" não ficarem presos numa mensagem que não existe mais; o
+    // cliente não mostra checks nem "Visto" no aviso apagado.
+    await tx
+      .update(chatMessages)
+      .set({ deletedAt: now, readAt: now, deliveryStatus: "read" })
+      .where(eq(chatMessages.id, messageId));
+    // Notificação da mensagem: some da contagem de não lidas e perde o
+    // conteúdo original (o corpo de texto era o próprio texto enviado).
+    const linked = await tx
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(eq(notifications.messageId, messageId));
+    if (linked.length > 0) {
+      const ids = linked.map((row) => row.id);
+      await tx
+        .update(notifications)
+        .set({ body: "Mensagem apagada" })
+        .where(inArray(notifications.id, ids));
+      await tx
+        .update(notificationRecipients)
+        .set({ readAt: now })
+        .where(
+          and(
+            inArray(notificationRecipients.notificationId, ids),
+            isNull(notificationRecipients.readAt),
+          ),
+        );
+    }
+  });
+  const [updated] = await db
+    .select()
+    .from(chatMessages)
+    .where(eq(chatMessages.id, messageId))
+    .limit(1);
+  const [view] = await enrichMessages([updated], userId);
+  return { ok: true, message: view, alreadyDeleted: false };
+}
+
 // ---------------------------------------------------------------------------
 // Reações com emojis
 // ---------------------------------------------------------------------------
@@ -1011,6 +1128,9 @@ export async function toggleMessageReaction(
     )
     .limit(1);
   if (!message) return { ok: false, status: 404, error: "Mensagem não encontrada." };
+  if (message.deletedAt) {
+    return { ok: false, status: 404, error: "Mensagem apagada." };
+  }
 
   const deleted = await db
     .delete(chatMessageReactions)
@@ -1290,6 +1410,7 @@ export async function completeChatAttachment(
         readAt: null,
         deliveryStatus: "sent",
         deliveredAt: null,
+        deletedAt: null,
       },
     ],
     uploaderId,
@@ -1313,6 +1434,21 @@ export async function getChatAttachmentForParticipant(
     .where(eq(chatAttachments.id, attachmentId))
     .limit(1);
   if (!attachment || attachment.status !== "ready") {
+    return { ok: false, status: 404, error: "Arquivo não encontrado." };
+  }
+  // Defesa em profundidade: mesmo que o anexo ainda existisse, a
+  // mensagem apagada não libera mais o download.
+  const [linkedMessage] = await db
+    .select({ deletedAt: chatMessages.deletedAt })
+    .from(chatMessages)
+    .where(
+      or(
+        eq(chatMessages.attachmentId, attachmentId),
+        eq(chatMessages.id, attachment.messageId ?? -1),
+      ),
+    )
+    .limit(1);
+  if (linkedMessage?.deletedAt) {
     return { ok: false, status: 404, error: "Arquivo não encontrado." };
   }
   const access = await getConversationForParticipant(attachment.conversationId, userId);
@@ -1778,6 +1914,16 @@ export async function getArrangementShareForParticipant(
   if (!share) return { ok: false, status: 404, error: "Estudo não encontrado." };
   if (share.senderId !== userId && share.recipientId !== userId) {
     return { ok: false, status: 403, error: "Este estudo não foi enviado para você." };
+  }
+  // Defesa em profundidade: a mensagem apagada não reabre o estudo,
+  // mesmo que a cópia ainda existisse.
+  const [linkedMessage] = await db
+    .select({ deletedAt: chatMessages.deletedAt })
+    .from(chatMessages)
+    .where(eq(chatMessages.arrangementShareId, shareId))
+    .limit(1);
+  if (linkedMessage?.deletedAt) {
+    return { ok: false, status: 404, error: "Estudo não encontrado." };
   }
   const [sender, recipient] = await Promise.all([
     getPerson(share.senderId),
