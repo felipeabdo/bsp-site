@@ -9,6 +9,16 @@ import {
   stickerReactionValue,
   type BspSticker,
 } from "@/lib/stickers";
+import StickerCreator from "@/components/StickerCreator";
+import {
+  deletePersonalSticker,
+  getPersonalStickerBlob,
+  listPersonalStickers,
+  personalStickerNameFromFile,
+  savePersonalSticker,
+  validateStickerFile,
+  type PersonalSticker,
+} from "@/lib/personal-stickers";
 
 type Person = {
   id: number;
@@ -40,7 +50,7 @@ type ChatMessage = {
   stickerId?: string | null;
   attachment?: {
     id: number;
-    kind: "photo" | "video";
+    kind: "photo" | "video" | "sticker";
     mimeType: string;
     fileName: string;
     sizeBytes: number;
@@ -412,6 +422,26 @@ export default function ChatPanel({
   /** Painel próprio de figurinhas (botão 🔱 no compositor). */
   const [stickerOpen, setStickerOpen] = useState(false);
   const [stickerSearch, setStickerSearch] = useState("");
+  /** Aba do painel: figurinhas do bloco ou biblioteca pessoal do aparelho. */
+  const [stickerTab, setStickerTab] = useState<"bloco" | "minhas">("bloco");
+  /** Biblioteca pessoal: vive no IndexedDB deste aparelho, nunca no servidor. */
+  const [personalStickers, setPersonalStickers] = useState<PersonalSticker[]>([]);
+  const [personalUrls, setPersonalUrls] = useState<Record<string, string>>({});
+  const [personalLoading, setPersonalLoading] = useState(false);
+  const [personalNote, setPersonalNote] = useState<string | null>(null);
+  /** Prévia da figurinha externa que está sendo importada. */
+  const [importPreview, setImportPreview] = useState<{
+    file: File;
+    url: string;
+    name: string;
+  } | null>(null);
+  const [importName, setImportName] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [savingReceivedId, setSavingReceivedId] = useState<number | null>(null);
+  /** Foto escolhida para o criador de figurinhas (estilo WhatsApp). */
+  const [creatorFile, setCreatorFile] = useState<File | null>(null);
+  const stickerImportInputRef = useRef<HTMLInputElement>(null);
+  const creatorInputRef = useRef<HTMLInputElement>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactionFor, setReactionFor] = useState<number | null>(null);
   const [reactionAnchor, setReactionAnchor] = useState<{ top: number; placeAbove: boolean } | null>(null);
@@ -949,6 +979,220 @@ export default function ChatPanel({
     }
   }
 
+  // --- Figurinhas pessoais: biblioteca no aparelho, envio como anexo -------
+  // A coleção vive no IndexedDB deste aparelho (nunca no servidor). O envio
+  // usa o mesmo upload em pedaços de foto/vídeo, com purpose "sticker": o
+  // arquivo atravessa o servidor inteiro (a animação é preservada) e vira
+  // mensagem de figurinha visível só aos dois participantes.
+
+  const refreshPersonalStickers = useCallback(async () => {
+    setPersonalLoading(true);
+    try {
+      const items = await listPersonalStickers();
+      setPersonalUrls((current) => {
+        for (const url of Object.values(current)) URL.revokeObjectURL(url);
+        const next: Record<string, string> = {};
+        for (const item of items) next[item.id] = URL.createObjectURL(item.blob);
+        return next;
+      });
+      setPersonalStickers(items);
+    } catch {
+      setPersonalNote("Não consegui abrir as figurinhas deste aparelho.");
+    } finally {
+      setPersonalLoading(false);
+    }
+  }, []);
+
+  // A biblioteca é carregada quando a pessoa abre a aba "Minhas
+  // figurinhas" (ou reabre o painel já nela) — carregar em efeito
+  // dispararia setState em cascata a cada abertura do painel.
+
+  /** Upload em pedaços de uma figurinha pessoal; devolve a mensagem criada. */
+  async function uploadStickerFile(file: File, stickerName: string): Promise<ChatMessage> {
+    if (!activeConversationId) throw new Error("Abra uma conversa para enviar a figurinha.");
+    const init = await fetchJson<{
+      attachmentId: number;
+      chunkSize: number;
+      chunkCount: number;
+    }>(`/api/chat/conversations/${activeConversationId}/attachments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        caption: stickerName,
+        purpose: "sticker",
+      }),
+    });
+    for (let index = 0; index < init.chunkCount; index += 1) {
+      const slice = file.slice(
+        index * init.chunkSize,
+        Math.min(file.size, (index + 1) * init.chunkSize),
+      );
+      const response = await fetch(
+        `/api/chat/attachments/${init.attachmentId}/chunks/${index}`,
+        { method: "PUT", body: slice, cache: "no-store" },
+      );
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "O envio da figurinha falhou. Tente de novo.");
+      }
+      setUploadProgress(Math.round(((index + 1) / init.chunkCount) * 100));
+    }
+    const completed = await fetchJson<{ message: ChatMessage }>(
+      `/api/chat/attachments/${init.attachmentId}/complete`,
+      { method: "POST" },
+    );
+    return completed.message;
+  }
+
+  async function sendPersonalStickerFile(file: File, stickerName: string) {
+    if (!activeConversationId || sending) return;
+    setEmojiOpen(false);
+    setStickerOpen(false);
+    setImportPreview(null);
+    setSendError(null);
+    setSending(true);
+    try {
+      const message = await uploadStickerFile(file, stickerName);
+      appendMessage(message);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      refreshLists().catch(() => undefined);
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não foi possível enviar a figurinha.",
+      );
+    } finally {
+      setSending(false);
+      setUploadProgress(null);
+    }
+  }
+
+  async function sendPersonalSticker(sticker: PersonalSticker) {
+    const blob = await getPersonalStickerBlob(sticker.id);
+    if (!blob) {
+      setPersonalNote("Essa figurinha não está mais neste aparelho.");
+      await refreshPersonalStickers();
+      return;
+    }
+    const file = new File([blob], `${sticker.name}.${sticker.mimeType.split("/")[1] ?? "webp"}`, {
+      type: sticker.mimeType,
+    });
+    await sendPersonalStickerFile(file, sticker.name);
+  }
+
+  function chooseImportFile(file: File | undefined) {
+    if (!file) return;
+    const check = validateStickerFile(file);
+    if (!check.ok) {
+      setSendError(check.error);
+      return;
+    }
+    if (importPreview) URL.revokeObjectURL(importPreview.url);
+    const name = personalStickerNameFromFile(file.name);
+    setImportPreview({ file, url: URL.createObjectURL(file), name });
+    setImportName(name);
+    setStickerTab("minhas");
+  }
+
+  async function confirmImport(sendAfter: boolean) {
+    if (!importPreview) return;
+    const name = importName.trim() || importPreview.name;
+    const file = importPreview.file;
+    try {
+      await savePersonalSticker({
+        name,
+        mimeType: file.type,
+        blob: file,
+        source: "importada",
+      });
+      setPersonalNote(
+        sendAfter
+          ? "Figurinha salva neste aparelho e enviada."
+          : "Figurinha salva nas suas figurinhas, neste aparelho.",
+      );
+      await refreshPersonalStickers();
+      if (sendAfter) {
+        await sendPersonalStickerFile(file, name);
+        URL.revokeObjectURL(importPreview.url);
+      } else {
+        URL.revokeObjectURL(importPreview.url);
+        setImportPreview(null);
+      }
+    } catch {
+      setSendError("Não consegui guardar essa figurinha neste aparelho.");
+    }
+  }
+
+  async function removePersonalSticker(id: string) {
+    try {
+      await deletePersonalSticker(id);
+      setConfirmDeleteId(null);
+      setPersonalNote("Figurinha apagada deste aparelho. As mensagens já enviadas continuam na conversa.");
+      await refreshPersonalStickers();
+    } catch {
+      setSendError("Não consegui apagar essa figurinha.");
+    }
+  }
+
+  /**
+   * Destinatário salva uma figurinha recebida na PRÓPRIA biblioteca: sem
+   * tocar aqui, ele vê a figurinha na conversa mas não ganha ela na
+   * biblioteca dele. Baixa o anexo (só participantes têm acesso) e
+   * guarda no aparelho dele.
+   */
+  async function saveReceivedSticker(message: ChatMessage) {
+    if (!message.attachment || message.attachment.kind !== "sticker") return;
+    setSavingReceivedId(message.id);
+    setPersonalNote(null);
+    try {
+      const response = await fetch(message.attachment.url, { cache: "no-store" });
+      if (!response.ok) throw new Error("Não consegui baixar essa figurinha.");
+      const blob = await response.blob();
+      const check = validateStickerFile(blob);
+      if (!check.ok) throw new Error(check.error);
+      await savePersonalSticker({
+        name: personalStickerNameFromFile(message.attachment.fileName),
+        mimeType: blob.type || message.attachment.mimeType,
+        blob,
+        source: "importada",
+      });
+      setPersonalNote("Figurinha salva nas suas figurinhas, neste aparelho.");
+      await refreshPersonalStickers();
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui salvar essa figurinha.",
+      );
+    } finally {
+      setSavingReceivedId(null);
+    }
+  }
+
+  /** Criador: salva a figurinha feita no aparelho (e envia, se pedido). */
+  async function handleCreatedSticker(blob: Blob, stickerName: string, send: boolean) {
+    try {
+      await savePersonalSticker({
+        name: stickerName,
+        mimeType: blob.type || "image/webp",
+        blob,
+        source: "criada",
+      });
+      setCreatorFile(null);
+      await refreshPersonalStickers();
+      if (send) {
+        const file = new File([blob], `${stickerName}.webp`, { type: blob.type || "image/webp" });
+        await sendPersonalStickerFile(file, stickerName);
+      } else {
+        setPersonalNote("Figurinha criada e salva nas suas figurinhas, neste aparelho.");
+      }
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui guardar a figurinha criada.",
+      );
+    }
+  }
+
   /** Tenta de novo uma mensagem de texto que falhou, sem perder o texto. */
   async function retrySend(message: ChatMessage) {
     if (!activeConversationId || message.kind !== "text") return;
@@ -1213,6 +1457,13 @@ export default function ChatPanel({
         normalizeText("bloco").includes(term),
     );
   }, [stickerSearch]);
+
+  /** Biblioteca pessoal do aparelho, filtrada pela mesma busca. */
+  const panelPersonalStickers = useMemo(() => {
+    const term = normalizeText(stickerSearch);
+    if (!term) return personalStickers;
+    return personalStickers.filter((sticker) => normalizeText(sticker.name).includes(term));
+  }, [stickerSearch, personalStickers]);
 
   const reactionVisibleStickers = useMemo(() => {
     const term = normalizeText(reactionEmojiSearch);
@@ -1610,12 +1861,42 @@ export default function ChatPanel({
                                 className="h-36 w-36 sm:h-40 sm:w-40"
                               />
                             )}
-                            {message.kind === "sticker" && !sticker && (
+                            {message.kind === "sticker" && !sticker && !message.attachment && (
                               <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                 {message.body}
                               </p>
                             )}
-                            {message.attachment && (
+                            {message.kind === "sticker" &&
+                              message.attachment?.kind === "sticker" && (
+                                <span className="block">
+                                  {/* GIF/WebP animado toca sozinho no <img>; o
+                                      arquivo vem do anexo da conversa, só
+                                      para os dois participantes. */}
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={message.attachment.url}
+                                    alt={message.body || "Figurinha enviada na conversa"}
+                                    className="h-36 w-36 object-contain sm:h-40 sm:w-40"
+                                    loading="lazy"
+                                    draggable={false}
+                                  />
+                                  {!mine && (
+                                    <span className="mt-1 block">
+                                      <button
+                                        type="button"
+                                        onClick={() => void saveReceivedSticker(message)}
+                                        disabled={savingReceivedId === message.id}
+                                        className="rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold text-tinta disabled:opacity-50"
+                                      >
+                                        {savingReceivedId === message.id
+                                          ? "Salvando…"
+                                          : "＋ Salvar nas minhas figurinhas"}
+                                      </button>
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            {message.attachment && message.attachment.kind !== "sticker" && (
                               <button
                                 type="button"
                                 onClick={() => setLightbox(message)}
@@ -1830,7 +2111,7 @@ export default function ChatPanel({
                   <div
                     className="absolute bottom-full left-3 right-3 z-30 mb-2 max-h-80 overflow-y-auto rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4 sm:right-auto sm:w-96"
                     role="dialog"
-                    aria-label="Figurinhas do bloco"
+                    aria-label="Figurinhas"
                   >
                     <div className="flex items-center gap-2">
                       <StickerImg
@@ -1839,11 +2120,9 @@ export default function ChatPanel({
                         className="h-8 w-8 shrink-0"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-extrabold">
-                          Figurinhas do bloco
-                        </p>
+                        <p className="truncate text-sm font-extrabold">Figurinhas</p>
                         <p className="truncate text-xs font-semibold text-tinta/60">
-                          Do manual de identidade visual
+                          Do bloco e as suas, guardadas neste aparelho
                         </p>
                       </div>
                       <button
@@ -1855,6 +2134,39 @@ export default function ChatPanel({
                         ✕
                       </button>
                     </div>
+
+                    <div
+                      className="mt-3 flex gap-1 rounded-full bg-creme p-1"
+                      role="tablist"
+                      aria-label="Figurinhas do bloco ou minhas figurinhas"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={stickerTab === "bloco"}
+                        onClick={() => setStickerTab("bloco")}
+                        className={`min-w-0 flex-1 truncate rounded-full px-3 py-2 text-sm font-extrabold ${
+                          stickerTab === "bloco" ? "bg-lago text-creme" : "text-tinta"
+                        }`}
+                      >
+                        🔱 Bloco
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={stickerTab === "minhas"}
+                        onClick={() => {
+                          setStickerTab("minhas");
+                          void refreshPersonalStickers();
+                        }}
+                        className={`min-w-0 flex-1 truncate rounded-full px-3 py-2 text-sm font-extrabold ${
+                          stickerTab === "minhas" ? "bg-lago text-creme" : "text-tinta"
+                        }`}
+                      >
+                        ⭐ Minhas figurinhas
+                      </button>
+                    </div>
+
                     <input
                       type="search"
                       value={stickerSearch}
@@ -1863,35 +2175,198 @@ export default function ChatPanel({
                       aria-label="Buscar figurinha"
                       className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
                     />
-                    {panelStickers.length === 0 ? (
+
+                    {stickerTab === "minhas" && (
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <button
+                          type="button"
+                          onClick={() => stickerImportInputRef.current?.click()}
+                          className="min-w-0 flex-1 truncate rounded-full bg-sol px-3 py-2.5 text-sm font-extrabold text-white"
+                        >
+                          ⬆️ Importar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => creatorInputRef.current?.click()}
+                          className="min-w-0 flex-1 truncate rounded-full bg-lago px-3 py-2.5 text-sm font-extrabold text-creme"
+                        >
+                          ✏️ Criar figurinha
+                        </button>
+                      </div>
+                    )}
+                    {stickerTab === "minhas" && (
+                      <p className="mt-2 text-xs font-semibold text-tinta/55">
+                        Guardadas só neste aparelho — não ocupam o servidor. GIF e WebP
+                        animados até 3 MB. Quem recebe vê na conversa, mas só ganha a
+                        figurinha se tocar em “Salvar nas minhas figurinhas”.
+                      </p>
+                    )}
+                    {personalNote && (
+                      <p className="mt-2 rounded-2xl bg-lago-100 p-2.5 text-xs font-bold text-tinta">
+                        {personalNote}
+                        <button
+                          type="button"
+                          onClick={() => setPersonalNote(null)}
+                          aria-label="Fechar aviso"
+                          className="ml-2 font-extrabold underline"
+                        >
+                          OK
+                        </button>
+                      </p>
+                    )}
+
+                    {importPreview && stickerTab === "minhas" && (
+                      <div className="mt-3 rounded-2xl border border-[#0E2E3E]/12 bg-creme p-3">
+                        <p className="text-sm font-extrabold">Importar figurinha</p>
+                        <div className="mt-2 flex min-w-0 items-center gap-3">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={importPreview.url}
+                            alt={`Prévia de ${importPreview.name}`}
+                            className="h-20 w-20 shrink-0 rounded-2xl border border-[#0E2E3E]/15 bg-white object-contain"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <label className="block text-xs font-extrabold text-tinta/70" htmlFor="import-name">
+                              Nome
+                            </label>
+                            <input
+                              id="import-name"
+                              type="text"
+                              value={importName}
+                              maxLength={60}
+                              onChange={(event) => setImportName(event.target.value)}
+                              className="mt-1 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                            />
+                            <p className="mt-1 truncate text-xs font-semibold text-tinta/60">
+                              {importPreview.file.type === "image/gif" ? "GIF animado" : importPreview.file.type.replace("image/", "").toUpperCase()} ·{" "}
+                              {formatBytes(importPreview.file.size)} · até 3 MB
+                            </p>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                          <button
+                            type="button"
+                            onClick={() => void confirmImport(true)}
+                            disabled={sending}
+                            className="min-w-0 flex-1 truncate rounded-full bg-sol px-3 py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
+                          >
+                            Salvar e enviar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void confirmImport(false)}
+                            disabled={sending}
+                            className="min-w-0 flex-1 truncate rounded-full bg-lago px-3 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
+                          >
+                            Só salvar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              URL.revokeObjectURL(importPreview.url);
+                              setImportPreview(null);
+                            }}
+                            className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-2.5 text-sm font-extrabold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {stickerTab === "bloco" ? (
+                      panelStickers.length === 0 ? (
+                        <p className="p-3 text-sm font-semibold text-tinta/65">
+                          Nenhuma figurinha com esse nome.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="mt-3 grid grid-cols-3 gap-2">
+                            {panelStickers.map((sticker) => (
+                              <button
+                                key={sticker.id}
+                                type="button"
+                                title={sticker.name}
+                                aria-label={`Enviar figurinha ${sticker.name}`}
+                                onClick={() => void sendSticker(sticker)}
+                                className="flex flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                              >
+                                <StickerImg
+                                  sticker={sticker}
+                                  alt=""
+                                  className="h-16 w-16 sm:h-20 sm:w-20"
+                                />
+                                <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                  {sticker.name}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-xs font-semibold text-tinta/55">
+                            Tocar numa figurinha envia ela grande na conversa.
+                          </p>
+                        </>
+                      )
+                    ) : personalLoading ? (
                       <p className="p-3 text-sm font-semibold text-tinta/65">
-                        Nenhuma figurinha com esse nome.
+                        Carregando suas figurinhas…
+                      </p>
+                    ) : panelPersonalStickers.length === 0 ? (
+                      <p className="p-3 text-sm font-semibold text-tinta/65">
+                        Você ainda não tem figurinhas suas. Toque em “Importar” para
+                        trazer um GIF ou WebP animado, ou em “Criar figurinha” para
+                        montar uma a partir de uma foto.
                       </p>
                     ) : (
                       <>
                         <div className="mt-3 grid grid-cols-3 gap-2">
-                          {panelStickers.map((sticker) => (
-                            <button
-                              key={sticker.id}
-                              type="button"
-                              title={sticker.name}
-                              aria-label={`Enviar figurinha ${sticker.name}`}
-                              onClick={() => void sendSticker(sticker)}
-                              className="flex flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
-                            >
-                              <StickerImg
-                                sticker={sticker}
-                                alt=""
-                                className="h-16 w-16 sm:h-20 sm:w-20"
-                              />
-                              <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
-                                {sticker.name}
-                              </span>
-                            </button>
+                          {panelPersonalStickers.map((sticker) => (
+                            <div key={sticker.id} className="relative">
+                              <button
+                                type="button"
+                                title={sticker.name}
+                                aria-label={`Enviar figurinha ${sticker.name}`}
+                                onClick={() => void sendPersonalSticker(sticker)}
+                                className="flex w-full flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={personalUrls[sticker.id]}
+                                  alt=""
+                                  className="h-16 w-16 object-contain sm:h-20 sm:w-20"
+                                  loading="lazy"
+                                  draggable={false}
+                                />
+                                <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                  {sticker.animated ? "▶ " : ""}
+                                  {sticker.name}
+                                </span>
+                              </button>
+                              {confirmDeleteId === sticker.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void removePersonalSticker(sticker.id)}
+                                  aria-label={`Confirmar apagar ${sticker.name}`}
+                                  className="absolute -right-1 -top-1 rounded-full bg-sol px-2 py-1 text-[0.65rem] font-extrabold text-white"
+                                >
+                                  Apagar?
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(sticker.id)}
+                                  aria-label={`Apagar ${sticker.name} deste aparelho`}
+                                  className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold text-tinta"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
                           ))}
                         </div>
                         <p className="mt-2 text-xs font-semibold text-tinta/55">
-                          Tocar numa figurinha envia ela grande na conversa.
+                          Tocar envia de novo, sem reimportar. Apagar tira só deste
+                          aparelho — o que já foi enviado continua na conversa.
                         </p>
                       </>
                     )}
@@ -2040,6 +2515,7 @@ export default function ChatPanel({
                         setAttachOpen(false);
                         setEmojiOpen(false);
                         setStickerOpen(true);
+                        if (stickerTab === "minhas") void refreshPersonalStickers();
                       }}
                       className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
                     >
@@ -2047,9 +2523,9 @@ export default function ChatPanel({
                         <StickerImg sticker={BSP_STICKERS[0]} alt="" className="h-6 w-6" />
                       </span>
                       <span>
-                        Figurinhas do bloco
+                        Figurinhas
                         <span className="block text-xs font-semibold text-tinta/60">
-                          Tridente, surdo, Carnaval 2026 e mais
+                          Do bloco, as suas, importar e criar
                         </span>
                       </span>
                     </button>
@@ -2090,6 +2566,31 @@ export default function ChatPanel({
                   aria-label="Escolher foto ou vídeo"
                   onChange={(event) => {
                     chooseFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+
+                <input
+                  ref={stickerImportInputRef}
+                  type="file"
+                  accept="image/gif,image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  aria-label="Importar figurinha externa"
+                  onChange={(event) => {
+                    chooseImportFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+
+                <input
+                  ref={creatorInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  aria-label="Escolher foto para criar figurinha"
+                  onChange={(event) => {
+                    const chosen = event.target.files?.[0];
+                    if (chosen) setCreatorFile(chosen);
                     event.target.value = "";
                   }}
                 />
@@ -2173,13 +2674,15 @@ export default function ChatPanel({
                     <button
                       type="button"
                       onClick={() => {
-                        setStickerOpen((value) => !value);
+                        const next = !stickerOpen;
+                        setStickerOpen(next);
                         setEmojiOpen(false);
                         setAttachOpen(false);
+                        if (next && stickerTab === "minhas") void refreshPersonalStickers();
                       }}
                       aria-expanded={stickerOpen}
-                      aria-label="Figurinhas do bloco"
-                      title="Figurinhas do bloco"
+                      aria-label="Figurinhas"
+                      title="Figurinhas"
                       className={`flex h-11 min-w-0 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-extrabold text-white transition hover:-translate-y-0.5 sm:gap-1.5 sm:px-3 sm:text-sm ${
                         stickerOpen ? "bg-lago" : "bg-sol"
                       }`}
@@ -2632,6 +3135,15 @@ export default function ChatPanel({
                 </div>
               )}
             </>
+      )}
+
+      {creatorFile && (
+        <StickerCreator
+          file={creatorFile}
+          onClose={() => setCreatorFile(null)}
+          onSave={(blob, stickerName) => handleCreatedSticker(blob, stickerName, false)}
+          onSend={(blob, stickerName) => handleCreatedSticker(blob, stickerName, true)}
+        />
       )}
 
     </div>

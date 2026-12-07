@@ -58,6 +58,18 @@ export const NOTIFICATION_RECIPIENTS_MAX = 500;
 /** Limites de mídia da conversa (foto/vídeo enviados em pedaços). */
 export const CHAT_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 export const CHAT_VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+/**
+ * Figurinha pessoal/importada (GIF animado, WebP animado, PNG, JPG ou
+ * WebP estático): no máximo 3 MB. A biblioteca pessoal vive no aparelho
+ * de quem criou (IndexedDB, src/lib/personal-stickers.ts) e NÃO numa
+ * tabela do servidor; só o envio atravessa o servidor, como anexo da
+ * mensagem — o mesmo caminho de foto/vídeo — para chegar ao outro lado.
+ * Por isso não há tabela nova aqui: o anexo "sticker" reusa
+ * chat_attachments/chat_attachment_chunks (kind é texto livre) e a
+ * mensagem reusa kind "sticker" + attachment_id, que já existiam.
+ */
+export const CHAT_STICKER_MAX_BYTES = 3 * 1024 * 1024;
+export const CHAT_STICKER_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 export const CHAT_ATTACHMENT_CHUNK_BYTES = 512 * 1024;
 export const CHAT_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 export const CHAT_VIDEO_MIME_TYPES = ["video/mp4", "video/webm", "video/quicktime"] as const;
@@ -343,7 +355,7 @@ export type ChatReactionView = {
 
 export type ChatAttachmentView = {
   id: number;
-  kind: "photo" | "video";
+  kind: "photo" | "video" | "sticker";
   mimeType: string;
   fileName: string;
   sizeBytes: number;
@@ -468,7 +480,12 @@ async function enrichMessages(
     if (attachment && attachment.status === "ready") {
       view.attachment = {
         id: attachment.id,
-        kind: attachment.kind === "video" ? "video" : "photo",
+        kind:
+          attachment.kind === "video"
+            ? "video"
+            : attachment.kind === "sticker"
+              ? "sticker"
+              : "photo",
         mimeType: attachment.mimeType,
         fileName: attachment.fileName,
         sizeBytes: attachment.sizeBytes,
@@ -804,7 +821,9 @@ async function createChatMessageWithNotification(
         : input.kind === "arrangement"
           ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}” para você.`
           : input.kind === "sticker"
-            ? `${senderName} enviou uma figurinha do bloco para você.`
+            ? input.stickerId
+              ? `${senderName} enviou uma figurinha do bloco para você.`
+              : `${senderName} enviou uma figurinha para você.`
             : input.body.slice(0, 180);
 
   const message = await db.transaction(async (tx) => {
@@ -968,19 +987,31 @@ export type AttachmentInitInput = {
   mimeType: string;
   sizeBytes: number;
   caption: string | null;
+  /**
+   * "sticker": figurinha pessoal/importada — só GIF, PNG, JPG e WebP,
+   * no máximo 3 MB, e vira mensagem de figurinha (não foto). Sem isso,
+   * o comportamento antigo de foto/vídeo não muda.
+   */
+  purpose?: "media" | "sticker";
 };
 
 export type AttachmentInitResult =
   | {
       ok: true;
       attachmentId: number;
-      kind: "photo" | "video";
+      kind: "photo" | "video" | "sticker";
       chunkSize: number;
       chunkCount: number;
     }
   | { ok: false; status: number; error: string };
 
-function attachmentKindForMime(mimeType: string): "photo" | "video" | null {
+function attachmentKindForMime(
+  mimeType: string,
+  purpose: "media" | "sticker",
+): "photo" | "video" | "sticker" | null {
+  if (purpose === "sticker") {
+    return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(mimeType) ? "sticker" : null;
+  }
   if ((CHAT_PHOTO_MIME_TYPES as readonly string[]).includes(mimeType)) return "photo";
   if ((CHAT_VIDEO_MIME_TYPES as readonly string[]).includes(mimeType)) return "video";
   return null;
@@ -994,15 +1025,24 @@ export async function initChatAttachment(
   await ensureCommunicationsSchema();
   const access = await getConversationForParticipant(conversationId, uploaderId);
   if (!access.ok) return { ok: false, status: access.status, error: access.error };
-  const kind = attachmentKindForMime(input.mimeType);
+  const purpose = input.purpose === "sticker" ? "sticker" : "media";
+  const kind = attachmentKindForMime(input.mimeType, purpose);
   if (!kind) {
     return {
       ok: false,
       status: 400,
-      error: "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, ou vídeo MP4, WebM ou MOV.",
+      error:
+        purpose === "sticker"
+          ? "Formato não aceito como figurinha. Use GIF, PNG, JPG ou WebP."
+          : "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, ou vídeo MP4, WebM ou MOV.",
     };
   }
-  const maxBytes = kind === "photo" ? CHAT_PHOTO_MAX_BYTES : CHAT_VIDEO_MAX_BYTES;
+  const maxBytes =
+    kind === "sticker"
+      ? CHAT_STICKER_MAX_BYTES
+      : kind === "photo"
+        ? CHAT_PHOTO_MAX_BYTES
+        : CHAT_VIDEO_MAX_BYTES;
   if (
     !Number.isSafeInteger(input.sizeBytes) ||
     input.sizeBytes < 1 ||
@@ -1012,12 +1052,16 @@ export async function initChatAttachment(
       ok: false,
       status: 400,
       error:
-        kind === "photo"
-          ? "A foto pode ter no máximo 8 MB."
-          : "O vídeo pode ter no máximo 15 MB.",
+        kind === "sticker"
+          ? "A figurinha pode ter no máximo 3 MB."
+          : kind === "photo"
+            ? "A foto pode ter no máximo 8 MB."
+            : "O vídeo pode ter no máximo 15 MB.",
     };
   }
-  const fileName = input.fileName.trim().slice(0, 160) || (kind === "photo" ? "foto" : "video");
+  const fileName =
+    input.fileName.trim().slice(0, 160) ||
+    (kind === "sticker" ? "figurinha" : kind === "photo" ? "foto" : "video");
   const caption = input.caption ? cleanText(input.caption, 500) : null;
   if (input.caption && !caption) {
     return { ok: false, status: 400, error: "A legenda pode ter no máximo 500 caracteres." };
@@ -1155,9 +1199,17 @@ export async function completeChatAttachment(
       error: "O conteúdo do arquivo não combina com o formato declarado.",
     };
   }
-  const kind = attachment.kind === "video" ? "video" : "photo";
+  // Figurinha pessoal: o arquivo vai INTEIRO (a animação do GIF/WebP é
+  // preservada byte a byte) e a mensagem é de figurinha, não de foto.
+  // A assinatura do arquivo já foi conferida acima (magicMatchesMime).
+  const kind: ChatMessageKind =
+    attachment.kind === "video" ? "video" : attachment.kind === "sticker" ? "sticker" : "photo";
   const body =
-    attachment.caption ?? (kind === "photo" ? "📷 Foto" : "🎬 Vídeo");
+    kind === "sticker"
+      ? attachment.caption
+        ? `Figurinha: ${attachment.caption}`
+        : "Figurinha"
+      : (attachment.caption ?? (kind === "photo" ? "📷 Foto" : "🎬 Vídeo"));
   const message = await createChatMessageWithNotification(
     attachment.conversationId,
     uploaderId,
@@ -1190,7 +1242,7 @@ export async function completeChatAttachment(
 }
 
 export type AttachmentDownload =
-  | { ok: true; bytes: Buffer; mimeType: string; fileName: string; kind: "photo" | "video" }
+  | { ok: true; bytes: Buffer; mimeType: string; fileName: string; kind: "photo" | "video" | "sticker" }
   | { ok: false; status: number; error: string };
 
 /** Arquivo somente para os dois participantes da conversa. */
@@ -1220,7 +1272,8 @@ export async function getChatAttachmentForParticipant(
     bytes,
     mimeType: attachment.mimeType,
     fileName: attachment.fileName,
-    kind: attachment.kind === "video" ? "video" : "photo",
+    kind:
+      attachment.kind === "video" ? "video" : attachment.kind === "sticker" ? "sticker" : "photo",
   };
 }
 

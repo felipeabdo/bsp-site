@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ id: string }> };
 
-/** Começa o envio de foto/vídeo em pedaços (somente participantes). */
+/** Começa o envio de foto/vídeo/figurinha em pedaços (somente participantes). */
 export async function POST(req: Request, context: Context) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Faça login para enviar arquivos." }, 401);
@@ -18,6 +18,8 @@ export async function POST(req: Request, context: Context) {
     mimeType: typeof body.mimeType === "string" ? body.mimeType : "",
     sizeBytes: typeof body.sizeBytes === "number" ? body.sizeBytes : 0,
     caption: typeof body.caption === "string" && body.caption.trim() ? body.caption : null,
+    // "sticker": figurinha pessoal/importada (GIF/PNG/JPG/WebP, até 3 MB).
+    purpose: body.purpose === "sticker" ? "sticker" : "media",
   });
   if (!result.ok) return json({ error: result.error }, result.status);
   return json(result, 201);
