@@ -4842,10 +4842,10 @@ export default function ChatPanel({
                 <button
                   type="button"
                   onClick={() => setPickerOpen(false)}
-                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
+                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-2.5 py-2 text-sm font-extrabold md:px-3"
                 >
                   <BackArrow className="h-5 w-auto" />
-                  Voltar
+                  <span className="hidden md:inline">Voltar</span>
                 </button>
                 <h2 className="min-w-0 font-display text-xl text-lago">Nova conversa</h2>
               </div>
@@ -5232,11 +5232,10 @@ export default function ChatPanel({
                 <button
                   type="button"
                   onClick={() => closeThread()}
-                  className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold md:hidden"
+                  className="flex min-h-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 px-2.5 py-2 text-sm font-extrabold md:hidden"
                   aria-label="Voltar para a lista de conversas"
                 >
                   <BackArrow className="h-5 w-auto" />
-                  Voltar
                 </button>
                 {/* Cabeçalho limpo: Voltar, foto/nome e um só botão (mídia).
                     A busca por texto vive dentro da janela de mídia e o
