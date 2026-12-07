@@ -67,6 +67,8 @@ export type StoredChatMessage = {
   deliveryStatus: "sent" | "delivered" | "read";
   deliveredAt: string | null;
   deletedAt?: string | null;
+  /** Quem já leu (só em grupos: o "Visto por"). */
+  readByUserIds?: number[];
   /** Veio cifrada do servidor (e já foi decifrada aqui, no aparelho). */
   encrypted?: boolean;
   /** Cifrada, mas este aparelho não tem a chave (ainda). */

@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   BSP_STICKERS,
@@ -141,10 +141,37 @@ type ArrangementShare = {
 
 type ConversationSummary = {
   id: number;
+  kind: "direct" | "group";
   other: Person | null;
+  /** Nome do grupo (só kind = 'group'). */
+  name: string | null;
+  /** Foto do grupo em data URL (só kind = 'group'). */
+  photoData: string | null;
+  /** Membros do grupo (só kind = 'group'). */
+  members: Person[];
+  /** true quando a pessoa é admin do grupo. */
+  isGroupAdmin: boolean;
   lastMessage: ChatMessage | null;
   unreadCount: number;
   updatedAt: string;
+};
+
+/** Grupo aberto: nome, foto, membros (com papel) e o que posso fazer nele. */
+type GroupInfo = {
+  id: number;
+  name: string;
+  photoData: string | null;
+  members: (Person & { role: "admin" | "member" })[];
+  isGroupAdmin: boolean;
+  canManage: boolean;
+};
+
+/** Item de mídia da conversa, para a aba de fotos/vídeos/figurinhas/arquivos. */
+type MediaItem = {
+  messageId: number;
+  kind: "photo" | "video" | "sticker" | "file";
+  label: string;
+  message: ChatMessage;
 };
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -219,6 +246,32 @@ function normalizeText(value: string) {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
+}
+
+/**
+ * Texto de explicação do chat: só na primeira vez. Depois da primeira
+ * mensagem enviada ou recebida, some para sempre — guardado no aparelho,
+ * por pessoa (localStorage). Quem nunca mandou nada continua vendo.
+ */
+function introSeenKey(userId: number) {
+  return `bsp:chat:intro-seen:${userId}`;
+}
+
+function readIntroSeen(userId: number): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem(introSeenKey(userId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeIntroSeen(userId: number) {
+  try {
+    window.localStorage.setItem(introSeenKey(userId), "1");
+  } catch {
+    // Sem armazenamento: o texto volta na próxima visita.
+  }
 }
 
 function formatWhen(iso: string) {
@@ -593,6 +646,41 @@ function Avatar({
   );
 }
 
+/** Foto do grupo, ou iniciais do nome do grupo num círculo colorido. */
+function GroupAvatar({
+  group,
+  className = "h-11 w-11",
+}: {
+  group: { id: number; name: string; photoData: string | null };
+  className?: string;
+}) {
+  const color = AVATAR_COLORS[Math.abs(group.id) % AVATAR_COLORS.length];
+  if (group.photoData) {
+    return (
+      <span
+        className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#0E2E3E]/15 ${className}`}
+        aria-hidden="true"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={group.photoData}
+          alt=""
+          className="block h-full w-full object-cover object-center"
+          loading="lazy"
+        />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#0E2E3E]/15 font-extrabold ${color} ${className}`}
+      aria-hidden="true"
+    >
+      <span className="text-sm leading-none">{initialsOf(group.name)}</span>
+    </span>
+  );
+}
+
 /**
  * Checks de entrega estilo WhatsApp, só nas mensagens que eu enviei:
  * ✓ cinza = saiu do aparelho (chegou ao servidor), ✓✓ cinza = entregue
@@ -742,6 +830,11 @@ export default function ChatPanel({
   const [peopleError, setPeopleError] = useState<string | null>(null);
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  // Só administradores do site podem criar grupos (vem da lista).
+  const [isSiteAdmin, setIsSiteAdmin] = useState(false);
+  // Texto de explicação: some para sempre depois da primeira mensagem
+  // enviada ou recebida nesta conta/aparelho.
+  const [introSeen, setIntroSeen] = useState<boolean>(() => readIntroSeen(currentUserId));
   // Seletor de "Nova conversa": busca por nome + filtro por instrumento.
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
@@ -749,12 +842,22 @@ export default function ChatPanel({
 
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [activePerson, setActivePerson] = useState<Person | null>(null);
+  /** Grupo aberto (null = conversa direta ou nenhuma conversa). */
+  const [activeGroup, setActiveGroup] = useState<GroupInfo | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // Busca por texto dentro da conversa aberta (com destaque e pulo).
+  const [threadSearchOpen, setThreadSearchOpen] = useState(false);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [threadSearchIndex, setThreadSearchIndex] = useState(0);
+  const [threadSearchFocusId, setThreadSearchFocusId] = useState<number | null>(null);
+  // Mídia da conversa separada por tipo (fotos, vídeos, figurinhas, arquivos).
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [mediaTab, setMediaTab] = useState<"photo" | "video" | "sticker" | "file">("photo");
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiSearch, setEmojiSearch] = useState("");
   const [emojiTab, setEmojiTab] = useState<"emojis" | "bloco">("emojis");
@@ -861,6 +964,8 @@ export default function ChatPanel({
   const messagesRef = useRef<ChatMessage[]>([]);
   const pollCountRef = useRef(0);
   const activeIdRef = useRef<number | null>(null);
+  // Espelho do grupo aberto para os envios (que leem refs, não estado).
+  const activeGroupRef = useRef<GroupInfo | null>(null);
   // --- Criptografia de ponta a ponta + histórico local ---
   // Identidade deste aparelho (null = sem WebCrypto/armazenamento: o chat
   // segue sem cifra, legado, e a interface avisa).
@@ -877,6 +982,21 @@ export default function ChatPanel({
   // Prévia decifrada da última mensagem de cada conversa (lista).
   const [previewTexts, setPreviewTexts] = useState<Record<number, string>>({});
   const previewForRef = useRef<Record<number, number>>({});
+  // Criação de grupo (só admin do site) e gestão do grupo aberto.
+  const [groupCreateOpen, setGroupCreateOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupPhoto, setGroupPhoto] = useState<string | null>(null);
+  const [groupPicked, setGroupPicked] = useState<number[]>([]);
+  const [groupSearch, setGroupSearch] = useState("");
+  const [groupCreating, setGroupCreating] = useState(false);
+  const [groupCreateError, setGroupCreateError] = useState<string | null>(null);
+  const [groupManageOpen, setGroupManageOpen] = useState(false);
+  const [groupManageError, setGroupManageError] = useState<string | null>(null);
+  const [groupBusy, setGroupBusy] = useState<string | null>(null);
+  const [groupEditName, setGroupEditName] = useState("");
+  const [groupAddSearch, setGroupAddSearch] = useState("");
+  const groupPhotoInputRef = useRef<HTMLInputElement>(null);
+  const groupManagePhotoInputRef = useRef<HTMLInputElement>(null);
   // Painel de backup e privacidade.
   const [backupOpen, setBackupOpen] = useState(false);
   // Aviso de backup da conta num aparelho novo: há backup na conta, mas
@@ -949,6 +1069,17 @@ export default function ChatPanel({
   }, []);
 
   /**
+   * O texto de explicação some para sempre: guarda no aparelho, por
+   * pessoa, e esconde na hora. Chamado ao enviar ou ao receber a
+   * primeira mensagem — e o próprio histórico já carregado também some
+   * com ele (ver showIntro), sem esperar o próximo envio.
+   */
+  const dismissIntro = useCallback(() => {
+    writeIntroSeen(currentUserId);
+    setIntroSeen(true);
+  }, [currentUserId]);
+
+  /**
    * Prepara a cifra de uma conversa: cria a chave se não existe, guarda
    * no aparelho e entrega envelopes para os aparelhos do outro lado (e
    * para os meus outros aparelhos). Devolve a chave, ou null quando não
@@ -992,6 +1123,71 @@ export default function ChatPanel({
       return ready ? key : null;
     },
     [currentUserId, ensureIdentity, markE2eeReady],
+  );
+
+  /**
+   * Prepara a cifra de um grupo: a mesma chave para todo mundo — cada
+   * membro recebe a chave do grupo por envelope no próprio aparelho.
+   * Quem entra depois não tem a chave das mensagens antigas: só lê o
+   * que chega depois de entrar (e pede a chave atual com um pedido, que
+   * qualquer membro com a chave responde). Sem nenhum aparelho
+   * registrado no grupo, o envio cai para o legado, com aviso.
+   */
+  const prepareGroupEncryption = useCallback(
+    async (conversationId: number, memberIds: number[]): Promise<CryptoKey | null> => {
+      const identity = await ensureIdentity();
+      if (!identity) return null;
+      let key = await getConvKeyFromStore(conversationId);
+      let keyBase64: string | null = null;
+      if (!key) {
+        key = await generateConversationKey();
+        keyBase64 = await storeConvKey(conversationId, key);
+      } else {
+        keyBase64 = await exportConversationKey(key);
+      }
+      let sent = 0;
+      const recipients = [...new Set([...memberIds, currentUserId])];
+      for (const recipientId of recipients) {
+        sent += await envelopeConvKeyForUser(
+          identity,
+          conversationId,
+          keyBase64,
+          recipientId,
+          currentUserId,
+        );
+      }
+      const ready = sent > 0;
+      markE2eeReady(conversationId, ready);
+      return ready ? key : null;
+    },
+    [currentUserId, ensureIdentity, markE2eeReady],
+  );
+
+  /**
+   * Cifra para a conversa aberta, direta ou grupo: os envios (texto,
+   * foto, vídeo, figurinha pessoal, recado de estudo) chamam só este.
+   */
+  const prepareEncryptionFor = useCallback(
+    async (conversationId: number): Promise<CryptoKey | null> => {
+      const group = activeGroupRef.current;
+      if (group && group.id === conversationId) {
+        return prepareGroupEncryption(
+          conversationId,
+          group.members.map((member) => member.id),
+        );
+      }
+      const summary = conversationsRef.current.find((item) => item.id === conversationId);
+      if (summary?.kind === "group") {
+        return prepareGroupEncryption(
+          conversationId,
+          summary.members.map((member) => member.id),
+        );
+      }
+      // Direta: a outra pessoa (a aberta agora, ou a da lista).
+      const otherId = activePerson?.id ?? summary?.other?.id ?? null;
+      return otherId ? prepareEncryption(conversationId, otherId) : null;
+    },
+    [activePerson, prepareEncryption, prepareGroupEncryption],
   );
 
   /**
@@ -1306,20 +1502,15 @@ export default function ChatPanel({
     };
   }, [messages, fetchAttachmentBlob]);
 
-  /** A outra pessoa da conversa (para preparar a cifra antes de enviar). */
-  function otherUserIdFor(conversationId: number): number | null {
-    return (
-      activePerson?.id ??
-      conversationsRef.current.find((item) => item.id === conversationId)?.other?.id ??
-      null
-    );
-  }
-
   /** Texto do aviso quando o envio precisou ir sem criptografia. */
   function legacyNotice(): string {
-    return identityRef.current
-      ? "Enviada sem criptografia: a outra pessoa ainda não abriu o chat com a criptografia ativa. Quando ela abrir, as próximas já vão cifradas."
-      : "Enviada sem criptografia: este aparelho/navegador não oferece a criptografia de ponta a ponta.";
+    if (!identityRef.current) {
+      return "Enviada sem criptografia: este aparelho/navegador não oferece a criptografia de ponta a ponta.";
+    }
+    if (activeGroupRef.current) {
+      return "Enviada sem criptografia: ninguém do grupo abriu o chat com a criptografia ativa neste aparelho ainda. Quando alguém abrir, as próximas já vão cifradas.";
+    }
+    return "Enviada sem criptografia: a outra pessoa ainda não abriu o chat com a criptografia ativa. Quando ela abrir, as próximas já vão cifradas.";
   }
 
   const refreshPeople = useCallback(async (): Promise<Person[]> => {
@@ -1341,10 +1532,12 @@ export default function ChatPanel({
 
   const refreshConversations = useCallback(async (): Promise<ConversationSummary[]> => {
     try {
-      const data = await fetchJson<{ conversations: ConversationSummary[] }>(
-        "/api/chat/conversations",
-      );
+      const data = await fetchJson<{
+        conversations: ConversationSummary[];
+        isAdmin?: boolean;
+      }>("/api/chat/conversations");
       setConversations(data.conversations);
+      setIsSiteAdmin(data.isAdmin === true);
       setConversationsError(null);
       writeListsCache(currentUserId, { conversations: data.conversations });
       return data.conversations;
@@ -1369,18 +1562,63 @@ export default function ChatPanel({
     return { people, conversations };
   }, [refreshPeople, refreshConversations]);
 
-  const openConversation = useCallback(
+  /** Grupo a partir do resumo da lista (membros sem papel: viram 'member'). */
+  function groupInfoFromSummary(summary: ConversationSummary): GroupInfo {
+    return {
+      id: summary.id,
+      name: summary.name ?? "Grupo",
+      photoData: summary.photoData ?? null,
+      members: summary.members.map((member) => ({ ...member, role: "member" as const })),
+      isGroupAdmin: summary.isGroupAdmin,
+      canManage: summary.isGroupAdmin,
+    };
+  }
+
+  /** Dados do grupo que voltam junto com o histórico (com papéis). */
+  type ThreadGroupPayload = {
+    name: string;
+    photoData: string | null;
+    members: (Person & { role: "admin" | "member" })[];
+    isGroupAdmin: boolean;
+    canManage: boolean;
+  };
+
+  /**
+   * Abre o fio de uma conversa — direta ou grupo — com o mesmo fluxo:
+   * cache do aparelho na hora, envelopes/chave, 1ª leva (30) e o resto
+   * em segundo plano. A cifra é a mesma nos dois casos; no grupo a
+   * chave é uma só para todos os membros (prepareGroupEncryption).
+   */
+  const openThread = useCallback(
     async (
-      person: Person,
-      knownConversationId?: number,
+      target:
+        | { kind: "direct"; person: Person; knownConversationId?: number }
+        | { kind: "group"; summary: ConversationSummary },
       options?: { history?: "push" | "replace" | "none" },
     ) => {
       const historyMode = options?.history ?? "push";
+      const knownConversationId =
+        target.kind === "direct" ? target.knownConversationId : target.summary.id;
       setPickerOpen(false);
+      setGroupCreateOpen(false);
       setThreadError(null);
       setSendError(null);
       setCryptoNotice(null);
-      setActivePerson(person);
+      setThreadSearchOpen(false);
+      setThreadSearch("");
+      setThreadSearchIndex(0);
+      setThreadSearchFocusId(null);
+      setMediaOpen(false);
+      if (target.kind === "direct") {
+        setActivePerson(target.person);
+        setActiveGroup(null);
+        activeGroupRef.current = null;
+      } else {
+        const info = groupInfoFromSummary(target.summary);
+        setActivePerson(null);
+        setActiveGroup(info);
+        activeGroupRef.current = info;
+      }
       // Medição da pintura instantânea (follow-up): do início da abertura
       // até o histórico do aparelho aparecer na tela.
       const paintStart = typeof performance !== "undefined" ? performance.now() : 0;
@@ -1399,17 +1637,18 @@ export default function ChatPanel({
       }
       try {
         let conversationId = knownConversationId ?? null;
-        if (!conversationId) {
+        if (!conversationId && target.kind === "direct") {
           const created = await fetchJson<{ conversationId: number; other: Person }>(
             "/api/chat/conversations",
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ userId: person.id }),
+              body: JSON.stringify({ userId: target.person.id }),
             },
           );
           conversationId = created.conversationId;
         }
+        if (!conversationId) throw new Error("Não foi possível abrir a conversa.");
         setActiveConversationId(conversationId);
         activeIdRef.current = conversationId;
         // A URL passa a refletir a conversa aberta: o primeiro voltar do
@@ -1444,17 +1683,30 @@ export default function ChatPanel({
         // já na primeira leva (a pintura acima não espera por isso).
         await ensureIdentity();
         const learned = await runKeyCycle();
-        void prepareEncryption(conversationId, person.id).catch(() => undefined);
+        if (target.kind === "direct") {
+          void prepareEncryption(conversationId, target.person.id).catch(() => undefined);
+        } else {
+          void prepareGroupEncryption(
+            conversationId,
+            target.summary.members.map((member) => member.id),
+          ).catch(() => undefined);
+        }
         for (const learnedId of learned) {
           if (learnedId === conversationId) void redecryptThread(conversationId);
         }
         // 1ª leva: só as 30 mensagens mais recentes, para a conversa
         // aparecer rápido; o restante chega em seguida, sem trocar de tela.
         if (!cachedMessages || cachedMessages.length === 0) {
-          const first = await fetchJson<{ messages: ChatMessage[] }>(
-            `/api/chat/conversations/${conversationId}/messages?limit=30`,
-          );
+          const first = await fetchJson<{
+            messages: ChatMessage[];
+            group?: ThreadGroupPayload;
+          }>(`/api/chat/conversations/${conversationId}/messages?limit=30`);
           if (activeIdRef.current !== conversationId) return;
+          if (first.group) {
+            const info: GroupInfo = { id: conversationId, ...first.group };
+            setActiveGroup(info);
+            activeGroupRef.current = info;
+          }
           const decryptedFirst = await decryptViews(first.messages);
           setMessages(decryptedFirst);
           messagesRef.current = decryptedFirst;
@@ -1471,10 +1723,16 @@ export default function ChatPanel({
         refreshConversations().catch(() => undefined);
         // 2ª leva: o restante do histórico (até 100) em segundo plano,
         // mesclado sem duplicar nem perder o que foi enviado no meio.
-        const full = await fetchJson<{ messages: ChatMessage[] }>(
-          `/api/chat/conversations/${conversationId}/messages`,
-        );
+        const full = await fetchJson<{
+          messages: ChatMessage[];
+          group?: ThreadGroupPayload;
+        }>(`/api/chat/conversations/${conversationId}/messages`);
         if (activeIdRef.current !== conversationId) return;
+        if (full.group) {
+          const info: GroupInfo = { id: conversationId, ...full.group };
+          setActiveGroup(info);
+          activeGroupRef.current = info;
+        }
         const decryptedFull = await decryptViews(full.messages);
         const merged = mergeServerMessages(messagesRef.current, decryptedFull, true);
         messagesRef.current = merged;
@@ -1497,30 +1755,62 @@ export default function ChatPanel({
       ensureIdentity,
       runKeyCycle,
       prepareEncryption,
+      prepareGroupEncryption,
       redecryptThread,
       decryptViews,
     ],
   );
 
+  /** Abre (ou reaproveita) a conversa direta com uma pessoa. */
+  const openConversation = useCallback(
+    async (
+      person: Person,
+      knownConversationId?: number,
+      options?: { history?: "push" | "replace" | "none" },
+    ) => {
+      await openThread({ kind: "direct", person, knownConversationId }, options);
+    },
+    [openThread],
+  );
+
+  /** Abre um grupo a partir do resumo da lista. */
+  const openGroupConversation = useCallback(
+    async (
+      summary: ConversationSummary,
+      options?: { history?: "push" | "replace" | "none" },
+    ) => {
+      await openThread({ kind: "group", summary }, options);
+    },
+    [openThread],
+  );
+
   /**
    * Abre uma conversa só pelo id da URL (voltar/avançar do navegador),
-   * sem empilhar outro estado no histórico. A pessoa vem da lista já
-   * carregada; se ainda não estiver lá, recarrega as listas uma vez.
+   * sem empilhar outro estado no histórico. Direta ou grupo: o resumo
+   * vem da lista já carregada; se ainda não estiver lá, recarrega as
+   * listas uma vez.
    */
   const openConversationById = useCallback(
     async (conversationId: number) => {
-      const findPerson = (list: ConversationSummary[]) =>
-        list.find((item) => item.id === conversationId)?.other ?? null;
-      let person = findPerson(conversationsRef.current);
-      if (!person) {
+      const findSummary = (list: ConversationSummary[]) =>
+        list.find((item) => item.id === conversationId) ?? null;
+      let summary = findSummary(conversationsRef.current);
+      if (!summary) {
         const loaded = await refreshLists();
-        person =
-          findPerson(loaded.conversations) ??
-          findPerson(conversationsRef.current);
+        summary =
+          findSummary(loaded.conversations) ??
+          findSummary(conversationsRef.current);
       }
-      if (person) await openConversation(person, conversationId, { history: "none" });
+      if (!summary) return;
+      if (summary.kind === "group") {
+        await openGroupConversation(summary, { history: "none" });
+        return;
+      }
+      if (summary.other) {
+        await openConversation(summary.other, conversationId, { history: "none" });
+      }
     },
-    [openConversation, refreshLists],
+    [openConversation, openGroupConversation, refreshLists],
   );
 
   // Carga inicial (+ abertura direta via /conversas?com=<id> ou
@@ -1560,14 +1850,18 @@ export default function ChatPanel({
             const summary = initialConvId
               ? loadedConversations.find((item) => item.id === initialConvId)
               : undefined;
-            const loadedPeople = initialUid ? await peoplePromise : [];
-            const person =
-              summary?.other ??
-              (initialUid
-                ? loadedPeople.find((item) => item.id === initialUid)
-                : undefined);
-            if (person) {
-              await openConversation(person, summary?.id, { history: "replace" });
+            if (summary?.kind === "group") {
+              await openGroupConversation(summary, { history: "replace" });
+            } else {
+              const loadedPeople = initialUid ? await peoplePromise : [];
+              const person =
+                summary?.other ??
+                (initialUid
+                  ? loadedPeople.find((item) => item.id === initialUid)
+                  : undefined);
+              if (person) {
+                await openConversation(person, summary?.id, { history: "replace" });
+              }
             }
           }
         }
@@ -1578,7 +1872,7 @@ export default function ChatPanel({
     return () => {
       cancelled = true;
     };
-  }, [openConversation, refreshConversations, refreshPeople, currentUserId]);
+  }, [openConversation, openGroupConversation, refreshConversations, refreshPeople, currentUserId]);
 
   // Voltar/avançar do navegador (e o botão voltar do celular): a URL
   // muda (?conversa=<id> some ou aparece) e a prop vinda do servidor
@@ -1595,6 +1889,8 @@ export default function ChatPanel({
       setActiveConversationId(null);
       activeIdRef.current = null;
       setActivePerson(null);
+      setActiveGroup(null);
+      activeGroupRef.current = null;
       setMessages([]);
       messagesRef.current = [];
     }
@@ -1657,6 +1953,17 @@ export default function ChatPanel({
         messagesRef.current = merged;
         setMessages(merged);
         writeCaches(conversationId, merged);
+        // Chegou a primeira mensagem (de outra pessoa): o texto de
+        // explicação some para sempre neste aparelho.
+        if (
+          merged.some(
+            (message) =>
+              message.senderId !== currentUserId &&
+              !previous.some((old) => old.id === message.id),
+          )
+        ) {
+          dismissIntro();
+        }
         // Chegou coisa nova: agenda o envio do backup da conta (30 s de
         // silêncio; só sobe se a sincronização estiver ativa).
         scheduleAccountBackupUpload(currentUserId);
@@ -1677,7 +1984,7 @@ export default function ChatPanel({
       }
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refreshConversations, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread]);
+  }, [refreshConversations, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread, dismissIntro]);
 
   // Identidade criptográfica + chaves: uma vez, ao abrir Conversas.
   // Sem identidade, o chat segue sem cifra (legado) e a interface avisa.
@@ -1804,11 +2111,13 @@ export default function ChatPanel({
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [currentUserId, markThreadRead]);
 
-  // Rola para a última mensagem quando o histórico muda.
+  // Rola para a última mensagem quando o histórico muda — mas não
+  // enquanto a pessoa está procurando um trecho (o pulo comanda a rolagem).
   useEffect(() => {
+    if (threadSearchOpen && threadSearch.trim()) return;
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, activeConversationId]);
+  }, [messages, activeConversationId, threadSearchOpen, threadSearch]);
 
   // O campo de mensagem cresce com o texto (até 160px) em vez de cortar
   // o placeholder e o conteúdo dentro de uma altura fixa.
@@ -1860,18 +2169,393 @@ export default function ChatPanel({
     setInstrumentFilter("all");
   }
 
-  /** Conversas já existentes, filtráveis por nome ou naipe. */
+  /** Conversas já existentes, filtráveis por nome, naipe, grupo ou texto da última mensagem. */
   const visibleConversations = useMemo(() => {
     const term = normalizeText(search);
     if (!term) return conversations;
     return conversations.filter((conversation) => {
-      if (!conversation.other) return false;
-      return (
-        normalizeText(conversation.other.displayName).includes(term) ||
-        normalizeText(conversation.other.instrument ?? "").includes(term)
-      );
+      if (conversation.kind === "group") {
+        if (normalizeText(conversation.name ?? "Grupo").includes(term)) return true;
+        if (
+          conversation.members.some((member) =>
+            normalizeText(member.displayName).includes(term),
+          )
+        ) {
+          return true;
+        }
+      } else if (conversation.other) {
+        if (normalizeText(conversation.other.displayName).includes(term)) return true;
+        if (normalizeText(conversation.other.instrument ?? "").includes(term)) return true;
+      }
+      // Texto da última mensagem (claro, ou decifrado no aparelho).
+      const last = conversation.lastMessage;
+      if (last && !last.deletedAt) {
+        const preview = last.encrypted
+          ? (previewTexts[conversation.id] ?? "")
+          : last.body;
+        if (preview && normalizeText(preview).includes(term)) return true;
+      }
+      return false;
     });
-  }, [conversations, search]);
+  }, [conversations, search, previewTexts]);
+
+  /**
+   * O texto de explicação só aparece na primeira vez: some para sempre
+   * depois da primeira mensagem enviada ou recebida (guardado no
+   * aparelho, por pessoa) — e quem já tem histórico nem chega a ver.
+   * O `loading` evita um piscar do texto enquanto a lista carrega.
+   */
+  const showIntro = useMemo(() => {
+    if (loading || introSeen) return false;
+    return !conversations.some((conversation) => conversation.lastMessage !== null);
+  }, [loading, introSeen, conversations]);
+
+  /** Layout fixo estilo WhatsApp quando o texto de explicação some. */
+  const fixedMode = !showIntro;
+
+  /** Nome de quem enviou (grupo: membro; direta: a outra pessoa). */
+  function nameOf(userId: number): string {
+    if (userId === currentUserId) return "Você";
+    if (activeGroup) {
+      return (
+        activeGroup.members.find((member) => member.id === userId)?.displayName ??
+        "Alguém do grupo"
+      );
+    }
+    return activePerson?.displayName ?? "Outra pessoa";
+  }
+
+  /** Nome de quem enviou numa conversa da lista (direta ou grupo). */
+  function senderNameIn(conversation: ConversationSummary, userId: number): string {
+    if (userId === currentUserId) return "Você";
+    if (conversation.kind === "group") {
+      return (
+        conversation.members.find((member) => member.id === userId)?.displayName ??
+        "Alguém"
+      );
+    }
+    return conversation.other?.displayName ?? "Outra pessoa";
+  }
+
+  /** Texto pesquisável de uma mensagem (texto, legenda ou título do estudo). */
+  function searchableText(message: ChatMessage): string {
+    if (message.deletedAt) return "";
+    if (message.kind === "arrangement") return message.arrangement?.title ?? message.body;
+    return message.body;
+  }
+
+  /** Mensagens que contêm o termo buscado dentro da conversa aberta. */
+  const threadMatches = useMemo(() => {
+    const term = normalizeText(threadSearch);
+    if (!term) return [] as ChatMessage[];
+    return messages.filter((message) =>
+      normalizeText(searchableText(message)).includes(term),
+    );
+  }, [messages, threadSearch]);
+
+  /** Pula para uma ocorrência da busca dentro da conversa. */
+  function jumpToThreadMatch(index: number) {
+    const total = threadMatches.length;
+    if (total === 0) return;
+    const next = ((index % total) + total) % total;
+    setThreadSearchIndex(next);
+    const target = threadMatches[next];
+    setThreadSearchFocusId(target.id);
+    messageRefs.current.get(target.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Ao digitar o termo, pula para a primeira ocorrência. */
+  function onThreadSearchChange(value: string) {
+    setThreadSearch(value);
+    const term = normalizeText(value);
+    if (!term) {
+      setThreadSearchIndex(0);
+      setThreadSearchFocusId(null);
+      return;
+    }
+    const found = messagesRef.current.filter((message) =>
+      normalizeText(searchableText(message)).includes(term),
+    );
+    if (found.length === 0) {
+      setThreadSearchIndex(0);
+      setThreadSearchFocusId(null);
+      return;
+    }
+    setThreadSearchIndex(0);
+    setThreadSearchFocusId(found[0].id);
+    messageRefs.current
+      .get(found[0].id)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Destaca o termo buscado dentro de um texto (sem diferenciar maiúsculas). */
+  function highlightSearch(text: string, term: string): ReactNode {
+    const query = term.trim();
+    if (!query) return text;
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+    return parts.map((part, index) =>
+      part.toLowerCase() === query.toLowerCase() ? (
+        <mark key={index} className="rounded bg-sol px-0.5 text-white">
+          {part}
+        </mark>
+      ) : (
+        part
+      ),
+    );
+  }
+
+  /** Mídia da conversa aberta, separada por tipo (como no WhatsApp). */
+  const mediaItems = useMemo((): MediaItem[] => {
+    const items: MediaItem[] = [];
+    for (const message of messages) {
+      if (message.deletedAt) continue;
+      if (message.kind === "photo") {
+        items.push({
+          messageId: message.id,
+          kind: "photo",
+          label: message.attachment?.fileName ?? "Foto",
+          message,
+        });
+      } else if (message.kind === "video") {
+        items.push({
+          messageId: message.id,
+          kind: "video",
+          label: message.attachment?.fileName ?? "Vídeo",
+          message,
+        });
+      } else if (message.kind === "sticker") {
+        const sticker = bspStickerById(message.stickerId ?? "");
+        items.push({
+          messageId: message.id,
+          kind: "sticker",
+          label: sticker?.name ?? message.body ?? "Figurinha",
+          message,
+        });
+      } else if (message.kind === "arrangement") {
+        items.push({
+          messageId: message.id,
+          kind: "file",
+          label: message.arrangement?.title ?? "Estudo",
+          message,
+        });
+      }
+    }
+    return items;
+  }, [messages]);
+
+  const mediaCounts = useMemo(() => {
+    const counts = { photo: 0, video: 0, sticker: 0, file: 0 };
+    for (const item of mediaItems) counts[item.kind] += 1;
+    return counts;
+  }, [mediaItems]);
+
+  /** Pula para uma mídia na conversa (fecha o painel e rola até ela). */
+  function jumpToMedia(item: MediaItem) {
+    setMediaOpen(false);
+    setThreadSearchFocusId(item.messageId);
+    messageRefs.current
+      .get(item.messageId)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Pessoas que podem entrar no grupo novo (busca por nome). */
+  const groupCandidates = useMemo(() => {
+    const term = normalizeText(groupSearch);
+    return people
+      .filter((person) => person.id !== currentUserId)
+      .filter((person) => !term || normalizeText(person.displayName).includes(term))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, "pt-BR"));
+  }, [people, groupSearch, currentUserId]);
+
+  /** Recarrega nome, foto, membros e papéis do grupo aberto. */
+  async function refreshGroupInfo(conversationId: number): Promise<void> {
+    try {
+      const data = await fetchJson<{
+        members: (Person & { role: "admin" | "member" })[];
+        isGroupAdmin: boolean;
+        canManage: boolean;
+      }>(`/api/chat/groups?conversationId=${conversationId}`);
+      setActiveGroup((current) => {
+        if (!current || current.id !== conversationId) return current;
+        const next = {
+          ...current,
+          members: data.members,
+          isGroupAdmin: data.isGroupAdmin,
+          canManage: data.canManage,
+        };
+        activeGroupRef.current = next;
+        return next;
+      });
+    } catch {
+      // Silencioso; o polling atualiza a lista de conversas.
+    }
+  }
+
+  /** Cria o grupo (só administradores do site) e já abre ele. */
+  async function createGroup() {
+    if (groupCreating) return;
+    setGroupCreateError(null);
+    if (!groupName.trim()) {
+      setGroupCreateError("Dê um nome ao grupo.");
+      return;
+    }
+    if (groupPicked.length === 0) {
+      setGroupCreateError("Escolha ao menos uma pessoa para o grupo.");
+      return;
+    }
+    setGroupCreating(true);
+    try {
+      const data = await fetchJson<{ conversationId: number }>("/api/chat/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: groupName.trim(),
+          memberIds: groupPicked,
+          photoData: groupPhoto,
+        }),
+      });
+      const loaded = await refreshConversations();
+      const summary = loaded.find((item) => item.id === data.conversationId);
+      setGroupCreateOpen(false);
+      setGroupName("");
+      setGroupPhoto(null);
+      setGroupPicked([]);
+      setGroupSearch("");
+      if (summary) await openGroupConversation(summary);
+    } catch (error) {
+      setGroupCreateError(
+        error instanceof Error ? error.message : "Não foi possível criar o grupo.",
+      );
+    } finally {
+      setGroupCreating(false);
+    }
+  }
+
+  /** Foto do grupo (criação ou gestão): imagem até 300 KB, em data URL. */
+  function chooseGroupPhoto(file: File | undefined, target: "create" | "manage") {
+    if (!file) return;
+    const fail = (message: string) => {
+      if (target === "create") setGroupCreateError(message);
+      else setGroupManageError(message);
+    };
+    if (!file.type.startsWith("image/")) {
+      fail("Escolha uma imagem para a foto do grupo.");
+      return;
+    }
+    if (file.size > 300 * 1024) {
+      fail("A foto do grupo pode ter no máximo 300 KB. Escolha uma menor.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : null;
+      if (!dataUrl) return;
+      if (target === "create") {
+        setGroupPhoto(dataUrl);
+        setGroupCreateError(null);
+      } else {
+        void saveGroupPhoto(dataUrl);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  /** Renomeia o grupo aberto (admin do grupo ou do site). */
+  async function saveGroupName() {
+    if (!activeGroup || groupBusy) return;
+    const name = groupEditName.trim();
+    if (!name || name === activeGroup.name) return;
+    setGroupBusy("rename");
+    setGroupManageError(null);
+    try {
+      await fetchJson(`/api/chat/groups/${activeGroup.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      await refreshGroupInfo(activeGroup.id);
+      await refreshConversations();
+    } catch (error) {
+      setGroupManageError(
+        error instanceof Error ? error.message : "Não foi possível renomear o grupo.",
+      );
+    } finally {
+      setGroupBusy(null);
+    }
+  }
+
+  /** Troca a foto do grupo aberto (admin do grupo ou do site). */
+  async function saveGroupPhoto(dataUrl: string) {
+    if (!activeGroup || groupBusy) return;
+    setGroupBusy("photo");
+    setGroupManageError(null);
+    try {
+      await fetchJson(`/api/chat/groups/${activeGroup.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoData: dataUrl }),
+      });
+      await refreshGroupInfo(activeGroup.id);
+      await refreshConversations();
+    } catch (error) {
+      setGroupManageError(
+        error instanceof Error ? error.message : "Não foi possível trocar a foto do grupo.",
+      );
+    } finally {
+      setGroupBusy(null);
+    }
+  }
+
+  /** Adiciona uma pessoa ao grupo aberto (admin do grupo ou do site). */
+  async function addGroupMember(personId: number) {
+    if (!activeGroup || groupBusy) return;
+    setGroupBusy(`add:${personId}`);
+    setGroupManageError(null);
+    try {
+      await fetchJson(`/api/chat/groups/${activeGroup.id}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberIds: [personId] }),
+      });
+      setGroupAddSearch("");
+      await refreshGroupInfo(activeGroup.id);
+      await refreshConversations();
+    } catch (error) {
+      setGroupManageError(
+        error instanceof Error ? error.message : "Não foi possível adicionar a pessoa.",
+      );
+    } finally {
+      setGroupBusy(null);
+    }
+  }
+
+  /** Remove uma pessoa do grupo — ou sai do grupo (a própria pessoa). */
+  async function removeGroupMember(personId: number) {
+    if (!activeGroup || groupBusy) return;
+    const leaving = personId === currentUserId;
+    setGroupBusy(`remove:${personId}`);
+    setGroupManageError(null);
+    try {
+      await fetchJson(
+        `/api/chat/groups/${activeGroup.id}/members?userId=${personId}`,
+        { method: "DELETE" },
+      );
+      if (leaving) {
+        setGroupManageOpen(false);
+        closeThread();
+      } else {
+        await refreshGroupInfo(activeGroup.id);
+        await refreshConversations();
+      }
+    } catch (error) {
+      setGroupManageError(
+        error instanceof Error ? error.message : "Não foi possível remover a pessoa.",
+      );
+    } finally {
+      setGroupBusy(null);
+    }
+  }
 
   function appendMessage(message: ChatMessage) {
     if (!messagesRef.current.some((item) => item.id === message.id)) {
@@ -1956,8 +2640,7 @@ export default function ChatPanel({
     // Cifra no aparelho, antes de subir: o servidor guarda só bytes
     // opacos. A assinatura do arquivo é conferida aqui (o servidor não
     // consegue conferir o arquivo cifrado).
-    const otherId = otherUserIdFor(conversationId);
-    const key = otherId ? await prepareEncryption(conversationId, otherId) : null;
+    const key = await prepareEncryptionFor(conversationId);
     let uploadBlob: Blob = file;
     let encrypted = false;
     let captionToSend: string | null = draft.trim() || null;
@@ -2035,6 +2718,7 @@ export default function ChatPanel({
         appendMessage(message);
         removePendingFile();
         setDraft("");
+        dismissIntro();
         window.dispatchEvent(new Event("bsp:notifications-changed"));
         refreshLists().catch(() => undefined);
         scheduleAccountBackupUpload(currentUserId);
@@ -2077,8 +2761,7 @@ export default function ChatPanel({
     try {
       // Cifra no aparelho antes de enviar (ou cai para o legado, com
       // aviso, quando o outro lado ainda não tem chave registrada).
-      const otherId = otherUserIdFor(conversationId);
-      const key = otherId ? await prepareEncryption(conversationId, otherId) : null;
+      const key = await prepareEncryptionFor(conversationId);
       const payload = key
         ? {
             body: await encryptText(key, text),
@@ -2099,6 +2782,7 @@ export default function ChatPanel({
       // a otimista por ela (o clientId casa as duas).
       const confirmed = await decryptView(data.message);
       replaceMessage(tempId, confirmed);
+      dismissIntro();
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
       scheduleAccountBackupUpload(currentUserId);
@@ -2129,6 +2813,7 @@ export default function ChatPanel({
         },
       );
       appendMessage(data.message);
+      dismissIntro();
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
@@ -2266,8 +2951,7 @@ export default function ChatPanel({
     if (!activeConversationId) throw new Error("Abra uma conversa para enviar a figurinha.");
     // Figurinha pessoal cifrada como a foto: o arquivo e o nome viajam
     // opacos; o servidor guarda só os pedaços cifrados.
-    const otherId = otherUserIdFor(activeConversationId);
-    const key = otherId ? await prepareEncryption(activeConversationId, otherId) : null;
+    const key = await prepareEncryptionFor(activeConversationId);
     let uploadBlob: Blob = file;
     let encrypted = false;
     let captionToSend = stickerName;
@@ -2340,6 +3024,7 @@ export default function ChatPanel({
     try {
       const message = await uploadStickerFile(file, stickerName);
       appendMessage(message);
+      dismissIntro();
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
@@ -2599,8 +3284,7 @@ export default function ChatPanel({
     try {
       // Tenta de novo cifrando, como no envio original (o texto guardado
       // no aparelho está claro; o que foi para o servidor estava cifrado).
-      const otherId = otherUserIdFor(activeConversationId);
-      const key = otherId ? await prepareEncryption(activeConversationId, otherId) : null;
+      const key = await prepareEncryptionFor(activeConversationId);
       const payload = key
         ? {
             body: await encryptText(key, message.body),
@@ -2618,6 +3302,7 @@ export default function ChatPanel({
         },
       );
       replaceMessage(message.id, await decryptView(data.message));
+      dismissIntro();
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
@@ -2795,8 +3480,7 @@ export default function ChatPanel({
       // O recado que acompanha o estudo também é cifrado (o arranjo em
       // si é um artefato do estúdio e continua com título/metadados no
       // servidor). Sem cifra, o recado claro vai como antes.
-      const otherId = otherUserIdFor(activeConversationId);
-      const key = otherId ? await prepareEncryption(activeConversationId, otherId) : null;
+      const key = await prepareEncryptionFor(activeConversationId);
       const note = draft.trim() || null;
       const encryptedNote = key && note ? await encryptText(key, note) : null;
       if (note && !key) setCryptoNotice(legacyNotice());
@@ -2814,6 +3498,7 @@ export default function ChatPanel({
         },
       );
       appendMessage(await decryptView(data.message));
+      dismissIntro();
       setDraft("");
       setSavedPickerOpen(false);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
@@ -2994,8 +3679,16 @@ export default function ChatPanel({
     setActiveConversationId(null);
     activeIdRef.current = null;
     setActivePerson(null);
+    setActiveGroup(null);
+    activeGroupRef.current = null;
     setMessages([]);
     messagesRef.current = [];
+    setThreadSearchOpen(false);
+    setThreadSearch("");
+    setThreadSearchIndex(0);
+    setThreadSearchFocusId(null);
+    setMediaOpen(false);
+    setGroupManageOpen(false);
     if (options?.history === "none") return;
     if (urlConversationIdRef.current !== null) {
       urlConversationIdRef.current = null;
@@ -3003,18 +3696,57 @@ export default function ChatPanel({
     }
   }
 
-  const threadOpen = activePerson !== null;
+  const threadOpen = activeConversationId !== null;
+  const isGroupThread = activeGroup !== null;
 
   return (
-    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[20rem_minmax(0,1fr)]">
+    <>
+      {showIntro && (
+        <div className="mb-4 rounded-[2rem] border border-[#0E2E3E]/10 bg-white p-5 shadow-[0_16px_40px_rgba(14,46,62,0.12)] sm:p-6">
+          <p className="font-display text-xl text-lago">Como funciona o chat do bloco</p>
+          <p className="mt-2 max-w-2xl font-semibold text-tinta/75">
+            Converse diretamente com outras pessoas do bloco. As mensagens são
+            privadas e cifradas de ponta a ponta: só você e a outra pessoa
+            leem a conversa, e o histórico fica guardado no seu aparelho —
+            o servidor só entrega o que ainda não foi recebido. Faça o backup
+            com senha (em “🔒 Backup”, na lista de conversas) antes de trocar
+            de aparelho: sem ele, o histórico não volta.
+          </p>
+          <p className="mt-2 max-w-2xl font-semibold text-tinta/75">
+            Também dá para conversar em grupo, com as mesmas funções da
+            conversa privada: texto, foto, vídeo, figurinha, reação e
+            criptografia de ponta a ponta. Só administradores do site podem
+            criar grupos.
+          </p>
+          <p className="mt-3 text-sm font-bold text-tinta/55">
+            Este aviso aparece só na primeira vez — depois da sua primeira
+            mensagem, ele some e o chat fica no formato do WhatsApp.
+          </p>
+        </div>
+      )}
+    <div
+      className={`w-full min-w-0 max-w-full overflow-hidden rounded-[2rem] border border-[#0E2E3E]/10 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.12)] ${
+        fixedMode
+          ? "sticky top-[4.5rem] flex h-[calc(100dvh-5.5rem)] flex-col sm:top-20 sm:h-[calc(100dvh-6.5rem)]"
+          : ""
+      }`}
+    >
+      <div
+        className={`grid min-w-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[20rem_minmax(0,1fr)] ${
+          fixedMode ? "min-h-0 flex-1" : ""
+        }`}
+      >
         {/* Lista de conversas / seletor de nova conversa */}
         <aside
-          className={`min-w-0 max-w-full border-[#0E2E3E]/15 md:block md:border-r-2 ${threadOpen ? "hidden" : "block"}`}
+          className={`min-w-0 max-w-full border-[#0E2E3E]/15 md:border-r-2 ${
+            fixedMode
+              ? `min-h-0 flex-col ${threadOpen ? "hidden md:flex" : "flex"}`
+              : `md:block ${threadOpen ? "hidden" : "block"}`
+          }`}
           aria-label={pickerOpen ? "Nova conversa" : "Suas conversas"}
         >
           {pickerOpen ? (
-            <div className="border-b-2 border-[#0E2E3E]/10 p-4">
+            <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -3081,7 +3813,7 @@ export default function ChatPanel({
               </div>
             </div>
           ) : (
-            <div className="border-b-2 border-[#0E2E3E]/10 p-4">
+            <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="min-w-0 font-display text-xl text-lago">Suas conversas</h2>
                 <span className="flex shrink-0 flex-wrap items-center gap-2">
@@ -3100,6 +3832,19 @@ export default function ChatPanel({
                   >
                     + Nova conversa
                   </button>
+                  {isSiteAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGroupCreateError(null);
+                        setGroupCreateOpen(true);
+                        void refreshPeople();
+                      }}
+                      className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme transition hover:-translate-y-0.5"
+                    >
+                      ＋ Novo grupo
+                    </button>
+                  )}
                 </span>
               </div>
               <label className="sr-only" htmlFor="chat-search">
@@ -3154,7 +3899,13 @@ export default function ChatPanel({
             </div>
           )}
 
-          <div className="max-h-[32rem] min-w-0 max-w-full overflow-x-hidden overflow-y-auto md:max-h-[36rem]">
+          <div
+            className={
+              fixedMode
+                ? "min-h-0 min-w-0 max-w-full flex-1 overflow-x-hidden overflow-y-auto"
+                : "max-h-[32rem] min-w-0 max-w-full overflow-x-hidden overflow-y-auto md:max-h-[36rem]"
+            }
+          >
             {loading ? (
               <p className="p-5 text-sm font-semibold text-tinta/70">Carregando conversas…</p>
             ) : pickerOpen && peopleError ? (
@@ -3257,60 +4008,89 @@ export default function ChatPanel({
             ) : (
               <ul>
                 {visibleConversations.map((conversation) => {
+                  const isGroup = conversation.kind === "group";
                   const person = conversation.other;
-                  if (!person) return null;
-                  const isActive = activePerson?.id === person.id;
+                  if (!isGroup && !person) return null;
+                  const isActive = activeConversationId === conversation.id;
+                  const last = conversation.lastMessage;
                   return (
                     <li key={conversation.id}>
                       <button
                         type="button"
-                        onClick={() => openConversation(person, conversation.id)}
+                        onClick={() =>
+                          isGroup
+                            ? void openGroupConversation(conversation)
+                            : person && void openConversation(person, conversation.id)
+                        }
                         aria-current={isActive ? "true" : undefined}
                         className={`flex w-full min-w-0 max-w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-sol-100 sm:px-4 ${
                           isActive ? "bg-sol-100" : ""
                         }`}
                       >
-                        <Avatar person={person} />
+                        {isGroup ? (
+                          <GroupAvatar
+                            group={{
+                              id: conversation.id,
+                              name: conversation.name ?? "Grupo",
+                              photoData: conversation.photoData,
+                            }}
+                          />
+                        ) : (
+                          person && <Avatar person={person} />
+                        )}
                         <span className="min-w-0 flex-1">
                           <span className="flex items-baseline justify-between gap-2">
-                            <span className="truncate font-extrabold">{person.displayName}</span>
-                            {conversation.lastMessage && (
+                            <span className="truncate font-extrabold">
+                              {isGroup ? (conversation.name ?? "Grupo") : person?.displayName}
+                            </span>
+                            {last && (
                               <span className="shrink-0 text-xs font-semibold text-tinta/60">
-                                {formatWhen(conversation.lastMessage.createdAt)}
+                                {formatWhen(last.createdAt)}
                               </span>
                             )}
                           </span>
                           <span className="block truncate text-xs font-semibold text-tinta/60">
-                            {personSubtitle(person)}
+                            {isGroup
+                              ? `👥 ${conversation.members.length} ${
+                                  conversation.members.length === 1 ? "pessoa" : "pessoas"
+                                } · ${conversation.members
+                                  .slice(0, 3)
+                                  .map((member) => member.displayName.split(" ")[0])
+                                  .join(", ")}${conversation.members.length > 3 ? "…" : ""}`
+                              : person && personSubtitle(person)}
                           </span>
-                          {conversation.lastMessage ? (
+                          {last ? (
                             <span
                               className={`block truncate text-sm ${
                                 conversation.unreadCount > 0 ? "font-extrabold" : "text-tinta/70"
                               }`}
                             >
-                              {conversation.lastMessage.deletedAt ? (
+                              {last.deletedAt ? (
                                 <span className="italic">
-                                  {conversation.lastMessage.senderId === currentUserId
+                                  {last.senderId === currentUserId
                                     ? "Você apagou esta mensagem"
                                     : "Mensagem apagada"}
                                 </span>
                               ) : (
                                 <>
-                                  {conversation.lastMessage.senderId === currentUserId
+                                  {last.senderId === currentUserId
                                     ? "Você: "
-                                    : ""}
-                                  {conversation.lastMessage.kind === "sticker" ? "🔱 " : ""}
-                                  {conversation.lastMessage.encrypted
+                                    : isGroup
+                                      ? `${senderNameIn(conversation, last.senderId)}: `
+                                      : ""}
+                                  {last.kind === "sticker" ? "🔱 " : ""}
+                                  {last.encrypted
                                     ? (previewTexts[conversation.id] ??
                                       "🔒 Mensagem criptografada")
-                                    : conversation.lastMessage.body}
+                                    : last.body}
                                 </>
                               )}
                             </span>
                           ) : (
                             <span className="block truncate text-sm text-tinta/70">
-                              Conversa iniciada. Mande a primeira mensagem!
+                              {isGroup
+                                ? "Grupo criado. Mande a primeira mensagem!"
+                                : "Conversa iniciada. Mande a primeira mensagem!"}
                             </span>
                           )}
                         </span>
@@ -3333,12 +4113,20 @@ export default function ChatPanel({
 
         {/* Conversa aberta */}
         <section
-          className={`min-h-[32rem] min-w-0 max-w-full flex-col md:flex md:min-h-[36rem] ${threadOpen ? "flex" : "hidden"}`}
-          aria-label={activePerson ? `Conversa com ${activePerson.displayName}` : "Conversa"}
+          className={`min-w-0 max-w-full flex-col ${
+            fixedMode ? "min-h-0" : "min-h-[32rem] md:min-h-[36rem]"
+          } md:flex ${threadOpen ? "flex" : "hidden"}`}
+          aria-label={
+            activeGroup
+              ? `Grupo ${activeGroup.name}`
+              : activePerson
+                ? `Conversa com ${activePerson.displayName}`
+                : "Conversa"
+          }
         >
-          {activePerson ? (
+          {threadOpen ? (
             <>
-              <header className="flex min-w-0 items-center gap-3 border-b-2 border-[#0E2E3E]/10 p-4">
+              <header className="flex min-w-0 shrink-0 items-center gap-3 border-b-2 border-[#0E2E3E]/10 p-4">
                 <button
                   type="button"
                   onClick={() => closeThread()}
@@ -3346,16 +4134,73 @@ export default function ChatPanel({
                 >
                   ← Voltar
                 </button>
-                <Avatar person={activePerson} className="h-10 w-10" />
+                {activeGroup ? (
+                  <GroupAvatar group={activeGroup} className="h-10 w-10" />
+                ) : (
+                  activePerson && <Avatar person={activePerson} className="h-10 w-10" />
+                )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-extrabold">{activePerson.displayName}</p>
+                  <p className="truncate font-extrabold">
+                    {activeGroup ? activeGroup.name : activePerson?.displayName}
+                  </p>
                   <p className="truncate text-xs font-semibold text-tinta/60">
-                    {personSubtitle(activePerson)}
+                    {activeGroup
+                      ? `${activeGroup.members.length} ${
+                          activeGroup.members.length === 1 ? "pessoa" : "pessoas"
+                        }`
+                      : activePerson
+                        ? personSubtitle(activePerson)
+                        : ""}
                     {activeConversationId !== null &&
                       e2eeByConv[activeConversationId] === true &&
                       " · 🔒 Criptografada"}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThreadSearchOpen((value) => !value);
+                    if (!threadSearchOpen) {
+                      window.setTimeout(
+                        () => document.getElementById("chat-thread-search")?.focus(),
+                        0,
+                      );
+                    }
+                  }}
+                  aria-expanded={threadSearchOpen}
+                  aria-label="Buscar nesta conversa"
+                  title="Buscar nesta conversa"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                >
+                  🔍
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMediaOpen(true)}
+                  aria-label="Ver fotos, vídeos, figurinhas e arquivos da conversa"
+                  title="Mídia da conversa"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                >
+                  🖼️
+                </button>
+                {activeGroup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGroupEditName(activeGroup.name);
+                      setGroupManageError(null);
+                      setGroupAddSearch("");
+                      setGroupManageOpen(true);
+                      void refreshGroupInfo(activeGroup.id);
+                      void refreshPeople();
+                    }}
+                    aria-label="Ver e gerenciar o grupo"
+                    title="Grupo"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                  >
+                    👥
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setBackupOpen(true)}
@@ -3366,6 +4211,65 @@ export default function ChatPanel({
                 </button>
               </header>
 
+              {threadSearchOpen && (
+                <div className="flex shrink-0 items-center gap-2 border-b-2 border-[#0E2E3E]/10 bg-white p-3">
+                  <label className="sr-only" htmlFor="chat-thread-search">
+                    Buscar nesta conversa
+                  </label>
+                  <input
+                    id="chat-thread-search"
+                    type="search"
+                    value={threadSearch}
+                    onChange={(event) => onThreadSearchChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        jumpToThreadMatch(threadSearchIndex + 1);
+                      }
+                    }}
+                    placeholder="Buscar nesta conversa…"
+                    className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
+                  />
+                  <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
+                    {threadSearch.trim()
+                      ? threadMatches.length === 0
+                        ? "Nada encontrado"
+                        : `${threadSearchIndex + 1} de ${threadMatches.length}`
+                      : `${messages.length} mensagens`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => jumpToThreadMatch(threadSearchIndex - 1)}
+                    disabled={threadMatches.length === 0}
+                    aria-label="Ocorrência anterior"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jumpToThreadMatch(threadSearchIndex + 1)}
+                    disabled={threadMatches.length === 0}
+                    aria-label="Próxima ocorrência"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThreadSearchOpen(false);
+                      setThreadSearch("");
+                      setThreadSearchFocusId(null);
+                    }}
+                    aria-label="Fechar busca"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
                 {threadLoading ? (
                   <p className="text-sm font-semibold text-tinta/70">Carregando mensagens…</p>
@@ -3373,12 +4277,27 @@ export default function ChatPanel({
                   <p className="text-sm font-bold text-sol-600">{threadError}</p>
                 ) : messages.length === 0 ? (
                   <p className="mx-auto max-w-sm rounded-3xl bg-white p-4 text-center text-sm font-semibold text-tinta/70">
-                    Nenhuma mensagem ainda. Mande um olá para {activePerson.displayName}!
+                    Nenhuma mensagem ainda.{" "}
+                    {activeGroup
+                      ? `Mande um olá para o grupo ${activeGroup.name}!`
+                      : `Mande um olá para ${activePerson?.displayName ?? "a outra pessoa"}!`}
                   </p>
                 ) : (
                   messages.map((message, index) => {
                     const mine = message.senderId === currentUserId;
                     const isLast = index === messages.length - 1;
+                    // "Visto por" no grupo: quem já leu esta mensagem.
+                    const readBy = message.readByUserIds ?? [];
+                    const othersCount = activeGroup
+                      ? Math.max(activeGroup.members.length - 1, 1)
+                      : 1;
+                    const seenLabel =
+                      readBy.length >= othersCount
+                        ? "Visto por todos"
+                        : readBy.length === 0
+                          ? "Visto"
+                          : `Visto por ${readBy.length} de ${othersCount}`;
+                    const seenByNames = readBy.map((id) => nameOf(id)).join(", ");
                     const sticker =
                       message.kind === "sticker"
                         ? bspStickerById(message.stickerId ?? "") ?? null
@@ -3433,8 +4352,17 @@ export default function ChatPanel({
                           onPointerCancel={cancelLongPress}
                           onPointerLeave={cancelLongPress}
                           onContextMenu={(event) => event.preventDefault()}
-                          className="relative min-w-0 max-w-[88%] sm:max-w-[75%]"
+                          className={`relative min-w-0 max-w-[88%] sm:max-w-[75%] ${
+                            threadSearchFocusId === message.id
+                              ? "rounded-3xl ring-2 ring-sol ring-offset-2 ring-offset-creme"
+                              : ""
+                          }`}
                         >
+                          {isGroupThread && !mine && (
+                            <p className="mb-0.5 px-1 text-xs font-extrabold text-lago">
+                              {nameOf(message.senderId)}
+                            </p>
+                          )}
                           <div
                             className={
                               message.kind === "sticker"
@@ -3627,12 +4555,16 @@ export default function ChatPanel({
                                 <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                   {message.decryptionFailed
                                     ? "🔒 Mensagem criptografada — este aparelho ainda não tem a chave desta conversa. Restaure o backup do aparelho antigo para ler."
-                                    : message.body}
+                                    : threadSearch.trim()
+                                      ? highlightSearch(message.body, threadSearch)
+                                      : message.body}
                                 </p>
                               )}
                             {caption && (
                               <p className="mt-1.5 whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
-                                {caption}
+                                {threadSearch.trim()
+                                  ? highlightSearch(caption, threadSearch)
+                                  : caption}
                               </p>
                             )}
                             <p
@@ -3676,11 +4608,7 @@ export default function ChatPanel({
                             >
                               {message.reactions!.map((reaction) => {
                                 const who = reaction.userIds
-                                  .map((id) =>
-                                    id === currentUserId
-                                      ? "Você"
-                                      : activePerson?.displayName ?? "Outra pessoa",
-                                  )
+                                  .map((id) => nameOf(id))
                                   .join(" e ");
                                 const reactionSticker = parseStickerReaction(reaction.emoji);
                                 const reactionLabel = reactionSticker
@@ -3750,14 +4678,27 @@ export default function ChatPanel({
                             !message.deletedAt &&
                             message.deliveryStatus === "read" &&
                             !message.pending &&
-                            activePerson && (
+                            (activePerson || activeGroup) && (
                               <div className="mt-1 flex items-center justify-end gap-1.5 pr-1">
-                                <Avatar
-                                  person={activePerson}
-                                  className="h-5 w-5"
-                                  initialsClassName="text-[9px] leading-none"
-                                />
-                                <span className="text-xs font-bold text-tinta/55">Visto</span>
+                                {activeGroup ? (
+                                  <span
+                                    className="text-xs font-bold text-tinta/55"
+                                    title={seenByNames ? `Visto por ${seenByNames}` : "Ninguém viu ainda"}
+                                  >
+                                    {seenLabel}
+                                  </span>
+                                ) : (
+                                  activePerson && (
+                                    <>
+                                      <Avatar
+                                        person={activePerson}
+                                        className="h-5 w-5"
+                                        initialsClassName="text-[9px] leading-none"
+                                      />
+                                      <span className="text-xs font-bold text-tinta/55">Visto</span>
+                                    </>
+                                  )
+                                )}
                               </div>
                             )}
                         </div>
@@ -3767,7 +4708,7 @@ export default function ChatPanel({
                 )}
               </div>
 
-              <div className="relative border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
+              <div className="relative shrink-0 border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
                 {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
                 {cryptoNotice && (
                   <p className="mb-2 rounded-2xl bg-[#FFF4E0] px-3 py-2 text-sm font-bold text-[#7A4A00]">
@@ -4560,19 +5501,21 @@ export default function ChatPanel({
                         </span>
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={openSavedPicker}
-                      className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
-                    >
-                      <span className="text-xl" aria-hidden="true">🎼</span>
-                      <span>
-                        Estudo / arranjo
-                        <span className="block text-xs font-semibold text-tinta/60">
-                          Enviar um estudo salvo do estúdio
+                    {!isGroupThread && (
+                      <button
+                        type="button"
+                        onClick={openSavedPicker}
+                        className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
+                      >
+                        <span className="text-xl" aria-hidden="true">🎼</span>
+                        <span>
+                          Estudo / arranjo
+                          <span className="block text-xs font-semibold text-tinta/60">
+                            Enviar um estudo salvo do estúdio
+                          </span>
                         </span>
-                      </span>
-                    </button>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -4718,7 +5661,9 @@ export default function ChatPanel({
                   </div>
                   <div className="order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
                     <label className="sr-only" htmlFor="chat-draft">
-                      Mensagem para {activePerson.displayName}
+                      {activeGroup
+                        ? `Mensagem para o grupo ${activeGroup.name}`
+                        : `Mensagem para ${activePerson?.displayName ?? "a outra pessoa"}`}
                     </label>
                     <textarea
                       ref={draftRef}
@@ -4785,9 +5730,15 @@ export default function ChatPanel({
           >
             <h3 className="font-display text-2xl text-lago">Apagar mensagem?</h3>
             <p className="mt-2 text-sm font-semibold text-tinta/70">
-              A mensagem some para você e para{" "}
-              {activePerson?.displayName ?? "a outra pessoa"}. Não dá para
-              desfazer.
+              {activeGroup ? (
+                <>A mensagem some para todo o grupo. Não dá para desfazer.</>
+              ) : (
+                <>
+                  A mensagem some para você e para{" "}
+                  {activePerson?.displayName ?? "a outra pessoa"}. Não dá para
+                  desfazer.
+                </>
+              )}
             </p>
             <p className="mt-2 text-sm font-semibold text-tinta/70">
               {deleteTarget.kind === "photo"
@@ -4875,7 +5826,8 @@ export default function ChatPanel({
               </p>
             )}
             <p className="mt-2 text-xs font-semibold text-tinta/55">
-              {formatBytes(lightbox.attachment.sizeBytes)} · visível só para vocês dois
+              {formatBytes(lightbox.attachment.sizeBytes)} ·{" "}
+              {isGroupThread ? "visível só para o grupo" : "visível só para vocês dois"}
             </p>
           </div>
         </div>
@@ -5232,6 +6184,484 @@ export default function ChatPanel({
         </Suspense>
       )}
 
+      {mediaOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mídia da conversa"
+          onClick={() => setMediaOpen(false)}
+        >
+          <div
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-2xl sm:rounded-[2rem]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-2xl text-lago">Mídia da conversa</h3>
+                <p className="mt-1 truncate text-sm font-semibold text-tinta/65">
+                  {activeGroup ? `Grupo ${activeGroup.name}` : activePerson?.displayName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMediaOpen(false)}
+                aria-label="Fechar mídia"
+                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+              >
+                ✕
+              </button>
+            </div>
+            <div
+              className="mt-4 flex gap-1 rounded-full bg-creme p-1"
+              role="tablist"
+              aria-label="Fotos, vídeos, figurinhas ou arquivos"
+            >
+              {(
+                [
+                  ["photo", `📷 Fotos (${mediaCounts.photo})`],
+                  ["video", `🎬 Vídeos (${mediaCounts.video})`],
+                  ["sticker", `🔱 Figurinhas (${mediaCounts.sticker})`],
+                  ["file", `📎 Arquivos (${mediaCounts.file})`],
+                ] as const
+              ).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={mediaTab === tab}
+                  onClick={() => setMediaTab(tab)}
+                  className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-xs font-extrabold sm:text-sm ${
+                    mediaTab === tab ? "bg-lago text-creme" : "text-tinta"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {mediaItems.filter((item) => item.kind === mediaTab).length === 0 ? (
+              <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
+                {mediaTab === "photo"
+                  ? "Nenhuma foto nesta conversa ainda."
+                  : mediaTab === "video"
+                    ? "Nenhum vídeo nesta conversa ainda."
+                    : mediaTab === "sticker"
+                      ? "Nenhuma figurinha nesta conversa ainda."
+                      : "Nenhum arquivo nesta conversa ainda."}
+              </p>
+            ) : (
+              <ul className="mt-4 grid grid-cols-3 gap-2">
+                {mediaItems
+                  .filter((item) => item.kind === mediaTab)
+                  .map((item) => {
+                    const sticker =
+                      item.kind === "sticker"
+                        ? bspStickerById(item.message.stickerId ?? "")
+                        : null;
+                    const src =
+                      item.kind === "photo" || item.kind === "sticker"
+                        ? attachmentSrc(item.message)
+                        : null;
+                    return (
+                      <li key={item.messageId}>
+                        <button
+                          type="button"
+                          onClick={() => jumpToMedia(item)}
+                          className="block w-full overflow-hidden rounded-2xl border border-[#0E2E3E]/10 text-left transition hover:-translate-y-0.5"
+                          title={`${item.label} · tocar para ver na conversa`}
+                        >
+                          {item.kind === "photo" ? (
+                            src ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={src} alt={item.label} className="aspect-square w-full object-cover" loading="lazy" />
+                            ) : (
+                              <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
+                                🔒 Decifrando…
+                              </span>
+                            )
+                          ) : item.kind === "video" ? (
+                            <span className="flex aspect-square w-full items-center justify-center bg-black text-2xl text-white">
+                              ▶
+                            </span>
+                          ) : item.kind === "sticker" && sticker ? (
+                            <span className="flex aspect-square w-full items-center justify-center bg-creme/60 p-2">
+                              <StickerImg sticker={sticker} alt="" className="h-16 w-16" />
+                            </span>
+                          ) : item.kind === "sticker" && src ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={src} alt={item.label} className="aspect-square w-full object-contain bg-creme/60 p-2" loading="lazy" />
+                          ) : item.kind === "sticker" ? (
+                            <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
+                              🔒 Decifrando…
+                            </span>
+                          ) : (
+                            <span className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-sol-100 p-2 text-center">
+                              <span className="text-2xl" aria-hidden="true">🎼</span>
+                              <span className="line-clamp-2 text-[0.65rem] font-bold leading-tight text-tinta/70">
+                                {item.label}
+                              </span>
+                            </span>
+                          )}
+                          <span className="block truncate px-2 py-1 text-[0.65rem] font-bold text-tinta/65">
+                            {item.label}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
+            <p className="mt-3 text-xs font-semibold text-tinta/55">
+              Toque numa mídia para pular para a mensagem na conversa.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {groupCreateOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Criar grupo"
+          onClick={() => {
+            if (!groupCreating) setGroupCreateOpen(false);
+          }}
+        >
+          <div
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-2xl sm:rounded-[2rem]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-display text-2xl text-lago">Criar grupo</h3>
+                <p className="mt-1 text-sm font-semibold text-tinta/65">
+                  Só administradores do site criam grupos. Quem entra depois
+                  só vê o que chega depois de entrar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGroupCreateOpen(false)}
+                disabled={groupCreating}
+                aria-label="Fechar"
+                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold disabled:opacity-50"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="mt-4 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => groupPhotoInputRef.current?.click()}
+                aria-label="Escolher foto do grupo"
+                className="shrink-0"
+              >
+                {groupPhoto ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={groupPhoto} alt="Foto do grupo" className="h-14 w-14 rounded-full object-cover" />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-lago text-2xl text-creme" aria-hidden="true">
+                    👥
+                  </span>
+                )}
+              </button>
+              <div className="min-w-0 flex-1">
+                <label className="block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="group-name">
+                  Nome do grupo
+                </label>
+                <input
+                  id="group-name"
+                  type="text"
+                  value={groupName}
+                  onChange={(event) => setGroupName(event.target.value.slice(0, 60))}
+                  placeholder="Ex.: Diretoria do bloco"
+                  className="mt-1 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                />
+              </div>
+            </div>
+            <input
+              ref={groupPhotoInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="hidden"
+              aria-label="Escolher foto do grupo"
+              onChange={(event) => {
+                chooseGroupPhoto(event.target.files?.[0], "create");
+                event.target.value = "";
+              }}
+            />
+            {groupPhoto && (
+              <button
+                type="button"
+                onClick={() => setGroupPhoto(null)}
+                className="mt-2 text-xs font-extrabold text-tinta/60 underline"
+              >
+                Remover foto
+              </button>
+            )}
+            <label className="mt-4 block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="group-search">
+              Adicionar pessoas
+            </label>
+            <input
+              id="group-search"
+              type="search"
+              value={groupSearch}
+              onChange={(event) => setGroupSearch(event.target.value)}
+              placeholder="Buscar por nome…"
+              className="mt-1 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+            />
+            <p className="mt-2 text-xs font-bold text-tinta/60" aria-live="polite">
+              {groupPicked.length === 0
+                ? "Ninguém selecionado ainda."
+                : `${groupPicked.length} ${groupPicked.length === 1 ? "pessoa selecionada" : "pessoas selecionadas"}`}
+            </p>
+            {groupCandidates.length === 0 ? (
+              <p className="mt-2 rounded-3xl bg-creme p-4 text-sm font-semibold text-tinta/70">
+                {peopleLoading && people.length === 0
+                  ? "Carregando pessoas…"
+                  : "Ninguém encontrado com esse nome."}
+              </p>
+            ) : (
+              <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+                {groupCandidates.map((person) => {
+                  const picked = groupPicked.includes(person.id);
+                  return (
+                    <li key={person.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGroupPicked((current) =>
+                            picked
+                              ? current.filter((id) => id !== person.id)
+                              : [...current, person.id],
+                          )
+                        }
+                        aria-pressed={picked}
+                        className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition hover:bg-sol-100"
+                      >
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-sm font-extrabold ${
+                            picked ? "border-sol bg-sol text-white" : "border-[#0E2E3E]/25"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {picked ? "✓" : ""}
+                        </span>
+                        <Avatar person={person} className="h-9 w-9" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-extrabold">{person.displayName}</span>
+                          <span className="block truncate text-xs font-semibold text-tinta/60">
+                            {personSubtitle(person)}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {groupCreateError && (
+              <p className="mt-3 text-sm font-bold text-sol-600">{groupCreateError}</p>
+            )}
+            <button
+              type="button"
+              onClick={() => void createGroup()}
+              disabled={groupCreating || !groupName.trim() || groupPicked.length === 0}
+              className="mt-4 w-full rounded-full bg-sol px-5 py-3 font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-50"
+            >
+              {groupCreating ? "Criando…" : "Criar grupo"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {groupManageOpen && activeGroup && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Grupo ${activeGroup.name}`}
+          onClick={() => setGroupManageOpen(false)}
+        >
+          <div
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-2xl sm:rounded-[2rem]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <GroupAvatar group={activeGroup} className="h-12 w-12" />
+                <div className="min-w-0">
+                  <h3 className="truncate font-display text-2xl text-lago">{activeGroup.name}</h3>
+                  <p className="text-sm font-semibold text-tinta/65">
+                    {activeGroup.members.length} pessoas ·{" "}
+                    {activeGroup.isGroupAdmin
+                      ? "você administra este grupo"
+                      : "grupo do bloco"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGroupManageOpen(false)}
+                aria-label="Fechar"
+                className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+              >
+                ✕
+              </button>
+            </div>
+            {activeGroup.canManage && (
+              <>
+                <div className="mt-4">
+                  <label className="block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="group-edit-name">
+                    Nome do grupo
+                  </label>
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      id="group-edit-name"
+                      type="text"
+                      value={groupEditName}
+                      onChange={(event) => setGroupEditName(event.target.value.slice(0, 60))}
+                      className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void saveGroupName()}
+                      disabled={
+                        groupBusy === "rename" ||
+                        !groupEditName.trim() ||
+                        groupEditName.trim() === activeGroup.name
+                      }
+                      className="shrink-0 rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme transition enabled:hover:-translate-y-0.5 disabled:opacity-50"
+                    >
+                      Salvar
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => groupManagePhotoInputRef.current?.click()}
+                    disabled={groupBusy === "photo"}
+                    className="rounded-full border border-[#0E2E3E]/20 px-4 py-2 text-sm font-extrabold disabled:opacity-50"
+                  >
+                    🖼️ Trocar foto
+                  </button>
+                  {activeGroup.photoData && (
+                    <button
+                      type="button"
+                      onClick={() => void saveGroupPhoto("")}
+                      disabled={groupBusy === "photo"}
+                      className="rounded-full border border-[#0E2E3E]/20 px-4 py-2 text-sm font-extrabold disabled:opacity-50"
+                    >
+                      Remover foto
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={groupManagePhotoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  aria-label="Escolher foto do grupo"
+                  onChange={(event) => {
+                    chooseGroupPhoto(event.target.files?.[0], "manage");
+                    event.target.value = "";
+                  }}
+                />
+              </>
+            )}
+            <h4 className="mt-5 font-extrabold">Membros</h4>
+            <ul className="mt-2 space-y-1">
+              {activeGroup.members.map((member) => (
+                <li
+                  key={member.id}
+                  className="flex items-center gap-3 rounded-2xl border border-[#0E2E3E]/10 px-3 py-2"
+                >
+                  <Avatar person={member} className="h-9 w-9" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-extrabold">
+                      {member.displayName}
+                      {member.id === currentUserId ? " (você)" : ""}
+                    </span>
+                    <span className="block truncate text-xs font-semibold text-tinta/60">
+                      {member.role === "admin" ? "Admin do grupo" : "Membro"}
+                      {member.instrument ? ` · ${member.instrument}` : ""}
+                    </span>
+                  </span>
+                  {activeGroup.canManage && member.id !== currentUserId && (
+                    <button
+                      type="button"
+                      onClick={() => void removeGroupMember(member.id)}
+                      disabled={groupBusy === `remove:${member.id}`}
+                      className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold text-sol-600 disabled:opacity-50"
+                    >
+                      Remover
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {activeGroup.canManage && (
+              <>
+                <label className="mt-4 block text-xs font-extrabold uppercase tracking-wide text-tinta/60" htmlFor="group-add-search">
+                  Adicionar pessoas
+                </label>
+                <input
+                  id="group-add-search"
+                  type="search"
+                  value={groupAddSearch}
+                  onChange={(event) => setGroupAddSearch(event.target.value)}
+                  placeholder="Buscar por nome…"
+                  className="mt-1 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                />
+                <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+                  {people
+                    .filter(
+                      (person) =>
+                        person.id !== currentUserId &&
+                        !activeGroup.members.some((member) => member.id === person.id) &&
+                        (!normalizeText(groupAddSearch) ||
+                          normalizeText(person.displayName).includes(
+                            normalizeText(groupAddSearch),
+                          )),
+                    )
+                    .map((person) => (
+                      <li key={person.id}>
+                        <button
+                          type="button"
+                          onClick={() => void addGroupMember(person.id)}
+                          disabled={groupBusy === `add:${person.id}`}
+                          className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition hover:bg-sol-100 disabled:opacity-50"
+                        >
+                          <Avatar person={person} className="h-9 w-9" />
+                          <span className="min-w-0 flex-1 truncate font-extrabold">
+                            {person.displayName}
+                          </span>
+                          <span className="shrink-0 text-sm font-extrabold text-sol">
+                            ＋ Adicionar
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </>
+            )}
+            {groupManageError && (
+              <p className="mt-3 text-sm font-bold text-sol-600">{groupManageError}</p>
+            )}
+            <button
+              type="button"
+              onClick={() => void removeGroupMember(currentUserId)}
+              disabled={groupBusy === `remove:${currentUserId}`}
+              className="mt-5 w-full rounded-full border border-sol px-4 py-2.5 text-sm font-extrabold text-sol-600 transition enabled:hover:-translate-y-0.5 disabled:opacity-50"
+            >
+              Sair do grupo
+            </button>
+          </div>
+        </div>
+      )}
+
       <ChatBackupPanel
         userId={currentUserId}
         open={backupOpen}
@@ -5263,5 +6693,6 @@ export default function ChatPanel({
       />
 
     </div>
+    </>
   );
 }

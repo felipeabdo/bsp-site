@@ -20,9 +20,11 @@ import {
   chatAttachments,
   chatAccountBackups,
   chatConversations,
+  chatConversationMembers,
   chatDeviceKeys,
   chatKeyEnvelopes,
   chatKeyRequests,
+  chatMessageReads,
   chatMessageReactions,
   chatMessages,
   musicCompositions,
@@ -470,6 +472,52 @@ export function ensureCommunicationsSchema(): Promise<void> {
           size_bytes INTEGER NOT NULL,
           updated_at TIMESTAMP NOT NULL DEFAULT NOW()
         )`,
+        // --- Grupos de conversa (2026-12-07): a mesma tabela de
+        // conversas ganha kind/name/photo_data; o par ordenado só vale
+        // para conversas diretas (fica NULL no grupo) e os membros
+        // vivem em chat_conversation_members. Leituras de grupo são por
+        // pessoa (chat_message_reads) — numa conversa direta o read_at
+        // da mensagem basta, porque só há um leitor. Tudo aditivo e
+        // idempotente; conversas diretas não mudam.
+        `ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'direct'`,
+        `ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS name TEXT`,
+        `ALTER TABLE chat_conversations ADD COLUMN IF NOT EXISTS photo_data TEXT`,
+        `ALTER TABLE chat_conversations ALTER COLUMN user_low_id DROP NOT NULL`,
+        `ALTER TABLE chat_conversations ALTER COLUMN user_high_id DROP NOT NULL`,
+        `DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'chat_conversations_pair_order_check'
+                AND pg_get_constraintdef(oid) NOT LIKE '%group%'
+            ) THEN
+              ALTER TABLE chat_conversations DROP CONSTRAINT chat_conversations_pair_order_check;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'chat_conversations_pair_order_check'
+            ) THEN
+              ALTER TABLE chat_conversations ADD CONSTRAINT chat_conversations_pair_order_check
+                CHECK ((kind = 'group') OR (user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id));
+            END IF;
+          END $$`,
+        `CREATE TABLE IF NOT EXISTS chat_conversation_members (
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL DEFAULT 'member',
+          joined_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (conversation_id, user_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_conversation_members_user_idx
+          ON chat_conversation_members (user_id)`,
+        `CREATE TABLE IF NOT EXISTS chat_message_reads (
+          message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          read_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (message_id, user_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_message_reads_user_idx
+          ON chat_message_reads (user_id)`,
       ];
       for (const statement of statements) {
         await db.execute(sql.raw(statement));
@@ -537,6 +585,11 @@ export type ChatMessageView = {
    * vêm vazios do servidor; o cliente mostra só o aviso discreto.
    */
   deletedAt: string | null;
+  /**
+   * Quem já leu (só em grupos: numa conversa direta o deliveryStatus
+   * 'read' já diz tudo; no grupo, é a lista de quem viu a mensagem).
+   */
+  readByUserIds: number[];
 };
 
 type MessageRow = typeof chatMessages.$inferSelect;
@@ -578,6 +631,7 @@ function toMessageView(row: MessageRow): ChatMessageView {
     deliveryStatus,
     deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
     deletedAt: deleted && row.deletedAt ? row.deletedAt.toISOString() : null,
+    readByUserIds: [],
   };
 }
 
@@ -597,7 +651,7 @@ async function enrichMessages(
     .map((row) => row.arrangementShareId)
     .filter((id): id is number => typeof id === "number");
 
-  const [reactionRows, attachmentRows, shareRows] = await Promise.all([
+  const [reactionRows, attachmentRows, shareRows, readRows] = await Promise.all([
     db
       .select()
       .from(chatMessageReactions)
@@ -612,7 +666,16 @@ async function enrichMessages(
           .from(chatArrangementShares)
           .where(inArray(chatArrangementShares.id, shareIds))
       : Promise.resolve([]),
+    // Leituras por pessoa (grupos): quem viu cada mensagem.
+    db
+      .select()
+      .from(chatMessageReads)
+      .where(inArray(chatMessageReads.messageId, messageIds)),
   ]);
+  for (const read of readRows) {
+    const view = byId.get(read.messageId);
+    if (view) view.readByUserIds.push(read.userId);
+  }
 
   for (const reaction of reactionRows) {
     const view = byId.get(reaction.messageId);
@@ -698,11 +761,322 @@ export async function getOrCreateConversation(userId: number, otherId: number) {
   return existing;
 }
 
+// ---------------------------------------------------------------------------
+// Grupos de conversa (várias pessoas, mesmas funções da conversa privada)
+// ---------------------------------------------------------------------------
+
+export const GROUP_NAME_MAX = 60;
+export const GROUP_PHOTO_MAX_CHARS = 400_000;
+
+function cleanGroupName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > GROUP_NAME_MAX) return null;
+  return name;
+}
+
+function cleanGroupPhoto(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string") return null;
+  if (value.length > GROUP_PHOTO_MAX_CHARS) return null;
+  if (!/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value)) return null;
+  return value;
+}
+
+export type CreateGroupResult =
+  | { ok: true; conversationId: number }
+  | { ok: false; status: 400 | 403 | 404; error: string };
+
+/**
+ * Cria um grupo. Só administradores do site criam grupos; quem cria vira
+ * admin do grupo. A chave de ponta a ponta do grupo é criada no aparelho
+ * de quem cria (como na conversa direta) e entregue por envelopes a cada
+ * membro — quem entra depois só lê o que chega depois de entrar.
+ */
+export async function createChatGroup(
+  creator: CurrentUser,
+  name: unknown,
+  memberIds: unknown,
+  photoData: unknown,
+): Promise<CreateGroupResult> {
+  await ensureCommunicationsSchema();
+  if (!isAdmin(creator)) {
+    return { ok: false, status: 403, error: "Só administradores do site podem criar grupos." };
+  }
+  const cleanName = cleanGroupName(name);
+  if (!cleanName) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Dê um nome ao grupo (1 a ${GROUP_NAME_MAX} caracteres).`,
+    };
+  }
+  const cleanPhoto = cleanGroupPhoto(photoData);
+  if (photoData && !cleanPhoto) {
+    return { ok: false, status: 400, error: "A foto do grupo deve ser uma imagem de até 300 KB." };
+  }
+  const ids = Array.isArray(memberIds)
+    ? [...new Set(memberIds.map((id) => parsePositiveInt(id)).filter((id): id is number => id !== null))]
+    : [];
+  const others = ids.filter((id) => id !== creator.id);
+  if (others.length < 1) {
+    return { ok: false, status: 400, error: "Escolha ao menos uma pessoa para o grupo." };
+  }
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(inArray(users.id, others));
+  if (existing.length !== others.length) {
+    return { ok: false, status: 404, error: "Uma das pessoas escolhidas não foi encontrada." };
+  }
+  const [conversation] = await db
+    .insert(chatConversations)
+    .values({ kind: "group", name: cleanName, photoData: cleanPhoto })
+    .returning({ id: chatConversations.id });
+  await db.insert(chatConversationMembers).values([
+    { conversationId: conversation.id, userId: creator.id, role: "admin" },
+    ...others.map((userId) => ({
+      conversationId: conversation.id,
+      userId,
+      role: "member",
+    })),
+  ]);
+  return { ok: true, conversationId: conversation.id };
+}
+
+export type GroupMembersResult =
+  | { ok: true; added: number[] }
+  | { ok: false; status: 400 | 403 | 404; error: string };
+
+/** Adiciona membros ao grupo (admin do grupo ou admin do site). */
+export async function addGroupMembers(
+  conversationId: number,
+  user: CurrentUser,
+  memberIds: unknown,
+): Promise<GroupMembersResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, user.id);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  if (access.kind !== "group") {
+    return { ok: false, status: 400, error: "Isto não é um grupo." };
+  }
+  if (!(await canManageGroup(conversationId, user))) {
+    return { ok: false, status: 403, error: "Só quem administra o grupo pode adicionar pessoas." };
+  }
+  const ids = Array.isArray(memberIds)
+    ? [...new Set(memberIds.map((id) => parsePositiveInt(id)).filter((id): id is number => id !== null))]
+    : [];
+  const fresh = ids.filter((id) => id !== user.id && !access.memberIds.includes(id));
+  if (fresh.length === 0) {
+    return { ok: false, status: 400, error: "Escolha pessoas que ainda não estão no grupo." };
+  }
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(inArray(users.id, fresh));
+  if (existing.length !== fresh.length) {
+    return { ok: false, status: 404, error: "Uma das pessoas escolhidas não foi encontrada." };
+  }
+  await db
+    .insert(chatConversationMembers)
+    .values(
+      fresh.map((userId) => ({ conversationId, userId, role: "member" })),
+    )
+    .onConflictDoNothing();
+  return { ok: true, added: fresh };
+}
+
+export type GroupMemberChangeResult =
+  | { ok: true }
+  | { ok: false; status: 400 | 403 | 404; error: string };
+
+/**
+ * Remove um membro (admin do grupo/site) ou sai do grupo (a própria
+ * pessoa). Se sair o último admin e ainda houver membros, o mais antigo
+ * vira admin para o grupo não ficar sem ninguém para cuidar dele.
+ */
+export async function removeGroupMember(
+  conversationId: number,
+  user: CurrentUser,
+  memberId: number,
+): Promise<GroupMemberChangeResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, user.id);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  if (access.kind !== "group") {
+    return { ok: false, status: 400, error: "Isto não é um grupo." };
+  }
+  const leavingSelf = memberId === user.id;
+  if (!leavingSelf && !(await canManageGroup(conversationId, user))) {
+    return { ok: false, status: 403, error: "Só quem administra o grupo pode remover pessoas." };
+  }
+  if (!access.memberIds.includes(memberId)) {
+    return { ok: false, status: 404, error: "Esta pessoa não está no grupo." };
+  }
+  const [target] = await db
+    .select()
+    .from(chatConversationMembers)
+    .where(
+      and(
+        eq(chatConversationMembers.conversationId, conversationId),
+        eq(chatConversationMembers.userId, memberId),
+      ),
+    )
+    .limit(1);
+  await db
+    .delete(chatConversationMembers)
+    .where(
+      and(
+        eq(chatConversationMembers.conversationId, conversationId),
+        eq(chatConversationMembers.userId, memberId),
+      ),
+    );
+  // O grupo ficou sem admin: promove o membro mais antigo.
+  if (target?.role === "admin") {
+    const remaining = await db
+      .select()
+      .from(chatConversationMembers)
+      .where(eq(chatConversationMembers.conversationId, conversationId))
+      .orderBy(asc(chatConversationMembers.joinedAt));
+    const anyAdmin = remaining.some((row) => row.role === "admin");
+    if (!anyAdmin && remaining.length > 0) {
+      await db
+        .update(chatConversationMembers)
+        .set({ role: "admin" })
+        .where(
+          and(
+            eq(chatConversationMembers.conversationId, conversationId),
+            eq(chatConversationMembers.userId, remaining[0].userId),
+          ),
+        );
+    }
+  }
+  return { ok: true };
+}
+
+export type UpdateGroupResult =
+  | { ok: true }
+  | { ok: false; status: 400 | 403 | 404; error: string };
+
+/** Renomeia o grupo e/ou troca a foto (admin do grupo ou admin do site). */
+export async function updateChatGroup(
+  conversationId: number,
+  user: CurrentUser,
+  input: { name?: unknown; photoData?: unknown },
+): Promise<UpdateGroupResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, user.id);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  if (access.kind !== "group") {
+    return { ok: false, status: 400, error: "Isto não é um grupo." };
+  }
+  if (!(await canManageGroup(conversationId, user))) {
+    return { ok: false, status: 403, error: "Só quem administra o grupo pode mudar o grupo." };
+  }
+  const patch: { name?: string; photoData?: string | null } = {};
+  if (input.name !== undefined) {
+    const cleanName = cleanGroupName(input.name);
+    if (!cleanName) {
+      return {
+        ok: false,
+        status: 400,
+        error: `O nome do grupo precisa ter 1 a ${GROUP_NAME_MAX} caracteres.`,
+      };
+    }
+    patch.name = cleanName;
+  }
+  if (input.photoData !== undefined) {
+    const cleanPhoto = cleanGroupPhoto(input.photoData);
+    if (input.photoData && !cleanPhoto) {
+      return { ok: false, status: 400, error: "A foto do grupo deve ser uma imagem de até 300 KB." };
+    }
+    patch.photoData = cleanPhoto;
+  }
+  if (Object.keys(patch).length === 0) {
+    return { ok: false, status: 400, error: "Nada para mudar." };
+  }
+  await db
+    .update(chatConversations)
+    .set(patch)
+    .where(eq(chatConversations.id, conversationId));
+  return { ok: true };
+}
+
 export type ConversationAccess =
-  | { ok: true; conversation: typeof chatConversations.$inferSelect; otherId: number }
+  | {
+      ok: true;
+      conversation: typeof chatConversations.$inferSelect;
+      kind: "direct";
+      /** A outra pessoa da conversa direta. */
+      otherId: number;
+      memberIds: [];
+      isGroupAdmin: false;
+    }
+  | {
+      ok: true;
+      conversation: typeof chatConversations.$inferSelect;
+      kind: "group";
+      otherId: null;
+      /** Membros do grupo. */
+      memberIds: number[];
+      /** true quando a pessoa é admin do grupo. */
+      isGroupAdmin: boolean;
+    }
   | { ok: false; status: 403 | 404; error: string };
 
-/** Somente os dois participantes acessam a conversa. */
+/** Membros de um grupo, com o papel de cada um. */
+export type GroupMemberView = PublicPerson & { role: "admin" | "member" };
+
+export async function listGroupMembers(
+  conversationId: number,
+): Promise<GroupMemberView[]> {
+  await ensureCommunicationsSchema();
+  const rows = await db
+    .select()
+    .from(chatConversationMembers)
+    .where(eq(chatConversationMembers.conversationId, conversationId))
+    .orderBy(asc(chatConversationMembers.joinedAt));
+  if (rows.length === 0) return [];
+  const peopleRows = await db
+    .select(personColumns)
+    .from(users)
+    .where(
+      inArray(
+        users.id,
+        rows.map((row) => row.userId),
+      ),
+    );
+  const peopleById = new Map(peopleRows.map((row) => [row.id, toPublicPerson(row)]));
+  return rows
+    .map((row) => {
+      const person = peopleById.get(row.userId);
+      if (!person) return null;
+      return { ...person, role: row.role === "admin" ? "admin" : "member" };
+    })
+    .filter((item): item is GroupMemberView => item !== null);
+}
+
+/** Admin do grupo = papel 'admin' na tabela, ou admin do site. */
+export async function canManageGroup(
+  conversationId: number,
+  user: CurrentUser | null | undefined,
+): Promise<boolean> {
+  if (!user) return false;
+  if (isAdmin(user)) return true;
+  const [row] = await db
+    .select()
+    .from(chatConversationMembers)
+    .where(
+      and(
+        eq(chatConversationMembers.conversationId, conversationId),
+        eq(chatConversationMembers.userId, user.id),
+      ),
+    )
+    .limit(1);
+  return row?.role === "admin";
+}
+
+/** Somente os participantes acessam a conversa (dois, na direta; membros, no grupo). */
 export async function getConversationForParticipant(
   conversationId: number,
   userId: number,
@@ -716,17 +1090,65 @@ export async function getConversationForParticipant(
   if (!conversation) {
     return { ok: false, status: 404, error: "Conversa não encontrada." };
   }
+  if (conversation.kind === "group") {
+    const [member] = await db
+      .select()
+      .from(chatConversationMembers)
+      .where(
+        and(
+          eq(chatConversationMembers.conversationId, conversationId),
+          eq(chatConversationMembers.userId, userId),
+        ),
+      )
+      .limit(1);
+    if (!member) {
+      return { ok: false, status: 403, error: "Você não participa deste grupo." };
+    }
+    const members = await db
+      .select({ userId: chatConversationMembers.userId })
+      .from(chatConversationMembers)
+      .where(eq(chatConversationMembers.conversationId, conversationId));
+    return {
+      ok: true,
+      conversation,
+      otherId: null,
+      kind: "group",
+      memberIds: members.map((row) => row.userId),
+      isGroupAdmin: member.role === "admin",
+    };
+  }
   if (conversation.userLowId !== userId && conversation.userHighId !== userId) {
     return { ok: false, status: 403, error: "Você não participa desta conversa." };
   }
   const otherId =
     conversation.userLowId === userId ? conversation.userHighId : conversation.userLowId;
-  return { ok: true, conversation, otherId };
+  // Conversa direta sem par não deveria existir; sem a outra pessoa,
+  // não há como abrir a conversa.
+  if (otherId === null || otherId === undefined) {
+    return { ok: false, status: 404, error: "Conversa inválida." };
+  }
+  return {
+    ok: true,
+    conversation,
+    otherId,
+    kind: "direct",
+    memberIds: [],
+    isGroupAdmin: false,
+  };
 }
 
 export type ConversationSummary = {
   id: number;
+  kind: "direct" | "group";
   other: PublicPerson | null;
+  /** Nome do grupo (só kind = 'group'). */
+  name: string | null;
+  /** Foto do grupo em data URL (só kind = 'group'). */
+  photoData: string | null;
+  /** Membros do grupo (só kind = 'group'). */
+  members: PublicPerson[];
+  /** true quando a pessoa é admin do grupo. */
+  isGroupAdmin: boolean;
   lastMessage: ChatMessageView | null;
   unreadCount: number;
   updatedAt: string;
@@ -734,45 +1156,123 @@ export type ConversationSummary = {
 
 export async function listConversations(userId: number): Promise<ConversationSummary[]> {
   await ensureCommunicationsSchema();
-  const rows = await db
-    .select()
-    .from(chatConversations)
-    .where(
-      or(eq(chatConversations.userLowId, userId), eq(chatConversations.userHighId, userId)),
-    )
-    .orderBy(desc(chatConversations.updatedAt), desc(chatConversations.id));
+  // Diretas: o par ordenado; grupos: a tabela de membros. Um grupo sem
+  // mensagens continua na lista (aparece como "grupo criado").
+  const [directRows, groupRows] = await Promise.all([
+    db
+      .select()
+      .from(chatConversations)
+      .where(
+        and(
+          eq(chatConversations.kind, "direct"),
+          or(eq(chatConversations.userLowId, userId), eq(chatConversations.userHighId, userId)),
+        ),
+      ),
+    db
+      .select({ conversation: chatConversations })
+      .from(chatConversationMembers)
+      .innerJoin(
+        chatConversations,
+        eq(chatConversations.id, chatConversationMembers.conversationId),
+      )
+      .where(
+        and(
+          eq(chatConversationMembers.userId, userId),
+          eq(chatConversations.kind, "group"),
+        ),
+      )
+      .then((joined) => joined.map((row) => row.conversation)),
+  ]);
+  const rows = [...directRows, ...groupRows].sort(
+    (a, b) =>
+      b.updatedAt.getTime() - a.updatedAt.getTime() || b.id - a.id,
+  );
   if (rows.length === 0) return [];
 
   const conversationIds = rows.map((row) => row.id);
-  const otherIds = rows.map((row) =>
-    row.userLowId === userId ? row.userHighId : row.userLowId,
-  );
+  const otherIds = rows
+    .filter((row) => row.kind !== "group")
+    .map((row) => (row.userLowId === userId ? row.userHighId : row.userLowId))
+    .filter((id): id is number => typeof id === "number");
+  const groupIds = rows.filter((row) => row.kind === "group").map((row) => row.id);
+  const directIds = conversationIds.filter((id) => !groupIds.includes(id));
 
   // Antes: buscava TODAS as mensagens de TODAS as conversas (sem
   // limite) só para ficar com a última de cada uma — o custo no banco
   // crescia com o histórico inteiro a cada polling de 5 s. Agora:
   // 1º o maior id por conversa, depois só essas linhas.
-  const [peopleRows, latestIdRows, unreadRows] = await Promise.all([
-    db.select(personColumns).from(users).where(inArray(users.id, otherIds)),
-    db
-      .select({ conversationId: chatMessages.conversationId, maxId: max(chatMessages.id) })
-      .from(chatMessages)
-      .where(inArray(chatMessages.conversationId, conversationIds))
-      .groupBy(chatMessages.conversationId),
-    db
-      .select({ conversationId: chatMessages.conversationId, total: count() })
-      .from(chatMessages)
-      .where(
-        and(
-          inArray(chatMessages.conversationId, conversationIds),
-          ne(chatMessages.senderId, userId),
-          isNull(chatMessages.readAt),
-        ),
-      )
-      .groupBy(chatMessages.conversationId),
-  ]);
+  const [
+    peopleRows,
+    latestIdRows,
+    latestIdGroupRows,
+    unreadDirectRows,
+    unreadGroupRows,
+    groupMemberRows,
+  ] = await Promise.all([
+      otherIds.length > 0
+        ? db.select(personColumns).from(users).where(inArray(users.id, otherIds))
+        : Promise.resolve([]),
+      directIds.length > 0
+        ? db
+            .select({ conversationId: chatMessages.conversationId, maxId: max(chatMessages.id) })
+            .from(chatMessages)
+            .where(inArray(chatMessages.conversationId, directIds))
+            .groupBy(chatMessages.conversationId)
+        : Promise.resolve([]),
+      // Grupo: a última mensagem só vale se chegou depois de eu entrar.
+      groupIds.length > 0
+        ? db
+            .select({ conversationId: chatMessages.conversationId, maxId: max(chatMessages.id) })
+            .from(chatMessages)
+            .where(
+              and(
+                inArray(chatMessages.conversationId, groupIds),
+                groupJoinedAtFilterForRow(userId),
+              ),
+            )
+            .groupBy(chatMessages.conversationId)
+        : Promise.resolve([]),
+      // Direta: não lida = mensagem do outro lado com read_at vazio.
+      directIds.length > 0
+        ? db
+            .select({ conversationId: chatMessages.conversationId, total: count() })
+            .from(chatMessages)
+            .where(
+              and(
+                inArray(chatMessages.conversationId, directIds),
+                ne(chatMessages.senderId, userId),
+                isNull(chatMessages.readAt),
+              ),
+            )
+            .groupBy(chatMessages.conversationId)
+        : Promise.resolve([]),
+      // Grupo: não lida = sem linha em chat_message_reads para mim
+      // (o read_at da mensagem é compartilhado e não serve aqui) e
+      // chegada depois de eu entrar.
+      groupIds.length > 0
+        ? db
+            .select({ conversationId: chatMessages.conversationId, total: count() })
+            .from(chatMessages)
+            .where(
+              and(
+                inArray(chatMessages.conversationId, groupIds),
+                ne(chatMessages.senderId, userId),
+                isNull(chatMessages.deletedAt),
+                groupJoinedAtFilterForRow(userId),
+                sql`NOT EXISTS (SELECT 1 FROM ${chatMessageReads} WHERE ${chatMessageReads.messageId} = ${chatMessages.id} AND ${chatMessageReads.userId} = ${userId})`,
+              ),
+            )
+            .groupBy(chatMessages.conversationId)
+        : Promise.resolve([]),
+      groupIds.length > 0
+        ? db
+            .select()
+            .from(chatConversationMembers)
+            .where(inArray(chatConversationMembers.conversationId, groupIds))
+        : Promise.resolve([]),
+    ]);
 
-  const latestIds = latestIdRows
+  const latestIds = [...latestIdRows, ...latestIdGroupRows]
     .map((row) => row.maxId)
     .filter((id): id is number => typeof id === "number");
   const messageRows =
@@ -794,14 +1294,57 @@ export async function listConversations(userId: number): Promise<ConversationSum
     lastViews.map((view) => [view.conversationId, view]),
   );
   const unreadByConversation = new Map(
-    unreadRows.map((row) => [row.conversationId, Number(row.total)]),
+    [...unreadDirectRows, ...unreadGroupRows].map((row) => [
+      row.conversationId,
+      Number(row.total),
+    ]),
   );
+  // Membros dos grupos: para o nome na lista e a busca por membro.
+  const memberUserIds = [...new Set(groupMemberRows.map((row) => row.userId))];
+  const memberPeopleRows =
+    memberUserIds.length > 0
+      ? await db.select(personColumns).from(users).where(inArray(users.id, memberUserIds))
+      : [];
+  const memberPeopleById = new Map(
+    memberPeopleRows.map((row) => [row.id, toPublicPerson(row)]),
+  );
+  const membersByConversation = new Map<number, PublicPerson[]>();
+  const adminByConversation = new Map<number, boolean>();
+  for (const row of groupMemberRows) {
+    const person = memberPeopleById.get(row.userId);
+    if (!person) continue;
+    const list = membersByConversation.get(row.conversationId) ?? [];
+    list.push(person);
+    membersByConversation.set(row.conversationId, list);
+    if (row.userId === userId && row.role === "admin") {
+      adminByConversation.set(row.conversationId, true);
+    }
+  }
 
   return rows.map((row) => {
+    if (row.kind === "group") {
+      return {
+        id: row.id,
+        kind: "group" as const,
+        other: null,
+        name: row.name ?? "Grupo",
+        photoData: row.photoData ?? null,
+        members: membersByConversation.get(row.id) ?? [],
+        isGroupAdmin: adminByConversation.get(row.id) ?? false,
+        lastMessage: lastByConversation.get(row.id) ?? null,
+        unreadCount: unreadByConversation.get(row.id) ?? 0,
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    }
     const otherId = row.userLowId === userId ? row.userHighId : row.userLowId;
     return {
       id: row.id,
-      other: peopleById.get(otherId) ?? null,
+      kind: "direct" as const,
+      other: (otherId ? peopleById.get(otherId) : undefined) ?? null,
+      name: null,
+      photoData: null,
+      members: [],
+      isGroupAdmin: false,
       lastMessage: lastByConversation.get(row.id) ?? null,
       unreadCount: unreadByConversation.get(row.id) ?? 0,
       updatedAt: row.updatedAt.toISOString(),
@@ -811,24 +1354,45 @@ export async function listConversations(userId: number): Promise<ConversationSum
 
 export async function countUnreadChatMessages(userId: number): Promise<number> {
   await ensureCommunicationsSchema();
-  const [row] = await db
-    .select({ total: count() })
-    .from(chatMessages)
-    .innerJoin(
-      chatConversations,
-      eq(chatConversations.id, chatMessages.conversationId),
-    )
-    .where(
-      and(
-        ne(chatMessages.senderId, userId),
-        isNull(chatMessages.readAt),
-        or(
-          eq(chatConversations.userLowId, userId),
-          eq(chatConversations.userHighId, userId),
+  const [directRow, groupRow] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(chatMessages)
+      .innerJoin(
+        chatConversations,
+        eq(chatConversations.id, chatMessages.conversationId),
+      )
+      .where(
+        and(
+          ne(chatMessages.senderId, userId),
+          isNull(chatMessages.readAt),
+          eq(chatConversations.kind, "direct"),
+          or(
+            eq(chatConversations.userLowId, userId),
+            eq(chatConversations.userHighId, userId),
+          ),
         ),
       ),
-    );
-  return Number(row?.total ?? 0);
+    db
+      .select({ total: count() })
+      .from(chatMessages)
+      .innerJoin(
+        chatConversationMembers,
+        and(
+          eq(chatConversationMembers.conversationId, chatMessages.conversationId),
+          eq(chatConversationMembers.userId, userId),
+        ),
+      )
+      .where(
+        and(
+          ne(chatMessages.senderId, userId),
+          isNull(chatMessages.deletedAt),
+          groupJoinedAtFilterForRow(userId),
+          sql`NOT EXISTS (SELECT 1 FROM ${chatMessageReads} WHERE ${chatMessageReads.messageId} = ${chatMessages.id} AND ${chatMessageReads.userId} = ${userId})`,
+        ),
+      ),
+  ]);
+  return Number(directRow?.[0]?.total ?? 0) + Number(groupRow?.[0]?.total ?? 0);
 }
 
 /**
@@ -860,16 +1424,61 @@ export async function markConversationRead(
 ): Promise<void> {
   await ensureCommunicationsSchema();
   const now = new Date();
-  await db
-    .update(chatMessages)
-    .set({ readAt: now, deliveryStatus: "read" })
-    .where(
-      and(
-        eq(chatMessages.conversationId, conversationId),
-        ne(chatMessages.senderId, userId),
-        isNull(chatMessages.readAt),
-      ),
-    );
+  const access = await getConversationForParticipant(conversationId, userId);
+  if (access.ok && access.kind === "group") {
+    // Grupo: a leitura é por pessoa. Marca as minhas leituras e só vira
+    // 'read' a mensagem que TODOS os membros (menos o remetente) leram.
+    const unread = await db
+      .select({ id: chatMessages.id })
+      .from(chatMessages)
+      .where(
+        and(
+          eq(chatMessages.conversationId, conversationId),
+          ne(chatMessages.senderId, userId),
+          isNull(chatMessages.deletedAt),
+          groupJoinedAtFilter(conversationId, userId),
+          sql`NOT EXISTS (SELECT 1 FROM ${chatMessageReads} WHERE ${chatMessageReads.messageId} = ${chatMessages.id} AND ${chatMessageReads.userId} = ${userId})`,
+        ),
+      );
+    if (unread.length > 0) {
+      await db
+        .insert(chatMessageReads)
+        .values(unread.map((row) => ({ messageId: row.id, userId })))
+        .onConflictDoNothing();
+    }
+    // 'read' só quando não falta nenhum membro (além do remetente) —
+    // contando só quem já era membro quando a mensagem foi enviada
+    // (quem entrou depois não precisa ler o que não viu).
+    await db.execute(sql`
+      UPDATE ${chatMessages}
+      SET delivery_status = 'read'
+      WHERE conversation_id = ${conversationId}
+        AND sender_id <> ${userId}
+        AND delivery_status <> 'read'
+        AND NOT EXISTS (
+          SELECT 1 FROM ${chatConversationMembers} m
+          WHERE m.conversation_id = ${chatMessages.conversationId}
+            AND m.user_id <> ${chatMessages.senderId}
+            AND m.joined_at <= ${chatMessages.createdAt}
+            AND NOT EXISTS (
+              SELECT 1 FROM ${chatMessageReads} r
+              WHERE r.message_id = ${chatMessages.id}
+                AND r.user_id = m.user_id
+            )
+        )
+    `);
+  } else {
+    await db
+      .update(chatMessages)
+      .set({ readAt: now, deliveryStatus: "read" })
+      .where(
+        and(
+          eq(chatMessages.conversationId, conversationId),
+          ne(chatMessages.senderId, userId),
+          isNull(chatMessages.readAt),
+        ),
+      );
+  }
   // Abrir a conversa também limpa as notificações dela no sino.
   const mine = await db
     .select({ id: notifications.id })
@@ -907,6 +1516,21 @@ export async function markConversationRead(
  * (até `limit`); com `afterId` ou `since`, só as mais novas que o cursor
  * (polling leve).
  */
+/**
+ * No grupo, cada membro só vê o que chegou depois de entrar: mensagens
+ * anteriores à entrada não são servidas — nem no histórico, nem como
+ * última mensagem da lista, nem como não lidas. A cifra reforça isso no
+ * aparelho (a chave do grupo só é entregue a quem já é membro).
+ */
+function groupJoinedAtFilter(conversationId: number, userId: number) {
+  return sql`${chatMessages.createdAt} >= (SELECT ${chatConversationMembers.joinedAt} FROM ${chatConversationMembers} WHERE ${chatConversationMembers.conversationId} = ${conversationId} AND ${chatConversationMembers.userId} = ${userId})`;
+}
+
+/** Igual ao de cima, mas para consultas que varrem várias conversas. */
+function groupJoinedAtFilterForRow(userId: number) {
+  return sql`${chatMessages.createdAt} >= (SELECT ${chatConversationMembers.joinedAt} FROM ${chatConversationMembers} WHERE ${chatConversationMembers.conversationId} = ${chatMessages.conversationId} AND ${chatConversationMembers.userId} = ${userId})`;
+}
+
 export async function listMessages(
   conversationId: number,
   options: {
@@ -918,6 +1542,14 @@ export async function listMessages(
 ): Promise<ChatMessageView[]> {
   await ensureCommunicationsSchema();
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 200);
+  // Membro de grupo só recebe o que chegou depois de entrar.
+  let joinedFilter = undefined;
+  if (options.viewerId !== undefined) {
+    const access = await getConversationForParticipant(conversationId, options.viewerId);
+    if (access.ok && access.kind === "group") {
+      joinedFilter = groupJoinedAtFilter(conversationId, options.viewerId);
+    }
+  }
   if (options.afterId || options.since) {
     const cursor = options.afterId
       ? gt(chatMessages.id, options.afterId)
@@ -925,7 +1557,13 @@ export async function listMessages(
     const rows = await db
       .select()
       .from(chatMessages)
-      .where(and(eq(chatMessages.conversationId, conversationId), cursor))
+      .where(
+        and(
+          eq(chatMessages.conversationId, conversationId),
+          cursor,
+          joinedFilter,
+        ),
+      )
       .orderBy(asc(chatMessages.id))
       .limit(limit);
     return enrichMessages(rows, options.viewerId);
@@ -933,7 +1571,7 @@ export async function listMessages(
   const rows = await db
     .select()
     .from(chatMessages)
-    .where(eq(chatMessages.conversationId, conversationId))
+    .where(and(eq(chatMessages.conversationId, conversationId), joinedFilter))
     .orderBy(desc(chatMessages.id))
     .limit(limit);
   return enrichMessages(rows.reverse(), options.viewerId);
@@ -969,7 +1607,15 @@ async function createChatMessageWithNotification(
   await ensureCommunicationsSchema();
   const access = await getConversationForParticipant(conversationId, senderId);
   if (!access.ok) throw new Error(access.error);
-  const recipientId = access.otherId;
+  // Direta: só a outra pessoa; grupo: todos os membros menos quem enviou.
+  const recipientIds =
+    access.kind === "group"
+      ? access.memberIds.filter((id) => id !== senderId)
+      : access.otherId !== null
+        ? [access.otherId]
+        : [];
+  const groupName =
+    access.kind === "group" ? (access.conversation.name ?? "Grupo") : null;
   const [sender] = await db
     .select({
       firstName: users.firstName,
@@ -990,21 +1636,25 @@ async function createChatMessageWithNotification(
           : input.kind === "sticker"
             ? "figurinha"
             : "mensagem";
+  // No grupo a notificação diz onde foi ("no grupo X"); na direta, como antes.
+  const where = groupName ? ` no grupo “${groupName}”` : " para você";
   const notificationBody =
     input.encrypted === true
       ? // Cifrada: o servidor não sabe o conteúdo — nem a notificação leva.
-        `${senderName} enviou uma mensagem para você.`
+        `${senderName} enviou uma mensagem${where}.`
       : input.kind === "photo"
-        ? `${senderName} enviou uma foto para você.`
+        ? `${senderName} enviou uma foto${where}.`
         : input.kind === "video"
-          ? `${senderName} enviou um vídeo para você.`
+          ? `${senderName} enviou um vídeo${where}.`
           : input.kind === "arrangement"
-            ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}” para você.`
+            ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}”${where}.`
             : input.kind === "sticker"
               ? input.stickerId
-                ? `${senderName} enviou uma figurinha do bloco para você.`
-                : `${senderName} enviou uma figurinha para você.`
-              : input.body.slice(0, 180);
+                ? `${senderName} enviou uma figurinha do bloco${where}.`
+                : `${senderName} enviou uma figurinha${where}.`
+              : groupName
+                ? `${senderName}${where}: ${input.body.slice(0, 180)}`
+                : input.body.slice(0, 180);
 
   const message = await db.transaction(async (tx) => {
     const [created] = await tx
@@ -1030,20 +1680,24 @@ async function createChatMessageWithNotification(
       .insert(notifications)
       .values({
         authorId: senderId,
-        title: senderName,
+        title: groupName ? `${senderName} · ${groupName}` : senderName,
         body: notificationBody,
         audienceType: "users",
-        audienceLabel: "Conversa privada",
+        audienceLabel: groupName ? `Grupo ${groupName}` : "Conversa privada",
         kind: notificationKind,
         linkUrl: `/conversas?conversa=${conversationId}`,
         conversationId,
         messageId: created.id,
       })
       .returning({ id: notifications.id });
-    await tx.insert(notificationRecipients).values({
-      notificationId: notification.id,
-      userId: recipientId,
-    });
+    if (recipientIds.length > 0) {
+      await tx.insert(notificationRecipients).values(
+        recipientIds.map((userId) => ({
+          notificationId: notification.id,
+          userId,
+        })),
+      );
+    }
     return created;
   });
   const [view] = await enrichMessages([message], senderId);
@@ -2024,6 +2678,15 @@ export async function shareSavedCompositionInConversation(input: {
   await ensureCommunicationsSchema();
   const access = await getConversationForParticipant(input.conversationId, input.sender.id);
   if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  // Estudos são cópias privadas para uma pessoa só; no grupo não há
+  // destinatário único para a cópia — fica para uma próxima versão.
+  if (access.kind === "group") {
+    return {
+      ok: false,
+      status: 400,
+      error: "Estudos só podem ser enviados numa conversa privada.",
+    };
+  }
   const [composition] = await db
     .select()
     .from(musicCompositions)
@@ -2724,7 +3387,14 @@ export async function upsertKeyEnvelope(input: {
   await ensureCommunicationsSchema();
   const access = await getConversationForParticipant(input.conversationId, input.senderId);
   if (!access.ok) return { ok: false, status: access.status, error: access.error };
-  if (input.recipientUserId !== input.senderId && input.recipientUserId !== access.otherId) {
+  // O envelope só vai para quem participa: a outra pessoa (direta),
+  // qualquer membro (grupo) ou os meus outros aparelhos.
+  const recipientOk =
+    input.recipientUserId === input.senderId ||
+    (access.kind === "group"
+      ? access.memberIds.includes(input.recipientUserId)
+      : input.recipientUserId === access.otherId);
+  if (!recipientOk) {
     return { ok: false, status: 403, error: "O destinatário não participa desta conversa." };
   }
   const cleanId = cleanDeviceId(input.recipientDeviceId);
@@ -2792,7 +3462,7 @@ export async function createKeyRequest(input: {
   return { ok: true };
 }
 
-/** Pedidos de chave nas minhas conversas, feitos pelo outro lado. */
+/** Pedidos de chave nas minhas conversas, feitos pelo outro lado (ou por outro membro do grupo). */
 export async function listKeyRequestsForUser(userId: number): Promise<KeyRequestView[]> {
   await ensureCommunicationsSchema();
   const rows = await db
@@ -2808,6 +3478,7 @@ export async function listKeyRequestsForUser(userId: number): Promise<KeyRequest
         or(
           eq(chatConversations.userLowId, userId),
           eq(chatConversations.userHighId, userId),
+          sql`EXISTS (SELECT 1 FROM ${chatConversationMembers} WHERE ${chatConversationMembers.conversationId} = ${chatConversations.id} AND ${chatConversationMembers.userId} = ${userId})`,
         ),
       ),
     )

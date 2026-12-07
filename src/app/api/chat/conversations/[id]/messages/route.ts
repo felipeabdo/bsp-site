@@ -2,9 +2,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { json, readBody } from "@/lib/api";
 import {
   CHAT_BODY_MAX,
+  canManageGroup,
   cleanText,
   getConversationForParticipant,
   getPerson,
+  listGroupMembers,
   listMessages,
   markConversationDelivered,
   parsePositiveInt,
@@ -42,13 +44,33 @@ export async function GET(req: Request, context: Context) {
   }
   const limit = parsePositiveInt(url.searchParams.get("limit") ?? undefined) ?? undefined;
 
-  const [messages, other] = await Promise.all([
-    listMessages(conversationId, { afterId, since, limit, viewerId: user.id }),
-    getPerson(access.otherId),
-  ]);
+  const messages = await listMessages(conversationId, {
+    afterId,
+    since,
+    limit,
+    viewerId: user.id,
+  });
   // O destinatário buscou o histórico: as mensagens dele passam a
   // "entregue". "Lida" continua dependendo do POST /read explícito.
   await markConversationDelivered(conversationId, user.id);
+  if (access.kind === "group") {
+    const [members, canManage] = await Promise.all([
+      listGroupMembers(conversationId),
+      canManageGroup(conversationId, user),
+    ]);
+    return json({
+      conversationId,
+      group: {
+        name: access.conversation.name ?? "Grupo",
+        photoData: access.conversation.photoData ?? null,
+        members,
+        isGroupAdmin: access.isGroupAdmin,
+        canManage,
+      },
+      messages,
+    });
+  }
+  const other = await getPerson(access.otherId);
   return json({ conversationId, other, messages });
 }
 

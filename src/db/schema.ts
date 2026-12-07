@@ -195,25 +195,80 @@ export const eventCheckIns = pgTable(
  * Conversa direta entre duas pessoas. O par é guardado ordenado
  * (userLowId < userHighId) para o índice único impedir duplicatas
  * independentemente de quem iniciou a conversa.
+ *
+ * Grupos (kind = 'group') usam a mesma tabela: o par fica NULL e os
+ * membros vivem em chat_conversation_members; o nome e a foto do grupo
+ * ficam aqui. Conversas diretas continuam com o par preenchido.
  */
 export const chatConversations = pgTable(
   "chat_conversations",
   {
     id: serial("id").primaryKey(),
-    userLowId: integer("user_low_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    userHighId: integer("user_high_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userLowId: integer("user_low_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    userHighId: integer("user_high_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    /** 'direct' (duas pessoas) ou 'group' (várias pessoas). */
+    kind: text("kind").notNull().default("direct"),
+    /** Nome do grupo (só kind = 'group'). */
+    name: text("name"),
+    /** Foto do grupo em data URL (só kind = 'group', até ~300 KB). */
+    photoData: text("photo_data"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("chat_conversations_pair_idx").on(t.userLowId, t.userHighId),
-    check("chat_conversations_pair_order_check", sql`${t.userLowId} < ${t.userHighId}`),
+    check(
+      "chat_conversations_pair_order_check",
+      sql`(${t.kind} = 'group') OR (${t.userLowId} IS NOT NULL AND ${t.userHighId} IS NOT NULL AND ${t.userLowId} < ${t.userHighId})`,
+    ),
     index("chat_conversations_low_updated_idx").on(t.userLowId, t.updatedAt),
     index("chat_conversations_high_updated_idx").on(t.userHighId, t.updatedAt),
+  ],
+);
+
+/** Membros de um grupo: quem participa e quem administra o grupo. */
+export const chatConversationMembers = pgTable(
+  "chat_conversation_members",
+  {
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** 'admin' (criou o grupo, ou foi promovido) ou 'member'. */
+    role: text("role").notNull().default("member"),
+    joinedAt: timestamp("joined_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("chat_conversation_members_pk").on(t.conversationId, t.userId),
+    index("chat_conversation_members_user_idx").on(t.userId),
+  ],
+);
+
+/**
+ * Leituras por pessoa em grupos: numa conversa direta o read_at da
+ * mensagem basta (só há um leitor); no grupo cada membro tem a sua
+ * linha aqui — é o que alimenta o "Visto por" e a contagem de não lidas.
+ */
+export const chatMessageReads = pgTable(
+  "chat_message_reads",
+  {
+    messageId: integer("message_id")
+      .notNull()
+      .references(() => chatMessages.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    readAt: timestamp("read_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("chat_message_reads_pk").on(t.messageId, t.userId),
+    index("chat_message_reads_user_idx").on(t.userId),
   ],
 );
 
