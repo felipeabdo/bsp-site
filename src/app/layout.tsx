@@ -37,7 +37,7 @@ function HeaderSkeleton() {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" suppressHydrationWarning>
       <head>
         <link
           rel="preload"
@@ -52,6 +52,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           as="font"
           type="font/woff2"
           crossOrigin="anonymous"
+        />
+        {/* Tema antes da primeira pintura: sem escolha salva, segue o sistema;
+            sem isso a página piscaria o tema errado ao recarregar. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var s=localStorage.getItem("bsp-theme");var d=s==="escuro"||(s!=="claro"&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",d?"#0A1F2D":"#F9834E");}catch(e){}})();`,
+          }}
         />
       </head>
       <body>

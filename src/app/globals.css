@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Variante de tema por classe: .dark no <html> (o padrão do Tailwind 4 é
+   prefers-color-scheme; aqui o usuário escolhe e a escolha é lembrada). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @font-face {
   font-family: "Bagel Fat One";
   src: url("/fonts/bagel-fat-one-latin-400-normal.woff2") format("woff2");
@@ -2570,4 +2574,219 @@ textarea.input {
   .studio-mixer-modal { max-height: calc(100dvh - 1rem); padding: 0.85rem; border-radius: 1.625rem; }
   .studio-mixer-channels { grid-template-columns: repeat(auto-fit, minmax(7.25rem, 1fr)); gap: 0.5rem; }
   .studio-mixer-fader { height: 8rem; }
+}
+/* ================= MODO ESCURO (classe .dark no <html>) ================= */
+/* Paleta: azul-petróleo escuro derivado do #0E2E3E/#28799F do site — nada de preto puro.
+   Fundo #0A1F2D → superfície 1 #0F2C3E → superfície 2 #123043; texto creme #F2EFE3;
+   lago claro #8ACBDF p/ textos/links; laranja #F9834E mantido como acento. */
+.dark {
+  --color-creme: #0A1F2D;
+  --color-areia: #0F2C3E;
+  --color-tinta: #F2EFE3;
+  --color-lago-700: #8ACBDF;
+  color-scheme: dark;
+}
+.dark body { transition: background-color 0.25s ease, color 0.25s ease; }
+
+/* --- Utilitários Tailwind: papéis que a troca de variável não resolve ---
+/* text-creme/border-creme/ring-creme: creme continua creme (texto/borda sobre
+   superfícies azul-petróleo e laranja); só o bg-creme segue a variável escura. */
+.dark .text-creme { color: #F9F9EA !important; }
+.dark .text-creme\/95 { color: color-mix(in oklab, #F9F9EA 95%, transparent) !important; }
+.dark .text-creme\/90 { color: color-mix(in oklab, #F9F9EA 90%, transparent) !important; }
+.dark .text-creme\/85 { color: color-mix(in oklab, #F9F9EA 85%, transparent) !important; }
+.dark .text-creme\/80 { color: color-mix(in oklab, #F9F9EA 80%, transparent) !important; }
+.dark .text-creme\/75 { color: color-mix(in oklab, #F9F9EA 75%, transparent) !important; }
+.dark .text-creme\/70 { color: color-mix(in oklab, #F9F9EA 70%, transparent) !important; }
+.dark .text-creme\/65 { color: color-mix(in oklab, #F9F9EA 65%, transparent) !important; }
+.dark .text-creme\/60 { color: color-mix(in oklab, #F9F9EA 60%, transparent) !important; }
+.dark .text-creme\/55 { color: color-mix(in oklab, #F9F9EA 55%, transparent) !important; }
+.dark .text-creme\/30 { color: color-mix(in oklab, #F9F9EA 30%, transparent) !important; }
+.dark .text-creme\/20 { color: color-mix(in oklab, #F9F9EA 20%, transparent) !important; }
+.dark .text-creme\/15 { color: color-mix(in oklab, #F9F9EA 15%, transparent) !important; }
+.dark .text-creme\/12 { color: color-mix(in oklab, #F9F9EA 12%, transparent) !important; }
+.dark .text-creme\/10 { color: color-mix(in oklab, #F9F9EA 10%, transparent) !important; }
+.dark .border-creme { border-color: #F9F9EA !important; }
+.dark .border-creme\/90 { border-color: color-mix(in oklab, #F9F9EA 90%, transparent) !important; }
+.dark .border-creme\/70 { border-color: color-mix(in oklab, #F9F9EA 70%, transparent) !important; }
+.dark .border-creme\/35 { border-color: color-mix(in oklab, #F9F9EA 35%, transparent) !important; }
+.dark .border-creme\/25 { border-color: color-mix(in oklab, #F9F9EA 25%, transparent) !important; }
+.dark .border-creme\/20 { border-color: color-mix(in oklab, #F9F9EA 20%, transparent) !important; }
+.dark .border-creme\/10 { border-color: color-mix(in oklab, #F9F9EA 10%, transparent) !important; }
+.dark .ring-creme\/80 { --tw-ring-color: color-mix(in oklab, #F9F9EA 80%, transparent) !important; }
+.dark .decoration-creme\/70 { text-decoration-color: color-mix(in oklab, #F9F9EA 70%, transparent) !important; }
+/* text-lago: o lago #28799F como TEXTO some no fundo escuro (3,5:1); clareia p/ #8ACBDF (9,4:1).
+   Como FUNDO o lago fica #28799F — botões, balões e rodapé seguem azul-petróleo. */
+.dark .text-lago { color: #8ACBDF !important; }
+.dark .text-lago\/70 { color: color-mix(in oklab, #8ACBDF 70%, transparent) !important; }
+.dark .text-lago\/60 { color: color-mix(in oklab, #8ACBDF 60%, transparent) !important; }
+.dark .text-lago\/10 { color: color-mix(in oklab, #8ACBDF 10%, transparent) !important; }
+/* bg-tinta: a variável virou creme (texto); como fundo vira azul-petróleo profundo #14506E. */
+.dark .bg-tinta { background-color: #14506E !important; }
+.dark .bg-tinta\/95 { background-color: color-mix(in oklab, #14506E 95%, transparent) !important; }
+.dark .bg-tinta\/80 { background-color: color-mix(in oklab, #14506E 80%, transparent) !important; }
+.dark .bg-tinta\/30 { background-color: color-mix(in oklab, #14506E 30%, transparent) !important; }
+.dark .bg-tinta\/20 { background-color: color-mix(in oklab, #14506E 20%, transparent) !important; }
+.dark .bg-tinta\/10 { background-color: color-mix(in oklab, #14506E 10%, transparent) !important; }
+/* from-tinta/85: gradiente sobre fotos da galeria. */
+.dark .from-tinta\/85 { --tw-gradient-from: color-mix(in oklab, #14506E 85%, transparent) !important; }
+/* bg-white: cartões/modais/painéis viram superfície azul #123043 (nunca branco estourado).
+   bg-white/20 e /15 são véus translúcidos sobre cores e ficam como estão. */
+.dark .bg-white { background-color: #123043 !important; }
+.dark .bg-white\/80 { background-color: color-mix(in oklab, #123043 80%, transparent) !important; }
+.dark .hover\:bg-white:hover { background-color: #1A3D52 !important; }
+/* Bordas arbitrárias #0E2E3E: invisíveis no escuro; viram borda azul-clara sutil. */
+.dark [class*="border-[#0E2E3E]"] { border-color: rgba(140, 200, 220, 0.18) !important; }
+.dark [class*="accent-[#0E2E3E]"] { accent-color: #63B3D2 !important; }
+/* Cores fixas quentes que escurecem demais no fundo escuro. */
+.dark [class*="text-[#D34F32]"] { color: #F08A68 !important; }
+.dark [class*="text-[#8b3e20]"] { color: #F2A583 !important; }
+.dark [class*="text-[#98502f]"] { color: #F2A583 !important; }
+.dark [class*="bg-[#F8EEDC]"] { background-color: #2A211A !important; }
+.dark [class*="border-[#D9C7AE]"] { border-color: rgba(230, 205, 170, 0.4) !important; }
+
+/* --- Classes próprias do site (globals.css) --- */
+/* Seleção de texto: azul-petróleo escuro sobre laranja = legível nos dois temas. */
+.dark ::selection { color: #0E2E3E; }
+.dark ::placeholder { color: rgba(180, 220, 235, 0.55); }
+.dark .skeleton {
+  background-color: rgba(140, 200, 220, 0.12);
+  background-image: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.10) 48%,
+    rgba(255, 255, 255, 0) 78%
+  );
+}
+.dark .bsp-image-frame__fallback { background: rgba(140, 200, 220, 0.10); color: rgba(180, 220, 235, 0.85); }
+
+/* Botões: texto creme sobre laranja e azul-petróleo, igual ao modo claro em todo o site. */
+.dark .btn-sol,
+.dark .btn-lago { color: #F9F9EA; }
+.dark .btn-creme { background: #14344A; border-color: rgba(140, 200, 220, 0.25); color: #F2EFE3; }
+.dark .field-label { color: #8ACBDF; }
+.dark .input { background: #0F2F42; border-color: rgba(140, 200, 220, 0.28); color: #F2EFE3; }
+.dark .input:focus {
+  border-color: rgba(140, 200, 220, 0.55);
+  box-shadow: 0 0 0 4px rgba(140, 200, 220, 0.14), 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+
+/* Estúdio: pads desligados viram azul escuro; ligado (lago) e acento (sol) ficam iguais. */
+.dark .step-pad-off { background: #14344A; border-color: rgba(140, 200, 220, 0.25); color: rgba(226, 240, 246, 0.6); }
+.dark .step-pad-beat { outline-color: rgba(140, 200, 220, 0.28); }
+.dark .studio-chord-cell { border-color: rgba(140, 200, 220, 0.22); }
+.dark .studio-chord-cell-beat { border-left-color: rgba(140, 200, 220, 0.45); }
+.dark .studio-chord-cell-selected { color: #F9F9EA; }
+.dark .studio-chord-cell-invalid { color: #F5A06F; }
+/* Barra compacta do celular: segue azul-petróleo profundo, não vira creme. */
+.dark .studio-mobile-bar { background: #0E2E3E; color: #F9F9EA; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4); }
+/* Rodinhas do mixer. */
+.dark .studio-knob { background: #0F2C3E; box-shadow: inset 0 0 0 1px rgba(140, 200, 220, 0.22), 0 2px 8px rgba(0, 0, 0, 0.3); }
+.dark .studio-knob-track { stroke: rgba(140, 200, 220, 0.25); }
+.dark .studio-knob-body { fill: #16394E; stroke: rgba(140, 200, 220, 0.3); }
+.dark .studio-knob-lr { fill: rgba(180, 220, 235, 0.7); }
+.dark .studio-knob-label { color: rgba(180, 220, 235, 0.85); }
+.dark .studio-mixer-modal { border-color: rgba(140, 200, 220, 0.18); }
+.dark .studio-mixer-channel { background: #123043; border-color: rgba(140, 200, 220, 0.14); }
+.dark .studio-mixer-channel-selected { background: color-mix(in srgb, var(--color-lago) 12%, #123043); }
+.dark .studio-mixer-master { color: #F9F9EA; }
+.dark .studio-mixer-fader-label { color: rgba(180, 220, 235, 0.8); }
+
+/* Cabeçalho mobile: pill da página atual e faixa "Você está em". */
+.dark .mobile-current-page {
+  background: linear-gradient(135deg, rgba(18, 48, 67, 0.92), rgba(40, 121, 159, 0.28));
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(140, 200, 220, 0.15);
+  color: #8ACBDF;
+}
+.dark .mobile-current-page__label { color: #8ACBDF; }
+.dark .mobile-page-strip__prefix { color: rgba(226, 240, 246, 0.6); }
+.dark .mobile-page-strip__label { color: #8ACBDF; }
+
+/* Home: álbuns, agenda e calendário. */
+.dark .artists-logo-card { background: #123043; border-color: rgba(140, 200, 220, 0.25); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25); }
+.dark .home-album-card { background: #123043; border-color: rgba(140, 200, 220, 0.14); box-shadow: 0 7px 24px rgba(0, 0, 0, 0.25); }
+.dark .home-album-card__title { color: #8ACBDF; }
+.dark .home-album-card__description { color: rgba(180, 220, 235, 0.85); }
+.dark .home-album-card__count { background: rgba(140, 200, 220, 0.12); color: #8ACBDF; }
+.dark .home-events-agenda { background: rgba(18, 48, 67, 0.75); border-color: rgba(140, 200, 220, 0.14); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.2); }
+.dark .home-calendar__details-overline,
+.dark .home-calendar__more,
+.dark .home-calendar-event__status { color: #F08A5C; }
+.dark .home-calendar__details-heading h3,
+.dark .home-calendar-event h4,
+.dark .home-calendar__empty-state p { color: #8ACBDF; }
+.dark .home-calendar__details-status,
+.dark .home-calendar-event__location,
+.dark .home-calendar-event__description,
+.dark .home-calendar__limit-note,
+.dark .home-calendar__disclaimer,
+.dark .home-calendar__empty-state { color: rgba(226, 240, 246, 0.65); }
+.dark .home-calendar-event { background: #123043; border-color: rgba(140, 200, 220, 0.12); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2); }
+.dark .home-calendar-event__badge { background: rgba(140, 200, 220, 0.12); color: #8ACBDF; }
+.dark .home-calendar-event__badge.is-paid { background: rgba(249, 131, 78, 0.18); color: #F5A06F; }
+.dark .home-calendar-event__badge.is-rehearsal { background: rgba(140, 200, 220, 0.12); color: #8ACBDF; }
+.dark .home-calendar-event__status span { color: rgba(226, 240, 246, 0.35); }
+.dark .home-album-modal__panel { border-color: rgba(249, 249, 234, 0.25); }
+.dark .home-album-modal__header { border-bottom-color: rgba(140, 200, 220, 0.16); }
+.dark .home-album-modal__eyebrow { color: #F08A5C; }
+.dark .home-album-modal__title { color: #8ACBDF; }
+.dark .home-album-modal__subtitle,
+.dark .home-album-modal__note { color: rgba(180, 220, 235, 0.8); }
+.dark .home-album-modal__photo { background: #123043; border-color: rgba(140, 200, 220, 0.12); }
+.dark .home-album-modal__photo figcaption { color: #8ACBDF; }
+
+/* Seletor de tema: mesma linguagem do sino (pílula redonda) e do menu mobile. */
+.theme-toggle-icon {
+  display: inline-flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(14, 46, 62, 0.1);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--color-lago);
+  box-shadow: 0 8px 20px rgba(14, 46, 62, 0.12);
+  cursor: pointer;
+  transition: transform 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+.theme-toggle-icon:hover { transform: translateY(-1px); box-shadow: 0 12px 26px rgba(14, 46, 62, 0.16); }
+.theme-toggle-icon svg { width: 1.25rem; height: 1.25rem; }
+.dark .theme-toggle-icon { background: #123043; border-color: rgba(140, 200, 220, 0.2); color: #F9834E; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3); }
+.theme-segmented {
+  display: flex;
+  gap: 0.35rem;
+  border-radius: 999px;
+  padding: 0.3rem;
+  background: rgba(249, 249, 234, 0.14);
+}
+.theme-segmented button {
+  flex: 1 1 auto;
+  min-height: 2.5rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #F9F9EA;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease;
+}
+.theme-segmented button[aria-pressed="true"] { background: #F9F9EA; color: #0E2E3E; }
+.theme-segmented button:hover:not([aria-pressed="true"]) { background: rgba(249, 249, 234, 0.14); }
+
+/* ---------- Impressão: a carteirinha sempre imprime no tema claro ---------- */
+@media print {
+  .dark {
+    --color-creme: #F9F9EA;
+    --color-areia: #F9F9EA;
+    --color-tinta: #28799F;
+    --color-lago-700: #28799F;
+    color-scheme: light;
+  }
+  .dark .bg-white { background-color: #ffffff !important; }
+  .dark .bg-tinta { background-color: #28799F !important; }
+  .dark .text-lago { color: #28799F !important; }
+  .dark .text-creme { color: #F9F9EA !important; }
 }

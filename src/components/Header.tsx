@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { LogoMark, Spiral, Wordmark } from "@/components/art";
 import NotificationBell from "@/components/NotificationBell";
+import ThemeToggle from "@/components/ThemeToggle";
 import { MemberImage } from "@/components/silhouettes";
 import { NAV, SITE } from "@/lib/site";
 
@@ -153,6 +154,7 @@ export default function Header({ user }: { user: HeaderUser }) {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <span className="hidden min-[640px]:inline-flex"><ThemeToggle variant="icon" /></span>
             {user && <NotificationBell />}
             {user ? (
               <div className="relative" ref={menuRef}>
@@ -280,6 +282,11 @@ export default function Header({ user }: { user: HeaderUser }) {
               </li>
             ))}
           </ul>
+
+          <div className="relative mb-5">
+            <p className="mb-2 text-center text-xs font-extrabold uppercase tracking-[0.14em] text-creme/70">Tema do site</p>
+            <ThemeToggle variant="segmented" />
+          </div>
 
           <div className="mobile-menu-footer flex flex-col gap-3 sm:flex-row">
             {user ? (
