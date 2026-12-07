@@ -3,15 +3,12 @@
  * enviada pelo Felipe (dez/2026): ponta larga em losango apontando para a
  * esquerda e corpo reto e comprido, sem fundo e sem caixa atrás — só a forma.
  *
- * Tamanho fixo de propósito: 26x17 px, do tamanho de um emoji de seta
- * (mais ou menos a altura do texto ao lado). A primeira versão tinha o
- * corpo bem comprido (52x17) e, a 20 px de altura, ficava com ~61 px de
- * largura — gigante ao lado do "Voltar", como o Felipe mostrou no print.
- * Aqui o corpo foi encurtado e a cabeça em losango mantida, então a seta
- * continua fiel ao desenho mas ocupa só ~26 px de largura. O tamanho é
- * travado por `style` (vence qualquer classe de altura ou largura
- * passada por quem usa o componente); o alvo de toque do botão
- * continua com 44 px.
+ * Tamanho fixo de propósito: 17x11 px, 2/3 do tamanho anterior (26x17),
+ * a pedido do Felipe em dez/2026 ("menos larga e menos grossa"). A forma
+ * é exatamente a mesma — o viewBox e o polígono não mudaram, só o tamanho
+ * de renderização. O tamanho é travado por `style` (vence qualquer classe
+ * de altura ou largura passada por quem usa o componente); o alvo de toque
+ * do botão continua com 44 px.
  *
  * Cor pelo contexto (currentColor): azul-petróleo #28799F no modo claro e
  * laranja #F9834E no modo escuro (a cor da imagem do Felipe), via
@@ -22,9 +19,9 @@ export function BackArrow({ className = "" }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 26 17"
-      width={26}
-      height={17}
-      style={{ width: 26, height: 17 }}
+      width={17}
+      height={11}
+      style={{ width: 17, height: 11 }}
       className={`shrink-0 text-lago dark:text-sol ${className}`}
       fill="currentColor"
       aria-hidden="true"

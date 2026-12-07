@@ -3822,7 +3822,7 @@ export default function ChatPanel({
     }
   }
 
-  // A biblioteca é carregada quando a pessoa abre a aba "Minhas
+  // A biblioteca é carregada quando a pessoa abre a aba "Figurinhas
   // figurinhas" (ou reabre o painel já nela) — carregar em efeito
   // dispararia setState em cascata a cada abertura do painel.
 
@@ -5649,7 +5649,7 @@ export default function ChatPanel({
                     <div
                       className="mt-3 flex shrink-0 gap-1 rounded-full bg-creme p-1"
                       role="tablist"
-                      aria-label="Figurinhas do bloco, minhas, favoritas ou do Giphy"
+                      aria-label="Figurinhas do bloco, suas, favoritas ou do Giphy"
                     >
                       <button
                         type="button"
@@ -5685,10 +5685,10 @@ export default function ChatPanel({
                         <StickerTabMinhasIcon className="h-5 w-5 shrink-0" />
                         <span
                           className={`overflow-hidden whitespace-nowrap transition-all duration-300 ${
-                            stickerTab === "minhas" ? "max-w-32 opacity-100" : "max-w-0 opacity-0"
+                            stickerTab === "minhas" ? "max-w-40 opacity-100" : "max-w-0 opacity-0"
                           }`}
                         >
-                          Minhas
+                          Figurinhas
                         </span>
                       </button>
                       <button
@@ -7318,201 +7318,6 @@ export default function ChatPanel({
         </Suspense>
       )}
 
-      {mediaOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-white"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mídia da conversa"
-        >
-          <div className="flex h-full w-full flex-col">
-            <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-4 sm:p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="font-display text-2xl text-lago">Mídia da conversa</h3>
-                  <p className="mt-1 truncate text-sm font-semibold text-tinta/65">
-                    {activeGroup ? `Grupo ${activeGroup.name}` : activePerson?.displayName}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => closeMedia()}
-                  aria-label="Fechar mídia"
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
-                >
-                  ✕
-                </button>
-              </div>
-              {/* Busca por texto dentro da conversa: fica aqui, dentro da
-                  janela de mídia — o cabeçalho da conversa não tem mais
-                  botão de busca. Enter ou ↓ pula para a próxima. */}
-              <div className="mt-4 flex items-center gap-2">
-                <label className="sr-only" htmlFor="chat-media-search">
-                  Buscar nesta conversa
-                </label>
-                <input
-                  id="chat-media-search"
-                  type="search"
-                  value={threadSearch}
-                  onChange={(event) => {
-                    onThreadSearchChange(event.target.value);
-                    setThreadSearchOpen(event.target.value.trim() !== "");
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      jumpToThreadMatchFromMedia(threadSearchIndex + 1);
-                    }
-                  }}
-                  placeholder="Buscar nesta conversa…"
-                  className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
-                />
-                <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
-                  {threadSearch.trim()
-                    ? threadMatches.length === 0
-                      ? "Nada encontrado"
-                      : `${threadSearchIndex + 1} de ${threadMatches.length}`
-                    : `${messages.length} mensagens`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => jumpToThreadMatchFromMedia(threadSearchIndex - 1)}
-                  disabled={threadMatches.length === 0}
-                  aria-label="Ocorrência anterior"
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  onClick={() => jumpToThreadMatchFromMedia(threadSearchIndex + 1)}
-                  disabled={threadMatches.length === 0}
-                  aria-label="Próxima ocorrência"
-                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
-                >
-                  ↓
-                </button>
-                {threadSearch.trim() !== "" && (
-                  <button
-                    type="button"
-                    onClick={() => clearThreadSearch()}
-                    aria-label="Limpar busca"
-                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-              <div
-                className="mt-4 flex gap-1 rounded-full bg-creme p-1"
-                role="tablist"
-                aria-label="Fotos, vídeos, figurinhas ou arquivos"
-              >
-              {(
-                [
-                  { tab: "photo", label: `Fotos (${mediaCounts.photo})`, Icon: MediaPhotoIcon },
-                  { tab: "video", label: `Vídeos (${mediaCounts.video})`, Icon: MediaVideoIcon },
-                  { tab: "sticker", label: `Figurinhas (${mediaCounts.sticker})`, Icon: MediaStickerIcon },
-                  { tab: "file", label: `Arquivos (${mediaCounts.file})`, Icon: MediaFileIcon },
-                ] as const
-              ).map(({ tab, label, Icon }) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={mediaTab === tab}
-                  onClick={() => setMediaTab(tab)}
-                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 truncate rounded-full px-2 py-2 text-xs font-extrabold sm:text-sm ${
-                    mediaTab === tab ? "bg-lago text-creme" : "text-tinta"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 truncate">{label}</span>
-                </button>
-              ))}
-            </div>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-            {mediaItems.filter((item) => item.kind === mediaTab).length === 0 ? (
-              <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
-                {mediaTab === "photo"
-                  ? "Nenhuma foto nesta conversa ainda."
-                  : mediaTab === "video"
-                    ? "Nenhum vídeo nesta conversa ainda."
-                    : mediaTab === "sticker"
-                      ? "Nenhuma figurinha nesta conversa ainda."
-                      : "Nenhum arquivo nesta conversa ainda."}
-              </p>
-            ) : (
-              <ul className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-                {mediaItems
-                  .filter((item) => item.kind === mediaTab)
-                  .map((item) => {
-                    const sticker =
-                      item.kind === "sticker"
-                        ? bspStickerById(item.message.stickerId ?? "")
-                        : null;
-                    const src =
-                      item.kind === "photo" || item.kind === "sticker"
-                        ? attachmentSrc(item.message)
-                        : null;
-                    return (
-                      <li key={item.messageId}>
-                        <button
-                          type="button"
-                          onClick={() => jumpToMedia(item)}
-                          className="block w-full overflow-hidden rounded-2xl border border-[#0E2E3E]/10 text-left transition hover:-translate-y-0.5"
-                          title={`${item.label} · tocar para ver na conversa`}
-                        >
-                          {item.kind === "photo" ? (
-                            src ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={src} alt={item.label} className="aspect-square w-full object-cover" loading="lazy" />
-                            ) : (
-                              <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
-                                🔒 Decifrando…
-                              </span>
-                            )
-                          ) : item.kind === "video" ? (
-                            <span className="flex aspect-square w-full items-center justify-center bg-black text-2xl text-white">
-                              ▶
-                            </span>
-                          ) : item.kind === "sticker" && sticker ? (
-                            <span className="flex aspect-square w-full items-center justify-center bg-creme/60 p-2">
-                              <StickerImg sticker={sticker} alt="" className="h-16 w-16" />
-                            </span>
-                          ) : item.kind === "sticker" && src ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={src} alt={item.label} className="aspect-square w-full object-contain bg-creme/60 p-2" loading="lazy" />
-                          ) : item.kind === "sticker" ? (
-                            <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
-                              🔒 Decifrando…
-                            </span>
-                          ) : (
-                            <span className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-sol-100 p-2 text-center">
-                              <span className="text-2xl" aria-hidden="true">🎼</span>
-                              <span className="line-clamp-2 text-[0.65rem] font-bold leading-tight text-tinta/70">
-                                {item.label}
-                              </span>
-                            </span>
-                          )}
-                          <span className="block truncate px-2 py-1 text-[0.65rem] font-bold text-tinta/65">
-                            {item.label}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-              </ul>
-            )}
-            <p className="mt-3 text-xs font-semibold text-tinta/55">
-              Toque numa mídia para pular para a mensagem na conversa.
-            </p>
-            </div>
-          </div>
-        </div>
-      )}
-
       {groupCreateOpen && (
         <div
           className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-6"
@@ -7891,6 +7696,209 @@ export default function ChatPanel({
       />
 
     </div>
+
+      {/* Janela de mídia fora do painel da conversa (e não dentro
+          dele): dentro do painel — que é overflow-hidden e tem altura
+          medida — o `fixed inset-0` ficava cortado no celular, com o
+          topo escondido atrás do cabeçalho do site. Aqui ela cobre a
+          tela toda, por cima de tudo (z-100). */}
+      {mediaOpen && (
+        <div
+          className="fixed inset-0 z-[100] bg-white"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mídia da conversa"
+        >
+          <div className="flex h-full w-full flex-col">
+            <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-3 sm:p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-display text-2xl text-lago">Mídia da conversa</h3>
+                  <p className="mt-1 truncate text-sm font-semibold text-tinta/65">
+                    {activeGroup ? `Grupo ${activeGroup.name}` : activePerson?.displayName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeMedia()}
+                  aria-label="Fechar mídia"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                >
+                  ✕
+                </button>
+              </div>
+              {/* Busca por texto dentro da conversa: fica aqui, dentro da
+                  janela de mídia — o cabeçalho da conversa não tem mais
+                  botão de busca. Enter ou ↓ pula para a próxima. */}
+              <div className="mt-4 flex items-center gap-2">
+                <label className="sr-only" htmlFor="chat-media-search">
+                  Buscar nesta conversa
+                </label>
+                <input
+                  id="chat-media-search"
+                  type="search"
+                  value={threadSearch}
+                  onChange={(event) => {
+                    onThreadSearchChange(event.target.value);
+                    setThreadSearchOpen(event.target.value.trim() !== "");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      jumpToThreadMatchFromMedia(threadSearchIndex + 1);
+                    }
+                  }}
+                  placeholder="Buscar nesta conversa…"
+                  className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
+                />
+                <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
+                  {threadSearch.trim()
+                    ? threadMatches.length === 0
+                      ? "Nada encontrado"
+                      : `${threadSearchIndex + 1} de ${threadMatches.length}`
+                    : `${messages.length} mensagens`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => jumpToThreadMatchFromMedia(threadSearchIndex - 1)}
+                  disabled={threadMatches.length === 0}
+                  aria-label="Ocorrência anterior"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToThreadMatchFromMedia(threadSearchIndex + 1)}
+                  disabled={threadMatches.length === 0}
+                  aria-label="Próxima ocorrência"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                >
+                  ↓
+                </button>
+                {threadSearch.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => clearThreadSearch()}
+                    aria-label="Limpar busca"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <div
+                className="mt-4 flex gap-1 rounded-full bg-creme p-1"
+                role="tablist"
+                aria-label="Fotos, vídeos, figurinhas ou arquivos"
+              >
+              {(
+                [
+                  { tab: "photo", name: "Fotos", count: mediaCounts.photo, Icon: MediaPhotoIcon },
+                  { tab: "video", name: "Vídeos", count: mediaCounts.video, Icon: MediaVideoIcon },
+                  { tab: "sticker", name: "Figurinhas", count: mediaCounts.sticker, Icon: MediaStickerIcon },
+                  { tab: "file", name: "Arquivos", count: mediaCounts.file, Icon: MediaFileIcon },
+                ] as const
+              ).map(({ tab, name, count, Icon }) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={mediaTab === tab}
+                  aria-label={`${name} (${count})`}
+                  onClick={() => setMediaTab(tab)}
+                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1 truncate rounded-full px-1 py-2 text-[10px] font-extrabold min-[380px]:text-[11px] sm:gap-1.5 sm:px-2 sm:text-sm ${
+                    mediaTab === tab ? "bg-lago text-creme" : "text-tinta"
+                  }`}
+                >
+                  <Icon className="hidden h-4 w-4 shrink-0 sm:block" />
+                  <span className="whitespace-nowrap">{name}</span>
+                  <span className="hidden whitespace-nowrap sm:inline">({count})</span>
+                </button>
+              ))}
+            </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            {mediaItems.filter((item) => item.kind === mediaTab).length === 0 ? (
+              <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
+                {mediaTab === "photo"
+                  ? "Nenhuma foto nesta conversa ainda."
+                  : mediaTab === "video"
+                    ? "Nenhum vídeo nesta conversa ainda."
+                    : mediaTab === "sticker"
+                      ? "Nenhuma figurinha nesta conversa ainda."
+                      : "Nenhum arquivo nesta conversa ainda."}
+              </p>
+            ) : (
+              <ul className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+                {mediaItems
+                  .filter((item) => item.kind === mediaTab)
+                  .map((item) => {
+                    const sticker =
+                      item.kind === "sticker"
+                        ? bspStickerById(item.message.stickerId ?? "")
+                        : null;
+                    const src =
+                      item.kind === "photo" || item.kind === "sticker"
+                        ? attachmentSrc(item.message)
+                        : null;
+                    return (
+                      <li key={item.messageId}>
+                        <button
+                          type="button"
+                          onClick={() => jumpToMedia(item)}
+                          className="block w-full overflow-hidden rounded-2xl border border-[#0E2E3E]/10 text-left transition hover:-translate-y-0.5"
+                          title={`${item.label} · tocar para ver na conversa`}
+                        >
+                          {item.kind === "photo" ? (
+                            src ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={src} alt={item.label} className="aspect-square w-full object-cover" loading="lazy" />
+                            ) : (
+                              <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
+                                🔒 Decifrando…
+                              </span>
+                            )
+                          ) : item.kind === "video" ? (
+                            <span className="flex aspect-square w-full items-center justify-center bg-black text-2xl text-white">
+                              ▶
+                            </span>
+                          ) : item.kind === "sticker" && sticker ? (
+                            <span className="flex aspect-square w-full items-center justify-center bg-creme/60 p-2">
+                              <StickerImg sticker={sticker} alt="" className="h-16 w-16" />
+                            </span>
+                          ) : item.kind === "sticker" && src ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={src} alt={item.label} className="aspect-square w-full object-contain bg-creme/60 p-2" loading="lazy" />
+                          ) : item.kind === "sticker" ? (
+                            <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
+                              🔒 Decifrando…
+                            </span>
+                          ) : (
+                            <span className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-sol-100 p-2 text-center">
+                              <span className="text-2xl" aria-hidden="true">🎼</span>
+                              <span className="line-clamp-2 text-[0.65rem] font-bold leading-tight text-tinta/70">
+                                {item.label}
+                              </span>
+                            </span>
+                          )}
+                          <span className="block truncate px-2 py-1 text-[0.65rem] font-bold text-tinta/65">
+                            {item.label}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
+            <p className="mt-3 text-xs font-semibold text-tinta/55">
+              Toque numa mídia para pular para a mensagem na conversa.
+            </p>
+            </div>
+          </div>
+        </div>
+      )}
+
     </>
   );
 }
