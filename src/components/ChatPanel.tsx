@@ -81,9 +81,11 @@ import {
   getStoredConversationKey,
   getStoredDeviceIdentity,
   putCachedAttachmentBlob,
+  readCachedLists,
   readCachedThread,
   saveStoredConversationKey,
   saveStoredDeviceIdentity,
+  writeCachedLists,
   writeCachedThread,
   type StoredChatMessage,
   type StoredDeviceIdentity,
@@ -373,7 +375,12 @@ function readListsCache(userId: number): ListsCache | null {
 
 function writeListsCache(userId: number, patch: Partial<ListsCache>) {
   const current = readListsCache(userId) ?? { people: [], conversations: [] };
-  writeSessionJson(listsCacheKey(userId), { ...current, ...patch });
+  const next = { ...current, ...patch };
+  writeSessionJson(listsCacheKey(userId), next);
+  // Persistente (IndexedDB): o sessionStorage morre ao fechar a aba e
+  // no celular quase toda visita é uma aba nova — sem isto a lista só
+  // pintava depois da rede. Em segundo plano, sem travar a tela.
+  void writeCachedLists(userId, next);
 }
 
 function threadCacheKey(conversationId: number) {
@@ -2476,8 +2483,35 @@ export default function ChatPanel({
           setLoading(false);
           setPeopleLoading(cached.people.length === 0);
         }
-        const conversationsPromise = refreshConversations();
-        const peoplePromise = refreshPeople();
+        // Rede em paralelo, como antes. Os dois "NetworkDone" protegem
+        // a pintura do cache persistente: se a rede já respondeu, o dado
+        // do aparelho (mais velho) não pode passar por cima dela.
+        let conversationsNetworkDone = false;
+        let peopleNetworkDone = false;
+        const conversationsPromise = refreshConversations().then((list) => {
+          conversationsNetworkDone = true;
+          return list;
+        });
+        const peoplePromise = refreshPeople().then((list) => {
+          peopleNetworkDone = true;
+          return list;
+        });
+        // Cache persistente (IndexedDB): pinta o que já está no aparelho
+        // na hora — sem esperar a rede — quando o sessionStorage não
+        // tinha nada (aba nova no celular). A rede atualiza em seguida.
+        if (!cached) {
+          void readCachedLists(currentUserId).then((stored) => {
+            if (cancelled || !stored) return;
+            if (!conversationsNetworkDone) {
+              setConversations(stored.conversations as ConversationSummary[]);
+              setLoading(false);
+            }
+            if (!peopleNetworkDone) {
+              setPeople(stored.people as Person[]);
+              setPeopleLoading(stored.people.length === 0);
+            }
+          });
+        }
         void peoplePromise.then(
           () => {
             if (!cancelled) setPeopleLoading(false);

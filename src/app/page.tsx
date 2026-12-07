@@ -23,21 +23,20 @@ function saoPauloToday() {
 }
 
 /**
- * Keep the session lookup independent from the public Home shell.
- * The redirect is still enforced for authenticated visitors, but its database
- * lookup no longer prevents the hero/LCP element from being streamed first.
- * Since the Home is public, streaming its shell before this check completes
- * does not expose private member data.
+ * A sessão é confirmada ANTES de qualquer HTML da home ser enviado.
+ * Antes, a home de deslogado era transmitida primeiro e o redirecionamento
+ * de quem estava logado só acontecia depois — era esse o flash da home de
+ * deslogado ao entrar numa página de logado. Agora, enquanto a sessão não
+ * foi confirmada, o Next mostra o loading do bloco (loading.tsx); a home
+ * de deslogado só é enviada quando já se sabe que ninguém está logado.
+ * Sem cookie de sessão o retorno é imediato (sem ida ao banco).
  */
-async function RedirectAuthenticatedVisitors() {
+export default async function Home() {
   const user = await getCurrentUser();
   if (user) redirect("/area-integrante");
-  return null;
-}
 
-export default function Home() {
-  // Antecipa o preload no início da renderização. A verificação de sessão
-  // ocorre em paralelo, dentro de Suspense, sem segurar o HTML da Hero.
+  // Antecipa o preload no início da renderização (só chega aqui quem
+  // realmente não está logado — a verificação de sessão já aconteceu).
   preload("/brand/photos/home-hero-complete-480.avif", {
     as: "image",
     fetchPriority: "high",
@@ -50,9 +49,6 @@ export default function Home() {
 
   return (
     <>
-      <Suspense fallback={null}>
-        <RedirectAuthenticatedVisitors />
-      </Suspense>
       {/* 01 · HERO: identidade do bloco e dois caminhos objetivos. */}
       <section className="home-hero relative isolate w-full overflow-hidden bg-lago text-creme">
         <SpiralBackdrop className="pointer-events-none absolute -right-[15%] top-[4%] z-0 aspect-[1.21] w-[min(66vw,58rem)] text-creme/10" />

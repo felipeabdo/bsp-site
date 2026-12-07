@@ -566,9 +566,14 @@ export function ensureCommunicationsSchema(): Promise<void> {
         `CREATE INDEX IF NOT EXISTS chat_message_mentions_user_idx
           ON chat_message_mentions (user_id)`,
       ];
-      for (const statement of statements) {
-        await db.execute(sql.raw(statement));
-      }
+      // Uma só viagem ao banco: antes era uma por instrução (~30 idas e
+      // voltas sequenciais) na primeira chamada de chat de cada instância
+      // fria do servidor — com o banco acordando, cada uma custa dezenas
+      // a centenas de ms antes mesmo da consulta da lista começar. As
+      // instruções são idempotentes e a ordem é preservada dentro da
+      // mesma requisição; em caso de erro, o resto é abortado como
+      // antes e a próxima chamada tenta tudo de novo.
+      await db.execute(sql.raw(statements.join(";\n")));
     })().catch((error) => {
       communicationsSchemaReady = null;
       throw error;

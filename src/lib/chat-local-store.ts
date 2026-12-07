@@ -291,6 +291,67 @@ export async function writeCachedThread(
 }
 
 // ---------------------------------------------------------------------------
+// Lista de conversas e pessoas (pintura instantânea ao abrir Conversas)
+// ---------------------------------------------------------------------------
+
+/**
+ * A lista de conversas e a lista de pessoas, como estavam na última
+ * visita — guardadas no IndexedDB do aparelho (não no sessionStorage,
+ * que morre ao fechar a aba). No celular quase toda visita é uma aba
+ * nova: sem isto, a lista só pintava depois da rede responder — e com
+ * o servidor frio, isso levava segundos de "Carregando conversas…".
+ * É só um atalho de exibição: a rede atualiza em segundo plano a cada
+ * abertura (e o polling de 5 s corrige o resto), então um dado velho
+ * aqui dura no máximo alguns segundos na tela.
+ */
+export type StoredChatLists = {
+  people: unknown[];
+  conversations: unknown[];
+  updatedAtMs: number;
+};
+
+function listsMetaKey(userId: number) {
+  return `lists:${userId}`;
+}
+
+export async function readCachedLists(
+  userId: number,
+): Promise<StoredChatLists | null> {
+  try {
+    const row = await runInStore(META_STORE, "readonly", (store) =>
+      store.get(listsMetaKey(userId)),
+    );
+    const value = row as { value?: StoredChatLists } | undefined;
+    if (
+      !value?.value ||
+      !Array.isArray(value.value.people) ||
+      !Array.isArray(value.value.conversations)
+    ) {
+      return null;
+    }
+    return value.value;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeCachedLists(
+  userId: number,
+  lists: { people: unknown[]; conversations: unknown[] },
+): Promise<void> {
+  try {
+    await runInStore(META_STORE, "readwrite", (store) =>
+      store.put({
+        key: listsMetaKey(userId),
+        value: { ...lists, updatedAtMs: Date.now() },
+      }),
+    );
+  } catch {
+    // Armazenamento cheio ou bloqueado: o chat segue pela rede.
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Anexos decifrados (foto/vídeo/figurinha pessoal já baixados uma vez)
 // ---------------------------------------------------------------------------
 
