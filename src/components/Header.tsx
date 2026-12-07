@@ -131,7 +131,7 @@ export default function Header({ user }: { user: HeaderUser }) {
             <span key={pathname} className="mobile-current-page__label">{currentPageLabel}</span>
           </div>
 
-          <nav className="header-nav hidden min-w-0 flex-1 items-center justify-center gap-0.5 min-[1024px]:flex" aria-label="Principal">
+          <nav className="header-nav hidden min-w-0 flex-1 items-center justify-center gap-1 min-[1024px]:flex" aria-label="Principal">
             {user ? (
               <>
                 <Link href="/area-integrante" aria-current={isActive("/area-integrante") ? "page" : undefined} className="header-nav-link relative shrink-0 whitespace-nowrap rounded-full bg-lago font-extrabold text-creme">

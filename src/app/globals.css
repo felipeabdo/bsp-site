@@ -1782,10 +1782,14 @@ textarea.input {
    (public/fonts/nunito-latin-800-normal.woff2, advances medidos com
    fontTools): os 7 rótulos somam 456,4px a 0,85rem e 483,2px a 0,9rem;
    "Área do Integrante" mede 122,5px a 0,85rem e 132,6px a 0,92rem.
-   Orçamento a 1024px (área útil 992px): logo 120 + menu 580,4 +
-   direita 234,7 + gaps 32 = 967,1px (folga 24,9px).
-   Orçamento a 1280px (área útil 1176px): logo 132 + menu 663,2 +
-   direita 260,5 + gaps 48 = 1103,7px (folga 72,3px).
+   Orçamento a 1024px (área útil 992px): logo 120 + menu 592,4 +
+   direita 234,7 + gaps 32 = 979,1px (folga 12,9px).
+   Orçamento a 1280px (área útil 1176px): logo 132 + menu 703,2 +
+   direita 260,5 + gaps 48 = 1143,7px (folga 32,3px).
+   Respiro extra (2026-12-07): gap entre links 2px -> 4px (+12px nos
+   6 intervalos, nos dois breakpoints) e, a partir de 1280px, padding
+   lateral do link 0,75rem -> 0,875rem (+28px nos 7 links). A 1024px o
+   padding continua 0,5rem porque +28px estouraria a folga de 24,9px.
    Logado a 1024px: menu com 2 itens + sino + avatar somam ~617px.
    Os links têm white-space:nowrap e não encolhem, o menu é flex:1 e
    centraliza (a folga vira respiro entre logo, menu e botões da
@@ -1830,7 +1834,7 @@ textarea.input {
     height: 3rem;
   }
   .header-nav-link {
-    padding: 0.5rem 0.75rem;
+    padding: 0.5rem 0.875rem;
     font-size: 0.9rem;
   }
   .header-entry-btn {
