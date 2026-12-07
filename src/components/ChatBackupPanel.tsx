@@ -15,12 +15,22 @@
 
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   buildChatBackupFile,
   parseChatBackupFile,
   restoreChatBackup,
 } from "@/lib/chat-backup";
+import {
+  deleteAccountBackup,
+  disableAccountBackupSync,
+  enableAccountBackupSync,
+  getAccountBackupStatus,
+  restoreAccountBackup,
+  uploadAccountBackup,
+  type AccountBackupStatus,
+} from "@/lib/chat-account-backup";
+import { getBackupSyncSettings } from "@/lib/chat-local-store";
 import {
   DRIVE_SETUP_STEPS,
   downloadBackupFromDrive,
@@ -88,7 +98,40 @@ export default function ChatBackupPanel({
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [driveBackup, setDriveBackup] = useState<DriveBackupInfo | null>(null);
   const [driveChecked, setDriveChecked] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<AccountBackupStatus | null>(null);
+  const [accountChecked, setAccountChecked] = useState(false);
+  const [accountEnabled, setAccountEnabled] = useState(false);
+  const [accountLastUpload, setAccountLastUpload] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Ao abrir o painel: verifica se há backup cifrado nesta conta e se a
+  // sincronização está ativa neste aparelho.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [status, settings] = await Promise.all([
+          getAccountBackupStatus(),
+          getBackupSyncSettings(),
+        ]);
+        if (cancelled) return;
+        setAccountStatus(status);
+        setAccountChecked(true);
+        setAccountEnabled(settings !== null);
+        setAccountLastUpload(
+          settings?.lastUploadMs
+            ? new Date(settings.lastUploadMs).toISOString()
+            : null,
+        );
+      } catch {
+        if (!cancelled) setAccountChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -137,6 +180,113 @@ export default function ChatBackupPanel({
         "Backup restaurado neste aparelho: identidade, chaves e histórico voltaram. As conversas vão pintar do aparelho.",
       );
       onRestored();
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function refreshAccountStatus() {
+    try {
+      setAccountStatus(await getAccountBackupStatus());
+    } catch {
+      // Sem rede: mantém o último estado conhecido.
+    }
+  }
+
+  async function handleAccountEnable() {
+    setError(null);
+    setMessage(null);
+    if (password.length < 4) {
+      setError("Digite a senha do backup antes de ativar a sincronização. Guarde-a: sem ela o backup não abre em nenhum aparelho.");
+      return;
+    }
+    setBusy("account-enable");
+    try {
+      const status = await enableAccountBackupSync(password, userId);
+      setAccountEnabled(true);
+      setAccountStatus(status);
+      setAccountLastUpload(
+        status.updatedAtMs ? new Date(status.updatedAtMs).toISOString() : null,
+      );
+      setMessage(
+        "Sincronização ativa: o backup cifrado subiu para a sua conta. Quando você logar num aparelho novo, ele vai puxar esse backup — é só digitar a senha.",
+      );
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAccountUploadNow() {
+    setError(null);
+    setMessage(null);
+    setBusy("account-upload");
+    try {
+      const status = await uploadAccountBackup(userId);
+      setAccountStatus(status);
+      setAccountLastUpload(
+        status.updatedAtMs ? new Date(status.updatedAtMs).toISOString() : null,
+      );
+      setMessage("Backup enviado para a sua conta.");
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAccountRestore() {
+    setError(null);
+    setMessage(null);
+    if (importPassword.length < 4) {
+      setError("Digite a senha do backup para restaurar da conta.");
+      return;
+    }
+    setBusy("account-restore");
+    try {
+      await restoreAccountBackup(importPassword, userId);
+      setMessage(
+        "Backup da conta restaurado neste aparelho: identidade, chaves e histórico voltaram. A página vai recarregar para usar a identidade restaurada.",
+      );
+      onRestored();
+      window.setTimeout(() => window.location.reload(), 1500);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAccountDisable() {
+    setError(null);
+    setMessage(null);
+    setBusy("account-disable");
+    try {
+      await disableAccountBackupSync();
+      setAccountEnabled(false);
+      setAccountLastUpload(null);
+      await refreshAccountStatus();
+      setMessage(
+        "Sincronização desativada neste aparelho. O backup que já está na sua conta continua lá — dá para restaurar depois.",
+      );
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAccountDelete() {
+    setError(null);
+    setMessage(null);
+    setBusy("account-delete");
+    try {
+      await deleteAccountBackup();
+      await refreshAccountStatus();
+      setMessage("Backup da conta apagado. As cópias locais dos aparelhos não mudam.");
     } catch (error) {
       fail(error);
     } finally {
@@ -258,8 +408,9 @@ export default function ChatBackupPanel({
           <p className="font-extrabold">⚠️ Trocar de aparelho sem backup perde o histórico</p>
           <p className="mt-1">
             As mensagens ficam cifradas no seu aparelho — o servidor não guarda cópia legível
-            para devolver. Antes de trocar de celular ou limpar o navegador, faça o backup
-            abaixo (com senha) e restaure no aparelho novo.
+            para devolver. Ative a sincronização na conta abaixo (ou faça o backup local) e,
+            no aparelho novo, é só logar com o mesmo ID e digitar a senha: o histórico
+            volta. Se a senha for esquecida, não há como recuperar o backup.
           </p>
         </div>
 
@@ -325,6 +476,88 @@ export default function ChatBackupPanel({
             {busy === "import" ? "Restaurando…" : "⬆ Escolher arquivo de backup"}
           </button>
         </div>
+
+        <h3 className="mt-5 font-display text-lg text-lago">Sincronizar na conta</h3>
+        <p className="mt-1 text-sm font-semibold text-tinta/75">
+          O backup cifrado sobe para a sua conta e desce sozinho quando você logar num
+          aparelho novo com o mesmo ID — celular roubado, celular novo ou computador. O
+          servidor guarda só o arquivo cifrado (nunca a senha nem o conteúdo) e só a
+          versão mais recente, até 20 MB. Quando chegam mensagens novas, o backup sobe
+          sozinho depois de alguns segundos, sem você lembrar de nada.
+        </p>
+        {accountChecked && accountStatus?.exists && (
+          <p className="mt-2 text-sm font-semibold text-tinta/70">
+            Backup na conta: {accountStatus.sizeBytes !== null ? formatBytes(accountStatus.sizeBytes) : "?"} ·{" "}
+            {accountStatus.updatedAtMs !== null
+              ? formatWhen(new Date(accountStatus.updatedAtMs).toISOString())
+              : "data desconhecida"}
+          </p>
+        )}
+        {accountChecked && !accountStatus?.exists && (
+          <p className="mt-2 text-sm font-semibold text-tinta/70">
+            Nenhum backup nesta conta ainda.
+          </p>
+        )}
+        {accountEnabled && accountLastUpload && (
+          <p className="mt-1 text-sm font-semibold text-tinta/70">
+            Último envio deste aparelho: {formatWhen(accountLastUpload)}
+          </p>
+        )}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {!accountEnabled ? (
+            <button
+              type="button"
+              onClick={() => void handleAccountEnable()}
+              disabled={busy !== null}
+              className="rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
+            >
+              {busy === "account-enable" ? "Ativando…" : "🔄 Ativar sincronização na conta"}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleAccountUploadNow()}
+                disabled={busy !== null}
+                className="rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
+              >
+                {busy === "account-upload" ? "Enviando…" : "⬆ Enviar backup agora"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleAccountDisable()}
+                disabled={busy !== null}
+                className="rounded-full border border-lago px-4 py-2.5 text-sm font-extrabold text-lago disabled:opacity-50"
+              >
+                {busy === "account-disable" ? "Desativando…" : "Desativar neste aparelho"}
+              </button>
+            </>
+          )}
+          {accountChecked && accountStatus?.exists && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleAccountRestore()}
+                disabled={busy !== null}
+                className="rounded-full border border-lago px-4 py-2.5 text-sm font-extrabold text-lago disabled:opacity-50"
+              >
+                {busy === "account-restore" ? "Restaurando…" : "⬇ Restaurar backup da conta"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleAccountDelete()}
+                disabled={busy !== null}
+                className="rounded-full border border-[#8C2B1B]/40 px-4 py-2.5 text-sm font-extrabold text-[#8C2B1B] disabled:opacity-50"
+              >
+                {busy === "account-delete" ? "Apagando…" : "Apagar backup da conta"}
+              </button>
+            </>
+          )}
+        </div>
+        <p className="mt-2 text-sm font-semibold text-tinta/70">
+          Use a mesma senha do backup local acima. Sem ela, o backup da conta não abre em
+          nenhum aparelho — e ninguém consegue recuperar a senha por você.
+        </p>
 
         <h3 className="mt-5 font-display text-lg text-lago">Google Drive</h3>
         {isDriveConfigured() ? (

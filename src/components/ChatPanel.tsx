@@ -57,6 +57,7 @@ import {
   type ChatKeyEnvelope,
 } from "@/lib/chat-crypto";
 import {
+  countLocalChatData,
   getCachedAttachmentBlob,
   getStoredConversationKey,
   getStoredDeviceIdentity,
@@ -68,6 +69,10 @@ import {
   type StoredChatMessage,
   type StoredDeviceIdentity,
 } from "@/lib/chat-local-store";
+import {
+  getAccountBackupStatus,
+  scheduleAccountBackupUpload,
+} from "@/lib/chat-account-backup";
 
 type Person = {
   id: number;
@@ -844,6 +849,9 @@ export default function ChatPanel({
   const previewForRef = useRef<Record<number, number>>({});
   // Painel de backup e privacidade.
   const [backupOpen, setBackupOpen] = useState(false);
+  // Aviso de backup da conta num aparelho novo: há backup na conta, mas
+  // este aparelho ainda não tem chaves nem histórico.
+  const [accountBackupBanner, setAccountBackupBanner] = useState(false);
   // Tempo até a última conversa pintar do armazenamento local.
   const [lastPaintMs, setLastPaintMs] = useState<number | null>(null);
   // Pedidos de chave já feitos nesta sessão (um por conversa).
@@ -1588,6 +1596,9 @@ export default function ChatPanel({
         messagesRef.current = merged;
         setMessages(merged);
         writeCaches(conversationId, merged);
+        // Chegou coisa nova: agenda o envio do backup da conta (30 s de
+        // silêncio; só sobe se a sincronização estiver ativa).
+        scheduleAccountBackupUpload(currentUserId);
         // Aprendi uma chave nova neste ciclo: as mensagens que estavam
         // travadas passam a mostrar o conteúdo.
         if (learned.includes(conversationId)) void redecryptThread(conversationId);
@@ -1620,6 +1631,36 @@ export default function ChatPanel({
       cancelled = true;
     };
   }, [ensureIdentity, runKeyCycle]);
+
+  // Backup da conta num aparelho novo: se há backup na conta e este
+  // aparelho ainda não tem chaves nem histórico, oferece a restauração.
+  // A identidade é criada ao abrir Conversas até num aparelho novo, por
+  // isso o "vazio" aqui é não ter chaves nem histórico — não a identidade.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if (
+          typeof sessionStorage !== "undefined" &&
+          sessionStorage.getItem(`bsp:account-backup-dismissed:${currentUserId}`)
+        ) {
+          return;
+        }
+        const status = await getAccountBackupStatus();
+        if (cancelled || !status.exists) return;
+        const local = await countLocalChatData();
+        if (cancelled) return;
+        if (local.keys === 0 && local.threads === 0 && local.attachments === 0) {
+          setAccountBackupBanner(true);
+        }
+      } catch {
+        // Sem rede ou sem backup: o chat segue normal, sem banner.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId]);
 
   // Anexos cifrados na tela: resolve a URL decifrada (cache do aparelho
   // primeiro; senão baixa, decifra e guarda para as próximas aberturas).
@@ -1935,6 +1976,7 @@ export default function ChatPanel({
         setDraft("");
         window.dispatchEvent(new Event("bsp:notifications-changed"));
         refreshLists().catch(() => undefined);
+        scheduleAccountBackupUpload(currentUserId);
       } catch (error) {
         setSendError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
       } finally {
@@ -1998,6 +2040,7 @@ export default function ChatPanel({
       replaceMessage(tempId, confirmed);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
+      scheduleAccountBackupUpload(currentUserId);
     } catch (error) {
       markMessageFailed(
         tempId,
@@ -2875,6 +2918,44 @@ export default function ChatPanel({
                 placeholder="Buscar conversa por nome ou naipe…"
                 className="mt-3 box-border w-full min-w-0 max-w-full rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2.5 text-base font-semibold outline-none focus:border-lago sm:text-sm"
               />
+            </div>
+          )}
+
+          {accountBackupBanner && (
+            <div className="border-b-2 border-[#0E2E3E]/10 bg-[#E7F2E4] p-4">
+              <p className="text-sm font-extrabold text-[#1F5C2E]">
+                🔄 Você tem um backup das conversas na sua conta
+              </p>
+              <p className="mt-1 text-sm font-semibold text-tinta/75">
+                Este aparelho ainda não tem o seu histórico. Logou com o mesmo ID? Restaure
+                o backup com a sua senha e as conversas voltam para cá.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBackupOpen(true)}
+                  className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                >
+                  Restaurar backup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountBackupBanner(false);
+                    try {
+                      sessionStorage.setItem(
+                        `bsp:account-backup-dismissed:${currentUserId}`,
+                        "1",
+                      );
+                    } catch {
+                      // Sem armazenamento de sessão: o banner volta na próxima visita.
+                    }
+                  }}
+                  className="rounded-full border border-[#0E2E3E]/25 px-4 py-2 text-sm font-extrabold text-tinta/70"
+                >
+                  Agora não
+                </button>
+              </div>
             </div>
           )}
 

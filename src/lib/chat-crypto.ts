@@ -307,7 +307,11 @@ export type EncryptedBackupFile = {
   data: string;
 };
 
-async function deriveBackupKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveBackupKey(
+  password: string,
+  salt: Uint8Array,
+  extractable = false,
+): Promise<CryptoKey> {
   const base = await subtle().importKey(
     "raw",
     new TextEncoder().encode(password),
@@ -324,22 +328,54 @@ async function deriveBackupKey(password: string, salt: Uint8Array): Promise<Cryp
     },
     base,
     { name: "AES-GCM", length: 256 },
-    false,
+    extractable,
     ["encrypt", "decrypt"],
   );
 }
 
-/** Cifra o JSON do backup com a senha. Sem a senha, o arquivo não abre. */
-export async function encryptBackupPayload(
+/**
+ * Deriva a chave do backup a partir da senha e de um salt fixo (base64),
+ * e devolve a chave crua em base64. Serve para a sincronização do backup
+ * na conta: a chave derivada fica guardada NESTE aparelho (no mesmo
+ * IndexedDB onde já vive a chave privada da identidade — mesmo nível de
+ * confiança: quem tem acesso ao aparelho já tem tudo), para o backup
+ * subir sozinho quando chegam mensagens novas, sem pedir a senha toda
+ * hora. A senha em si nunca é guardada. O salt não é segredo e viaja
+ * junto com o arquivo cifrado.
+ */
+export async function deriveBackupKeyBytes(
   password: string,
+  saltBase64: string,
+): Promise<string> {
+  const salt = base64ToBytes(saltBase64);
+  if (!salt || salt.length !== 16) throw new Error("Salt do backup inválido.");
+  const key = await deriveBackupKey(password, salt, true);
+  const raw = await subtle().exportKey("raw", key);
+  return bytesToBase64(new Uint8Array(raw));
+}
+
+/** Gera um salt novo (16 bytes, base64) para a sincronização na conta. */
+export function generateBackupSalt(): string {
+  return bytesToBase64(randomBytes(16));
+}
+
+/** Importa uma chave de backup crua (base64, 32 bytes). */
+export async function importBackupKey(keyBase64: string): Promise<CryptoKey> {
+  const raw = base64ToBytes(keyBase64);
+  if (!raw || raw.length !== 32) throw new Error("Chave de backup inválida.");
+  return subtle().importKey("raw", raw as BufferSource, "AES-GCM", true, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
+
+/** Cifra o JSON do backup com uma chave já derivada e um salt fixo. */
+export async function encryptBackupPayloadWithKey(
+  key: CryptoKey,
   payloadJson: string,
+  saltBase64: string,
 ): Promise<EncryptedBackupFile> {
-  if (password.length < 4) {
-    throw new Error("Escolha uma senha de backup com pelo menos 4 caracteres.");
-  }
-  const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const key = await deriveBackupKey(password, salt);
   const sealed = await subtle().encrypt(
     {
       name: "AES-GCM",
@@ -352,10 +388,23 @@ export async function encryptBackupPayload(
   return {
     format: "bsp-chat-backup",
     version: 1,
-    salt: bytesToBase64(salt),
+    salt: saltBase64,
     iv: bytesToBase64(iv),
     data: bytesToBase64(new Uint8Array(sealed)),
   };
+}
+
+/** Cifra o JSON do backup com a senha. Sem a senha, o arquivo não abre. */
+export async function encryptBackupPayload(
+  password: string,
+  payloadJson: string,
+): Promise<EncryptedBackupFile> {
+  if (password.length < 4) {
+    throw new Error("Escolha uma senha de backup com pelo menos 4 caracteres.");
+  }
+  const salt = randomBytes(16);
+  const key = await deriveBackupKey(password, salt);
+  return encryptBackupPayloadWithKey(key, payloadJson, bytesToBase64(salt));
 }
 
 /** Abre um arquivo de backup com a senha (erro se a senha estiver errada). */

@@ -14,6 +14,8 @@
 import {
   decryptBackupPayload,
   encryptBackupPayload,
+  encryptBackupPayloadWithKey,
+  importBackupKey,
   type EncryptedBackupFile,
 } from "@/lib/chat-crypto";
 import {
@@ -32,6 +34,27 @@ export async function buildChatBackupFile(
   const data = await exportLocalBackupData(userId);
   const payloadJson = JSON.stringify(data);
   const encrypted = await encryptBackupPayload(password, payloadJson);
+  return {
+    fileName: CHAT_BACKUP_FILE_NAME,
+    content: JSON.stringify(encrypted, null, 2),
+  };
+}
+
+/**
+ * Monta o arquivo de backup cifrado com uma chave já derivada e um salt
+ * fixo (sincronização na conta): o arquivo tem exatamente o mesmo
+ * formato do backup local — num aparelho novo, a mesma senha abre o
+ * arquivo, sem precisar de nada guardado neste aparelho.
+ */
+export async function buildChatBackupFileWithKey(
+  keyBase64: string,
+  saltBase64: string,
+  userId: number,
+): Promise<{ fileName: string; content: string }> {
+  const data = await exportLocalBackupData(userId);
+  const payloadJson = JSON.stringify(data);
+  const key = await importBackupKey(keyBase64);
+  const encrypted = await encryptBackupPayloadWithKey(key, payloadJson, saltBase64);
   return {
     fileName: CHAT_BACKUP_FILE_NAME,
     content: JSON.stringify(encrypted, null, 2),

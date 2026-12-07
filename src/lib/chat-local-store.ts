@@ -417,4 +417,103 @@ export async function importLocalBackupData(data: ChatLocalBackupData): Promise<
   });
 }
 
+// ---------------------------------------------------------------------------
+// Sincronização do backup na conta (o backup sobe cifrado e desce num
+// aparelho novo ao logar). A chave derivada da senha fica guardada NESTE
+// aparelho, no mesmo IndexedDB onde já vive a chave privada da
+// identidade: quem tem acesso ao aparelho já tem tudo — a senha em si
+// nunca é guardada. O salt não é segredo e viaja junto com o arquivo.
+// ---------------------------------------------------------------------------
+
+export type BackupSyncSettings = {
+  enabled: boolean;
+  /** base64 do salt fixo do PBKDF2 (16 bytes). */
+  salt: string;
+  /** base64 da chave derivada da senha (32 bytes). */
+  keyBase64: string;
+  /** Quando a sincronização foi ativada neste aparelho. */
+  enabledAtMs: number;
+  /** Último envio para a conta (ms) ou null. */
+  lastUploadMs: number | null;
+  /** Tamanho do último envio (bytes) ou null. */
+  lastUploadBytes: number | null;
+};
+
+const BACKUP_SYNC_META_KEY = "backupSync";
+
+export async function getBackupSyncSettings(): Promise<BackupSyncSettings | null> {
+  try {
+    const row = await runInStore(
+      META_STORE,
+      "readonly",
+      (store) => store.get(BACKUP_SYNC_META_KEY),
+    );
+    const value = row as { value?: BackupSyncSettings } | undefined;
+    const settings = value?.value;
+    if (
+      !settings ||
+      settings.enabled !== true ||
+      typeof settings.salt !== "string" ||
+      typeof settings.keyBase64 !== "string"
+    ) {
+      return null;
+    }
+    return settings;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveBackupSyncSettings(
+  settings: BackupSyncSettings,
+): Promise<void> {
+  await runInStore(META_STORE, "readwrite", (store) =>
+    store.put({ key: BACKUP_SYNC_META_KEY, value: settings }),
+  );
+}
+
+export async function clearBackupSyncSettings(): Promise<void> {
+  try {
+    await runInStore(META_STORE, "readwrite", (store) =>
+      store.delete(BACKUP_SYNC_META_KEY),
+    );
+  } catch {
+    // Sem armazenamento: nada para limpar.
+  }
+}
+
+/** Tem alguma coisa neste aparelho para sincronizar (identidade, chaves ou histórico)? */
+export async function countLocalChatData(): Promise<{
+  threads: number;
+  keys: number;
+  attachments: number;
+  hasIdentity: boolean;
+}> {
+  try {
+    const [threads, keys, attachments, identity] = await runAllStores(async (db) => {
+      const [threadRows, keyRows, attachmentRows, metaRows] = await Promise.all([
+        getAllFrom<{ conversationId: number; messages: StoredChatMessage[] }>(
+          db,
+          THREADS_STORE,
+        ),
+        getAllFrom<StoredConversationKey>(db, KEYS_STORE),
+        getAllFrom<StoredAttachment>(db, ATTACHMENTS_STORE),
+        getAllFrom<{ key: string; value: StoredDeviceIdentity }>(db, META_STORE),
+      ]);
+      return [threadRows, keyRows, attachmentRows, metaRows] as const;
+    });
+    const withMessages = threads.filter(
+      (row) => Array.isArray(row.messages) && row.messages.length > 0,
+    ).length;
+    return {
+      threads: withMessages,
+      keys: keys.length,
+      attachments: attachments.length,
+      hasIdentity: identity.some((row) => row.key === "deviceIdentity"),
+    };
+  } catch {
+    return { threads: 0, keys: 0, attachments: 0, hasIdentity: false };
+  }
+}
+
 export type { ChatKeyEnvelope };

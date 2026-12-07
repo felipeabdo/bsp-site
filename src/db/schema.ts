@@ -529,6 +529,22 @@ export const chatKeyEnvelopes = pgTable(
 );
 
 /**
+ * Backup cifrado do chat, sincronizado pela conta: UM arquivo opaco por
+ * usuário (o mesmo formato do backup local — JSON cifrado com a senha
+ * que só a pessoa conhece), com o tamanho e a data do último envio.
+ * O servidor nunca vê a senha nem o conteúdo: sem a senha, o arquivo
+ * não abre. Só a versão mais recente é guardada.
+ */
+export const chatAccountBackups = pgTable("chat_account_backups", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  content: text("content").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/**
  * Pedido de chave: um aparelho que recebeu mensagens cifradas sem ter a
  * chave da conversa pede aqui; o aparelho da outra pessoa (que tem a
  * chave) responde criando o envelope e apagando o pedido.

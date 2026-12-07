@@ -18,6 +18,7 @@ import {
   chatArrangementShares,
   chatAttachmentChunks,
   chatAttachments,
+  chatAccountBackups,
   chatConversations,
   chatDeviceKeys,
   chatKeyEnvelopes,
@@ -459,6 +460,16 @@ export function ensureCommunicationsSchema(): Promise<void> {
           ON chat_key_requests (conversation_id, requester_device_id)`,
         `CREATE INDEX IF NOT EXISTS chat_key_requests_conversation_idx
           ON chat_key_requests (conversation_id)`,
+        // --- Sincronização do backup cifrado pela conta (2026-12-07): UM
+        // arquivo opaco por usuário (o mesmo formato do backup local),
+        // tamanho e data do último envio. O servidor nunca vê a senha nem
+        // o conteúdo; só a versão mais recente é guardada. ---
+        `CREATE TABLE IF NOT EXISTS chat_account_backups (
+          user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          content TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`,
       ];
       for (const statement of statements) {
         await db.execute(sql.raw(statement));
@@ -2596,6 +2607,68 @@ export async function listDeviceKeysForUser(
     .where(eq(chatDeviceKeys.userId, userId))
     .orderBy(desc(chatDeviceKeys.lastSeenAt));
   return rows.map((row) => ({ deviceId: row.deviceId, publicKeyJwk: row.publicKeyJwk }));
+}
+
+export type AccountBackupMeta = {
+  exists: boolean;
+  sizeBytes: number | null;
+  updatedAtMs: number | null;
+};
+
+/**
+ * Backup cifrado da conta (sincronização entre aparelhos): o conteúdo é
+ * um arquivo opaco — o servidor guarda e devolve sem abrir. Só o dono
+ * da conta lê e escreve o próprio backup.
+ */
+export async function getAccountBackupMeta(
+  userId: number,
+): Promise<AccountBackupMeta> {
+  await ensureCommunicationsSchema();
+  const [row] = await db
+    .select()
+    .from(chatAccountBackups)
+    .where(eq(chatAccountBackups.userId, userId))
+    .limit(1);
+  if (!row) return { exists: false, sizeBytes: null, updatedAtMs: null };
+  return {
+    exists: true,
+    sizeBytes: row.sizeBytes,
+    updatedAtMs: row.updatedAt.getTime(),
+  };
+}
+
+export async function getAccountBackupContent(userId: number): Promise<string | null> {
+  await ensureCommunicationsSchema();
+  const [row] = await db
+    .select({ content: chatAccountBackups.content })
+    .from(chatAccountBackups)
+    .where(eq(chatAccountBackups.userId, userId))
+    .limit(1);
+  return row?.content ?? null;
+}
+
+export async function saveAccountBackup(
+  userId: number,
+  content: string,
+): Promise<{ sizeBytes: number; updatedAtMs: number }> {
+  await ensureCommunicationsSchema();
+  const sizeBytes = Buffer.byteLength(content, "utf8");
+  const now = new Date();
+  await db
+    .insert(chatAccountBackups)
+    .values({ userId, content, sizeBytes, updatedAt: now })
+    .onConflictDoUpdate({
+      target: [chatAccountBackups.userId],
+      set: { content, sizeBytes, updatedAt: now },
+    });
+  return { sizeBytes, updatedAtMs: now.getTime() };
+}
+
+export async function deleteAccountBackup(userId: number): Promise<void> {
+  await ensureCommunicationsSchema();
+  await db
+    .delete(chatAccountBackups)
+    .where(eq(chatAccountBackups.userId, userId));
 }
 
 export type KeyEnvelopeView = {
