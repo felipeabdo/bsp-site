@@ -409,6 +409,9 @@ export default function ChatPanel({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiSearch, setEmojiSearch] = useState("");
   const [emojiTab, setEmojiTab] = useState<"emojis" | "bloco">("emojis");
+  /** Painel próprio de figurinhas (botão 🔱 no compositor). */
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [stickerSearch, setStickerSearch] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
   const [reactionFor, setReactionFor] = useState<number | null>(null);
   const [reactionAnchor, setReactionAnchor] = useState<{ top: number; placeAbove: boolean } | null>(null);
@@ -922,6 +925,7 @@ export default function ChatPanel({
   async function sendSticker(sticker: BspSticker) {
     if (!activeConversationId || sending) return;
     setEmojiOpen(false);
+    setStickerOpen(false);
     setSendError(null);
     setSending(true);
     try {
@@ -1015,6 +1019,7 @@ export default function ChatPanel({
     setReactionEmojiSearch("");
     setEmojiOpen(false);
     setAttachOpen(false);
+    setStickerOpen(false);
   }
 
   function closeReactionPicker() {
@@ -1197,6 +1202,17 @@ export default function ChatPanel({
         normalizeText("bloco").includes(term),
     );
   }, [emojiSearch]);
+
+  /** Figurinhas do painel próprio (busca própria, separada da de emojis). */
+  const panelStickers = useMemo(() => {
+    const term = normalizeText(stickerSearch);
+    if (!term) return BSP_STICKERS;
+    return BSP_STICKERS.filter(
+      (sticker) =>
+        normalizeText(sticker.name).includes(term) ||
+        normalizeText("bloco").includes(term),
+    );
+  }, [stickerSearch]);
 
   const reactionVisibleStickers = useMemo(() => {
     const term = normalizeText(reactionEmojiSearch);
@@ -1810,6 +1826,78 @@ export default function ChatPanel({
               <div className="relative border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
                 {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
 
+                {stickerOpen && (
+                  <div
+                    className="absolute bottom-full left-3 right-3 z-30 mb-2 max-h-80 overflow-y-auto rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4 sm:right-auto sm:w-96"
+                    role="dialog"
+                    aria-label="Figurinhas do bloco"
+                  >
+                    <div className="flex items-center gap-2">
+                      <StickerImg
+                        sticker={BSP_STICKERS[0]}
+                        alt=""
+                        className="h-8 w-8 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-extrabold">
+                          Figurinhas do bloco
+                        </p>
+                        <p className="truncate text-xs font-semibold text-tinta/60">
+                          Do manual de identidade visual
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStickerOpen(false)}
+                        aria-label="Fechar figurinhas"
+                        className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <input
+                      type="search"
+                      value={stickerSearch}
+                      onChange={(event) => setStickerSearch(event.target.value)}
+                      placeholder="Buscar figurinha…"
+                      aria-label="Buscar figurinha"
+                      className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                    />
+                    {panelStickers.length === 0 ? (
+                      <p className="p-3 text-sm font-semibold text-tinta/65">
+                        Nenhuma figurinha com esse nome.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="mt-3 grid grid-cols-3 gap-2">
+                          {panelStickers.map((sticker) => (
+                            <button
+                              key={sticker.id}
+                              type="button"
+                              title={sticker.name}
+                              aria-label={`Enviar figurinha ${sticker.name}`}
+                              onClick={() => void sendSticker(sticker)}
+                              className="flex flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                            >
+                              <StickerImg
+                                sticker={sticker}
+                                alt=""
+                                className="h-16 w-16 sm:h-20 sm:w-20"
+                              />
+                              <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                {sticker.name}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-2 text-xs font-semibold text-tinta/55">
+                          Tocar numa figurinha envia ela grande na conversa.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {emojiOpen && (
                   <div className="absolute bottom-full left-3 right-3 z-30 mb-2 max-h-80 overflow-y-auto rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4 sm:right-auto sm:w-96">
                     <div className="flex items-center gap-2">
@@ -1934,6 +2022,7 @@ export default function ChatPanel({
                       onClick={() => {
                         setAttachOpen(false);
                         setEmojiOpen(true);
+                        setStickerOpen(false);
                       }}
                       className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
                     >
@@ -1942,6 +2031,25 @@ export default function ChatPanel({
                         Emoji
                         <span className="block text-xs font-semibold text-tinta/60">
                           Inserir na mensagem
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachOpen(false);
+                        setEmojiOpen(false);
+                        setStickerOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
+                    >
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true">
+                        <StickerImg sticker={BSP_STICKERS[0]} alt="" className="h-6 w-6" />
+                      </span>
+                      <span>
+                        Figurinhas do bloco
+                        <span className="block text-xs font-semibold text-tinta/60">
+                          Tridente, surdo, Carnaval 2026 e mais
                         </span>
                       </span>
                     </button>
@@ -2039,6 +2147,7 @@ export default function ChatPanel({
                       onClick={() => {
                         setAttachOpen((value) => !value);
                         setEmojiOpen(false);
+                        setStickerOpen(false);
                       }}
                       aria-expanded={attachOpen}
                       aria-label="Anexar emoji, foto, vídeo ou estudo"
@@ -2052,6 +2161,7 @@ export default function ChatPanel({
                       onClick={() => {
                         setEmojiOpen((value) => !value);
                         setAttachOpen(false);
+                        setStickerOpen(false);
                       }}
                       aria-expanded={emojiOpen}
                       aria-label="Escolher emoji"
@@ -2059,6 +2169,27 @@ export default function ChatPanel({
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5"
                     >
                       😀
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStickerOpen((value) => !value);
+                        setEmojiOpen(false);
+                        setAttachOpen(false);
+                      }}
+                      aria-expanded={stickerOpen}
+                      aria-label="Figurinhas do bloco"
+                      title="Figurinhas do bloco"
+                      className={`flex h-11 min-w-0 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-extrabold text-white transition hover:-translate-y-0.5 sm:gap-1.5 sm:px-3 sm:text-sm ${
+                        stickerOpen ? "bg-lago" : "bg-sol"
+                      }`}
+                    >
+                      <StickerImg
+                        sticker={BSP_STICKERS[0]}
+                        alt=""
+                        className="h-5 w-5 shrink-0 sm:h-6 sm:w-6"
+                      />
+                      <span className="whitespace-nowrap">Figurinhas</span>
                     </button>
                   </div>
                   <div className="order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
