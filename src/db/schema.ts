@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   index,
@@ -398,4 +399,52 @@ export const chatArrangementShares = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("chat_arrangement_shares_conversation_idx").on(t.conversationId)],
+);
+
+/**
+ * Sincronização de figurinhas pessoais entre aparelhos do mesmo usuário:
+ * CAIXA DE CORREIO TEMPORÁRIA, não biblioteca do servidor.
+ *
+ * O pacote vive no servidor só até o outro aparelho baixar e confirmar
+ * (ou até expirar, 7 dias) — depois é apagado. Não há cópia permanente
+ * da coleção no servidor: a biblioteca continua no IndexedDB de cada
+ * aparelho. Um pacote por usuário (o envio novo substitui o anterior
+ * ainda não baixado).
+ */
+export const stickerSyncPackages = pgTable(
+  "sticker_sync_packages",
+  {
+    id: text("id").primaryKey(), // uuid gerado no servidor
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sourceDeviceId: text("source_device_id").notNull(),
+    stickerCount: integer("sticker_count").notNull(),
+    totalBytes: integer("total_bytes").notNull(),
+    status: text("status").notNull().default("ready"), // ready | claimed
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    expiresAt: timestamp("expires_at").notNull(),
+  },
+  (t) => [
+    index("sticker_sync_packages_user_idx").on(t.userId),
+    index("sticker_sync_packages_expires_idx").on(t.expiresAt),
+  ],
+);
+
+export const stickerSyncItems = pgTable(
+  "sticker_sync_items",
+  {
+    packageId: text("package_id")
+      .notNull()
+      .references(() => stickerSyncPackages.id, { onDelete: "cascade" }),
+    syncKey: text("sync_key").notNull(), // SHA-256 dos bytes: identidade da figurinha
+    name: text("name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    animated: boolean("animated").notNull().default(false),
+    source: text("source").notNull().default("importada"), // importada | criada
+    createdAtMs: bigint("created_at_ms", { mode: "number" }).notNull(),
+    data: text("data").notNull(), // base64 dos bytes originais (animação intacta)
+  },
+  (t) => [primaryKey({ columns: [t.packageId, t.syncKey] })],
 );

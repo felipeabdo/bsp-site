@@ -13,6 +13,14 @@
  *
  * Este módulo é só cliente (nunca importado pelo servidor). Não há
  * nenhuma rota de biblioteca pessoal: o servidor nunca vê a coleção.
+ *
+ * Sincronização entre aparelhos (2026-12-06): a coleção continua só no
+ * aparelho, mas o usuário pode "puxar" as figurinhas de um aparelho para
+ * o outro: o aparelho de origem manda o pacote para uma caixa de correio
+ * temporária no servidor (no máximo 7 dias), o outro aparelho baixa e
+ * confirma — e o pacote é apagado. Cada figurinha tem um `syncKey`
+ * (SHA-256 dos bytes): é a identidade dela na sincronização, para a
+ * mesclagem não duplicar o que já existe no aparelho de destino.
  */
 
 export const PERSONAL_STICKER_MAX_BYTES = 3 * 1024 * 1024;
@@ -38,6 +46,8 @@ export type PersonalSticker = {
   createdAt: number;
   /** GIF é animado por definição; WebP pode ser animado (tem quadro ANMF). */
   animated: boolean;
+  /** SHA-256 dos bytes: identidade estável para sincronizar sem duplicar. */
+  syncKey: string;
   blob: Blob;
 };
 
@@ -97,10 +107,176 @@ export async function detectAnimatedSticker(blob: Blob): Promise<boolean> {
 
 const DB_NAME = "bsp-personal-stickers";
 const STORE_NAME = "stickers";
+const DEVICE_ID_KEY = "bsp-sticker-device-id";
+const SYNCED_KEYS_KEY = "bsp-sticker-synced-keys";
+
+/** Identidade deste aparelho (criada uma vez, guardada no navegador). */
+export function getStickerDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing) return existing;
+    const id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `device-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+    localStorage.setItem(DEVICE_ID_KEY, id);
+    return id;
+  } catch {
+    return "device-desconhecido";
+  }
+}
+
+/** SHA-256 dos bytes, em hexadecimal: a identidade da figurinha no sync. */
+export async function computeStickerSyncKey(blob: Blob): Promise<string> {
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    // Sem WebCrypto: hash simples e determinístico (mesmo arquivo = mesma chave).
+    const bytes = new Uint8Array(await blob.slice(0, 1024 * 1024).arrayBuffer());
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < bytes.length; i += 1) {
+      h1 = Math.imul(h1 ^ bytes[i], 2654435761);
+      h2 = Math.imul(h2 ^ bytes[i], 1597334677);
+    }
+    const base = `${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}${blob.size.toString(16)}`;
+    return base.repeat(8).slice(0, 64);
+  }
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return blob.arrayBuffer().then((buffer) => {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  });
+}
+
+function base64ToBlob(data: string, mimeType: string): Blob {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType });
+}
+
+export type SyncedStickerItem = {
+  syncKey: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  animated: boolean;
+  source: PersonalStickerSource;
+  createdAtMs: number;
+  data: string;
+};
+
+/** Chaves das figurinhas que já foram enviadas (ou puxadas) na sincronização. */
+export function getSyncedStickerKeys(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SYNCED_KEYS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+/** Marca figurinhas como já sincronizadas (enviadas ou puxadas). */
+export function markStickersSynced(keys: string[]): void {
+  try {
+    const next = getSyncedStickerKeys();
+    for (const key of keys) next.add(key);
+    localStorage.setItem(SYNCED_KEYS_KEY, JSON.stringify([...next]));
+  } catch {
+    // Sem armazenamento local: a sincronização continua funcionando.
+  }
+}
+
+/** Monta o pacote de sincronização deste aparelho (bytes intactos). */
+export async function exportPersonalStickersForSync(): Promise<{
+  deviceId: string;
+  items: SyncedStickerItem[];
+}> {
+  const items = await listPersonalStickers();
+  const exported: SyncedStickerItem[] = [];
+  for (const item of items) {
+    const blob = await getPersonalStickerBlob(item.id);
+    if (!blob) continue;
+    exported.push({
+      syncKey: item.syncKey,
+      name: item.name,
+      mimeType: item.mimeType,
+      sizeBytes: item.sizeBytes,
+      animated: item.animated,
+      source: item.source,
+      createdAtMs: item.createdAt,
+      data: await blobToBase64(blob),
+    });
+  }
+  return { deviceId: getStickerDeviceId(), items: exported };
+}
+
+/**
+ * Mescla um pacote baixado na biblioteca deste aparelho, sem duplicar e
+ * sem apagar nada que só existe aqui: figurinha com o mesmo syncKey já
+ * existe e é pulada; nome igual com conteúdo diferente vira "Nome (2)".
+ */
+export async function mergeSyncedStickers(
+  items: SyncedStickerItem[],
+): Promise<{ added: number; skipped: number; renamed: number }> {
+  const existing = await listPersonalStickers();
+  const knownKeys = new Set(existing.map((item) => item.syncKey));
+  const usedNames = new Set(existing.map((item) => item.name.toLowerCase()));
+  let added = 0;
+  let skipped = 0;
+  let renamed = 0;
+  for (const item of items) {
+    if (knownKeys.has(item.syncKey)) {
+      skipped += 1;
+      continue;
+    }
+    const check = validateStickerFile({ type: item.mimeType, size: item.sizeBytes });
+    if (!check.ok) continue;
+    let name = item.name.trim().slice(0, 60) || "Minha figurinha";
+    if (usedNames.has(name.toLowerCase())) {
+      let n = 2;
+      while (usedNames.has(`${name} (${n})`.toLowerCase())) n += 1;
+      name = `${name} (${n})`;
+      renamed += 1;
+    }
+    usedNames.add(name.toLowerCase());
+    knownKeys.add(item.syncKey);
+    const blob = base64ToBlob(item.data, item.mimeType);
+    if (blob.size !== item.sizeBytes) continue;
+    const sticker: PersonalSticker = {
+      id:
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `local-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
+      name,
+      mimeType: item.mimeType,
+      sizeBytes: item.sizeBytes,
+      source: item.source,
+      createdAt: item.createdAtMs,
+      animated: item.animated,
+      syncKey: item.syncKey,
+      blob,
+    };
+    await txDone((store) => store.put(sticker));
+    added += 1;
+  }
+  return { added, skipped, renamed };
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, 2);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(STORE_NAME)) {
         request.result.createObjectStore(STORE_NAME, { keyPath: "id" });
@@ -143,6 +319,7 @@ export async function savePersonalSticker(input: {
     source: input.source,
     createdAt: Date.now(),
     animated,
+    syncKey: await computeStickerSyncKey(input.blob),
     blob: input.blob,
   };
   await txDone((store) => store.put(sticker));
@@ -153,6 +330,14 @@ export async function savePersonalSticker(input: {
 export async function listPersonalStickers(): Promise<PersonalSticker[]> {
   const all = await txDone((store) => store.getAll());
   const items = (all ?? []) as PersonalSticker[];
+  // Figurinhas salvas antes da sincronização não têm syncKey: calcula e
+  // guarda, para elas também poderem viajar para o outro aparelho.
+  for (const item of items) {
+    if (!item.syncKey && item.blob) {
+      item.syncKey = await computeStickerSyncKey(item.blob);
+      await txDone((store) => store.put(item));
+    }
+  }
   return items.sort((a, b) => b.createdAt - a.createdAt);
 }
 

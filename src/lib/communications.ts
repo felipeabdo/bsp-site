@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   and,
   asc,
@@ -22,6 +23,8 @@ import {
   musicCompositions,
   notificationRecipients,
   notifications,
+  stickerSyncItems,
+  stickerSyncPackages,
   users,
 } from "@/db/schema";
 import { INSTRUMENTS, normalizeSongArrangement, type SongArrangement } from "@/lib/music";
@@ -71,6 +74,17 @@ export const CHAT_VIDEO_MAX_BYTES = 15 * 1024 * 1024;
 export const CHAT_STICKER_MAX_BYTES = 3 * 1024 * 1024;
 export const CHAT_STICKER_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 export const CHAT_ATTACHMENT_CHUNK_BYTES = 512 * 1024;
+/**
+ * Sincronização de figurinhas pessoais entre aparelhos do mesmo usuário:
+ * o servidor é só uma CAIXA DE CORREIO TEMPORÁRIA. O pacote fica no
+ * servidor no máximo 7 dias, até o outro aparelho baixar e confirmar —
+ * depois é apagado e não sobra cópia da coleção no servidor. Um pacote
+ * por usuário; enviar de novo substitui o anterior ainda não baixado.
+ * Limites: no máximo 100 figurinhas e 20 MB por pacote.
+ */
+export const STICKER_SYNC_MAX_ITEMS = 100;
+export const STICKER_SYNC_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+export const STICKER_SYNC_TTL_DAYS = 7;
 export const CHAT_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 export const CHAT_VIDEO_MIME_TYPES = ["video/mp4", "video/webm", "video/quicktime"] as const;
 
@@ -332,6 +346,48 @@ export function ensureCommunicationsSchema(): Promise<void> {
         )`,
         `CREATE INDEX IF NOT EXISTS chat_arrangement_shares_conversation_idx
           ON chat_arrangement_shares (conversation_id)`,
+        // --- Sincronização de figurinhas pessoais: caixa de correio
+        // TEMPORÁRIA entre aparelhos do mesmo usuário. Não é biblioteca:
+        // o pacote expira em 7 dias e é apagado ao ser baixado+confirmado.
+        `CREATE TABLE IF NOT EXISTS sticker_sync_packages (
+          id TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          source_device_id TEXT NOT NULL,
+          sticker_count INTEGER NOT NULL,
+          total_bytes INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'ready',
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          expires_at TIMESTAMP NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS sticker_sync_packages_user_idx
+          ON sticker_sync_packages (user_id)`,
+        `CREATE INDEX IF NOT EXISTS sticker_sync_packages_expires_idx
+          ON sticker_sync_packages (expires_at)`,
+        `CREATE TABLE IF NOT EXISTS sticker_sync_items (
+          package_id TEXT NOT NULL REFERENCES sticker_sync_packages(id) ON DELETE CASCADE,
+          sync_key TEXT NOT NULL,
+          name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          animated BOOLEAN NOT NULL DEFAULT FALSE,
+          source TEXT NOT NULL DEFAULT 'importada',
+          created_at_ms BIGINT NOT NULL,
+          data TEXT NOT NULL,
+          PRIMARY KEY (package_id, sync_key)
+        )`,
+        // Correção: as primeiras criações usaram INTEGER para
+        // created_at_ms e o timestamp em ms estoura o int32.
+        `DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'sticker_sync_items'
+                AND column_name = 'created_at_ms'
+                AND data_type = 'integer'
+            ) THEN
+              ALTER TABLE sticker_sync_items ALTER COLUMN created_at_ms TYPE BIGINT;
+            END IF;
+          END $$`,
       ];
       for (const statement of statements) {
         await db.execute(sql.raw(statement));
@@ -1275,6 +1331,291 @@ export async function getChatAttachmentForParticipant(
     kind:
       attachment.kind === "video" ? "video" : attachment.kind === "sticker" ? "sticker" : "photo",
   };
+}
+
+// ---------------------------------------------------------------------------
+// Sincronização de figurinhas pessoais entre aparelhos (caixa de correio)
+// ---------------------------------------------------------------------------
+
+export type StickerSyncItemInput = {
+  syncKey: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  animated: boolean;
+  source: "importada" | "criada";
+  createdAtMs: number;
+  /** base64 dos bytes originais (animação preservada byte a byte). */
+  data: string;
+};
+
+export type StickerSyncStatus = {
+  hasPackage: boolean;
+  packageId: string | null;
+  stickerCount: number;
+  totalBytes: number;
+  createdAt: string | null;
+  expiresAt: string | null;
+  sourceDeviceId: string | null;
+  /** O pacote foi enviado por este aparelho (não há nada novo para puxar). */
+  fromThisDevice: boolean;
+};
+
+/** Apaga pacotes expirados (do usuário e, de carona, de todo mundo). */
+async function cleanupExpiredStickerSyncPackages(): Promise<void> {
+  await db.execute(
+    sql`DELETE FROM sticker_sync_packages WHERE expires_at < NOW() OR status = 'claimed'`,
+  );
+}
+
+function isStickerSyncMime(mimeType: string): boolean {
+  return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(mimeType);
+}
+
+function validSyncKey(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+/** Valida um item do pacote (tipo, tamanho, assinatura e base64 íntegro). */
+function validateSyncItem(raw: unknown): StickerSyncItemInput | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  if (!validSyncKey(item.syncKey)) return null;
+  const name = typeof item.name === "string" ? item.name.trim().slice(0, 60) : "";
+  if (!name) return null;
+  if (typeof item.mimeType !== "string" || !isStickerSyncMime(item.mimeType)) return null;
+  if (
+    !Number.isSafeInteger(item.sizeBytes) ||
+    (item.sizeBytes as number) < 1 ||
+    (item.sizeBytes as number) > CHAT_STICKER_MAX_BYTES
+  )
+    return null;
+  if (typeof item.data !== "string" || item.data.length < 1) return null;
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(item.data, "base64");
+  } catch {
+    return null;
+  }
+  if (bytes.length !== (item.sizeBytes as number)) return null;
+  if (!magicMatchesMime(item.mimeType, bytes.subarray(0, 16))) return null;
+  if (!Number.isSafeInteger(item.createdAtMs) || (item.createdAtMs as number) < 0) return null;
+  return {
+    syncKey: item.syncKey as string,
+    name,
+    mimeType: item.mimeType,
+    sizeBytes: item.sizeBytes as number,
+    animated: item.animated === true,
+    source: item.source === "criada" ? "criada" : "importada",
+    createdAtMs: item.createdAtMs as number,
+    data: item.data,
+  };
+}
+
+/** Estado da caixa de correio: há pacote esperando este usuário? */
+export async function getStickerSyncStatus(
+  userId: number,
+  deviceId: string,
+): Promise<StickerSyncStatus> {
+  await ensureCommunicationsSchema();
+  await cleanupExpiredStickerSyncPackages();
+  const [pkg] = await db
+    .select()
+    .from(stickerSyncPackages)
+    .where(eq(stickerSyncPackages.userId, userId))
+    .orderBy(desc(stickerSyncPackages.createdAt))
+    .limit(1);
+  if (!pkg) {
+    return {
+      hasPackage: false,
+      packageId: null,
+      stickerCount: 0,
+      totalBytes: 0,
+      createdAt: null,
+      expiresAt: null,
+      sourceDeviceId: null,
+      fromThisDevice: false,
+    };
+  }
+  return {
+    hasPackage: true,
+    packageId: pkg.id,
+    stickerCount: pkg.stickerCount,
+    totalBytes: pkg.totalBytes,
+    createdAt: pkg.createdAt.toISOString(),
+    expiresAt: pkg.expiresAt.toISOString(),
+    sourceDeviceId: pkg.sourceDeviceId,
+    fromThisDevice: pkg.sourceDeviceId === deviceId,
+  };
+}
+
+/**
+ * Envia a coleção deste aparelho para a caixa de correio: substitui
+ * qualquer pacote anterior ainda não baixado e expira em 7 dias.
+ */
+export async function uploadStickerSyncPackage(
+  userId: number,
+  input: { sourceDeviceId: string; items: unknown },
+): Promise<
+  | { ok: true; packageId: string; stickerCount: number; totalBytes: number; expiresAt: string }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureCommunicationsSchema();
+  await cleanupExpiredStickerSyncPackages();
+  const sourceDeviceId =
+    typeof input.sourceDeviceId === "string" && input.sourceDeviceId.trim()
+      ? input.sourceDeviceId.trim().slice(0, 80)
+      : null;
+  if (!sourceDeviceId) {
+    return { ok: false, status: 400, error: "Não consegui identificar este aparelho." };
+  }
+  if (!Array.isArray(input.items) || input.items.length < 1) {
+    return { ok: false, status: 400, error: "Você ainda não tem figurinhas para sincronizar." };
+  }
+  if (input.items.length > STICKER_SYNC_MAX_ITEMS) {
+    return {
+      ok: false,
+      status: 400,
+      error: `O pacote pode ter no máximo ${STICKER_SYNC_MAX_ITEMS} figurinhas.`,
+    };
+  }
+  const items: StickerSyncItemInput[] = [];
+  const seen = new Set<string>();
+  let totalBytes = 0;
+  for (const raw of input.items) {
+    const item = validateSyncItem(raw);
+    if (!item) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Uma figurinha do pacote está inválida. Tente de novo.",
+      };
+    }
+    if (seen.has(item.syncKey)) continue; // mesma figurinha duas vezes: manda uma só
+    seen.add(item.syncKey);
+    totalBytes += item.sizeBytes;
+    items.push(item);
+  }
+  if (totalBytes > STICKER_SYNC_MAX_TOTAL_BYTES) {
+    return {
+      ok: false,
+      status: 400,
+      error: "O pacote pode ter no máximo 20 MB no total. Apague algumas figurinhas e tente de novo.",
+    };
+  }
+  const packageId = randomUUID();
+  const expiresAt = new Date(Date.now() + STICKER_SYNC_TTL_DAYS * 86400_000);
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(stickerSyncPackages)
+      .where(eq(stickerSyncPackages.userId, userId));
+    await tx.insert(stickerSyncPackages).values({
+      id: packageId,
+      userId,
+      sourceDeviceId,
+      stickerCount: items.length,
+      totalBytes,
+      status: "ready",
+      expiresAt,
+    });
+    await tx.insert(stickerSyncItems).values(
+      items.map((item) => ({
+        packageId,
+        syncKey: item.syncKey,
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        animated: item.animated,
+        source: item.source,
+        createdAtMs: item.createdAtMs,
+        data: item.data,
+      })),
+    );
+  });
+  return {
+    ok: true,
+    packageId,
+    stickerCount: items.length,
+    totalBytes,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+/** Baixa o pacote esperando (só o dono; não apaga — a confirmação apaga). */
+export async function downloadStickerSyncPackage(
+  userId: number,
+): Promise<
+  | { ok: true; package: { packageId: string; items: StickerSyncItemInput[]; expiresAt: string } }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureCommunicationsSchema();
+  await cleanupExpiredStickerSyncPackages();
+  const [pkg] = await db
+    .select()
+    .from(stickerSyncPackages)
+    .where(eq(stickerSyncPackages.userId, userId))
+    .orderBy(desc(stickerSyncPackages.createdAt))
+    .limit(1);
+  if (!pkg) {
+    return { ok: false, status: 404, error: "Nenhuma figurinha esperando para sincronizar." };
+  }
+  const rows = await db
+    .select()
+    .from(stickerSyncItems)
+    .where(eq(stickerSyncItems.packageId, pkg.id))
+    .orderBy(asc(stickerSyncItems.createdAtMs));
+  return {
+    ok: true,
+    package: {
+      packageId: pkg.id,
+      expiresAt: pkg.expiresAt.toISOString(),
+      items: rows.map((row) => ({
+        syncKey: row.syncKey,
+        name: row.name,
+        mimeType: row.mimeType,
+        sizeBytes: row.sizeBytes,
+        animated: row.animated,
+        source: row.source === "criada" ? ("criada" as const) : ("importada" as const),
+        createdAtMs: row.createdAtMs,
+        data: row.data,
+      })),
+    },
+  };
+}
+
+/**
+ * Confirma que o outro aparelho baixou e guardou o pacote: a caixa de
+ * correio é esvaziada na hora, sem deixar cópia da coleção no servidor.
+ */
+export async function confirmStickerSyncPackage(
+  userId: number,
+  packageId: string,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  await ensureCommunicationsSchema();
+  const [pkg] = await db
+    .select()
+    .from(stickerSyncPackages)
+    .where(eq(stickerSyncPackages.id, packageId))
+    .limit(1);
+  if (!pkg) return { ok: true }; // já apagado/expirado: nada a confirmar
+  if (pkg.userId !== userId) {
+    return { ok: false, status: 403, error: "Esse pacote não é seu." };
+  }
+  await db.delete(stickerSyncPackages).where(eq(stickerSyncPackages.id, packageId));
+  return { ok: true };
+}
+
+/** Cancela o envio: apaga o pacote antes de qualquer aparelho baixar. */
+export async function cancelStickerSyncPackage(
+  userId: number,
+): Promise<{ ok: true; cancelled: boolean }> {
+  await ensureCommunicationsSchema();
+  await cleanupExpiredStickerSyncPackages();
+  const deleted = await db
+    .delete(stickerSyncPackages)
+    .where(eq(stickerSyncPackages.userId, userId))
+    .returning({ id: stickerSyncPackages.id });
+  return { ok: true, cancelled: deleted.length > 0 };
 }
 
 // ---------------------------------------------------------------------------

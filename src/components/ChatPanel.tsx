@@ -12,13 +12,27 @@ import {
 import StickerCreator from "@/components/StickerCreator";
 import {
   deletePersonalSticker,
+  exportPersonalStickersForSync,
   getPersonalStickerBlob,
+  getStickerDeviceId,
+  getSyncedStickerKeys,
   listPersonalStickers,
+  markStickersSynced,
+  mergeSyncedStickers,
   personalStickerNameFromFile,
   savePersonalSticker,
   validateStickerFile,
   type PersonalSticker,
 } from "@/lib/personal-stickers";
+import {
+  cancelStickerSyncPackage,
+  confirmStickerSyncPackage,
+  downloadStickerSyncPackage,
+  formatSyncExpiry,
+  getStickerSyncStatus,
+  uploadStickerSyncPackage,
+  type StickerSyncStatus,
+} from "@/lib/sticker-sync";
 
 type Person = {
   id: number;
@@ -429,6 +443,15 @@ export default function ChatPanel({
   const [personalUrls, setPersonalUrls] = useState<Record<string, string>>({});
   const [personalLoading, setPersonalLoading] = useState(false);
   const [personalNote, setPersonalNote] = useState<string | null>(null);
+  /**
+   * Sincronização entre aparelhos: o servidor é só uma caixa de correio
+   * temporária (no máximo 7 dias). `syncStatus` diz se há pacote esperando;
+   * `syncedKeys` diz quais figurinhas locais já viajaram (ou chegaram).
+   */
+  const [syncStatus, setSyncStatus] = useState<StickerSyncStatus | null>(null);
+  const [syncedKeys, setSyncedKeys] = useState<Set<string>>(new Set());
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<string | null>(null);
   /** Prévia da figurinha externa que está sendo importada. */
   const [importPreview, setImportPreview] = useState<{
     file: File;
@@ -1002,6 +1025,99 @@ export default function ChatPanel({
       setPersonalLoading(false);
     }
   }, []);
+
+  /** Estado da caixa de correio de sincronização deste usuário. */
+  const refreshSyncStatus = useCallback(async () => {
+    try {
+      const status = await getStickerSyncStatus(getStickerDeviceId());
+      setSyncStatus(status);
+      setSyncedKeys(getSyncedStickerKeys());
+    } catch {
+      setSyncStatus(null);
+    }
+  }, []);
+
+  /**
+   * Envia a coleção deste aparelho para a caixa de correio: o outro
+   * aparelho puxa de lá e o pacote some. Expira em 7 dias se ninguém baixar.
+   */
+  async function sendSyncPackage() {
+    if (syncBusy) return;
+    setSyncBusy(true);
+    setSyncProgress("Preparando suas figurinhas…");
+    setPersonalNote(null);
+    try {
+      const exported = await exportPersonalStickersForSync();
+      if (exported.items.length === 0) {
+        setPersonalNote("Você ainda não tem figurinhas para sincronizar.");
+        return;
+      }
+      setSyncProgress(`Enviando ${exported.items.length} figurinha(s)…`);
+      const result = await uploadStickerSyncPackage(exported);
+      markStickersSynced(exported.items.map((item) => item.syncKey));
+      await refreshSyncStatus();
+      setPersonalNote(
+        `Pacote enviado: ${result.stickerCount} figurinha(s) esperando seus outros aparelhos por até 7 dias.`,
+      );
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui enviar suas figurinhas.",
+      );
+    } finally {
+      setSyncBusy(false);
+      setSyncProgress(null);
+    }
+  }
+
+  /**
+   * Puxa o pacote do outro aparelho: mescla sem duplicar nem apagar o que
+   * só existe aqui, e confirma — aí o servidor apaga o pacote na hora.
+   */
+  async function pullSyncPackage() {
+    if (syncBusy) return;
+    setSyncBusy(true);
+    setSyncProgress("Baixando suas figurinhas…");
+    setPersonalNote(null);
+    try {
+      const pkg = await downloadStickerSyncPackage();
+      const merged = await mergeSyncedStickers(pkg.items);
+      await confirmStickerSyncPackage(pkg.packageId);
+      markStickersSynced(pkg.items.map((item) => item.syncKey));
+      await refreshPersonalStickers();
+      await refreshSyncStatus();
+      setPersonalNote(
+        merged.added > 0
+          ? `Pronto: ${merged.added} figurinha(s) chegaram neste aparelho${
+              merged.skipped > 0 ? ` (${merged.skipped} já estavam aqui)` : ""
+            }.`
+          : "Tudo já estava neste aparelho — nada duplicado.",
+      );
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui puxar suas figurinhas.",
+      );
+    } finally {
+      setSyncBusy(false);
+      setSyncProgress(null);
+    }
+  }
+
+  /** Cancela o envio: apaga o pacote do servidor antes de alguém baixar. */
+  async function cancelSyncPackage() {
+    if (syncBusy) return;
+    setSyncBusy(true);
+    try {
+      await cancelStickerSyncPackage();
+      await refreshSyncStatus();
+      setPersonalNote("Envio cancelado: o pacote foi apagado do servidor.");
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui cancelar o envio.",
+      );
+    } finally {
+      setSyncBusy(false);
+    }
+  }
 
   // A biblioteca é carregada quando a pessoa abre a aba "Minhas
   // figurinhas" (ou reabre o painel já nela) — carregar em efeito
@@ -2158,6 +2274,7 @@ export default function ChatPanel({
                         onClick={() => {
                           setStickerTab("minhas");
                           void refreshPersonalStickers();
+                          void refreshSyncStatus();
                         }}
                         className={`min-w-0 flex-1 truncate rounded-full px-3 py-2 text-sm font-extrabold ${
                           stickerTab === "minhas" ? "bg-lago text-creme" : "text-tinta"
@@ -2192,6 +2309,74 @@ export default function ChatPanel({
                         >
                           ✏️ Criar figurinha
                         </button>
+                      </div>
+                    )}
+                    {stickerTab === "minhas" && (
+                      <div className="mt-3 rounded-2xl border border-[#0E2E3E]/12 bg-creme p-3">
+                        <p className="text-sm font-extrabold">
+                          🔄 Sincronizar com meus outros aparelhos
+                        </p>
+                        {syncProgress ? (
+                          <p className="mt-1 text-xs font-semibold text-tinta/65">
+                            {syncProgress}
+                          </p>
+                        ) : syncStatus?.hasPackage && !syncStatus.fromThisDevice ? (
+                          <>
+                            <p className="mt-1 text-xs font-semibold text-tinta/65">
+                              📲 {syncStatus.stickerCount} figurinha(s) esperando de
+                              outro aparelho · expira em{" "}
+                              {formatSyncExpiry(syncStatus.expiresAt)}.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => void pullSyncPackage()}
+                              disabled={syncBusy}
+                              className="mt-2 w-full truncate rounded-full bg-sol px-3 py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
+                            >
+                              Puxar figurinhas
+                            </button>
+                          </>
+                        ) : syncStatus?.hasPackage && syncStatus.fromThisDevice ? (
+                          <>
+                            <p className="mt-1 text-xs font-semibold text-tinta/65">
+                              Pacote enviado, esperando outro aparelho baixar · expira
+                              em {formatSyncExpiry(syncStatus.expiresAt)}.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => void cancelSyncPackage()}
+                              disabled={syncBusy}
+                              className="mt-2 w-full truncate rounded-full border border-[#0E2E3E]/20 px-3 py-2.5 text-sm font-extrabold disabled:opacity-50"
+                            >
+                              Cancelar envio
+                            </button>
+                          </>
+                        ) : personalStickers.some(
+                            (sticker) => !syncedKeys.has(sticker.syncKey),
+                          ) ? (
+                          <>
+                            <p className="mt-1 text-xs font-semibold text-tinta/65">
+                              Você tem figurinhas novas neste aparelho.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => void sendSyncPackage()}
+                              disabled={syncBusy || personalStickers.length === 0}
+                              className="mt-2 w-full truncate rounded-full bg-lago px-3 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
+                            >
+                              Enviar para meus outros aparelhos
+                            </button>
+                          </>
+                        ) : (
+                          <p className="mt-1 text-xs font-semibold text-tinta/65">
+                            ✓ Sincronizado neste aparelho — nada novo para enviar.
+                          </p>
+                        )}
+                        <p className="mt-2 text-[0.65rem] font-semibold leading-relaxed text-tinta/55">
+                          O servidor só segura o pacote por até 7 dias e apaga
+                          depois que o outro aparelho baixa. Sua coleção continua
+                          guardada neste aparelho.
+                        </p>
                       </div>
                     )}
                     {stickerTab === "minhas" && (
@@ -2515,7 +2700,10 @@ export default function ChatPanel({
                         setAttachOpen(false);
                         setEmojiOpen(false);
                         setStickerOpen(true);
-                        if (stickerTab === "minhas") void refreshPersonalStickers();
+                        if (stickerTab === "minhas") {
+                          void refreshPersonalStickers();
+                          void refreshSyncStatus();
+                        }
                       }}
                       className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
                     >
@@ -2678,7 +2866,10 @@ export default function ChatPanel({
                         setStickerOpen(next);
                         setEmojiOpen(false);
                         setAttachOpen(false);
-                        if (next && stickerTab === "minhas") void refreshPersonalStickers();
+                        if (next && stickerTab === "minhas") {
+                          void refreshPersonalStickers();
+                          void refreshSyncStatus();
+                        }
                       }}
                       aria-expanded={stickerOpen}
                       aria-label="Figurinhas"

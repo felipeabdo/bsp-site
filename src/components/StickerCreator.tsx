@@ -46,6 +46,14 @@ function colorDistance(a: number, b: number, c: number, r: number, g: number, bl
   return Math.sqrt(dr * dr + dg * dg + db * db);
 }
 
+// A galeria do Android às vezes devolve a foto sem tipo MIME: aceita
+// pela extensão e deixa o decodificador confirmar se abre ou não.
+function isProbablyImageFile(f: File): boolean {
+  if (f.type.startsWith("image/")) return true;
+  if (f.type === "" && /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(f.name)) return true;
+  return false;
+}
+
 export default function StickerCreator({
   file,
   onClose,
@@ -62,13 +70,16 @@ export default function StickerCreator({
 }) {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   // A foto de entrada vale para o criador inteiro (não muda depois de
-  // montado): validar o tipo aqui, no state inicial, evita setState
-  // dentro de efeito.
+  // montado, salvo por "Escolher outra foto"): validar o tipo aqui, no
+  // state inicial, evita setState dentro de efeito.
+  const [currentFile, setCurrentFile] = useState(file);
   const [loadError, setLoadError] = useState<string | null>(() =>
-    file.type.startsWith("image/")
+    isProbablyImageFile(file)
       ? null
       : "Escolha uma foto para criar a figurinha.",
   );
+  // Carregando = sem imagem e sem erro: derivado, sem state extra.
+  const loading = img === null && loadError === null;
   const [name, setName] = useState(() => personalStickerNameFromFile(file.name));
   const [zoom, setZoom] = useState(1);
   const [rotate, setRotate] = useState(0);
@@ -94,8 +105,13 @@ export default function StickerCreator({
   const [error, setError] = useState<string | null>(null);
 
   const previewRef = useRef<HTMLCanvasElement>(null);
+  const pickAnotherInputRef = useRef<HTMLInputElement>(null);
   const baseRef = useRef<ImageData | null>(null);
-  const maskRef = useRef<Uint8Array>(new Uint8Array(SIZE * SIZE).fill(1));
+  // A máscara vive na escala 0–255 (0 = transparente, 255 = opaco): a
+  // composição multiplica o alfa da foto por mask/255. Preencher com 1
+  // deixava a foto com alfa 1/255 — invisível. Era esse o bug do canvas
+  // vazio: a foto carregava e era desenhada, mas transparente.
+  const maskRef = useRef<Uint8Array>(new Uint8Array(SIZE * SIZE).fill(255));
   const composedRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragMode>(null);
   const strokeRef = useRef<Stroke | null>(null);
@@ -132,7 +148,8 @@ export default function StickerCreator({
     ctx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
     ctx.restore();
     baseRef.current = ctx.getImageData(0, 0, SIZE, SIZE);
-    maskRef.current = new Uint8Array(SIZE * SIZE).fill(1);
+    // Máscara zerada no sentido de "tudo visível": 255 = opaco.
+    maskRef.current = new Uint8Array(SIZE * SIZE).fill(255);
     // Não mexe em bgRemoved aqui: este helper roda dentro de efeito e
     // setState em efeito é proibido pelo lint. Quem muda o recorte
     // (sliders/botões) ou troca a foto reseta bgRemoved no manipulador.
@@ -239,16 +256,32 @@ export default function StickerCreator({
     renderPreview();
   }, [rebuildComposed, renderPreview]);
 
+  // O canvas de prévia pode montar depois da imagem já ter carregado
+  // (por exemplo, ao sair do estado de erro): redesenha ao montar.
+  const previewCanvasRef = useCallback(
+    (el: HTMLCanvasElement | null) => {
+      previewRef.current = el;
+      if (el && baseRef.current) refresh();
+    },
+    [refresh],
+  );
+
   // --- carrega a foto -------------------------------------------------------
   useEffect(() => {
     // O criador aceita qualquer foto (até foto grande da câmera): a saída
     // é sempre 512×512, então o limite de 3 MB da figurinha pronta não
     // se aplica à foto de entrada — só o tipo importa aqui (validado no
     // state inicial de loadError).
-    if (!file.type.startsWith("image/")) return;
-    const url = URL.createObjectURL(file);
+    if (!isProbablyImageFile(currentFile)) return;
+    const url = URL.createObjectURL(currentFile);
     const image = new Image();
     image.onload = () => {
+      // SVG sem dimensões (e arquivos que "abrem" sem tamanho) passavam
+      // pelo onload e desenhavam nada: trata como erro claro.
+      if (!image.naturalWidth || !image.naturalHeight) {
+        setLoadError("Não consegui ler essa imagem. Tente outra foto.");
+        return;
+      }
       setImg(image);
       setLoadError(null);
       setBgRemoved(false);
@@ -256,7 +289,26 @@ export default function StickerCreator({
     image.onerror = () => setLoadError("Não consegui abrir essa imagem. Tente outra foto.");
     image.src = url;
     return () => URL.revokeObjectURL(url);
-  }, [file]);
+  }, [currentFile]);
+
+  function pickAnotherPhoto() {
+    pickAnotherInputRef.current?.click();
+  }
+
+  function onPickAnotherFile(chosen: File | undefined) {
+    if (!chosen) return;
+    if (!isProbablyImageFile(chosen)) {
+      setLoadError("Escolha uma foto (JPG, PNG, WebP ou GIF).");
+      return;
+    }
+    baseRef.current = null;
+    maskRef.current = new Uint8Array(SIZE * SIZE).fill(255);
+    setImg(null);
+    setLoadError(null);
+    setBgRemoved(false);
+    setName(personalStickerNameFromFile(chosen.name));
+    setCurrentFile(chosen);
+  }
 
   // Recorte muda -> redesenha a base (e zera a máscara: remova o fundo depois).
   useEffect(() => {
@@ -353,7 +405,7 @@ export default function StickerCreator({
   }
 
   function resetBackground() {
-    maskRef.current = new Uint8Array(SIZE * SIZE).fill(1);
+    maskRef.current = new Uint8Array(SIZE * SIZE).fill(255);
     setBgRemoved(false);
     refresh();
   }
@@ -527,14 +579,35 @@ export default function StickerCreator({
           </button>
         </div>
 
+        <input
+          ref={pickAnotherInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          className="hidden"
+          aria-label="Escolher outra foto para criar figurinha"
+          onChange={(event) => {
+            onPickAnotherFile(event.target.files?.[0]);
+            event.target.value = "";
+          }}
+        />
+
         {loadError ? (
-          <p className="mt-4 rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-600">{loadError}</p>
+          <div className="mt-4">
+            <p className="rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-600">{loadError}</p>
+            <button
+              type="button"
+              onClick={pickAnotherPhoto}
+              className="mt-3 w-full rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme"
+            >
+              Escolher outra foto
+            </button>
+          </div>
         ) : (
           <>
             <div className="mt-3 flex justify-center">
               <div className="w-full max-w-[320px] rounded-2xl border border-[#0E2E3E]/15 p-1.5" style={CHECKER_STYLE}>
                 <canvas
-                  ref={previewRef}
+                  ref={previewCanvasRef}
                   width={SIZE}
                   height={SIZE}
                   aria-label="Prévia da figurinha"
@@ -546,6 +619,9 @@ export default function StickerCreator({
                 />
               </div>
             </div>
+            {loading && (
+              <p className="mt-2 text-center text-sm font-bold text-tinta/70">Carregando foto…</p>
+            )}
             <p className="mt-2 text-center text-xs font-semibold text-tinta/60">
               {brushMode === "erase"
                 ? "Pincel apagar: passe sobre o que deve sumir."
