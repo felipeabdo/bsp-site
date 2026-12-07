@@ -97,9 +97,37 @@ export const STICKER_SYNC_MAX_ITEMS = 100;
 export const STICKER_SYNC_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 export const STICKER_SYNC_TTL_DAYS = 7;
 export const CHAT_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
-export const CHAT_VIDEO_MIME_TYPES = ["video/mp4", "video/webm", "video/quicktime"] as const;
-/** Saídas do MediaRecorder para voz: Chrome/Android (webm/opus), Safari (mp4/aac), Firefox (ogg/opus). */
-export const CHAT_AUDIO_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
+export const CHAT_VIDEO_MIME_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/3gpp", "video/x-matroska"] as const;
+/**
+ * Saídas do MediaRecorder para voz, em qualquer aparelho/navegador:
+ * Chrome/Android e Chrome no PC (webm/opus), Safari/iPhone (mp4/aac),
+ * Firefox (ogg/opus); alguns aparelhos/navegadores declaram 3GP, M4A,
+ * WAV, MP3, FLAC ou AAC. O que vale é o conteúdo real (assinatura do
+ * arquivo); o MIME declarado só diz qual deles esperar.
+ */
+export const CHAT_AUDIO_MIME_TYPES = [
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/3gpp",
+  "audio/3gpp2",
+  "audio/x-m4a",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/mpeg",
+  "audio/flac",
+  "audio/aac",
+] as const;
+
+/**
+ * Normaliza um MIME declarado: tira parâmetros (";codecs=opus", que o
+ * MediaRecorder inclui — ex. "audio/webm;codecs=opus" vira "audio/webm"),
+ * minúsculas e espaços. O tipo base é o que as listas aceitam; o conteúdo
+ * real continua sendo conferido pela assinatura do arquivo.
+ */
+export function normalizeMimeType(mimeType: string): string {
+  return mimeType.split(";")[0].trim().toLowerCase();
+}
 
 export const CATEGORIES = ["fundador", "atual", "ex"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -2075,12 +2103,13 @@ function attachmentKindForMime(
   mimeType: string,
   purpose: "media" | "sticker",
 ): "photo" | "video" | "sticker" | "audio" | null {
+  const base = normalizeMimeType(mimeType);
   if (purpose === "sticker") {
-    return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(mimeType) ? "sticker" : null;
+    return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(base) ? "sticker" : null;
   }
-  if ((CHAT_PHOTO_MIME_TYPES as readonly string[]).includes(mimeType)) return "photo";
-  if ((CHAT_VIDEO_MIME_TYPES as readonly string[]).includes(mimeType)) return "video";
-  if ((CHAT_AUDIO_MIME_TYPES as readonly string[]).includes(mimeType)) return "audio";
+  if ((CHAT_PHOTO_MIME_TYPES as readonly string[]).includes(base)) return "photo";
+  if ((CHAT_VIDEO_MIME_TYPES as readonly string[]).includes(base)) return "video";
+  if ((CHAT_AUDIO_MIME_TYPES as readonly string[]).includes(base)) return "audio";
   return null;
 }
 
@@ -2095,7 +2124,10 @@ export async function initChatAttachment(
   const purpose = input.purpose === "sticker" ? "sticker" : "media";
   // Pedaços já cifrados no aparelho: o servidor guarda bytes opacos.
   const encrypted = input.encrypted === true;
-  const kind = attachmentKindForMime(input.mimeType, purpose);
+  // Normaliza o MIME declarado ("audio/webm;codecs=opus" → "audio/webm"):
+  // o navegador inclui os codecs, e o que fica guardado é o tipo base.
+  const mimeType = normalizeMimeType(input.mimeType);
+  const kind = attachmentKindForMime(mimeType, purpose);
   if (!kind) {
     return {
       ok: false,
@@ -2103,7 +2135,7 @@ export async function initChatAttachment(
       error:
         purpose === "sticker"
           ? "Formato não aceito como figurinha. Use GIF, PNG, JPG ou WebP."
-          : "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, vídeo MP4, WebM ou MOV, ou áudio WebM, MP4 ou Ogg.",
+          : "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, vídeo MP4, WebM, MOV ou 3GP, ou áudio WebM, MP4, Ogg, M4A, 3GP, WAV, MP3, FLAC ou AAC.",
     };
   }
   const maxBytes =
@@ -2167,7 +2199,7 @@ export async function initChatAttachment(
       conversationId,
       uploaderId,
       kind,
-      mimeType: input.mimeType,
+      mimeType,
       fileName,
       sizeBytes: input.sizeBytes,
       chunkCount,
@@ -2238,7 +2270,8 @@ export async function uploadChatAttachmentChunk(
 function magicMatchesMime(mimeType: string, head: Buffer): boolean {
   const ascii = (start: number, length: number) =>
     head.subarray(start, start + length).toString("ascii");
-  switch (mimeType) {
+  // O MIME pode vir com parâmetros ("audio/webm;codecs=opus"): vale o tipo base.
+  switch (normalizeMimeType(mimeType)) {
     case "image/jpeg":
       return head[0] === 0xff && head[1] === 0xd8;
     case "image/png":
@@ -2248,16 +2281,33 @@ function magicMatchesMime(mimeType: string, head: Buffer): boolean {
     case "image/gif":
       return ascii(0, 4) === "GIF8";
     case "video/webm":
+    case "video/x-matroska":
       return head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
     case "video/mp4":
     case "video/quicktime":
+    case "video/3gpp":
       return ascii(4, 4) === "ftyp";
     case "audio/webm":
       return head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
     case "audio/mp4":
+    case "audio/3gpp":
+    case "audio/3gpp2":
+    case "audio/x-m4a":
       return ascii(4, 4) === "ftyp";
     case "audio/ogg":
       return ascii(0, 4) === "OggS";
+    case "audio/wav":
+    case "audio/x-wav":
+      return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE";
+    case "audio/mpeg":
+      // MP3: ID3 ou sincronia de quadro (bits de "layer" != 00, que é
+      // reservado no MP3 — é o que distingue do quadro ADTS do AAC).
+      return ascii(0, 3) === "ID3" || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0 && (head[1] & 0x06) !== 0x00);
+    case "audio/flac":
+      return ascii(0, 4) === "fLaC";
+    case "audio/aac":
+      // AAC puro (ADTS): sincronia 0xFFF no início do quadro.
+      return head[0] === 0xff && (head[1] & 0xf6) === 0xf0;
     default:
       return false;
   }
@@ -2453,7 +2503,7 @@ async function cleanupExpiredStickerSyncPackages(): Promise<void> {
 }
 
 function isStickerSyncMime(mimeType: string): boolean {
-  return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(mimeType);
+  return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(normalizeMimeType(mimeType));
 }
 
 function validSyncKey(value: unknown): value is string {
@@ -2487,7 +2537,7 @@ function validateSyncItem(raw: unknown): StickerSyncItemInput | null {
   return {
     syncKey: item.syncKey as string,
     name,
-    mimeType: item.mimeType,
+    mimeType: normalizeMimeType(item.mimeType),
     sizeBytes: item.sizeBytes as number,
     animated: item.animated === true,
     source: item.source === "criada" ? "criada" : "importada",

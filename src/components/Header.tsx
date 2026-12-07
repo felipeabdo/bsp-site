@@ -79,7 +79,7 @@ export default function Header({ user }: { user: HeaderUser }) {
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth >= 1181) setOpen(false);
+      if (window.innerWidth >= 1024) setOpen(false);
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -120,21 +120,21 @@ export default function Header({ user }: { user: HeaderUser }) {
           scrolled ? "border-[#0E2E3E] bg-creme/92 shadow-[0_6px_30px_-12px_rgba(14,46,62,0.28)] backdrop-blur-md" : "bg-creme"
         }`}
       >
-        <div className="container-bsp flex min-w-0 h-[4.5rem] items-center justify-between gap-2 px-3 sm:h-20 sm:gap-4 sm:px-8">
+        <div className="header-bar container-bsp flex min-w-0 h-[4.5rem] items-center justify-between gap-2 px-3 sm:h-20 sm:gap-4 sm:px-8">
           <Link href="/" className="group flex shrink-0 items-center gap-2 sm:gap-3" aria-label={`${SITE.name} — início`}>
             <LogoMark className="header-logo-mark h-11 w-11 text-sol transition-transform duration-300 group-hover:scale-105" />
             <Wordmark className="header-logo-wordmark h-12 w-[78px] text-lago sm:h-14 sm:w-[92px]" />
           </Link>
 
-          <div className="mobile-current-page min-[1181px]:hidden" aria-label={`Página atual: ${currentPageLabel}`}>
+          <div className="mobile-current-page min-[1024px]:hidden" aria-label={`Página atual: ${currentPageLabel}`}>
             <span className="mobile-current-page__dot" aria-hidden="true" />
             <span key={pathname} className="mobile-current-page__label">{currentPageLabel}</span>
           </div>
 
-          <nav className="hidden items-center gap-1 min-[1181px]:flex" aria-label="Principal">
+          <nav className="header-nav hidden min-w-0 flex-1 items-center justify-center gap-0.5 min-[1024px]:flex" aria-label="Principal">
             {user ? (
               <>
-                <Link href="/area-integrante" aria-current={isActive("/area-integrante") ? "page" : undefined} className="relative rounded-full bg-lago px-4 py-2 text-[0.9rem] font-extrabold text-creme">
+                <Link href="/area-integrante" aria-current={isActive("/area-integrante") ? "page" : undefined} className="header-nav-link relative shrink-0 whitespace-nowrap rounded-full bg-lago font-extrabold text-creme">
                   Área do Integrante
                 </Link>
                 <ChatNavLink active={isActive("/conversas")} />
@@ -144,7 +144,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive(item.href) ? "page" : undefined}
-                className={`relative rounded-full px-3 py-2 text-[0.9rem] font-extrabold transition-colors 2xl:px-4 2xl:text-[0.95rem] ${
+                className={`header-nav-link relative shrink-0 whitespace-nowrap rounded-full font-extrabold transition-colors ${
                   isActive(item.href) ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-600"
                 }`}
               >
@@ -193,7 +193,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                 )}
               </div>
             ) : (
-              <Link href="/entrar" className="header-entry-btn hidden min-[1181px]:inline-flex" aria-label="Área do Integrante">
+              <Link href="/entrar" className="header-entry-btn hidden shrink-0 whitespace-nowrap min-[1024px]:inline-flex" aria-label="Área do Integrante">
                 <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[1.15em] w-[1.15em]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="8" r="4" />
                   <path d="M4.5 21a7.5 7.5 0 0 1 15 0" />
@@ -205,7 +205,7 @@ export default function Header({ user }: { user: HeaderUser }) {
             <button
               ref={openerRef}
               onClick={() => setOpen(true)}
-              className="header-burger min-[1181px]:hidden"
+              className="header-burger min-[1024px]:hidden"
               aria-label="Abrir menu"
               aria-expanded={open}
               aria-controls="mobile-navigation-menu"
@@ -230,7 +230,7 @@ export default function Header({ user }: { user: HeaderUser }) {
       {/* Menu mobile de tela cheia, com abertura circular inspirada na referência. */}
       <div
         id="mobile-navigation-menu"
-        className={`mobile-menu-panel fixed inset-0 z-50 overflow-y-auto bg-lago text-creme min-[1181px]:hidden ${open ? "is-open" : ""}`}
+        className={`mobile-menu-panel fixed inset-0 z-50 overflow-y-auto bg-lago text-creme min-[1024px]:hidden ${open ? "is-open" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-hidden={!open}
@@ -344,7 +344,7 @@ function ChatNavLink({ active }: { active: boolean }) {
       href="/conversas"
       aria-current={active ? "page" : undefined}
       aria-label={unread > 0 ? `Conversas, ${unread} mensagens não lidas` : "Conversas"}
-      className={`relative rounded-full px-3 py-2 text-[0.9rem] font-extrabold transition-colors 2xl:px-4 2xl:text-[0.95rem] ${
+      className={`header-nav-link relative shrink-0 whitespace-nowrap rounded-full font-extrabold transition-colors ${
         active ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-600"
       }`}
     >

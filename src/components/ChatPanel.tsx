@@ -591,13 +591,121 @@ async function envelopeConvKeyForUser(
   return sent;
 }
 
+/**
+ * Tira parâmetros do MIME ("audio/webm;codecs=opus" → "audio/webm"):
+ * o MediaRecorder devolve o tipo com os codecs, e é o tipo base que as
+ * listas aceitam e o servidor guarda.
+ */
+function baseMimeType(mimeType: string): string {
+  return mimeType.split(";")[0].trim().toLowerCase();
+}
+
+/**
+ * Identifica o conteúdo real de uma gravação pelos primeiros bytes
+ * (assinatura do arquivo), sem confiar no MIME que o navegador declarou.
+ * Cobre o que os gravadores de celular e computador produzem: WebM/Opus
+ * (Chrome/Android e Chrome no PC), MP4/AAC e M4A (Safari/iPhone),
+ * Ogg/Opus (Firefox), 3GP (alguns Android), WAV, MP3, FLAC e AAC puro.
+ * O `mode` desempata o contêiner quando áudio e vídeo usam a mesma
+ * assinatura (WebM e MP4). Devolve o MIME base ou null se irreconhecível.
+ */
+function sniffRecordedMime(
+  head: Uint8Array,
+  mode: "audio" | "video",
+  declared: string,
+): string | null {
+  const ascii = (start: number, length: number) =>
+    new TextDecoder("ascii").decode(head.subarray(start, start + length));
+  const isAudio = mode === "audio";
+  // WebM/Matroska (EBML): o mesmo início serve a áudio e vídeo.
+  if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) {
+    return isAudio ? "audio/webm" : "video/webm";
+  }
+  // MP4/M4A/MOV/3GP: "ftyp" no byte 4; a marca diz se é 3GP.
+  if (ascii(4, 4) === "ftyp") {
+    if (ascii(8, 4).startsWith("3gp")) return isAudio ? "audio/3gpp" : "video/3gpp";
+    return isAudio ? "audio/mp4" : "video/mp4";
+  }
+  if (ascii(0, 4) === "OggS") return "audio/ogg";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE") return "audio/wav";
+  // AAC puro (ADTS) ANTES do MP3: o quadro ADTS começa com 0xFF 0xF1/0xF9,
+  // que também passa na sincronia de quadro do MP3. O que distingue é que
+  // no ADTS os bits de "layer" são sempre 00 (reservado no MP3).
+  if (head[0] === 0xff && (head[1] & 0xf6) === 0xf0) return "audio/aac";
+  if (
+    ascii(0, 3) === "ID3" ||
+    (head[0] === 0xff && (head[1] & 0xe0) === 0xe0 && (head[1] & 0x06) !== 0x00)
+  ) {
+    return "audio/mpeg";
+  }
+  if (ascii(0, 4) === "fLaC") return "audio/flac";
+  // Assinatura irreconhecível: confia no declarado só se for um tipo
+  // conhecido (ex. um contêiner novo que ainda não mapeamos).
+  const base = baseMimeType(declared);
+  const known = [
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg",
+    "audio/3gpp",
+    "audio/3gpp2",
+    "audio/x-m4a",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/mpeg",
+    "audio/flac",
+    "audio/aac",
+    "video/webm",
+    "video/mp4",
+    "video/quicktime",
+    "video/3gpp",
+    "video/x-matroska",
+  ];
+  return known.includes(base) ? base : null;
+}
+
+/** Extensão que combina com o MIME base (o nome do arquivo é só rótulo). */
+function extensionForMime(mimeType: string): string {
+  switch (baseMimeType(mimeType)) {
+    case "audio/mp4":
+    case "video/mp4":
+      return "mp4";
+    case "audio/ogg":
+      return "ogg";
+    case "audio/3gpp":
+    case "video/3gpp":
+      return "3gp";
+    case "audio/3gpp2":
+      return "3g2";
+    case "audio/x-m4a":
+      return "m4a";
+    case "audio/wav":
+    case "audio/x-wav":
+      return "wav";
+    case "audio/mpeg":
+      return "mp3";
+    case "audio/flac":
+      return "flac";
+    case "audio/aac":
+      return "aac";
+    case "video/quicktime":
+      return "mov";
+    case "video/x-matroska":
+      return "mkv";
+    case "audio/webm":
+    case "video/webm":
+    default:
+      return "webm";
+  }
+}
+
 /** Confere a assinatura do arquivo (o servidor não vê o arquivo cifrado). */
 async function checkFileMagic(file: File): Promise<boolean> {
   try {
     const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
     const ascii = (start: number, length: number) =>
       new TextDecoder("ascii").decode(head.subarray(start, start + length));
-    switch (file.type) {
+    // O MIME pode vir com parâmetros ("audio/webm;codecs=opus"): vale o tipo base.
+    switch (baseMimeType(file.type)) {
       case "image/jpeg":
         return head[0] === 0xff && head[1] === 0xd8;
       case "image/png":
@@ -609,16 +717,35 @@ async function checkFileMagic(file: File): Promise<boolean> {
       case "image/gif":
         return ascii(0, 4) === "GIF8";
       case "video/webm":
+      case "video/x-matroska":
         return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
       case "video/mp4":
       case "video/quicktime":
+      case "video/3gpp":
         return ascii(4, 4) === "ftyp";
       case "audio/webm":
         return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
       case "audio/mp4":
+      case "audio/3gpp":
+      case "audio/3gpp2":
+      case "audio/x-m4a":
         return ascii(4, 4) === "ftyp";
       case "audio/ogg":
         return ascii(0, 4) === "OggS";
+      case "audio/wav":
+      case "audio/x-wav":
+        return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE";
+      case "audio/mpeg":
+        // MP3: ID3 ou sincronia de quadro (bits de "layer" != 00, que é
+        // reservado no MP3 — é o que distingue do quadro ADTS do AAC).
+        return (
+          ascii(0, 3) === "ID3" ||
+          (head[0] === 0xff && (head[1] & 0xe0) === 0xe0 && (head[1] & 0x06) !== 0x00)
+        );
+      case "audio/flac":
+        return ascii(0, 4) === "fLaC";
+      case "audio/aac":
+        return head[0] === 0xff && (head[1] & 0xf6) === 0xf0;
       default:
         return false;
     }
@@ -3450,15 +3577,20 @@ export default function ChatPanel({
       recorder.onerror = () => {
         setRecordError("A gravação falhou. Tente de novo.");
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const cancelled = recordCancelledRef.current;
         recordCancelledRef.current = false;
         setRecording(null);
         if (cancelled) return;
-        const type =
-          recorder.mimeType || (mode === "audio" ? "audio/webm" : "video/webm");
-        const blob = new Blob(recordChunksRef.current, { type });
+        const chunks = recordChunksRef.current;
         recordChunksRef.current = [];
+        // O navegador declara o tipo COM os codecs ("audio/webm;codecs=opus")
+        // e pode gravar outro contêiner que o pedido: o que vale é o
+        // conteúdo real, identificado pela assinatura do arquivo.
+        const declared = baseMimeType(
+          recorder.mimeType || (mode === "audio" ? "audio/webm" : "video/webm"),
+        );
+        const blob = new Blob(chunks, { type: declared });
         const max = mode === "audio" ? AUDIO_MAX_BYTES : VIDEO_MAX_BYTES;
         if (blob.size < 1) {
           setRecordError("A gravação ficou vazia. Tente de novo.");
@@ -3472,8 +3604,21 @@ export default function ChatPanel({
           );
           return;
         }
-        const ext = type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm";
-        const file = new File([blob], `${mode}-${Date.now()}.${ext}`, { type });
+        let detected: string | null = null;
+        try {
+          const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+          detected = sniffRecordedMime(head, mode, declared);
+        } catch {
+          detected = null;
+        }
+        if (!detected) {
+          setRecordError(
+            "Não consegui identificar o formato da gravação neste aparelho. Atualize o navegador e tente de novo.",
+          );
+          return;
+        }
+        const ext = extensionForMime(detected);
+        const file = new File([blob], `${mode}-${Date.now()}.${ext}`, { type: detected });
         setPendingFile({
           file,
           url: URL.createObjectURL(blob),
@@ -3533,7 +3678,7 @@ export default function ChatPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fileName: file.name,
-        mimeType: file.type,
+        mimeType: baseMimeType(file.type),
         sizeBytes: uploadBlob.size,
         caption: captionToSend,
         encrypted,
@@ -3564,7 +3709,7 @@ export default function ChatPanel({
     if (message.attachment) {
       await putCachedAttachmentBlob({
         attachmentId: message.attachment.id,
-        mimeType: file.type,
+        mimeType: baseMimeType(file.type),
         fileName: file.name,
         blob: file,
       });
@@ -3855,7 +4000,7 @@ export default function ChatPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fileName: file.name,
-        mimeType: file.type,
+        mimeType: baseMimeType(file.type),
         sizeBytes: uploadBlob.size,
         caption: captionToSend,
         purpose: "sticker",
@@ -3886,7 +4031,7 @@ export default function ChatPanel({
     if (message.attachment) {
       await putCachedAttachmentBlob({
         attachmentId: message.attachment.id,
-        mimeType: file.type,
+        mimeType: baseMimeType(file.type),
         fileName: file.name,
         blob: file,
       });
@@ -6539,60 +6684,102 @@ export default function ChatPanel({
                 )}
 
                 {pendingFile && (
-                  <div className="mb-2 flex min-w-0 items-center gap-3 rounded-3xl border border-[#0E2E3E]/12 bg-creme p-2.5">
-                    {pendingFile.kind === "photo" ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={pendingFile.url}
-                        alt="Prévia da foto escolhida"
-                        className="h-14 w-14 shrink-0 rounded-2xl object-cover"
-                      />
-                    ) : pendingFile.kind === "audio" ? (
-                      <audio
-                        src={pendingFile.url}
-                        controls
-                        preload="metadata"
-                        className="h-14 w-44 shrink-0 rounded-2xl"
-                        aria-label="Prévia do áudio gravado"
-                      />
-                    ) : (
-                      <video
-                        src={pendingFile.url}
-                        className="h-14 w-20 shrink-0 rounded-2xl bg-black object-cover"
-                        preload="metadata"
-                        muted
-                        playsInline
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-extrabold">{pendingFile.file.name}</p>
-                      <p className="text-xs font-semibold text-tinta/60">
-                        {pendingFile.kind === "photo"
-                          ? "Foto"
-                          : pendingFile.kind === "audio"
-                            ? "Áudio gravado"
-                            : "Vídeo"} ·{" "}
-                        {formatBytes(pendingFile.file.size)}
-                        {uploadProgress !== null ? ` · enviando ${uploadProgress}%` : " · pronta para enviar"}
-                      </p>
-                      {uploadProgress !== null && (
-                        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white">
-                          <div
-                            className="h-full rounded-full bg-sol transition-all"
-                            style={{ width: `${uploadProgress}%` }}
-                          />
+                  <div
+                    className={
+                      pendingFile.kind === "audio"
+                        ? "mb-2 rounded-3xl border border-[#0E2E3E]/12 bg-creme p-2.5"
+                        : "mb-2 flex min-w-0 items-center gap-3 rounded-3xl border border-[#0E2E3E]/12 bg-creme p-2.5"
+                    }
+                  >
+                    {pendingFile.kind === "audio" ? (
+                      <>
+                        <audio
+                          src={pendingFile.url}
+                          controls
+                          preload="metadata"
+                          className="h-10 w-full rounded-2xl"
+                          aria-label="Prévia do áudio gravado"
+                        />
+                        <div className="mt-2 flex min-w-0 items-center gap-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-extrabold">
+                              {pendingFile.recorded ? "Áudio gravado" : pendingFile.file.name}
+                            </p>
+                            <p className="text-xs font-semibold text-tinta/60">
+                              {formatBytes(pendingFile.file.size)}
+                              {uploadProgress !== null
+                                ? ` · enviando ${uploadProgress}%`
+                                : " · pronta para enviar"}
+                            </p>
+                            {uploadProgress !== null && (
+                              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white">
+                                <div
+                                  className="h-full rounded-full bg-sol transition-all"
+                                  style={{ width: `${uploadProgress}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={removePendingFile}
+                            disabled={sending}
+                            aria-label="Remover arquivo escolhido"
+                            className="shrink-0 rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold disabled:opacity-40"
+                          >
+                            Remover
+                          </button>
                         </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={removePendingFile}
-                      disabled={sending}
-                      aria-label="Remover arquivo escolhido"
-                      className="shrink-0 rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold disabled:opacity-40"
-                    >
-                      Remover
-                    </button>
+                      </>
+                    ) : (
+                      <>
+                        {pendingFile.kind === "photo" ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={pendingFile.url}
+                            alt="Prévia da foto escolhida"
+                            className="h-14 w-14 shrink-0 rounded-2xl object-cover"
+                          />
+                        ) : (
+                          <video
+                            src={pendingFile.url}
+                            className="h-14 w-20 shrink-0 rounded-2xl bg-black object-cover"
+                            preload="metadata"
+                            muted
+                            playsInline
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-extrabold">
+                            {pendingFile.recorded ? "Vídeo gravado" : pendingFile.file.name}
+                          </p>
+                          <p className="text-xs font-semibold text-tinta/60">
+                            {pendingFile.kind === "photo" ? "Foto" : "Vídeo"} ·{" "}
+                            {formatBytes(pendingFile.file.size)}
+                            {uploadProgress !== null
+                              ? ` · enviando ${uploadProgress}%`
+                              : " · pronta para enviar"}
+                          </p>
+                          {uploadProgress !== null && (
+                            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white">
+                              <div
+                                className="h-full rounded-full bg-sol transition-all"
+                                style={{ width: `${uploadProgress}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={removePendingFile}
+                          disabled={sending}
+                          aria-label="Remover arquivo escolhido"
+                          className="shrink-0 rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold disabled:opacity-40"
+                        >
+                          Remover
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 

@@ -1746,7 +1746,7 @@ textarea.input {
 /* ---------- Breakpoint explícito do menu desktop/mobile ---------- */
 /* As regras base de .header-burger e .mobile-menu-panel ficam fora das
    utilities responsivas do Tailwind; estas regras garantem a precedência. */
-@media (min-width: 1181px) {
+@media (min-width: 1024px) {
   header nav[aria-label="Principal"] {
     display: flex !important;
   }
@@ -1759,7 +1759,7 @@ textarea.input {
     pointer-events: none !important;
   }
 }
-@media (max-width: 1180px) {
+@media (max-width: 1023px) {
   header nav[aria-label="Principal"] {
     display: none !important;
   }
@@ -1770,6 +1770,73 @@ textarea.input {
   }
   .header-burger {
     display: inline-flex !important;
+  }
+}
+
+/* ---------- Header desktop em uma linha (a partir de 1024px) ----------
+   Antes, os links podiam encolher e quebrar em duas linhas ("Sons &" /
+   "Inspirações") porque a fileira inteira quase não tinha folga: no
+   tamanho antigo, a 1181px sobravam ~29px e a 1536px (com o aumento 2xl)
+   só ~5px. A solução mede de verdade, em vez de chutar.
+   Larguras reais na Nunito 800 do projeto
+   (public/fonts/nunito-latin-800-normal.woff2, advances medidos com
+   fontTools): os 7 rótulos somam 456,4px a 0,85rem e 483,2px a 0,9rem;
+   "Área do Integrante" mede 122,5px a 0,85rem e 132,6px a 0,92rem.
+   Orçamento a 1024px (área útil 992px): logo 120 + menu 580,4 +
+   direita 234,7 + gaps 32 = 967,1px (folga 24,9px).
+   Orçamento a 1280px (área útil 1176px): logo 132 + menu 663,2 +
+   direita 260,5 + gaps 48 = 1103,7px (folga 72,3px).
+   Logado a 1024px: menu com 2 itens + sino + avatar somam ~617px.
+   Os links têm white-space:nowrap e não encolhem, o menu é flex:1 e
+   centraliza (a folga vira respiro entre logo, menu e botões da
+   direita), e o aumento 2xl foi removido porque ele estourava o
+   orçamento. Nada aqui toca o menu mobile (até 1023px) nem as cores:
+   os dois temas usam as mesmas variáveis de antes. */
+@media (min-width: 1024px) {
+  header .header-bar {
+    padding-inline: 1rem;
+    gap: 1rem;
+  }
+  .header-logo-mark {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+  .header-logo-wordmark {
+    width: 4.75rem;
+    height: 2.75rem;
+  }
+  .header-nav-link {
+    padding: 0.5rem 0.5rem;
+    font-size: 0.85rem;
+    line-height: 1.25;
+  }
+  .header-entry-btn {
+    padding: 0.6rem 0.95rem;
+    font-size: 0.85rem;
+    gap: 0.45rem;
+  }
+}
+@media (min-width: 1280px) {
+  header .header-bar {
+    padding-inline: 2rem;
+    gap: 1.5rem;
+  }
+  .header-logo-mark {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+  .header-logo-wordmark {
+    width: 5.25rem;
+    height: 3rem;
+  }
+  .header-nav-link {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9rem;
+  }
+  .header-entry-btn {
+    padding: 0.78rem 1.35rem;
+    font-size: 0.92rem;
+    gap: 0.55rem;
   }
 }
 
@@ -1809,7 +1876,7 @@ textarea.input {
 .mobile-current-page {
   display: none;
 }
-@media (max-width: 1180px) {
+@media (max-width: 1023px) {
   .mobile-current-page {
     display: inline-flex;
     flex: 0 1 auto;
