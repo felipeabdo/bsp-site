@@ -13,8 +13,11 @@ export const dynamic = "force-dynamic";
  * Pedidos de chave de conversa.
  *
  * Um aparelho que recebeu mensagens cifradas sem ter a chave pede aqui;
- * o aparelho da outra pessoa responde criando o envelope e apagando o
- * pedido. Só participantes da conversa participam.
+ * um aparelho com a chave responde criando o envelope e apagando o
+ * pedido. Só participantes da conversa participam — e os pedidos dos
+ * meus outros aparelhos (mesma conta) aparecem aqui também: é o
+ * resgate automático, que dispensa restaurar o backup. Quem não
+ * participa da conversa não vê nem cria pedidos.
  */
 export async function GET() {
   const user = await getCurrentUser();

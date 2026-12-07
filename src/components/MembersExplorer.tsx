@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Spiral, SpiralBackdrop } from "@/components/art";
+import { BackArrow } from "@/components/BackArrow";
 import { MemberImage } from "@/components/silhouettes";
 import type { PublicMember } from "@/lib/members";
 import { displayName, fullName } from "@/lib/member-utils";
@@ -234,7 +235,7 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
 
         {many && (
           <div className="flex items-center justify-between pb-2">
-            <button onClick={() => onStep(-1)} className="btn btn-ghost !px-5 !py-3">← Anterior</button>
+            <button onClick={() => onStep(-1)} className="btn btn-ghost min-h-11 !px-5 !py-3"><BackArrow className="h-4 w-auto" /> Anterior</button>
             <button onClick={() => onStep(1)} className="btn btn-ghost !px-5 !py-3">Próximo →</button>
           </div>
         )}

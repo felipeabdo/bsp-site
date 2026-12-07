@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type WheelEvent as ReactWheelEvent } from "react";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
+import { BackArrow } from "@/components/BackArrow";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import {
   BPM_DEFAULT,
@@ -1006,7 +1007,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
             </select>
           </label>
-          <button type="button" onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="btn btn-creme" title="Voltar ao início (Home)">⏮ Início</button>
+          <button type="button" onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="btn btn-creme min-h-11" title="Voltar ao início (Home)"><BackArrow className="h-4 w-auto" /> Início</button>
           <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="btn btn-creme disabled:opacity-40" title="Desfazer (Ctrl+Z)">↩ Desfazer</button>
           <button type="button" onClick={redo} disabled={!historyCounts.future} className="btn btn-creme disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)">↪ Refazer</button>
         </div>

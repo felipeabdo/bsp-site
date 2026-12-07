@@ -8,6 +8,7 @@ import {
   eq,
   gt,
   inArray,
+  isNotNull,
   isNull,
   ne,
   or,
@@ -68,6 +69,8 @@ export const NOTIFICATION_RECIPIENTS_MAX = 500;
 /** Limites de mídia da conversa (foto/vídeo enviados em pedaços). */
 export const CHAT_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 export const CHAT_VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+/** Mensagem de áudio gravada (até 2 min a 128 kbps ≈ 2 MB; teto com folga). */
+export const CHAT_AUDIO_MAX_BYTES = 5 * 1024 * 1024;
 /**
  * Figurinha pessoal/importada (GIF animado, WebP animado, PNG, JPG ou
  * WebP estático): no máximo 3 MB. A biblioteca pessoal vive no aparelho
@@ -94,6 +97,8 @@ export const STICKER_SYNC_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 export const STICKER_SYNC_TTL_DAYS = 7;
 export const CHAT_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 export const CHAT_VIDEO_MIME_TYPES = ["video/mp4", "video/webm", "video/quicktime"] as const;
+/** Saídas do MediaRecorder para voz: Chrome/Android (webm/opus), Safari (mp4/aac), Firefox (ogg/opus). */
+export const CHAT_AUDIO_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
 
 export const CATEGORIES = ["fundador", "atual", "ex"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -530,7 +535,7 @@ export function ensureCommunicationsSchema(): Promise<void> {
   return communicationsSchemaReady;
 }
 
-export type ChatMessageKind = "text" | "photo" | "video" | "arrangement" | "sticker";
+export type ChatMessageKind = "text" | "photo" | "video" | "arrangement" | "sticker" | "audio";
 
 export type ChatReactionView = {
   emoji: string;
@@ -541,7 +546,7 @@ export type ChatReactionView = {
 
 export type ChatAttachmentView = {
   id: number;
-  kind: "photo" | "video" | "sticker";
+  kind: "photo" | "video" | "sticker" | "audio";
   mimeType: string;
   fileName: string;
   sizeBytes: number;
@@ -598,7 +603,8 @@ function messageKind(row: MessageRow): ChatMessageKind {
   return row.kind === "photo" ||
     row.kind === "video" ||
     row.kind === "arrangement" ||
-    row.kind === "sticker"
+    row.kind === "sticker" ||
+    row.kind === "audio"
     ? row.kind
     : "text";
 }
@@ -705,7 +711,9 @@ async function enrichMessages(
             ? "video"
             : attachment.kind === "sticker"
               ? "sticker"
-              : "photo",
+              : attachment.kind === "audio"
+                ? "audio"
+                : "photo",
         mimeType: attachment.mimeType,
         fileName: attachment.fileName,
         sizeBytes: attachment.sizeBytes,
@@ -1646,15 +1654,17 @@ async function createChatMessageWithNotification(
         ? `${senderName} enviou uma foto${where}.`
         : input.kind === "video"
           ? `${senderName} enviou um vídeo${where}.`
-          : input.kind === "arrangement"
-            ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}”${where}.`
-            : input.kind === "sticker"
-              ? input.stickerId
-                ? `${senderName} enviou uma figurinha do bloco${where}.`
-                : `${senderName} enviou uma figurinha${where}.`
-              : groupName
-                ? `${senderName}${where}: ${input.body.slice(0, 180)}`
-                : input.body.slice(0, 180);
+          : input.kind === "audio"
+            ? `${senderName} enviou uma mensagem de áudio${where}.`
+            : input.kind === "arrangement"
+              ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}”${where}.`
+              : input.kind === "sticker"
+                ? input.stickerId
+                  ? `${senderName} enviou uma figurinha do bloco${where}.`
+                  : `${senderName} enviou uma figurinha${where}.`
+                : groupName
+                  ? `${senderName}${where}: ${input.body.slice(0, 180)}`
+                  : input.body.slice(0, 180);
 
   const message = await db.transaction(async (tx) => {
     const [created] = await tx
@@ -1763,8 +1773,8 @@ export type DeleteMessageResult =
  * pedaços) e a cópia do estudo são apagados de verdade, então não dá
  * mais para baixar o arquivo nem abrir o arranjo pelo link antigo. A
  * mensagem apagada deixa de contar como não lida (read_at preenchido)
- * e a notificação que ela gerou é marcada como lida e tem o corpo
- * trocado por "Mensagem apagada", sem mostrar o conteúdo original.
+ * e a notificação que ela gerou é apagada de verdade — some da lista
+ * de notificações e do sino, sem deixar "Mensagem apagada" no lugar.
  * Apagar de novo é idempotente: devolve o mesmo aviso, sem erro.
  */
 export async function deleteChatMessage(
@@ -1817,25 +1827,22 @@ export async function deleteChatMessage(
       .update(chatMessages)
       .set({ deletedAt: now, readAt: now, deliveryStatus: "read" })
       .where(eq(chatMessages.id, messageId));
-    // Notificação da mensagem: some da contagem de não lidas e perde o
-    // conteúdo original (o corpo de texto era o próprio texto enviado).
+    // Notificação da mensagem: some de vez — apaga a notificação e os
+    // destinatários caem em cascata (notification_recipients tem
+    // ON DELETE CASCADE), então ela não aparece mais na lista nem no
+    // sino, nem como "Mensagem apagada". Se não houver notificação
+    // ligada à mensagem, nada muda.
     const linked = await tx
       .select({ id: notifications.id })
       .from(notifications)
       .where(eq(notifications.messageId, messageId));
     if (linked.length > 0) {
-      const ids = linked.map((row) => row.id);
       await tx
-        .update(notifications)
-        .set({ body: "Mensagem apagada" })
-        .where(inArray(notifications.id, ids));
-      await tx
-        .update(notificationRecipients)
-        .set({ readAt: now })
+        .delete(notifications)
         .where(
-          and(
-            inArray(notificationRecipients.notificationId, ids),
-            isNull(notificationRecipients.readAt),
+          inArray(
+            notifications.id,
+            linked.map((row) => row.id),
           ),
         );
     }
@@ -1847,6 +1854,48 @@ export async function deleteChatMessage(
     .limit(1);
   const [view] = await enrichMessages([updated], userId);
   return { ok: true, message: view, alreadyDeleted: false };
+}
+
+/**
+ * Limpa as notificações antigas que ficaram com o corpo
+ * "Mensagem apagada" (do comportamento anterior, que só marcava como
+ * lida e trocava o corpo em vez de apagar).
+ *
+ * Só apaga notificações que cumprem tudo isso ao mesmo tempo:
+ * - corpo exatamente "Mensagem apagada";
+ * - ligadas a uma mensagem (message_id não nulo);
+ * - a mensagem não existe mais como mensagem viva: ou foi apagada
+ *   (deleted_at preenchido) ou nem existe mais no banco (por exemplo,
+ *   a conversa foi removida junto com um usuário temporário).
+ *
+ * Não toca em avisos da administração (message_id nulo) nem em
+ * notificações de mensagens que existem e não foram apagadas. Os
+ * destinatários caem em cascata com a notificação. Idempotente: rodar
+ * de novo não apaga nada além do que já foi limpo.
+ */
+export async function cleanupDeletedMessageNotifications(): Promise<{
+  deleted: number;
+}> {
+  await ensureCommunicationsSchema();
+  const stale = await db
+    .select({ id: notifications.id })
+    .from(notifications)
+    .leftJoin(chatMessages, eq(chatMessages.id, notifications.messageId))
+    .where(
+      and(
+        eq(notifications.body, "Mensagem apagada"),
+        isNotNull(notifications.messageId),
+        or(isNull(chatMessages.id), isNotNull(chatMessages.deletedAt)),
+      ),
+    );
+  if (stale.length === 0) return { deleted: 0 };
+  await db.delete(notifications).where(
+    inArray(
+      notifications.id,
+      stale.map((row) => row.id),
+    ),
+  );
+  return { deleted: stale.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -1951,7 +2000,7 @@ export type AttachmentInitResult =
   | {
       ok: true;
       attachmentId: number;
-      kind: "photo" | "video" | "sticker";
+      kind: "photo" | "video" | "sticker" | "audio";
       chunkSize: number;
       chunkCount: number;
     }
@@ -1960,12 +2009,13 @@ export type AttachmentInitResult =
 function attachmentKindForMime(
   mimeType: string,
   purpose: "media" | "sticker",
-): "photo" | "video" | "sticker" | null {
+): "photo" | "video" | "sticker" | "audio" | null {
   if (purpose === "sticker") {
     return (CHAT_STICKER_MIME_TYPES as readonly string[]).includes(mimeType) ? "sticker" : null;
   }
   if ((CHAT_PHOTO_MIME_TYPES as readonly string[]).includes(mimeType)) return "photo";
   if ((CHAT_VIDEO_MIME_TYPES as readonly string[]).includes(mimeType)) return "video";
+  if ((CHAT_AUDIO_MIME_TYPES as readonly string[]).includes(mimeType)) return "audio";
   return null;
 }
 
@@ -1988,7 +2038,7 @@ export async function initChatAttachment(
       error:
         purpose === "sticker"
           ? "Formato não aceito como figurinha. Use GIF, PNG, JPG ou WebP."
-          : "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, ou vídeo MP4, WebM ou MOV.",
+          : "Formato não aceito. Envie foto JPG, PNG, WebP ou GIF, vídeo MP4, WebM ou MOV, ou áudio WebM, MP4 ou Ogg.",
     };
   }
   const maxBytes =
@@ -1996,7 +2046,9 @@ export async function initChatAttachment(
       ? CHAT_STICKER_MAX_BYTES
       : kind === "photo"
         ? CHAT_PHOTO_MAX_BYTES
-        : CHAT_VIDEO_MAX_BYTES;
+        : kind === "audio"
+          ? CHAT_AUDIO_MAX_BYTES
+          : CHAT_VIDEO_MAX_BYTES;
   // Cifrado cresce ~28 bytes (IV + tag GCM): folga para não recusar um
   // arquivo que, claro, estava dentro do limite.
   const sizeLimit = encrypted ? maxBytes + 64 : maxBytes;
@@ -2013,12 +2065,20 @@ export async function initChatAttachment(
           ? "A figurinha pode ter no máximo 3 MB."
           : kind === "photo"
             ? "A foto pode ter no máximo 8 MB."
-            : "O vídeo pode ter no máximo 15 MB.",
+            : kind === "audio"
+              ? "O áudio pode ter no máximo 5 MB."
+              : "O vídeo pode ter no máximo 15 MB.",
     };
   }
   const fileName =
     input.fileName.trim().slice(0, 160) ||
-    (kind === "sticker" ? "figurinha" : kind === "photo" ? "foto" : "video");
+    (kind === "sticker"
+      ? "figurinha"
+      : kind === "photo"
+        ? "foto"
+        : kind === "audio"
+          ? "áudio"
+          : "video");
   // Legenda cifrada já vem opaca do aparelho (não passa pelo cleanText);
   // legenda legível continua com o limite de 500 caracteres.
   const caption = encrypted
@@ -2127,6 +2187,12 @@ function magicMatchesMime(mimeType: string, head: Buffer): boolean {
     case "video/mp4":
     case "video/quicktime":
       return ascii(4, 4) === "ftyp";
+    case "audio/webm":
+      return head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+    case "audio/mp4":
+      return ascii(4, 4) === "ftyp";
+    case "audio/ogg":
+      return ascii(0, 4) === "OggS";
     default:
       return false;
   }
@@ -2173,7 +2239,13 @@ export async function completeChatAttachment(
   // preservada byte a byte) e a mensagem é de figurinha, não de foto.
   // A assinatura do arquivo já foi conferida acima (magicMatchesMime).
   const kind: ChatMessageKind =
-    attachment.kind === "video" ? "video" : attachment.kind === "sticker" ? "sticker" : "photo";
+    attachment.kind === "video"
+      ? "video"
+      : attachment.kind === "sticker"
+        ? "sticker"
+        : attachment.kind === "audio"
+          ? "audio"
+          : "photo";
   // Legenda cifrada viaja sozinha no corpo (sem prefixo), para o aparelho
   // conseguir decifrar o corpo inteiro; sem legenda, rótulo genérico.
   const encryptedBody = attachment.encrypted && attachment.caption ? attachment.caption : null;
@@ -2183,7 +2255,8 @@ export async function completeChatAttachment(
       ? attachment.caption
         ? `Figurinha: ${attachment.caption}`
         : "Figurinha"
-      : (attachment.caption ?? (kind === "photo" ? "📷 Foto" : "🎬 Vídeo")));
+      : (attachment.caption ??
+        (kind === "photo" ? "📷 Foto" : kind === "video" ? "🎬 Vídeo" : "🎙️ Áudio")));
   const message = await createChatMessageWithNotification(
     attachment.conversationId,
     uploaderId,
@@ -2960,14 +3033,24 @@ function notificationKind(value: string): NotificationKind {
     : "aviso";
 }
 
-/** Notificações da própria pessoa (somente as dela), mais recentes primeiro. */
+/** Notificações da própria pessoa (somente as dela), mais recentes primeiro.
+ *
+ * Mensagens de conversa NÃO entram aqui: texto, foto, vídeo, figurinha,
+ * áudio e estudo compartilhado no chat chegam na janelinha do canto
+ * inferior direito (ChatPopups), não na lista nem no sino. O corte é
+ * conversation_id — toda notificação de mensagem de conversa tem um; os
+ * avisos da administração não têm e continuam aparecendo aqui. */
 export async function listMyNotifications(
   userId: number,
   options: { limit?: number; since?: Date | null } = {},
 ): Promise<{ notifications: NotificationView[]; unreadCount: number }> {
   await ensureCommunicationsSchema();
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
-  const conditions = [eq(notificationRecipients.userId, userId)];
+  // Sem mensagens de conversa: só avisos e notificações fora do chat.
+  const conditions = [
+    eq(notificationRecipients.userId, userId),
+    isNull(notifications.conversationId),
+  ];
   if (options.since) conditions.push(gt(notifications.createdAt, options.since));
 
   const [rows, unread] = await Promise.all([
@@ -3010,10 +3093,16 @@ export async function listMyNotifications(
     db
       .select({ total: count() })
       .from(notificationRecipients)
+      .innerJoin(
+        notifications,
+        eq(notifications.id, notificationRecipients.notificationId),
+      )
       .where(
         and(
           eq(notificationRecipients.userId, userId),
           isNull(notificationRecipients.readAt),
+          // O sino conta só o que a lista mostra: sem mensagens de conversa.
+          isNull(notifications.conversationId),
         ),
       ),
   ]);
@@ -3462,7 +3551,18 @@ export async function createKeyRequest(input: {
   return { ok: true };
 }
 
-/** Pedidos de chave nas minhas conversas, feitos pelo outro lado (ou por outro membro do grupo). */
+/**
+ * Pedidos de chave nas minhas conversas.
+ *
+ * Inclui os pedidos feitos pelos MEUS outros aparelhos (mesma conta,
+ * outro aparelho): é assim que o resgate automático funciona — abro
+ * Conversas num aparelho novo, ele pede a chave, e o meu aparelho
+ * antigo responde sozinho, em segundo plano, sem eu precisar aprovar
+ * nada nem restaurar backup. Também inclui os pedidos do outro lado
+ * (ou de outro membro do grupo), como antes: quem participa da
+ * conversa pode pedir a chave dela. Quem NÃO participa nunca vê nem
+ * cria pedidos aqui: a lista só cobre conversas em que eu participo.
+ */
 export async function listKeyRequestsForUser(userId: number): Promise<KeyRequestView[]> {
   await ensureCommunicationsSchema();
   const rows = await db
@@ -3473,13 +3573,10 @@ export async function listKeyRequestsForUser(userId: number): Promise<KeyRequest
       eq(chatConversations.id, chatKeyRequests.conversationId),
     )
     .where(
-      and(
-        ne(chatKeyRequests.requesterUserId, userId),
-        or(
-          eq(chatConversations.userLowId, userId),
-          eq(chatConversations.userHighId, userId),
-          sql`EXISTS (SELECT 1 FROM ${chatConversationMembers} WHERE ${chatConversationMembers.conversationId} = ${chatConversations.id} AND ${chatConversationMembers.userId} = ${userId})`,
-        ),
+      or(
+        eq(chatConversations.userLowId, userId),
+        eq(chatConversations.userHighId, userId),
+        sql`EXISTS (SELECT 1 FROM ${chatConversationMembers} WHERE ${chatConversationMembers.conversationId} = ${chatConversations.id} AND ${chatConversationMembers.userId} = ${userId})`,
       ),
     )
     .orderBy(asc(chatKeyRequests.createdAt));

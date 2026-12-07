@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { BackArrow } from "@/components/BackArrow";
 import {
   BSP_STICKERS,
   BSP_TRIDENT_REACTION,
@@ -191,6 +192,25 @@ const FULL_RELOAD_EVERY = 12;
 const BODY_MAX = 2000;
 const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+const AUDIO_MAX_BYTES = 5 * 1024 * 1024;
+/** Gravação de voz/vídeo: até 2 minutos (o vídeo para sozinho no limite). */
+const RECORD_MAX_SECONDS = 120;
+/** Saídas do MediaRecorder, na ordem de preferência (o navegador escolhe). */
+const AUDIO_MIME_CANDIDATES = [
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg;codecs=opus",
+  "audio/ogg",
+];
+const VIDEO_MIME_CANDIDATES = [
+  "video/webm;codecs=vp9,opus",
+  "video/webm;codecs=vp8,opus",
+  "video/webm",
+  "video/mp4",
+];
+/** Chave do sessionStorage que diz à janelinha qual conversa está aberta. */
+const OPEN_CONVERSATION_KEY = "bsp:chat-open-conversation";
 
 const EMOJI_CATEGORIES: { label: string; emojis: { emoji: string; name: string }[] }[] = [
   {
@@ -583,6 +603,12 @@ async function checkFileMagic(file: File): Promise<boolean> {
       case "video/mp4":
       case "video/quicktime":
         return ascii(4, 4) === "ftyp";
+      case "audio/webm":
+        return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+      case "audio/mp4":
+        return ascii(4, 4) === "ftyp";
+      case "audio/ogg":
+        return ascii(0, 4) === "OggS";
       default:
         return false;
     }
@@ -811,20 +837,10 @@ function StickerImg({
   );
 }
 
-/**
- * Seta de voltar com a identidade do bloco: o traço ondula como a
- * espiral/onda do manual, em vez da seta reta genérica. A ponta continua
- * apontando para a esquerda e o texto "Voltar" continua ao lado, para a
- * seta seguir óbvia e legível no celular.
- */
-function WaveBackArrow({ className = "" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 12c-3 0-3-4.5-6-4.5S12 16 9 16c-2 0-2.5-2-5-4" />
-      <path d="M8.5 7.5 4 12l4.5 4.5" />
-    </svg>
-  );
-}
+/** Seta de voltar: agora é o componente compartilhado BackArrow
+ * (src/components/BackArrow.tsx), desenhado a partir da imagem enviada
+ * pelo Felipe — ponta em losango para a esquerda, corpo reto e comprido,
+ * sem fundo. */
 
 /** Ícone de maximizar: quatro cantos apontando para fora. */
 function ExpandIcon({ className = "" }: { className?: string }) {
@@ -847,6 +863,203 @@ function CompressIcon({ className = "" }: { className?: string }) {
       <path d="M20 15v5h-5" />
       <path d="M4 15v5h5" />
     </svg>
+  );
+}
+
+/**
+ * Ícones das abas da janela "Mídia da conversa", desenhados com a
+ * identidade visual do bloco (manual BSP 2026): laranja #F9834E,
+ * azul-petróleo #28799F, creme e traço arredondado. O traço herda a cor
+ * do texto da aba (currentColor), então o ícone acompanha a aba
+ * selecionada e o modo claro/escuro sozinho; só o detalhe em laranja é
+ * fixo, porque o laranja é o acento oficial nos dois temas. O traço é
+ * 2.2 em vez de 2.4 para a espiral da lente não se fundir em 16px.
+ */
+function MediaPhotoIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {/* Câmera: a lente é a espiral/onda do manual, e o ponto laranja é o flash. */}
+      <path d="M4 8.5h2.2l1.4-2.3a1 1 0 0 1 .9-.5h7a1 1 0 0 1 .9.5l1.4 2.3H20a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17v-7A1.5 1.5 0 0 1 4 8.5Z" />
+      <path d="M12.00 13.00 L12.13 12.93 L12.28 12.89 L12.46 12.90 L12.65 12.96 L12.83 13.07 L12.98 13.24 L13.10 13.45 L13.17 13.71 L13.18 13.99 L13.11 14.28 L12.98 14.57 L12.77 14.83 L12.49 15.04 L12.15 15.20 L11.77 15.28 L11.36 15.26 L10.94 15.16 L10.55 14.95 L10.20 14.65 L9.91 14.26 L9.71 13.80 L9.61 13.29 L9.63 12.75 L9.78 12.22 L10.04 11.71 L10.43 11.26 L10.92 10.89 L11.49 10.63 L12.13 10.51 L12.80 10.52 L13.46 10.69 L14.09 11.01 L14.65 11.47 L15.11 12.05 L15.43 12.74 L15.60 13.50" />
+      <circle cx="18.4" cy="11" r="1.2" fill="#F9834E" stroke="none" />
+    </svg>
+  );
+}
+
+function MediaVideoIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {/* Moldura arredondada como as pílulas do site e o play em laranja. */}
+      <rect x="2.5" y="6" width="19" height="12" rx="3.5" />
+      <path d="M10.2 9.8v4.4c0 .8.9 1.3 1.6.9l3.8-2.2c.6-.4.6-1.4 0-1.8l-3.8-2.2c-.7-.4-1.6.1-1.6.9Z" fill="#F9834E" stroke="none" />
+    </svg>
+  );
+}
+
+function MediaStickerIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {/* O símbolo do bloco simplificado para 16px: tridente alado com a auréola em laranja. */}
+      <ellipse cx="12" cy="4" rx="3.6" ry="1.1" stroke="#F9834E" />
+      <path d="M7.5 7.8v2.7c0 1.9 2 3 4.5 3s4.5-1.1 4.5-3V7.8" />
+      <path d="M12 6.8V20.5" />
+      <path d="M7.2 12.4C5.2 11.8 3.8 10.6 3.3 8.6" />
+      <path d="M16.8 12.4c2-.6 3.4-1.8 3.9-3.8" />
+    </svg>
+  );
+}
+
+function MediaFileIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {/* Folha com a dobra em laranja e as linhas de texto como a onda do manual. */}
+      <path d="M13 3H7.5A1.5 1.5 0 0 0 6 4.5v15A1.5 1.5 0 0 0 7.5 21h9A1.5 1.5 0 0 0 18 19.5V8L13 3Z" />
+      <path d="M13 3 18 8h-5V3Z" fill="#F9834E" stroke="none" />
+      <path d="M8.5 13.2c1.2-1.2 2.4 1.2 3.6 0s2.4 1.2 3.4 0" />
+      <path d="M8.5 17c1.2-1.2 2.4 1.2 3.6 0s2.4 1.2 3.4 0" />
+    </svg>
+  );
+}
+
+function formatAudioTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "--:--";
+  const total = Math.floor(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Player da mensagem de áudio: tocar/pausar, barra de progresso (toque
+ * para pular) e duração. A duração exata vem decodificando o blob — o
+ * WebM do gravador nem sempre traz a duração no cabeçalho; sem ela, vale
+ * o que o <audio> ler dos metadados, ou "--:--".
+ */
+function AudioMessagePlayer({ src, mine }: { src: string | null; mine: boolean }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!src || duration !== null) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(src);
+        const buffer = await response.arrayBuffer();
+        const Ctx =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        try {
+          const decoded = await ctx.decodeAudioData(buffer);
+          if (!cancelled && Number.isFinite(decoded.duration)) {
+            setDuration(decoded.duration);
+          }
+        } finally {
+          void ctx.close().catch(() => undefined);
+        }
+      } catch {
+        // Sem duração exata: o <audio> mostra o que tiver nos metadados.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [src, duration]);
+
+  function toggle() {
+    const audio = audioRef.current;
+    if (!audio || !src) return;
+    if (audio.paused) {
+      void audio.play().catch(() => undefined);
+    } else {
+      audio.pause();
+    }
+  }
+
+  function seek(clientX: number) {
+    const audio = audioRef.current;
+    const bar = barRef.current;
+    if (!audio || !bar || duration === null || duration <= 0) return;
+    const rect = bar.getBoundingClientRect();
+    const ratio = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
+    audio.currentTime = ratio * duration;
+    setCurrent(audio.currentTime);
+  }
+
+  if (!src) {
+    return (
+      <span className="flex items-center gap-2 py-1 text-xs font-bold text-tinta/60">
+        🔒 Decifrando áudio…
+      </span>
+    );
+  }
+  const progress = duration && duration > 0 ? Math.min(current / duration, 1) : 0;
+  return (
+    <span className="flex min-w-0 items-center gap-2 py-1">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={playing ? "Pausar áudio" : "Ouvir áudio"}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sol text-base text-white transition hover:-translate-y-0.5"
+      >
+        {playing ? "❚❚" : "▶"}
+      </button>
+      <span
+        ref={barRef}
+        role="slider"
+        tabIndex={0}
+        aria-label="Progresso do áudio"
+        aria-valuemin={0}
+        aria-valuemax={duration === null ? 0 : Math.round(duration)}
+        aria-valuenow={Math.round(current)}
+        onClick={(event) => seek(event.clientX)}
+        onKeyDown={(event) => {
+          const audio = audioRef.current;
+          if (!audio || duration === null) return;
+          if (event.key === "ArrowRight") audio.currentTime = Math.min(duration, audio.currentTime + 5);
+          if (event.key === "ArrowLeft") audio.currentTime = Math.max(0, audio.currentTime - 5);
+        }}
+        className="relative h-2 min-w-0 flex-1 cursor-pointer rounded-full bg-black/15"
+      >
+        <span
+          className="absolute inset-y-0 left-0 rounded-full bg-sol"
+          style={{ width: `${progress * 100}%` }}
+        />
+      </span>
+      <span
+        className={`shrink-0 text-xs font-bold tabular-nums ${
+          mine ? "text-creme/80" : "text-tinta/60"
+        }`}
+      >
+        {formatAudioTime(current)} / {duration !== null ? formatAudioTime(duration) : "--:--"}
+      </span>
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setCurrent(0);
+        }}
+        onTimeUpdate={() => {
+          const audio = audioRef.current;
+          if (audio) setCurrent(audio.currentTime);
+        }}
+        onLoadedMetadata={() => {
+          const audio = audioRef.current;
+          if (audio && Number.isFinite(audio.duration)) {
+            setDuration((current) => current ?? audio.duration);
+          }
+        }}
+        className="hidden"
+      />
+    </span>
   );
 }
 
@@ -883,6 +1096,31 @@ export default function ChatPanel({
   const [instrumentFilter, setInstrumentFilter] = useState("all");
 
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
+
+  // A janelinha global (ChatPopups) lê este sessionStorage para não abrir
+  // janelinha da conversa que já está aberta aqui — a URL (?conversa=) é
+  // a reserva quando o armazenamento não está disponível.
+  useEffect(() => {
+    try {
+      if (activeConversationId === null) {
+        window.sessionStorage.removeItem(OPEN_CONVERSATION_KEY);
+      } else {
+        window.sessionStorage.setItem(
+          OPEN_CONVERSATION_KEY,
+          String(activeConversationId),
+        );
+      }
+    } catch {
+      // Sem armazenamento: a janelinha usa a URL como reserva.
+    }
+    return () => {
+      try {
+        window.sessionStorage.removeItem(OPEN_CONVERSATION_KEY);
+      } catch {
+        // Sem armazenamento: nada para limpar.
+      }
+    };
+  }, [activeConversationId]);
   const [activePerson, setActivePerson] = useState<Person | null>(null);
   /** Grupo aberto (null = conversa direta ou nenhuma conversa). */
   const [activeGroup, setActiveGroup] = useState<GroupInfo | null>(null);
@@ -999,8 +1237,52 @@ export default function ChatPanel({
   const [pendingFile, setPendingFile] = useState<{
     file: File;
     url: string;
-    kind: "photo" | "video";
+    kind: "photo" | "video" | "audio";
+    /** Gravação de voz/vídeo (sem legenda: o envio usa só o arquivo). */
+    recorded?: boolean;
   } | null>(null);
+  // Gravação de voz/vídeo (MediaRecorder): a permissão só é pedida quando
+  // a pessoa toca para gravar; o arquivo vai pelo mesmo upload cifrado em
+  // pedaços de foto/vídeo, com prévia antes de enviar.
+  const [recording, setRecording] = useState<{
+    mode: "audio" | "video";
+    elapsedSec: number;
+    stream: MediaStream;
+  } | null>(null);
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordCancelledRef = useRef(false);
+  const livePreviewRef = useRef<HTMLVideoElement | null>(null);
+
+  // Prévia ao vivo da câmera enquanto grava vídeo.
+  useEffect(() => {
+    const el = livePreviewRef.current;
+    if (!el || !recording || recording.mode !== "video") return;
+    el.srcObject = recording.stream;
+    return () => {
+      el.srcObject = null;
+    };
+  }, [recording]);
+
+  // Ao sair da página no meio de uma gravação, solta microfone/câmera.
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          // Já parado: nada para fazer.
+        }
+      }
+      const stream = recordStreamRef.current;
+      if (stream) for (const track of stream.getTracks()) track.stop();
+    };
+  }, []);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<ChatMessage | null>(null);
   const [savedPickerOpen, setSavedPickerOpen] = useState(false);
@@ -1059,6 +1341,13 @@ export default function ChatPanel({
   const [lastPaintMs, setLastPaintMs] = useState<number | null>(null);
   // Pedidos de chave já feitos nesta sessão (um por conversa).
   const keyRequestSentRef = useRef(new Set<number>());
+  // Conversas cuja chave guardada neste aparelho NÃO abre as mensagens
+  // (chave errada, criada aqui por engano ao abrir a conversa num
+  // aparelho novo, antes do resgate existir). Enquanto a conversa está
+  // aqui: a chave não é usada para enviar, não é repassada a pedidos e
+  // nenhum envelope é ignorado — o resgate automático traz a chave
+  // verdadeira e substitui esta. Some quando uma mensagem decifra.
+  const suspectConvKeysRef = useRef(new Set<number>());
   // Trava do ciclo de envelopes/pedidos (não sobrepor o polling de 5 s).
   const keyCycleBusyRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1101,8 +1390,9 @@ export default function ChatPanel({
 
   /**
    * Chave da conversa, se este aparelho já tem. Não cria: criar é papel
-   * de prepareEncryption (ao abrir/enviar). Usado para decifrar o que
-   * chega e para saber se dá para decifrar.
+   * de prepareEncryption (só ao enviar — abrir a conversa nunca cria
+   * chave, para não apagar o acesso às mensagens antigas). Usado para
+   * decifrar o que chega e para saber se dá para decifrar.
    */
   const getConvKey = useCallback(
     async (conversationId: number): Promise<CryptoKey | null> => {
@@ -1133,12 +1423,14 @@ export default function ChatPanel({
   }, [currentUserId]);
 
   /**
-   * Prepara a cifra de uma conversa: cria a chave se não existe, guarda
-   * no aparelho e entrega envelopes para os aparelhos do outro lado (e
-   * para os meus outros aparelhos). Devolve a chave, ou null quando não
-   * dá para cifrar (sem identidade, ou o outro lado ainda não tem nenhum
-   * aparelho com chave registrada — aí o envio cai para o legado, com
-   * aviso, até a pessoa abrir o chat uma vez).
+   * Prepara a cifra de uma conversa (só ao ENVIAR — abrir a conversa
+   * nunca cria chave): cria a chave se não existe, guarda no aparelho
+   * e entrega envelopes para os aparelhos do outro lado (e para os
+   * meus outros aparelhos). Devolve a chave, ou null quando não dá
+   * para cifrar (sem identidade, sem chave porque o resgate ainda não
+   * trouxe a verdadeira, ou o outro lado ainda não tem nenhum aparelho
+   * com chave registrada — aí o envio cai para o legado, com aviso,
+   * até a pessoa abrir o chat uma vez).
    */
   const prepareEncryption = useCallback(
     async (
@@ -1147,6 +1439,13 @@ export default function ChatPanel({
     ): Promise<CryptoKey | null> => {
       const identity = await ensureIdentity();
       if (!identity) return null;
+      // Chave suspeita: este aparelho já viu mensagens cifradas que ela
+      // não abre — então existe uma chave verdadeira noutro aparelho.
+      // Não usar, não repassar e, principalmente, NÃO criar outra: uma
+      // chave nova aqui apagaria o acesso às mensagens antigas. O
+      // resgate automático já está correndo em segundo plano; sem a
+      // chave, o envio cai para o legado com aviso, até ela chegar.
+      if (suspectConvKeysRef.current.has(conversationId)) return null;
       let key = await getConvKeyFromStore(conversationId);
       let keyBase64: string | null = null;
       if (!key) {
@@ -1190,6 +1489,9 @@ export default function ChatPanel({
     async (conversationId: number, memberIds: number[]): Promise<CryptoKey | null> => {
       const identity = await ensureIdentity();
       if (!identity) return null;
+      // Chave suspeita: mesma regra da direta — não usar, não repassar
+      // e não criar outra enquanto o resgate não trouxer a verdadeira.
+      if (suspectConvKeysRef.current.has(conversationId)) return null;
       let key = await getConvKeyFromStore(conversationId);
       let keyBase64: string | null = null;
       if (!key) {
@@ -1245,7 +1547,9 @@ export default function ChatPanel({
 
   /**
    * Baixa os envelopes endereçados a este aparelho e abre as chaves de
-   * conversa que ainda não tenho. Devolve as conversas que ganharam chave
+   * conversa que ainda não tenho — ou que tenho mas estão suspeitas (a
+   * chave guardada não abre as mensagens: o envelope traz a verdadeira
+   * e substitui a errada). Devolve as conversas que ganharam chave
    * agora (para decifrar de novo o que estava travado).
    */
   const fetchMyEnvelopes = useCallback(async (): Promise<number[]> => {
@@ -1257,7 +1561,10 @@ export default function ChatPanel({
         envelopes: { conversationId: number; envelope: string }[];
       }>(`/api/chat/keys/envelopes?deviceId=${encodeURIComponent(identity.deviceId)}`);
       for (const item of data.envelopes ?? []) {
-        if (await getConvKeyFromStore(item.conversationId)) continue;
+        const hasKey = await getConvKeyFromStore(item.conversationId);
+        // Com chave boa, o envelope é ignorado (a chave da conversa não
+        // muda); com chave suspeita, o envelope é o resgate — aceita.
+        if (hasKey && !suspectConvKeysRef.current.has(item.conversationId)) continue;
         let envelope: ChatKeyEnvelope;
         try {
           envelope = JSON.parse(item.envelope) as ChatKeyEnvelope;
@@ -1276,6 +1583,9 @@ export default function ChatPanel({
             keyBase64,
             createdAtMs: Date.now(),
           });
+          // A chave abriu o envelope: deixa de ser suspeita — o próximo
+          // decifrar confirma, e o envio volta a usá-la.
+          suspectConvKeysRef.current.delete(item.conversationId);
           learned = [...learned, item.conversationId];
           markE2eeReady(item.conversationId, true);
         } catch {
@@ -1288,7 +1598,19 @@ export default function ChatPanel({
     return learned;
   }, [markE2eeReady]);
 
-  /** Responde aos pedidos de chave: envelope + apaga o pedido. */
+  /**
+   * Responde aos pedidos de chave: envelope + apaga o pedido.
+   *
+   * Resgate automático: o pedido dos meus outros aparelhos (mesma
+   * conta) é aprovado sozinho, sem eu precisar aprovar nada — o pedido
+   * é da própria conta. O pedido do outro lado (ou de outro membro do
+   * grupo) continua sendo atendido como antes, porque quem participa
+   * da conversa já tem direito à chave dela. Quem não participa nem
+   * aparece na lista (o servidor só lista pedidos das minhas
+   * conversas), então um pedido de outra conta não chega aqui.
+   * Nunca respondo com uma chave suspeita (não verificada) nem com o
+   * meu próprio pedido.
+   */
   const fulfillKeyRequests = useCallback(async (): Promise<void> => {
     const identity = identityRef.current;
     if (!identity || keyCycleBusyRef.current) return;
@@ -1304,6 +1626,14 @@ export default function ChatPanel({
         }[];
       }>("/api/chat/keys/requests");
       for (const request of data.requests ?? []) {
+        // Meu próprio pedido, visto por mim mesmo: não tenho a chave
+        // (foi por isso que pedi); outro aparelho meu responde.
+        if (request.requesterDeviceId === identity.deviceId) continue;
+        // Chave suspeita (não abre as mensagens): não repasso uma
+        // chave que pode estar errada. O aparelho que tem a chave
+        // verdadeira responde; quando o resgate chegar aqui, a
+        // suspeita some e volto a responder.
+        if (suspectConvKeysRef.current.has(request.conversationId)) continue;
         const key = await getConvKeyFromStore(request.conversationId);
         if (!key) continue;
         let requesterPublicJwk: JsonWebKey;
@@ -1379,8 +1709,12 @@ export default function ChatPanel({
 
   /**
    * Decifra uma mensagem vinda do servidor. Sem cifra, volta como está;
-   * cifrada com chave, volta com o corpo claro; cifrada sem chave, volta
-   * travada (e pede a chave), sem expor o base64 opaco.
+   * cifrada com chave, volta com o corpo claro; cifrada sem chave (ou
+   * com chave que não abre), volta travada e PEDE A CHAVE sozinha: o
+   * resgate automático busca a chave verdadeira nos outros aparelhos
+   * da pessoa, sem ela precisar fazer nada. A mensagem nunca mostra o
+   * base64 opaco. Uma mensagem que decifra prova que a chave guardada
+   * é a verdadeira e tira a conversa da lista de suspeitas.
    */
   const decryptView = useCallback(
     async (view: ChatMessage): Promise<ChatMessage> => {
@@ -1388,13 +1722,24 @@ export default function ChatPanel({
       if (!isCiphertextPayload(view.body)) return { ...view, decryptionFailed: true };
       const key = await getConvKeyFromStore(view.conversationId);
       if (!key) {
+        // Mensagem cifrada sem chave aqui: a chave verdadeira existe
+        // noutro aparelho — marca a conversa como pendente de resgate
+        // (para não criarem outra chave no lugar dela) e pede a chave.
+        suspectConvKeysRef.current.add(view.conversationId);
         void requestConvKey(view.conversationId);
         return { ...view, body: "", decryptionFailed: true };
       }
       try {
         const plain = await decryptText(key, view.body);
+        suspectConvKeysRef.current.delete(view.conversationId);
         return { ...view, body: plain };
       } catch {
+        // A chave guardada não abre a mensagem: ou é uma chave errada
+        // (criada aqui por engano), ou a mensagem está corrompida.
+        // Marca como suspeita e pede a chave verdadeira — o resgate
+        // traz o envelope e substitui a chave errada.
+        suspectConvKeysRef.current.add(view.conversationId);
+        void requestConvKey(view.conversationId);
         return { ...view, body: "", decryptionFailed: true };
       }
     },
@@ -1731,18 +2076,21 @@ export default function ChatPanel({
             }
           }
         }
-        // Chaves antes da rede: busca envelopes novos para mim e prepara
-        // a cifra desta conversa, para as mensagens cifradas decifrarem
-        // já na primeira leva (a pintura acima não espera por isso).
+        // Chaves antes da rede: busca envelopes novos para mim, para as
+        // mensagens cifradas decifrarem já na primeira leva (a pintura
+        // acima não espera por isso). Abrir a conversa NÃO cria chave
+        // nova: se a conversa já tem chave noutro aparelho, criar uma
+        // aqui apagaria o acesso às mensagens antigas. Sem chave, o
+        // aparelho pede a verdadeira sozinho (resgate automático); a
+        // chave só é criada ao enviar, e só se a conversa ainda não
+        // tem nenhuma. Com chave guardada, marca a conversa como
+        // criptografada (o selo "🔒 Criptografada" do cabeçalho).
         await ensureIdentity();
         const learned = await runKeyCycle();
-        if (target.kind === "direct") {
-          void prepareEncryption(conversationId, target.person.id).catch(() => undefined);
+        if (await getConvKeyFromStore(conversationId)) {
+          markE2eeReady(conversationId, true);
         } else {
-          void prepareGroupEncryption(
-            conversationId,
-            target.summary.members.map((member) => member.id),
-          ).catch(() => undefined);
+          void requestConvKey(conversationId);
         }
         for (const learnedId of learned) {
           if (learnedId === conversationId) void redecryptThread(conversationId);
@@ -1807,8 +2155,8 @@ export default function ChatPanel({
       router,
       ensureIdentity,
       runKeyCycle,
-      prepareEncryption,
-      prepareGroupEncryption,
+      markE2eeReady,
+      requestConvKey,
       redecryptThread,
       decryptViews,
     ],
@@ -2054,7 +2402,9 @@ export default function ChatPanel({
   }, [ensureIdentity, runKeyCycle]);
 
   // Backup da conta num aparelho novo: se há backup na conta e este
-  // aparelho ainda não tem chaves nem histórico, oferece a restauração.
+  // aparelho ainda não tem chaves nem histórico, avisa que as chaves
+  // estão a caminho dos outros aparelhos (resgate automático) e deixa
+  // a restauração com senha como opção secundária — nunca como obrigação.
   // A identidade é criada ao abrir Conversas até num aparelho novo, por
   // isso o "vazio" aqui é não ter chaves nem histórico — não a identidade.
   useEffect(() => {
@@ -2799,6 +3149,163 @@ export default function ChatPanel({
     setUploadProgress(null);
   }
 
+  /** Melhor saída do MediaRecorder neste navegador (ou undefined). */
+  function pickRecorderMimeType(candidates: string[]): string | undefined {
+    if (typeof MediaRecorder === "undefined") return undefined;
+    for (const candidate of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+      } catch {
+        // Tipo inválido para este navegador: tenta o próximo.
+      }
+    }
+    return undefined;
+  }
+
+  function recordPermissionMessage(error: unknown, mode: "audio" | "video"): string {
+    const name = error instanceof DOMException ? error.name : "";
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      return mode === "audio"
+        ? "O acesso ao microfone foi negado. Toque no cadeado ao lado do endereço, permita o microfone e tente de novo."
+        : "O acesso à câmera e ao microfone foi negado. Toque no cadeado ao lado do endereço, permita câmera e microfone e tente de novo.";
+    }
+    if (name === "NotFoundError" || name === "OverconstrainedError") {
+      return mode === "audio"
+        ? "Não encontrei microfone neste aparelho."
+        : "Não encontrei câmera neste aparelho.";
+    }
+    if (name === "NotReadableError") {
+      return "O microfone ou a câmera está em uso por outro aplicativo. Feche-o e tente de novo.";
+    }
+    return mode === "audio"
+      ? "Não consegui acessar o microfone neste aparelho."
+      : "Não consegui acessar a câmera neste aparelho.";
+  }
+
+  function formatRecordTime(totalSeconds: number): string {
+    const minutes = Math.floor(totalSeconds / 60);
+    return `${minutes}:${String(totalSeconds % 60).padStart(2, "0")}`;
+  }
+
+  /** Para de gravar e abre a prévia (ou descarta, se cancel=true). */
+  function stopRecording(cancel: boolean) {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    const stream = recordStreamRef.current;
+    recordStreamRef.current = null;
+    if (stream) for (const track of stream.getTracks()) track.stop();
+    if (cancel) recordCancelledRef.current = true;
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        // Já parado: o onstop já cuidou da prévia.
+      }
+    } else if (cancel) {
+      setRecording(null);
+    }
+  }
+
+  /** Começa a gravar (pede microfone/câmera só agora, ao tocar). */
+  async function startRecording(mode: "audio" | "video") {
+    if (recording || sending) return;
+    setRecordError(null);
+    setSendError(null);
+    setEmojiOpen(false);
+    setAttachOpen(false);
+    setStickerOpen(false);
+    if (pendingFile) removePendingFile();
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setRecordError(
+        "Este navegador não permite gravar áudio/vídeo aqui. Abra o site em HTTPS (ou no endereço local) ou atualize o navegador.",
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(
+        mode === "audio"
+          ? { audio: true }
+          : {
+              audio: true,
+              video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+            },
+      );
+      const mimeType = pickRecorderMimeType(
+        mode === "audio" ? AUDIO_MIME_CANDIDATES : VIDEO_MIME_CANDIDATES,
+      );
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType
+          ? mode === "audio"
+            ? { mimeType, audioBitsPerSecond: 128000 }
+            : { mimeType, videoBitsPerSecond: 1000000, audioBitsPerSecond: 128000 }
+          : undefined,
+      );
+      recordChunksRef.current = [];
+      recordCancelledRef.current = false;
+      recorderRef.current = recorder;
+      recordStreamRef.current = stream;
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) recordChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        setRecordError("A gravação falhou. Tente de novo.");
+      };
+      recorder.onstop = () => {
+        const cancelled = recordCancelledRef.current;
+        recordCancelledRef.current = false;
+        setRecording(null);
+        if (cancelled) return;
+        const type =
+          recorder.mimeType || (mode === "audio" ? "audio/webm" : "video/webm");
+        const blob = new Blob(recordChunksRef.current, { type });
+        recordChunksRef.current = [];
+        const max = mode === "audio" ? AUDIO_MAX_BYTES : VIDEO_MAX_BYTES;
+        if (blob.size < 1) {
+          setRecordError("A gravação ficou vazia. Tente de novo.");
+          return;
+        }
+        if (blob.size > max) {
+          setRecordError(
+            mode === "audio"
+              ? "O áudio ficou grande demais (máximo 5 MB). Grave um trecho mais curto."
+              : "O vídeo ficou grande demais (máximo 15 MB). Grave um trecho mais curto.",
+          );
+          return;
+        }
+        const ext = type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm";
+        const file = new File([blob], `${mode}-${Date.now()}.${ext}`, { type });
+        setPendingFile({
+          file,
+          url: URL.createObjectURL(blob),
+          kind: mode === "audio" ? "audio" : "video",
+          recorded: true,
+        });
+        setDraft("");
+        draftRef.current?.focus();
+      };
+      const startedAt = Date.now();
+      recorder.start(250);
+      setRecording({ mode, elapsedSec: 0, stream });
+      recordTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+        if (elapsed >= RECORD_MAX_SECONDS) {
+          stopRecording(false);
+          return;
+        }
+        setRecording((current) =>
+          current ? { ...current, elapsedSec: elapsed } : current,
+        );
+      }, 500);
+    } catch (error) {
+      setRecordError(recordPermissionMessage(error, mode));
+    }
+  }
+
   async function uploadPendingFile(conversationId: number): Promise<ChatMessage> {
     if (!pendingFile) throw new Error("Nenhum arquivo selecionado.");
     const { file } = pendingFile;
@@ -2808,7 +3315,8 @@ export default function ChatPanel({
     const key = await prepareEncryptionFor(conversationId);
     let uploadBlob: Blob = file;
     let encrypted = false;
-    let captionToSend: string | null = draft.trim() || null;
+    // Gravação de voz/vídeo: sem legenda — vai só o arquivo, como no WhatsApp.
+    let captionToSend: string | null = pendingFile.recorded ? null : draft.trim() || null;
     if (key) {
       if (!(await checkFileMagic(file))) {
         throw new Error("O conteúdo do arquivo não combina com o formato declarado.");
@@ -3943,7 +4451,7 @@ export default function ChatPanel({
                   onClick={() => setPickerOpen(false)}
                   className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
                 >
-                  <WaveBackArrow className="h-5 w-5 text-sol" />
+                  <BackArrow className="h-5 w-auto" />
                   Voltar
                 </button>
                 <h2 className="min-w-0 font-display text-xl text-lago">Nova conversa</h2>
@@ -4055,20 +4563,14 @@ export default function ChatPanel({
           {accountBackupBanner && (
             <div className="border-b-2 border-[#0E2E3E]/10 bg-[#E7F2E4] p-4">
               <p className="text-sm font-extrabold text-[#1F5C2E]">
-                🔄 Você tem um backup das conversas na sua conta
+                🔄 Suas conversas estão voltando para este aparelho
               </p>
               <p className="mt-1 text-sm font-semibold text-tinta/75">
-                Este aparelho ainda não tem o seu histórico. Logou com o mesmo ID? Restaure
-                o backup com a sua senha e as conversas voltam para cá.
+                Este aparelho está buscando as chaves das suas conversas nos seus outros aparelhos —
+                as mensagens aparecem sozinhas quando um deles estiver online. Se preferir, você
+                também pode restaurar o backup com a sua senha.
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setBackupOpen(true)}
-                  className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
-                >
-                  Restaurar backup
-                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -4082,9 +4584,16 @@ export default function ChatPanel({
                       // Sem armazenamento de sessão: o banner volta na próxima visita.
                     }
                   }}
+                  className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
+                >
+                  Entendi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBackupOpen(true)}
                   className="rounded-full border border-[#0E2E3E]/25 px-4 py-2 text-sm font-extrabold text-tinta/70"
                 >
-                  Agora não
+                  Restaurar backup
                 </button>
               </div>
             </div>
@@ -4324,7 +4833,7 @@ export default function ChatPanel({
                   className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold md:hidden"
                   aria-label="Voltar para a lista de conversas"
                 >
-                  <WaveBackArrow className="h-5 w-5 text-sol" />
+                  <BackArrow className="h-5 w-auto" />
                   Voltar
                 </button>
                 {/* Cabeçalho limpo: Voltar, foto/nome e um só botão (mídia).
@@ -4408,6 +4917,20 @@ export default function ChatPanel({
               </header>
 
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
+                {messages.some((message) => message.decryptionFailed) && (
+                  <p className="rounded-2xl bg-white/80 px-3 py-2 text-center text-xs font-bold text-tinta/70">
+                    🔒 Algumas mensagens ainda estão buscando a chave nos seus outros aparelhos — elas
+                    aparecem sozinhas quando um deles estiver online.{" "}
+                    <button
+                      type="button"
+                      onClick={() => setBackupOpen(true)}
+                      className="underline"
+                    >
+                      Restaurar backup
+                    </button>{" "}
+                    também funciona, se preferir.
+                  </p>
+                )}
                 {threadLoading ? (
                   <p className="text-sm font-semibold text-tinta/70">Carregando mensagens…</p>
                 ) : threadError ? (
@@ -4595,7 +5118,9 @@ export default function ChatPanel({
                                   </span>
                                 </span>
                               )}
-                            {message.attachment && message.attachment.kind !== "sticker" && (
+                            {message.attachment?.kind === "audio" ? (
+                              <AudioMessagePlayer src={mediaSrc} mine={mine} />
+                            ) : message.attachment && message.attachment.kind !== "sticker" && (
                               <button
                                 type="button"
                                 onClick={() => setLightbox(message)}
@@ -4687,11 +5212,12 @@ export default function ChatPanel({
                             )}
                             {message.kind !== "photo" &&
                               message.kind !== "video" &&
+                              message.kind !== "audio" &&
                               message.kind !== "arrangement" &&
                               message.kind !== "sticker" && (
                                 <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                   {message.decryptionFailed
-                                    ? "🔒 Mensagem criptografada — este aparelho ainda não tem a chave desta conversa. Restaure o backup do aparelho antigo para ler."
+                                    ? "🔒 Mensagem criptografada — buscando a chave nos seus outros aparelhos; ela aparece sozinha por aqui."
                                     : threadSearch.trim()
                                       ? highlightSearch(message.body, threadSearch)
                                       : message.body}
@@ -5693,6 +6219,59 @@ export default function ChatPanel({
                   }}
                 />
 
+                {recording && (
+                  <div className="mb-2 rounded-3xl border border-sol/60 bg-white p-3">
+                    {recording.mode === "video" && (
+                      <video
+                        ref={livePreviewRef}
+                        autoPlay
+                        muted
+                        playsInline
+                        aria-label="Prévia da câmera"
+                        className="mb-2 max-h-56 w-full rounded-2xl bg-black object-cover"
+                      />
+                    )}
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sol opacity-75" />
+                        <span className="relative inline-flex h-3 w-3 rounded-full bg-sol" />
+                      </span>
+                      <p className="min-w-0 flex-1 truncate text-sm font-extrabold">
+                        {recording.mode === "audio" ? "Gravando áudio" : "Gravando vídeo"} ·{" "}
+                        <span className="tabular-nums">
+                          {formatRecordTime(recording.elapsedSec)} / 2:00
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => stopRecording(false)}
+                        className="shrink-0 rounded-full bg-sol px-3 py-1.5 text-xs font-extrabold text-white transition hover:-translate-y-0.5"
+                      >
+                        Parar e ouvir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stopRecording(true)}
+                        className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-creme">
+                      <div
+                        className="h-full rounded-full bg-sol transition-all"
+                        style={{ width: `${Math.min((recording.elapsedSec / RECORD_MAX_SECONDS) * 100, 100)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-xs font-semibold text-tinta/60">
+                      A gravação para sozinha aos 2 minutos.
+                    </p>
+                  </div>
+                )}
+                {recordError && (
+                  <p className="mb-2 px-1 text-xs font-bold text-sol-600">{recordError}</p>
+                )}
+
                 {pendingFile && (
                   <div className="mb-2 flex min-w-0 items-center gap-3 rounded-3xl border border-[#0E2E3E]/12 bg-creme p-2.5">
                     {pendingFile.kind === "photo" ? (
@@ -5701,6 +6280,14 @@ export default function ChatPanel({
                         src={pendingFile.url}
                         alt="Prévia da foto escolhida"
                         className="h-14 w-14 shrink-0 rounded-2xl object-cover"
+                      />
+                    ) : pendingFile.kind === "audio" ? (
+                      <audio
+                        src={pendingFile.url}
+                        controls
+                        preload="metadata"
+                        className="h-14 w-44 shrink-0 rounded-2xl"
+                        aria-label="Prévia do áudio gravado"
                       />
                     ) : (
                       <video
@@ -5714,7 +6301,11 @@ export default function ChatPanel({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-extrabold">{pendingFile.file.name}</p>
                       <p className="text-xs font-semibold text-tinta/60">
-                        {pendingFile.kind === "photo" ? "Foto" : "Vídeo"} ·{" "}
+                        {pendingFile.kind === "photo"
+                          ? "Foto"
+                          : pendingFile.kind === "audio"
+                            ? "Áudio gravado"
+                            : "Vídeo"} ·{" "}
                         {formatBytes(pendingFile.file.size)}
                         {uploadProgress !== null ? ` · enviando ${uploadProgress}%` : " · pronta para enviar"}
                       </p>
@@ -5795,6 +6386,26 @@ export default function ChatPanel({
                       />
                       <span className="whitespace-nowrap">Figurinhas</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => void startRecording("audio")}
+                      disabled={sending || recording !== null}
+                      aria-label="Gravar mensagem de áudio"
+                      title="Gravar áudio (até 2 min)"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5 disabled:opacity-40"
+                    >
+                      🎙️
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void startRecording("video")}
+                      disabled={sending || recording !== null}
+                      aria-label="Gravar mensagem de vídeo"
+                      title="Gravar vídeo (até 2 min)"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5 disabled:opacity-40"
+                    >
+                      📹
+                    </button>
                   </div>
                   <div className="order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
                     <label className="sr-only" htmlFor="chat-draft">
@@ -5814,7 +6425,14 @@ export default function ChatPanel({
                         }
                       }}
                       rows={1}
-                      placeholder={pendingFile ? "Legenda opcional…" : "Escreva sua mensagem…"}
+                      placeholder={
+                        pendingFile?.recorded
+                          ? "Gravação pronta — toque em Enviar"
+                          : pendingFile
+                            ? "Legenda opcional…"
+                            : "Escreva sua mensagem…"
+                      }
+                      disabled={pendingFile?.recorded === true}
                       className="max-h-40 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-3xl border border-[#0E2E3E]/20 bg-creme px-3 py-2.5 text-[0.95rem] font-semibold leading-snug outline-none focus:border-lago sm:px-4"
                     />
                     <button
@@ -5882,7 +6500,9 @@ export default function ChatPanel({
                 ? "A foto apagada não pode mais ser aberta nem baixada."
                 : deleteTarget.kind === "video"
                   ? "O vídeo apagado não pode mais ser aberto nem baixado."
-                  : deleteTarget.kind === "arrangement"
+                  : deleteTarget.kind === "audio"
+                    ? "O áudio apagado não pode mais ser ouvido nem baixado."
+                    : deleteTarget.kind === "arrangement"
                     ? "O estudo apagado não pode mais ser aberto."
                     : deleteTarget.kind === "sticker"
                       ? "A figurinha apagada some da conversa."
@@ -6413,23 +7033,24 @@ export default function ChatPanel({
               >
               {(
                 [
-                  ["photo", `📷 Fotos (${mediaCounts.photo})`],
-                  ["video", `🎬 Vídeos (${mediaCounts.video})`],
-                  ["sticker", `🔱 Figurinhas (${mediaCounts.sticker})`],
-                  ["file", `📎 Arquivos (${mediaCounts.file})`],
+                  { tab: "photo", label: `Fotos (${mediaCounts.photo})`, Icon: MediaPhotoIcon },
+                  { tab: "video", label: `Vídeos (${mediaCounts.video})`, Icon: MediaVideoIcon },
+                  { tab: "sticker", label: `Figurinhas (${mediaCounts.sticker})`, Icon: MediaStickerIcon },
+                  { tab: "file", label: `Arquivos (${mediaCounts.file})`, Icon: MediaFileIcon },
                 ] as const
-              ).map(([tab, label]) => (
+              ).map(({ tab, label, Icon }) => (
                 <button
                   key={tab}
                   type="button"
                   role="tab"
                   aria-selected={mediaTab === tab}
                   onClick={() => setMediaTab(tab)}
-                  className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-xs font-extrabold sm:text-sm ${
+                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 truncate rounded-full px-2 py-2 text-xs font-extrabold sm:text-sm ${
                     mediaTab === tab ? "bg-lago text-creme" : "text-tinta"
                   }`}
                 >
-                  {label}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="min-w-0 truncate">{label}</span>
                 </button>
               ))}
             </div>
@@ -6866,8 +7487,11 @@ export default function ChatPanel({
         onRestored={() => {
           // Depois de restaurar: repinta as conversas a partir do
           // armazenamento local (o histórico voltou para o aparelho).
+          // As chaves restauradas são as verdadeiras: nenhuma conversa
+          // continua suspeita.
           convKeyMemory.clear();
           keyRequestSentRef.current.clear();
+          suspectConvKeysRef.current.clear();
           void (async () => {
             await ensureIdentity();
             await runKeyCycle();

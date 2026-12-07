@@ -38,11 +38,11 @@ export type StoredChatMessage = {
   conversationId: number;
   senderId: number;
   body: string;
-  kind?: "text" | "photo" | "video" | "arrangement" | "sticker";
+  kind?: "text" | "photo" | "video" | "arrangement" | "sticker" | "audio";
   stickerId?: string | null;
   attachment?: {
     id: number;
-    kind: "photo" | "video" | "sticker";
+    kind: "photo" | "video" | "sticker" | "audio";
     mimeType: string;
     fileName: string;
     sizeBytes: number;

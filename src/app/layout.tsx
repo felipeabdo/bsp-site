@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import "./globals.css";
 import HeaderSlot from "@/components/HeaderSlot";
 import FooterSlot from "@/components/FooterSlot";
+import ChatPopups from "@/components/ChatPopups";
 
 export const metadata: Metadata = {
   title: {
@@ -65,6 +66,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Suspense fallback={<HeaderSkeleton />}><HeaderSlot /></Suspense>
         <main>{children}</main>
         <Suspense fallback={null}><FooterSlot /></Suspense>
+        <ChatPopups />
       </body>
     </html>
   );

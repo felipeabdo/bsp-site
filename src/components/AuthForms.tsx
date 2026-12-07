@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BodySilhouette } from "@/components/silhouettes";
+import { BackArrow } from "@/components/BackArrow";
 import { INSTRUMENT_OPTIONS } from "@/lib/site";
 
 export function LoginForm() {
@@ -244,7 +245,7 @@ export function RegisterForm() {
       {error && <p className="mt-5 rounded-2xl bg-sol-100 p-3 text-sm font-semibold text-sol-600" role="alert">{error}</p>}
 
       <div className="mt-8 flex items-center justify-between gap-3">
-        {step > 0 ? <button type="button" className="btn btn-ghost !text-tinta" onClick={() => { setError(""); setStep(step - 1); }}>← Voltar</button> : <span />}
+        {step > 0 ? <button type="button" className="btn btn-ghost min-h-11 !text-tinta" onClick={() => { setError(""); setStep(step - 1); }}><BackArrow className="h-4 w-auto" /> Voltar</button> : <span />}
         {step < 3 ? (
           <button type="button" className="btn btn-sol" onClick={next}>Continuar →</button>
         ) : (

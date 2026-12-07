@@ -492,7 +492,7 @@ export function NotificationList() {
       {items.filter((item) => matchesFilter(item, filter)).length === 0 ? (
         <p className="p-6 font-semibold text-tinta/70">
           {items.length === 0
-            ? "Nenhuma notificação ainda. Mensagens, fotos, vídeos, estudos e avisos para você aparecem aqui e no sino do cabeçalho."
+            ? "Nenhuma notificação ainda. Avisos, estudos, fotos e vídeos aparecem aqui e no sino do cabeçalho. As mensagens de conversa chegam numa janelinha no canto inferior direito da tela."
             : "Nenhuma notificação desse tipo por aqui."}
         </p>
       ) : (

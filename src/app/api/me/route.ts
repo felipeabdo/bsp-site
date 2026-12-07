@@ -4,6 +4,14 @@ import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { CATEGORIES, json, readBody, str } from "@/lib/api";
 
+/** Quem está logado (só o id): a janelinha de mensagens precisa saber
+ *  quem sou eu para mostrar só o que chegou dos outros. */
+export async function GET() {
+  const me = await getCurrentUser();
+  if (!me) return json({ error: "Faça login para continuar." }, 401);
+  return json({ id: me.id });
+}
+
 export async function PATCH(req: Request) {
   const me = await getCurrentUser();
   if (!me) return json({ error: "Faça login para continuar." }, 401);
