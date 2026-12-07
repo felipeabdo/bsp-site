@@ -19,6 +19,9 @@ import {
   chatAttachmentChunks,
   chatAttachments,
   chatConversations,
+  chatDeviceKeys,
+  chatKeyEnvelopes,
+  chatKeyRequests,
   chatMessageReactions,
   chatMessages,
   musicCompositions,
@@ -392,6 +395,70 @@ export function ensureCommunicationsSchema(): Promise<void> {
               ALTER TABLE sticker_sync_items ALTER COLUMN created_at_ms TYPE BIGINT;
             END IF;
           END $$`,
+        // --- Criptografia de ponta a ponta (2026-12-07): o servidor vira
+        // correio temporário. O conteúdo legível sai do banco: texto e
+        // mídia novos viajam cifrados (AES-GCM, no aparelho) e o servidor
+        // guarda só o cifrado opaco + chaves públicas + envelopes opacos.
+        // Tudo aditivo e idempotente; mensagens antigas (legíveis)
+        // continuam exatamente como estavam.
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS encrypted BOOLEAN NOT NULL DEFAULT FALSE`,
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS enc_version INTEGER NOT NULL DEFAULT 1`,
+        `ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS client_id TEXT`,
+        `ALTER TABLE chat_attachments ADD COLUMN IF NOT EXISTS encrypted BOOLEAN NOT NULL DEFAULT FALSE`,
+        // Corpo legível: 1..2000. Corpo cifrado: base64 de IV + cifrado,
+        // até 20000 (o texto claro continua 1..2000; o resto é overhead).
+        `DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'chat_messages_body_length_check'
+            ) THEN
+              ALTER TABLE chat_messages DROP CONSTRAINT chat_messages_body_length_check;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'chat_messages_body_length_check_v2'
+            ) THEN
+              ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_body_length_check_v2
+                CHECK ((NOT encrypted AND char_length(btrim(body)) BETWEEN 1 AND 2000)
+                  OR (encrypted AND char_length(btrim(body)) BETWEEN 1 AND 20000));
+            END IF;
+          END $$`,
+        `CREATE TABLE IF NOT EXISTS chat_device_keys (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          device_id TEXT NOT NULL,
+          public_key_jwk TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          last_seen_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (user_id, device_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_device_keys_user_idx
+          ON chat_device_keys (user_id)`,
+        `CREATE TABLE IF NOT EXISTS chat_key_envelopes (
+          id SERIAL PRIMARY KEY,
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          recipient_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          recipient_device_id TEXT NOT NULL,
+          sender_device_id TEXT NOT NULL,
+          envelope TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS chat_key_envelopes_recipient_idx
+          ON chat_key_envelopes (conversation_id, recipient_user_id, recipient_device_id)`,
+        `CREATE INDEX IF NOT EXISTS chat_key_envelopes_recipient_user_idx
+          ON chat_key_envelopes (recipient_user_id, recipient_device_id)`,
+        `CREATE TABLE IF NOT EXISTS chat_key_requests (
+          id SERIAL PRIMARY KEY,
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          requester_device_id TEXT NOT NULL,
+          requester_public_key_jwk TEXT NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS chat_key_requests_device_idx
+          ON chat_key_requests (conversation_id, requester_device_id)`,
+        `CREATE INDEX IF NOT EXISTS chat_key_requests_conversation_idx
+          ON chat_key_requests (conversation_id)`,
       ];
       for (const statement of statements) {
         await db.execute(sql.raw(statement));
@@ -420,6 +487,8 @@ export type ChatAttachmentView = {
   fileName: string;
   sizeBytes: number;
   url: string;
+  /** Pedaços cifrados no aparelho: o download devolve bytes opacos. */
+  encrypted: boolean;
 };
 
 export type ChatArrangementCardView = {
@@ -437,6 +506,10 @@ export type ChatMessageView = {
   conversationId: number;
   senderId: number;
   body: string;
+  /** true = corpo cifrado (base64 opaco); o aparelho decifra localmente. */
+  encrypted: boolean;
+  /** Id do cliente (otimista), para o aparelho casar a confirmada. */
+  clientId: string | null;
   kind: ChatMessageKind;
   /** Slug da figurinha oficial (só quando kind === "sticker"). */
   stickerId: string | null;
@@ -479,6 +552,8 @@ function toMessageView(row: MessageRow): ChatMessageView {
     conversationId: row.conversationId,
     senderId: row.senderId,
     body: deleted ? "" : row.body,
+    encrypted: row.encrypted === true,
+    clientId: typeof row.clientId === "string" ? row.clientId : null,
     kind: messageKind(row),
     stickerId:
       !deleted && messageKind(row) === "sticker" && typeof row.stickerId === "string"
@@ -561,6 +636,7 @@ async function enrichMessages(
         fileName: attachment.fileName,
         sizeBytes: attachment.sizeBytes,
         url: `/api/chat/attachments/${attachment.id}`,
+        encrypted: attachment.encrypted === true,
       };
     }
     const share = row.arrangementShareId ? shareById.get(row.arrangementShareId) : undefined;
@@ -860,6 +936,13 @@ type NewChatMessage = {
   arrangementShareId?: number | null;
   /** Título da cópia do estudo, para a notificação. */
   arrangementTitle?: string;
+  /**
+   * Corpo cifrado no aparelho (base64 opaco). A notificação nunca leva o
+   * conteúdo: para mensagem cifrada, o destinatário só vê "Nova mensagem".
+   */
+  encrypted?: boolean;
+  /** Id do cliente (otimista), para o aparelho casar a confirmada. */
+  clientId?: string | null;
 };
 
 /**
@@ -897,17 +980,20 @@ async function createChatMessageWithNotification(
             ? "figurinha"
             : "mensagem";
   const notificationBody =
-    input.kind === "photo"
-      ? `${senderName} enviou uma foto para você.`
-      : input.kind === "video"
-        ? `${senderName} enviou um vídeo para você.`
-        : input.kind === "arrangement"
-          ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}” para você.`
-          : input.kind === "sticker"
-            ? input.stickerId
-              ? `${senderName} enviou uma figurinha do bloco para você.`
-              : `${senderName} enviou uma figurinha para você.`
-            : input.body.slice(0, 180);
+    input.encrypted === true
+      ? // Cifrada: o servidor não sabe o conteúdo — nem a notificação leva.
+        `${senderName} enviou uma mensagem para você.`
+      : input.kind === "photo"
+        ? `${senderName} enviou uma foto para você.`
+        : input.kind === "video"
+          ? `${senderName} enviou um vídeo para você.`
+          : input.kind === "arrangement"
+            ? `${senderName} enviou o estudo “${input.arrangementTitle ?? input.body}” para você.`
+            : input.kind === "sticker"
+              ? input.stickerId
+                ? `${senderName} enviou uma figurinha do bloco para você.`
+                : `${senderName} enviou uma figurinha para você.`
+              : input.body.slice(0, 180);
 
   const message = await db.transaction(async (tx) => {
     const [created] = await tx
@@ -916,6 +1002,9 @@ async function createChatMessageWithNotification(
         conversationId,
         senderId,
         body: input.body,
+        encrypted: input.encrypted === true,
+        encVersion: input.encrypted === true ? 2 : 1,
+        clientId: input.clientId ?? null,
         kind: input.kind,
         stickerId: input.stickerId ?? null,
         attachmentId: input.attachmentId ?? null,
@@ -954,10 +1043,13 @@ export async function sendChatMessage(
   conversationId: number,
   senderId: number,
   body: string,
+  options?: { encrypted?: boolean; clientId?: string | null },
 ): Promise<ChatMessageView> {
   return createChatMessageWithNotification(conversationId, senderId, {
     body,
     kind: "text",
+    encrypted: options?.encrypted === true,
+    clientId: options?.clientId ?? null,
   });
 }
 
@@ -1182,6 +1274,12 @@ export type AttachmentInitInput = {
    * o comportamento antigo de foto/vídeo não muda.
    */
   purpose?: "media" | "sticker";
+  /**
+   * Pedaços já cifrados no aparelho (AES-GCM): sizeBytes é o tamanho
+   * cifrado e a legenda (caption) já vem cifrada. O servidor não confere
+   * a assinatura do arquivo — só o aparelho confere, antes de cifrar.
+   */
+  encrypted?: boolean;
 };
 
 export type AttachmentInitResult =
@@ -1215,6 +1313,8 @@ export async function initChatAttachment(
   const access = await getConversationForParticipant(conversationId, uploaderId);
   if (!access.ok) return { ok: false, status: access.status, error: access.error };
   const purpose = input.purpose === "sticker" ? "sticker" : "media";
+  // Pedaços já cifrados no aparelho: o servidor guarda bytes opacos.
+  const encrypted = input.encrypted === true;
   const kind = attachmentKindForMime(input.mimeType, purpose);
   if (!kind) {
     return {
@@ -1232,10 +1332,13 @@ export async function initChatAttachment(
       : kind === "photo"
         ? CHAT_PHOTO_MAX_BYTES
         : CHAT_VIDEO_MAX_BYTES;
+  // Cifrado cresce ~28 bytes (IV + tag GCM): folga para não recusar um
+  // arquivo que, claro, estava dentro do limite.
+  const sizeLimit = encrypted ? maxBytes + 64 : maxBytes;
   if (
     !Number.isSafeInteger(input.sizeBytes) ||
     input.sizeBytes < 1 ||
-    input.sizeBytes > maxBytes
+    input.sizeBytes > sizeLimit
   ) {
     return {
       ok: false,
@@ -1251,8 +1354,16 @@ export async function initChatAttachment(
   const fileName =
     input.fileName.trim().slice(0, 160) ||
     (kind === "sticker" ? "figurinha" : kind === "photo" ? "foto" : "video");
-  const caption = input.caption ? cleanText(input.caption, 500) : null;
-  if (input.caption && !caption) {
+  // Legenda cifrada já vem opaca do aparelho (não passa pelo cleanText);
+  // legenda legível continua com o limite de 500 caracteres.
+  const caption = encrypted
+    ? typeof input.caption === "string" && input.caption.length > 0
+      ? input.caption.slice(0, 20000)
+      : null
+    : input.caption
+      ? cleanText(input.caption, 500)
+      : null;
+  if (!encrypted && input.caption && !caption) {
     return { ok: false, status: 400, error: "A legenda pode ter no máximo 500 caracteres." };
   }
   // Limpeza oportunista de envios abandonados há mais de um dia.
@@ -1271,6 +1382,7 @@ export async function initChatAttachment(
       sizeBytes: input.sizeBytes,
       chunkCount,
       caption,
+      encrypted,
     })
     .returning({ id: chatAttachments.id });
   return {
@@ -1380,29 +1492,37 @@ export async function completeChatAttachment(
   if (total !== attachment.sizeBytes) {
     return { ok: false, status: 400, error: "O arquivo chegou incompleto. Tente de novo." };
   }
-  const head = Buffer.from(chunks[0].data, "base64").subarray(0, 16);
-  if (!magicMatchesMime(attachment.mimeType, head)) {
-    return {
-      ok: false,
-      status: 400,
-      error: "O conteúdo do arquivo não combina com o formato declarado.",
-    };
+  // Cifrado no aparelho: o servidor não confere a assinatura do arquivo
+  // (só bytes opacos chegam aqui) — o aparelho já conferiu antes de cifrar.
+  if (!attachment.encrypted) {
+    const head = Buffer.from(chunks[0].data, "base64").subarray(0, 16);
+    if (!magicMatchesMime(attachment.mimeType, head)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "O conteúdo do arquivo não combina com o formato declarado.",
+      };
+    }
   }
   // Figurinha pessoal: o arquivo vai INTEIRO (a animação do GIF/WebP é
   // preservada byte a byte) e a mensagem é de figurinha, não de foto.
   // A assinatura do arquivo já foi conferida acima (magicMatchesMime).
   const kind: ChatMessageKind =
     attachment.kind === "video" ? "video" : attachment.kind === "sticker" ? "sticker" : "photo";
+  // Legenda cifrada viaja sozinha no corpo (sem prefixo), para o aparelho
+  // conseguir decifrar o corpo inteiro; sem legenda, rótulo genérico.
+  const encryptedBody = attachment.encrypted && attachment.caption ? attachment.caption : null;
   const body =
-    kind === "sticker"
+    encryptedBody ??
+    (kind === "sticker"
       ? attachment.caption
         ? `Figurinha: ${attachment.caption}`
         : "Figurinha"
-      : (attachment.caption ?? (kind === "photo" ? "📷 Foto" : "🎬 Vídeo"));
+      : (attachment.caption ?? (kind === "photo" ? "📷 Foto" : "🎬 Vídeo")));
   const message = await createChatMessageWithNotification(
     attachment.conversationId,
     uploaderId,
-    { body, kind, attachmentId: attachment.id },
+    { body, kind, attachmentId: attachment.id, encrypted: encryptedBody !== null },
   );
   await db
     .update(chatAttachments)
@@ -1415,6 +1535,9 @@ export async function completeChatAttachment(
         conversationId: attachment.conversationId,
         senderId: uploaderId,
         body,
+        encrypted: encryptedBody !== null,
+        encVersion: encryptedBody !== null ? 2 : 1,
+        clientId: null,
         kind,
         stickerId: null,
         attachmentId: attachment.id,
@@ -1432,7 +1555,15 @@ export async function completeChatAttachment(
 }
 
 export type AttachmentDownload =
-  | { ok: true; bytes: Buffer; mimeType: string; fileName: string; kind: "photo" | "video" | "sticker" }
+  | {
+      ok: true;
+      bytes: Buffer;
+      mimeType: string;
+      fileName: string;
+      kind: "photo" | "video" | "sticker";
+      /** true = bytes cifrados no aparelho (o cliente decifra). */
+      encrypted: boolean;
+    }
   | { ok: false; status: number; error: string };
 
 /** Arquivo somente para os dois participantes da conversa. */
@@ -1479,6 +1610,7 @@ export async function getChatAttachmentForParticipant(
     fileName: attachment.fileName,
     kind:
       attachment.kind === "video" ? "video" : attachment.kind === "sticker" ? "sticker" : "photo",
+    encrypted: attachment.encrypted === true,
   };
 }
 
@@ -1784,6 +1916,8 @@ async function createArrangementShareMessage(input: {
   arrangement: SongArrangement;
   note: string | null;
   sourceCompositionId: number | null;
+  /** Recado cifrado no aparelho (o arranjo em si é um artefato do estúdio). */
+  encrypted?: boolean;
 }): Promise<ChatMessageView> {
   await ensureCommunicationsSchema();
   const [share] = await db
@@ -1803,6 +1937,7 @@ async function createArrangementShareMessage(input: {
     kind: "arrangement",
     arrangementShareId: share.id,
     arrangementTitle: input.title,
+    encrypted: input.encrypted === true,
   });
 }
 
@@ -1821,6 +1956,8 @@ export async function shareArrangementToPerson(input: {
   bpm: unknown;
   arrangement: unknown;
   note: unknown;
+  /** Recado já cifrado no aparelho (base64 opaco); sem ele, texto claro. */
+  encryptedNote?: unknown;
 }): Promise<ShareArrangementResult> {
   await ensureCommunicationsSchema();
   if (input.recipientId === input.sender.id) {
@@ -1841,8 +1978,12 @@ export async function shareArrangementToPerson(input: {
   if (!arrangement) {
     return { ok: false, status: 400, error: "O estudo precisa conter ao menos uma parte." };
   }
-  const note = input.note ? cleanText(input.note, 500) : null;
-  if (input.note && !note) {
+  const encryptedNote =
+    typeof input.encryptedNote === "string" && input.encryptedNote.length > 0
+      ? input.encryptedNote
+      : null;
+  const note = encryptedNote ?? (input.note ? cleanText(input.note, 500) : null);
+  if (!encryptedNote && input.note && !note) {
     return { ok: false, status: 400, error: "O recado pode ter no máximo 500 caracteres." };
   }
   const conversation = await getOrCreateConversation(input.sender.id, input.recipientId);
@@ -1855,6 +1996,7 @@ export async function shareArrangementToPerson(input: {
     arrangement,
     note,
     sourceCompositionId: null,
+    encrypted: encryptedNote !== null,
   });
   return { ok: true, conversationId: conversation.id, message };
 }
@@ -1865,6 +2007,8 @@ export async function shareSavedCompositionInConversation(input: {
   sender: CurrentUser;
   compositionId: number;
   note: unknown;
+  /** Recado já cifrado no aparelho (base64 opaco); sem ele, texto claro. */
+  encryptedNote?: string | null;
 }): Promise<ShareArrangementResult> {
   await ensureCommunicationsSchema();
   const access = await getConversationForParticipant(input.conversationId, input.sender.id);
@@ -1882,8 +2026,12 @@ export async function shareSavedCompositionInConversation(input: {
       error: "Você só pode enviar estudos salvos por você.",
     };
   }
-  const note = input.note ? cleanText(input.note, 500) : null;
-  if (input.note && !note) {
+  const encryptedNote =
+    typeof input.encryptedNote === "string" && input.encryptedNote.length > 0
+      ? input.encryptedNote
+      : null;
+  const note = encryptedNote ?? (input.note ? cleanText(input.note, 500) : null);
+  if (!encryptedNote && input.note && !note) {
     return { ok: false, status: 400, error: "O recado pode ter no máximo 500 caracteres." };
   }
   const message = await createArrangementShareMessage({
@@ -1895,6 +2043,7 @@ export async function shareSavedCompositionInConversation(input: {
     arrangement: normalizeSongArrangement(composition.arrangement),
     note,
     sourceCompositionId: composition.id,
+    encrypted: encryptedNote !== null,
   });
   return { ok: true, conversationId: input.conversationId, message };
 }
@@ -2331,4 +2480,289 @@ export async function listSentNotifications(
     recipientCount: Number(byId.get(row.id)?.recipientCount ?? 0),
     readCount: Number(byId.get(row.id)?.readCount ?? 0),
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Criptografia de ponta a ponta: chaves públicas, envelopes e pedidos
+// ---------------------------------------------------------------------------
+//
+// O servidor aqui é só um quadro de avisos: guarda chaves PÚBLICAS (ECDH
+// P-256, JWK), envelopes opacos (a chave da conversa cifrada para um
+// aparelho) e pedidos de chave. Nada disso permite ler nenhuma mensagem:
+// a privada de cada aparelho nunca sai dele (só viaja dentro do backup,
+// cifrada com a senha da pessoa).
+//
+// Regras de acesso: chave pública de outra pessoa só é visível para quem
+// já tem uma conversa com ela; envelope só é criado por participante da
+// conversa e só para participante (o outro lado ou o próprio usuário, em
+// outro aparelho); pedido de chave idem. O servidor nunca aceita chave
+// privada nem conteúdo legível por aqui.
+
+export type DeviceKeyView = {
+  deviceId: string;
+  publicKeyJwk: string;
+};
+
+/** JWK de chave pública ECDH P-256, ou null se não for válida. */
+export function cleanPublicKeyJwk(value: unknown): string | null {
+  if (typeof value !== "string" || value.length < 10 || value.length > 4000) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const jwk = parsed as Record<string, unknown>;
+  if (jwk.kty !== "EC" || jwk.crv !== "P-256") return null;
+  if (typeof jwk.x !== "string" || typeof jwk.y !== "string") return null;
+  if (jwk.x.length < 10 || jwk.y.length < 10) return null;
+  return value;
+}
+
+function cleanDeviceId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  if (id.length < 1 || id.length > 200) return null;
+  return id;
+}
+
+function cleanEnvelope(value: unknown): string | null {
+  if (typeof value !== "string" || value.length < 10 || value.length > 8000) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const envelope = parsed as Record<string, unknown>;
+  if (envelope.v !== 1) return null;
+  if (typeof envelope.senderDeviceId !== "string") return null;
+  if (!envelope.senderPublicJwk || typeof envelope.senderPublicJwk !== "object") return null;
+  if (typeof envelope.salt !== "string" || typeof envelope.iv !== "string") return null;
+  if (typeof envelope.data !== "string") return null;
+  return value;
+}
+
+/**
+ * Registra (ou atualiza) a chave pública deste aparelho. Só a pública
+ * viaja: a privada fica no IndexedDB do aparelho.
+ */
+export async function registerDeviceKey(
+  userId: number,
+  deviceId: string,
+  publicKeyJwk: string,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  await ensureCommunicationsSchema();
+  const cleanId = cleanDeviceId(deviceId);
+  const cleanJwk = cleanPublicKeyJwk(publicKeyJwk);
+  if (!cleanId) return { ok: false, status: 400, error: "Identificador do aparelho inválido." };
+  if (!cleanJwk) return { ok: false, status: 400, error: "Chave pública inválida." };
+  await db
+    .insert(chatDeviceKeys)
+    .values({ userId, deviceId: cleanId, publicKeyJwk: cleanJwk })
+    .onConflictDoUpdate({
+      target: [chatDeviceKeys.userId, chatDeviceKeys.deviceId],
+      set: { publicKeyJwk: cleanJwk, lastSeenAt: new Date() },
+    });
+  return { ok: true };
+}
+
+/** Chaves públicas de um usuário (as minhas, ou as de quem conversa comigo). */
+export async function listDeviceKeysForUser(
+  requesterId: number,
+  userId: number,
+): Promise<DeviceKeyView[]> {
+  await ensureCommunicationsSchema();
+  if (requesterId !== userId) {
+    const [shared] = await db
+      .select({ id: chatConversations.id })
+      .from(chatConversations)
+      .where(
+        or(
+          and(
+            eq(chatConversations.userLowId, Math.min(requesterId, userId)),
+            eq(chatConversations.userHighId, Math.max(requesterId, userId)),
+          ),
+        ),
+      )
+      .limit(1);
+    if (!shared) return [];
+  }
+  const rows = await db
+    .select()
+    .from(chatDeviceKeys)
+    .where(eq(chatDeviceKeys.userId, userId))
+    .orderBy(desc(chatDeviceKeys.lastSeenAt));
+  return rows.map((row) => ({ deviceId: row.deviceId, publicKeyJwk: row.publicKeyJwk }));
+}
+
+export type KeyEnvelopeView = {
+  id: number;
+  conversationId: number;
+  recipientDeviceId: string;
+  senderDeviceId: string;
+  envelope: string;
+  createdAt: string;
+};
+
+/** Envelopes endereçados a este aparelho (para abrir a chave da conversa). */
+export async function listEnvelopesForDevice(
+  userId: number,
+  deviceId: string,
+  conversationId?: number | null,
+): Promise<KeyEnvelopeView[]> {
+  await ensureCommunicationsSchema();
+  const cleanId = cleanDeviceId(deviceId);
+  if (!cleanId) return [];
+  const rows = await db
+    .select()
+    .from(chatKeyEnvelopes)
+    .where(
+      and(
+        eq(chatKeyEnvelopes.recipientUserId, userId),
+        eq(chatKeyEnvelopes.recipientDeviceId, cleanId),
+        conversationId ? eq(chatKeyEnvelopes.conversationId, conversationId) : undefined,
+      ),
+    )
+    .orderBy(desc(chatKeyEnvelopes.createdAt));
+  return rows.map((row) => ({
+    id: row.id,
+    conversationId: row.conversationId,
+    recipientDeviceId: row.recipientDeviceId,
+    senderDeviceId: row.senderDeviceId,
+    envelope: row.envelope,
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+/**
+ * Guarda o envelope da chave de uma conversa para um aparelho de
+ * destino (o outro lado, ou outro aparelho meu). Só participantes criam.
+ */
+export async function upsertKeyEnvelope(input: {
+  senderId: number;
+  conversationId: number;
+  recipientUserId: number;
+  recipientDeviceId: string;
+  envelope: string;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(input.conversationId, input.senderId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  if (input.recipientUserId !== input.senderId && input.recipientUserId !== access.otherId) {
+    return { ok: false, status: 403, error: "O destinatário não participa desta conversa." };
+  }
+  const cleanId = cleanDeviceId(input.recipientDeviceId);
+  const cleanEnv = cleanEnvelope(input.envelope);
+  if (!cleanId) return { ok: false, status: 400, error: "Aparelho de destino inválido." };
+  if (!cleanEnv) return { ok: false, status: 400, error: "Envelope inválido." };
+  const senderDeviceId = cleanDeviceId(
+    (JSON.parse(cleanEnv) as { senderDeviceId?: unknown }).senderDeviceId,
+  );
+  if (!senderDeviceId) return { ok: false, status: 400, error: "Envelope inválido." };
+  await db
+    .insert(chatKeyEnvelopes)
+    .values({
+      conversationId: input.conversationId,
+      recipientUserId: input.recipientUserId,
+      recipientDeviceId: cleanId,
+      senderDeviceId,
+      envelope: cleanEnv,
+    })
+    .onConflictDoUpdate({
+      target: [
+        chatKeyEnvelopes.conversationId,
+        chatKeyEnvelopes.recipientUserId,
+        chatKeyEnvelopes.recipientDeviceId,
+      ],
+      set: { senderDeviceId, envelope: cleanEnv, createdAt: new Date() },
+    });
+  return { ok: true };
+}
+
+export type KeyRequestView = {
+  id: number;
+  conversationId: number;
+  requesterUserId: number;
+  requesterDeviceId: string;
+  requesterPublicKeyJwk: string;
+  createdAt: string;
+};
+
+/** Um aparelho pede a chave de uma conversa que não consegue abrir. */
+export async function createKeyRequest(input: {
+  requesterId: number;
+  conversationId: number;
+  requesterDeviceId: string;
+  requesterPublicKeyJwk: string;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(input.conversationId, input.requesterId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const cleanId = cleanDeviceId(input.requesterDeviceId);
+  const cleanJwk = cleanPublicKeyJwk(input.requesterPublicKeyJwk);
+  if (!cleanId) return { ok: false, status: 400, error: "Identificador do aparelho inválido." };
+  if (!cleanJwk) return { ok: false, status: 400, error: "Chave pública inválida." };
+  await db
+    .insert(chatKeyRequests)
+    .values({
+      conversationId: input.conversationId,
+      requesterUserId: input.requesterId,
+      requesterDeviceId: cleanId,
+      requesterPublicKeyJwk: cleanJwk,
+    })
+    .onConflictDoNothing({
+      target: [chatKeyRequests.conversationId, chatKeyRequests.requesterDeviceId],
+    });
+  return { ok: true };
+}
+
+/** Pedidos de chave nas minhas conversas, feitos pelo outro lado. */
+export async function listKeyRequestsForUser(userId: number): Promise<KeyRequestView[]> {
+  await ensureCommunicationsSchema();
+  const rows = await db
+    .select()
+    .from(chatKeyRequests)
+    .innerJoin(
+      chatConversations,
+      eq(chatConversations.id, chatKeyRequests.conversationId),
+    )
+    .where(
+      and(
+        ne(chatKeyRequests.requesterUserId, userId),
+        or(
+          eq(chatConversations.userLowId, userId),
+          eq(chatConversations.userHighId, userId),
+        ),
+      ),
+    )
+    .orderBy(asc(chatKeyRequests.createdAt));
+  return rows.map(({ chat_key_requests: row }) => ({
+    id: row.id,
+    conversationId: row.conversationId,
+    requesterUserId: row.requesterUserId,
+    requesterDeviceId: row.requesterDeviceId,
+    requesterPublicKeyJwk: row.requesterPublicKeyJwk,
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+/** Apaga o pedido depois de responder com o envelope (ou ao desistir). */
+export async function deleteKeyRequest(
+  userId: number,
+  requestId: number,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  await ensureCommunicationsSchema();
+  const [row] = await db
+    .select()
+    .from(chatKeyRequests)
+    .where(eq(chatKeyRequests.id, requestId))
+    .limit(1);
+  if (!row) return { ok: false, status: 404, error: "Pedido não encontrado." };
+  const access = await getConversationForParticipant(row.conversationId, userId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  await db.delete(chatKeyRequests).where(eq(chatKeyRequests.id, requestId));
+  return { ok: true };
 }

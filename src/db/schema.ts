@@ -228,6 +228,14 @@ export const chatMessages = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     body: text("body").notNull(),
+    // Cifrada de ponta a ponta (AES-GCM, v2): o corpo é base64 opaco
+    // (IV + cifrado) e o servidor não consegue ler. Mensagens antigas
+    // (v1, encrypted=false) continuam legíveis como antes.
+    encrypted: boolean("encrypted").notNull().default(false),
+    encVersion: integer("enc_version").notNull().default(1),
+    // Id do cliente (otimista), para o aparelho reconhecer a mensagem
+    // confirmada sem confundir texto claro com texto cifrado.
+    clientId: text("client_id"),
     // text | photo | video | arrangement (aditivo; mensagens antigas = text)
     kind: text("kind").notNull().default("text"),
     // Slug da figurinha oficial (só quando kind === "sticker"); null no resto.
@@ -245,9 +253,11 @@ export const chatMessages = pgTable(
     readAt: timestamp("read_at"),
   },
   (t) => [
+    // Legível (v1): 1..2000 caracteres. Cifrada (v2): base64 de IV +
+    // cifrado, até 20000 caracteres (o texto claro continua 1..2000).
     check(
-      "chat_messages_body_length_check",
-      sql`char_length(btrim(${t.body})) BETWEEN 1 AND 2000`,
+      "chat_messages_body_length_check_v2",
+      sql`(${t.encrypted} = false AND char_length(btrim(${t.body})) BETWEEN 1 AND 2000) OR (${t.encrypted} = true AND char_length(btrim(${t.body})) BETWEEN 1 AND 20000)`,
     ),
     index("chat_messages_conversation_created_idx").on(t.conversationId, t.createdAt, t.id),
     index("chat_messages_unread_idx")
@@ -360,6 +370,9 @@ export const chatAttachments = pgTable(
     sizeBytes: integer("size_bytes").notNull(),
     chunkCount: integer("chunk_count").notNull(),
     caption: text("caption"),
+    // Pedaços cifrados (AES-GCM) no aparelho: o servidor guarda bytes
+    // opacos e não consegue ver a foto, o vídeo nem a figurinha.
+    encrypted: boolean("encrypted").notNull().default(false),
     status: text("status").notNull().default("pending"), // pending | ready
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
@@ -451,4 +464,94 @@ export const stickerSyncItems = pgTable(
     data: text("data").notNull(), // base64 dos bytes originais (animação intacta)
   },
   (t) => [primaryKey({ columns: [t.packageId, t.syncKey] })],
+);
+
+// ---------------------------------------------------------------------------
+// Criptografia de ponta a ponta do chat (2026-12-07)
+// ---------------------------------------------------------------------------
+
+/**
+ * Chave pública de identidade de um aparelho (ECDH P-256, JWK). A chave
+ * privada correspondente NUNCA vem para o servidor: fica no IndexedDB do
+ * aparelho (e só viaja dentro do backup, cifrada com a senha da pessoa).
+ * O servidor só guarda a pública, para os outros aparelhos poderem
+ * cifrar envelopes de chave de conversa para este aparelho.
+ */
+export const chatDeviceKeys = pgTable(
+  "chat_device_keys",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    deviceId: text("device_id").notNull(),
+    publicKeyJwk: text("public_key_jwk").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.deviceId] }),
+    index("chat_device_keys_user_idx").on(t.userId),
+  ],
+);
+
+/**
+ * Envelope da chave de uma conversa, endereçado a um aparelho: a chave
+ * simétrica da conversa cifrada com o segredo ECDH entre quem envia e o
+ * aparelho de destino. Conteúdo opaco para o servidor — um envelope por
+ * aparelho de destino por conversa (o mais recente vale).
+ */
+export const chatKeyEnvelopes = pgTable(
+  "chat_key_envelopes",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    recipientUserId: integer("recipient_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    recipientDeviceId: text("recipient_device_id").notNull(),
+    senderDeviceId: text("sender_device_id").notNull(),
+    envelope: text("envelope").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("chat_key_envelopes_recipient_idx").on(
+      t.conversationId,
+      t.recipientUserId,
+      t.recipientDeviceId,
+    ),
+    index("chat_key_envelopes_recipient_user_idx").on(
+      t.recipientUserId,
+      t.recipientDeviceId,
+    ),
+  ],
+);
+
+/**
+ * Pedido de chave: um aparelho que recebeu mensagens cifradas sem ter a
+ * chave da conversa pede aqui; o aparelho da outra pessoa (que tem a
+ * chave) responde criando o envelope e apagando o pedido.
+ */
+export const chatKeyRequests = pgTable(
+  "chat_key_requests",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    requesterUserId: integer("requester_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requesterDeviceId: text("requester_device_id").notNull(),
+    requesterPublicKeyJwk: text("requester_public_key_jwk").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("chat_key_requests_device_idx").on(
+      t.conversationId,
+      t.requesterDeviceId,
+    ),
+    index("chat_key_requests_conversation_idx").on(t.conversationId),
+  ],
 );

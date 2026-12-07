@@ -36,6 +36,38 @@ import {
   uploadStickerSyncPackage,
   type StickerSyncStatus,
 } from "@/lib/sticker-sync";
+// Criptografia de ponta a ponta + histórico local (IndexedDB): o conteúdo
+// é cifrado no aparelho de quem envia e só decifrado no aparelho de quem
+// recebe; o servidor vira correio temporário e o histórico principal vive
+// aqui, no aparelho — por isso a conversa pinta na hora ao abrir.
+import ChatBackupPanel from "@/components/ChatBackupPanel";
+import {
+  decryptBytes,
+  decryptText,
+  encryptBytes,
+  encryptText,
+  exportConversationKey,
+  generateConversationKey,
+  generateDeviceIdentity,
+  importConversationKey,
+  importDevicePrivateKey,
+  isCiphertextPayload,
+  unwrapConversationKey,
+  wrapConversationKey,
+  type ChatKeyEnvelope,
+} from "@/lib/chat-crypto";
+import {
+  getCachedAttachmentBlob,
+  getStoredConversationKey,
+  getStoredDeviceIdentity,
+  putCachedAttachmentBlob,
+  readCachedThread,
+  saveStoredConversationKey,
+  saveStoredDeviceIdentity,
+  writeCachedThread,
+  type StoredChatMessage,
+  type StoredDeviceIdentity,
+} from "@/lib/chat-local-store";
 
 type Person = {
   id: number;
@@ -57,43 +89,8 @@ type ChatReaction = {
   reactedByMe: boolean;
 };
 
-type ChatMessage = {
-  id: number;
-  conversationId: number;
-  senderId: number;
-  body: string;
-  kind?: "text" | "photo" | "video" | "arrangement" | "sticker";
-  /** Slug da figurinha oficial (só quando kind === "sticker"). */
-  stickerId?: string | null;
-  attachment?: {
-    id: number;
-    kind: "photo" | "video" | "sticker";
-    mimeType: string;
-    fileName: string;
-    sizeBytes: number;
-    url: string;
-  } | null;
-  arrangement?: {
-    shareId: number;
-    title: string;
-    bpm: number;
-    sectionCount: number;
-    voices: string[];
-  } | null;
-  reactions?: ChatReaction[];
-  createdAt: string;
-  readAt: string | null;
-  /** 'sent' saiu, 'delivered' chegou ao outro lado, 'read' foi lida. */
-  deliveryStatus: "sent" | "delivered" | "read";
-  deliveredAt: string | null;
-  /** Apagada pelo remetente: o corpo vem vazio; mostra só o aviso. */
-  deletedAt?: string | null;
-  /** Só local: mensagem otimista, ainda sem confirmação do servidor. */
-  pending?: boolean;
-  /** Só local: o envio falhou e pode ser tentado de novo. */
-  failed?: boolean;
-  clientId?: string;
-};
+/** Mensagem como o aparelho mostra: o corpo já vem decifrado localmente. */
+type ChatMessage = StoredChatMessage;
 
 type SavedArrangement = {
   id: number;
@@ -292,10 +289,25 @@ function writeThreadCache(conversationId: number, list: ChatMessage[]) {
 }
 
 /**
+ * Escreve o histórico nos dois caches: sessionStorage (pintura síncrona
+ * nesta aba) e IndexedDB (persistente — sobrevive a fechar a aba, trocar
+ * de aba e reabrir o site; é ele que faz a conversa pintar na hora com o
+ * histórico já conhecido, sem esperar a rede).
+ */
+function writeCaches(conversationId: number, list: ChatMessage[]) {
+  writeThreadCache(conversationId, list);
+  void writeCachedThread(conversationId, list);
+}
+
+/**
  * Mescla o que o servidor devolveu com as mensagens otimistas locais
  * (o polling pode trazer a confirmada antes do POST resolver, e a
  * otimista viraria duplicata). Na recarga completa, troca o histórico
  * confirmado; no incremental, soma só as novas.
+ *
+ * Gêmea por clientId: a mensagem otimista é texto claro e a confirmada
+ * pode ser cifrada (base64 opaco) — comparar só o corpo não casaria as
+ * duas. O clientId viaja no envio e volta na confirmada.
  */
 function mergeServerMessages(
   previous: ChatMessage[],
@@ -307,16 +319,22 @@ function mergeServerMessages(
     if (fetchedIds.has(local.id)) return false;
     if (!local.pending && !local.failed) return false;
     if (local.failed) return true;
-    const hasTwin = fetched.some(
-      (server) =>
-        server.id > 0 &&
+    const hasTwin = fetched.some((server) => {
+      if (server.id <= 0) return false;
+      // Mesmo envio, confirmado: o clientId casa otimista e confirmada
+      // mesmo quando o corpo mudou (texto claro -> cifrado).
+      if (local.clientId && server.clientId && local.clientId === server.clientId) {
+        return true;
+      }
+      return (
         server.senderId === local.senderId &&
         server.kind === local.kind &&
         server.body === local.body &&
         Math.abs(
           new Date(server.createdAt).getTime() - new Date(local.createdAt).getTime(),
-        ) < 120_000,
-    );
+        ) < 120_000
+      );
+    });
     return !hasTwin;
   });
   if (fullReload) return [...fetched, ...keptLocal];
@@ -324,6 +342,177 @@ function mergeServerMessages(
     (message) => !message.pending && !message.failed && !fetchedIds.has(message.id),
   );
   return [...confirmedPrev, ...fetched, ...keptLocal];
+}
+
+/**
+ * Identidade deste aparelho (ECDH P-256). A privada fica no IndexedDB e
+ * nunca sai do aparelho (só dentro do backup, cifrada com a senha); a
+ * pública é registrada no servidor para os outros aparelhos cifrare
+ * envelopes para este.
+ */
+type ChatIdentity = {
+  deviceId: string;
+  publicJwk: JsonWebKey;
+  privateKey: CryptoKey;
+};
+
+let identityPromise: Promise<ChatIdentity | null> | null = null;
+
+/** Carrega (ou cria) a identidade e registra a chave pública no servidor. */
+function loadChatIdentity(): Promise<ChatIdentity | null> {
+  if (!identityPromise) {
+    identityPromise = (async (): Promise<ChatIdentity | null> => {
+      try {
+        const deviceId = getStickerDeviceId();
+        let stored: StoredDeviceIdentity | null = await getStoredDeviceIdentity();
+        if (!stored) {
+          const keys = await generateDeviceIdentity();
+          stored = { deviceId, publicJwk: keys.publicJwk, privateJwk: keys.privateJwk };
+          await saveStoredDeviceIdentity(stored);
+        }
+        const privateKey = await importDevicePrivateKey(stored.privateJwk);
+        const identity: ChatIdentity = {
+          deviceId: stored.deviceId || deviceId,
+          publicJwk: stored.publicJwk,
+          privateKey,
+        };
+        // Registra a pública (upsert): o outro lado precisa dela para
+        // cifrar envelopes para este aparelho.
+        await fetchJson("/api/chat/keys", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            deviceId: identity.deviceId,
+            publicKeyJwk: JSON.stringify(identity.publicJwk),
+          }),
+        });
+        return identity;
+      } catch {
+        // Sem WebCrypto ou sem armazenamento: o chat segue sem cifra
+        // (legado), e a interface avisa.
+        return null;
+      }
+    })();
+  }
+  return identityPromise;
+}
+
+/** Chaves das conversas em memória (o IndexedDB é a cópia persistente). */
+const convKeyMemory = new Map<number, CryptoKey>();
+
+async function getConvKeyFromStore(conversationId: number): Promise<CryptoKey | null> {
+  const cached = convKeyMemory.get(conversationId);
+  if (cached) return cached;
+  const stored = await getStoredConversationKey(conversationId);
+  if (!stored) return null;
+  try {
+    const key = await importConversationKey(stored.keyBase64);
+    convKeyMemory.set(conversationId, key);
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+async function storeConvKey(conversationId: number, key: CryptoKey): Promise<string> {
+  const keyBase64 = await exportConversationKey(key);
+  convKeyMemory.set(conversationId, key);
+  await saveStoredConversationKey({ conversationId, keyBase64, createdAtMs: Date.now() });
+  return keyBase64;
+}
+
+type DeviceKeyEntry = { deviceId: string; publicKeyJwk: string };
+
+async function fetchDeviceKeys(userId: number): Promise<DeviceKeyEntry[]> {
+  try {
+    const data = await fetchJson<{ keys: DeviceKeyEntry[] }>(
+      `/api/chat/keys?userId=${userId}`,
+    );
+    return Array.isArray(data.keys) ? data.keys : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Embala a chave da conversa para os aparelhos de uma pessoa (e para os
+ * meus outros aparelhos, para eu ler a conversa neles também).
+ */
+async function envelopeConvKeyForUser(
+  identity: ChatIdentity,
+  conversationId: number,
+  keyBase64: string,
+  recipientUserId: number,
+  currentUserId: number,
+): Promise<number> {
+  const devices = await fetchDeviceKeys(recipientUserId);
+  let sent = 0;
+  for (const device of devices) {
+    // Meus outros aparelhos recebem o envelope; o aparelho atual já
+    // tem a chave (ele mesmo a criou ou abriu o envelope).
+    if (recipientUserId === currentUserId && device.deviceId === identity.deviceId) {
+      continue;
+    }
+    let recipientPublicJwk: JsonWebKey;
+    try {
+      recipientPublicJwk = JSON.parse(device.publicKeyJwk) as JsonWebKey;
+    } catch {
+      continue;
+    }
+    try {
+      const envelope: ChatKeyEnvelope = await wrapConversationKey({
+        conversationKeyBase64: keyBase64,
+        senderPrivateKey: identity.privateKey,
+        senderDeviceId: identity.deviceId,
+        senderPublicJwk: identity.publicJwk,
+        recipientPublicJwk,
+      });
+      await fetchJson("/api/chat/keys/envelopes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversationId,
+          recipientUserId,
+          recipientDeviceId: device.deviceId,
+          envelope: JSON.stringify(envelope),
+        }),
+      });
+      sent += 1;
+    } catch {
+      // Um aparelho inalcançável não bloqueia os outros.
+    }
+  }
+  return sent;
+}
+
+/** Confere a assinatura do arquivo (o servidor não vê o arquivo cifrado). */
+async function checkFileMagic(file: File): Promise<boolean> {
+  try {
+    const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const ascii = (start: number, length: number) =>
+      new TextDecoder("ascii").decode(head.subarray(start, start + length));
+    switch (file.type) {
+      case "image/jpeg":
+        return head[0] === 0xff && head[1] === 0xd8;
+      case "image/png":
+        return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every(
+          (byte, i) => head[i] === byte,
+        );
+      case "image/webp":
+        return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP";
+      case "image/gif":
+        return ascii(0, 4) === "GIF8";
+      case "video/webm":
+        return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+      case "video/mp4":
+      case "video/quicktime":
+        return ascii(4, 4) === "ftyp";
+      default:
+        return false;
+    }
+  } catch {
+    return false;
+  }
 }
 
 const AVATAR_COLORS = [
@@ -637,6 +826,30 @@ export default function ChatPanel({
   const messagesRef = useRef<ChatMessage[]>([]);
   const pollCountRef = useRef(0);
   const activeIdRef = useRef<number | null>(null);
+  // --- Criptografia de ponta a ponta + histórico local ---
+  // Identidade deste aparelho (null = sem WebCrypto/armazenamento: o chat
+  // segue sem cifra, legado, e a interface avisa).
+  const identityRef = useRef<ChatIdentity | null>(null);
+  const [identityReady, setIdentityReady] = useState(false);
+  // Conversas com chave neste aparelho (dá para cifrar/decifrar).
+  const [e2eeByConv, setE2eeByConv] = useState<Record<number, boolean>>({});
+  const e2eeByConvRef = useRef<Record<number, boolean>>({});
+  // Aviso quando uma mensagem precisou ir sem criptografia.
+  const [cryptoNotice, setCryptoNotice] = useState<string | null>(null);
+  // Anexos cifrados já decifrados: attachmentId -> URL de blob local.
+  const [decryptedUrls, setDecryptedUrls] = useState<Record<number, string>>({});
+  const objectUrlsRef = useRef(new Map<number, string>());
+  // Prévia decifrada da última mensagem de cada conversa (lista).
+  const [previewTexts, setPreviewTexts] = useState<Record<number, string>>({});
+  const previewForRef = useRef<Record<number, number>>({});
+  // Painel de backup e privacidade.
+  const [backupOpen, setBackupOpen] = useState(false);
+  // Tempo até a última conversa pintar do armazenamento local.
+  const [lastPaintMs, setLastPaintMs] = useState<number | null>(null);
+  // Pedidos de chave já feitos nesta sessão (um por conversa).
+  const keyRequestSentRef = useRef(new Set<number>());
+  // Trava do ciclo de envelopes/pedidos (não sobrepor o polling de 5 s).
+  const keyCycleBusyRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const initialOpenedRef = useRef(false);
   // Última conversa refletida na URL (?conversa=<id>): o botão voltar
@@ -664,6 +877,382 @@ export default function ChatPanel({
   // JSON dela vira o maior custo do polling, e ela quase nunca muda —
   // por isso tem o próprio ciclo (5 min + abrir o seletor), separado
   // do ciclo de 5 s das conversas.
+  // --- Criptografia de ponta a ponta (callbacks do componente) ---
+
+  /** Garante a identidade deste aparelho (uma vez por sessão). */
+  const ensureIdentity = useCallback(async (): Promise<ChatIdentity | null> => {
+    if (identityRef.current) return identityRef.current;
+    const identity = await loadChatIdentity();
+    identityRef.current = identity;
+    setIdentityReady(identity !== null);
+    return identity;
+  }, []);
+
+  /**
+   * Chave da conversa, se este aparelho já tem. Não cria: criar é papel
+   * de prepareEncryption (ao abrir/enviar). Usado para decifrar o que
+   * chega e para saber se dá para decifrar.
+   */
+  const getConvKey = useCallback(
+    async (conversationId: number): Promise<CryptoKey | null> => {
+      return getConvKeyFromStore(conversationId);
+    },
+    [],
+  );
+
+  /** Marca a conversa como cifrável neste aparelho (painel de backup). */
+  const markE2eeReady = useCallback((conversationId: number, ready: boolean) => {
+    setE2eeByConv((previous) => {
+      if (previous[conversationId] === ready) return previous;
+      const next = { ...previous, [conversationId]: ready };
+      e2eeByConvRef.current = next;
+      return next;
+    });
+  }, []);
+
+  /**
+   * Prepara a cifra de uma conversa: cria a chave se não existe, guarda
+   * no aparelho e entrega envelopes para os aparelhos do outro lado (e
+   * para os meus outros aparelhos). Devolve a chave, ou null quando não
+   * dá para cifrar (sem identidade, ou o outro lado ainda não tem nenhum
+   * aparelho com chave registrada — aí o envio cai para o legado, com
+   * aviso, até a pessoa abrir o chat uma vez).
+   */
+  const prepareEncryption = useCallback(
+    async (
+      conversationId: number,
+      otherUserId: number,
+    ): Promise<CryptoKey | null> => {
+      const identity = await ensureIdentity();
+      if (!identity) return null;
+      let key = await getConvKeyFromStore(conversationId);
+      let keyBase64: string | null = null;
+      if (!key) {
+        key = await generateConversationKey();
+        keyBase64 = await storeConvKey(conversationId, key);
+      } else {
+        keyBase64 = await exportConversationKey(key);
+      }
+      const toOther = await envelopeConvKeyForUser(
+        identity,
+        conversationId,
+        keyBase64,
+        otherUserId,
+        currentUserId,
+      );
+      // Meus outros aparelhos também precisam da chave para ler a
+      // conversa neles (o aparelho atual já tem).
+      await envelopeConvKeyForUser(
+        identity,
+        conversationId,
+        keyBase64,
+        currentUserId,
+        currentUserId,
+      );
+      const ready = toOther > 0;
+      markE2eeReady(conversationId, ready);
+      return ready ? key : null;
+    },
+    [currentUserId, ensureIdentity, markE2eeReady],
+  );
+
+  /**
+   * Baixa os envelopes endereçados a este aparelho e abre as chaves de
+   * conversa que ainda não tenho. Devolve as conversas que ganharam chave
+   * agora (para decifrar de novo o que estava travado).
+   */
+  const fetchMyEnvelopes = useCallback(async (): Promise<number[]> => {
+    const identity = identityRef.current;
+    if (!identity) return [];
+    let learned: number[] = [];
+    try {
+      const data = await fetchJson<{
+        envelopes: { conversationId: number; envelope: string }[];
+      }>(`/api/chat/keys/envelopes?deviceId=${encodeURIComponent(identity.deviceId)}`);
+      for (const item of data.envelopes ?? []) {
+        if (await getConvKeyFromStore(item.conversationId)) continue;
+        let envelope: ChatKeyEnvelope;
+        try {
+          envelope = JSON.parse(item.envelope) as ChatKeyEnvelope;
+        } catch {
+          continue;
+        }
+        try {
+          const keyBase64 = await unwrapConversationKey({
+            envelope,
+            recipientPrivateKey: identity.privateKey,
+          });
+          const key = await importConversationKey(keyBase64);
+          convKeyMemory.set(item.conversationId, key);
+          await saveStoredConversationKey({
+            conversationId: item.conversationId,
+            keyBase64,
+            createdAtMs: Date.now(),
+          });
+          learned = [...learned, item.conversationId];
+          markE2eeReady(item.conversationId, true);
+        } catch {
+          // Envelope para outro aparelho com o mesmo id, ou corrompido.
+        }
+      }
+    } catch {
+      // Silencioso; o próximo ciclo tenta de novo.
+    }
+    return learned;
+  }, [markE2eeReady]);
+
+  /** Responde aos pedidos de chave: envelope + apaga o pedido. */
+  const fulfillKeyRequests = useCallback(async (): Promise<void> => {
+    const identity = identityRef.current;
+    if (!identity || keyCycleBusyRef.current) return;
+    keyCycleBusyRef.current = true;
+    try {
+      const data = await fetchJson<{
+        requests: {
+          id: number;
+          conversationId: number;
+          requesterUserId: number;
+          requesterDeviceId: string;
+          requesterPublicKeyJwk: string;
+        }[];
+      }>("/api/chat/keys/requests");
+      for (const request of data.requests ?? []) {
+        const key = await getConvKeyFromStore(request.conversationId);
+        if (!key) continue;
+        let requesterPublicJwk: JsonWebKey;
+        try {
+          requesterPublicJwk = JSON.parse(request.requesterPublicKeyJwk) as JsonWebKey;
+        } catch {
+          continue;
+        }
+        try {
+          const keyBase64 = await exportConversationKey(key);
+          const envelope = await wrapConversationKey({
+            conversationKeyBase64: keyBase64,
+            senderPrivateKey: identity.privateKey,
+            senderDeviceId: identity.deviceId,
+            senderPublicJwk: identity.publicJwk,
+            recipientPublicJwk: requesterPublicJwk,
+          });
+          await fetchJson("/api/chat/keys/envelopes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              conversationId: request.conversationId,
+              recipientUserId: request.requesterUserId,
+              recipientDeviceId: request.requesterDeviceId,
+              envelope: JSON.stringify(envelope),
+            }),
+          });
+          await fetch(`/api/chat/keys/requests?id=${request.id}`, {
+            method: "DELETE",
+            cache: "no-store",
+          });
+        } catch {
+          // Tenta de novo no próximo ciclo.
+        }
+      }
+    } catch {
+      // Silencioso; o próximo ciclo tenta de novo.
+    } finally {
+      keyCycleBusyRef.current = false;
+    }
+  }, []);
+
+  /** Um ciclo de chaves: pega envelopes novos e responde pedidos. */
+  const runKeyCycle = useCallback(async (): Promise<number[]> => {
+    const learned = await fetchMyEnvelopes();
+    await fulfillKeyRequests();
+    return learned;
+  }, [fetchMyEnvelopes, fulfillKeyRequests]);
+
+  /** Pede a chave de uma conversa (uma vez por conversa, por sessão). */
+  const requestConvKey = useCallback(
+    async (conversationId: number): Promise<void> => {
+      const identity = identityRef.current;
+      if (!identity || keyRequestSentRef.current.has(conversationId)) return;
+      keyRequestSentRef.current.add(conversationId);
+      try {
+        await fetchJson("/api/chat/keys/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversationId,
+            deviceId: identity.deviceId,
+            publicKeyJwk: JSON.stringify(identity.publicJwk),
+          }),
+        });
+      } catch {
+        // O próximo ciclo de polling tenta de novo via envelopes.
+        keyRequestSentRef.current.delete(conversationId);
+      }
+    },
+    [],
+  );
+
+  /**
+   * Decifra uma mensagem vinda do servidor. Sem cifra, volta como está;
+   * cifrada com chave, volta com o corpo claro; cifrada sem chave, volta
+   * travada (e pede a chave), sem expor o base64 opaco.
+   */
+  const decryptView = useCallback(
+    async (view: ChatMessage): Promise<ChatMessage> => {
+      if (view.deletedAt || !view.encrypted) return view;
+      if (!isCiphertextPayload(view.body)) return { ...view, decryptionFailed: true };
+      const key = await getConvKeyFromStore(view.conversationId);
+      if (!key) {
+        void requestConvKey(view.conversationId);
+        return { ...view, body: "", decryptionFailed: true };
+      }
+      try {
+        const plain = await decryptText(key, view.body);
+        return { ...view, body: plain };
+      } catch {
+        return { ...view, body: "", decryptionFailed: true };
+      }
+    },
+    [requestConvKey],
+  );
+
+  const decryptViews = useCallback(
+    async (views: ChatMessage[]): Promise<ChatMessage[]> => {
+      const decrypted: ChatMessage[] = [];
+      for (const view of views) decrypted.push(await decryptView(view));
+      return decrypted;
+    },
+    [decryptView],
+  );
+
+  /**
+   * Decifra de novo o fio aberto (depois de aprender uma chave nova):
+   * as mensagens travadas passam a mostrar o conteúdo.
+   */
+  const redecryptThread = useCallback(
+    async (conversationId: number): Promise<void> => {
+      const current = messagesRef.current;
+      if (current.length === 0) return;
+      if (!current.some((item) => item.conversationId === conversationId && item.decryptionFailed)) {
+        return;
+      }
+      const decrypted = await decryptViews(current);
+      if (activeIdRef.current !== conversationId) return;
+      messagesRef.current = decrypted;
+      setMessages(decrypted);
+      writeCaches(conversationId, decrypted);
+    },
+    [decryptViews],
+  );
+
+  /**
+   * URL para mostrar um anexo: legível usa a URL do servidor; cifrado
+   * usa o blob decifrado (do cache do aparelho, ou baixado + decifrado
+   * uma vez e guardado para as próximas aberturas).
+   */
+  const resolveAttachmentUrl = useCallback(
+    async (message: ChatMessage): Promise<string | null> => {
+      const attachment = message.attachment;
+      if (!attachment) return null;
+      if (!attachment.encrypted) return attachment.url;
+      const cachedUrl = objectUrlsRef.current.get(attachment.id);
+      if (cachedUrl) return cachedUrl;
+      const cached = await getCachedAttachmentBlob(attachment.id);
+      if (cached?.blob) {
+        const url = URL.createObjectURL(cached.blob);
+        objectUrlsRef.current.set(attachment.id, url);
+        return url;
+      }
+      const key = await getConvKeyFromStore(message.conversationId);
+      if (!key) {
+        void requestConvKey(message.conversationId);
+        return null;
+      }
+      try {
+        const response = await fetch(attachment.url, { cache: "no-store" });
+        if (!response.ok) return null;
+        const sealed = new Uint8Array(await response.arrayBuffer());
+        const plain = await decryptBytes(key, sealed);
+        const blob = new Blob([plain as BlobPart], { type: attachment.mimeType });
+        await putCachedAttachmentBlob({
+          attachmentId: attachment.id,
+          mimeType: attachment.mimeType,
+          fileName: attachment.fileName,
+          blob,
+        });
+        const url = URL.createObjectURL(blob);
+        objectUrlsRef.current.set(attachment.id, url);
+        setDecryptedUrls((previous) => ({ ...previous, [attachment.id]: url }));
+        return url;
+      } catch {
+        return null;
+      }
+    },
+    [requestConvKey],
+  );
+
+  /** Bytes decifrados de um anexo (para salvar figurinha recebida). */
+  const fetchAttachmentBlob = useCallback(
+    async (message: ChatMessage): Promise<Blob | null> => {
+      const attachment = message.attachment;
+      if (!attachment) return null;
+      if (!attachment.encrypted) {
+        const response = await fetch(attachment.url, { cache: "no-store" });
+        if (!response.ok) return null;
+        return response.blob();
+      }
+      const cached = await getCachedAttachmentBlob(attachment.id);
+      if (cached?.blob) return cached.blob;
+      const key = await getConvKeyFromStore(message.conversationId);
+      if (!key) return null;
+      try {
+        const response = await fetch(attachment.url, { cache: "no-store" });
+        if (!response.ok) return null;
+        const sealed = new Uint8Array(await response.arrayBuffer());
+        const plain = await decryptBytes(key, sealed);
+        const blob = new Blob([plain as BlobPart], { type: attachment.mimeType });
+        await putCachedAttachmentBlob({
+          attachmentId: attachment.id,
+          mimeType: attachment.mimeType,
+          fileName: attachment.fileName,
+          blob,
+        });
+        return blob;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  /**
+   * URL pronta para o <img>/<video> (null = ainda decifrando). Lê o
+   * estado de URLs resolvidas (espelho do ref, atualizado junto com ele).
+   */
+  const attachmentSrc = useCallback(
+    (message: ChatMessage): string | null => {
+      const attachment = message.attachment;
+      if (!attachment) return null;
+      if (!attachment.encrypted) return attachment.url;
+      return decryptedUrls[attachment.id] ?? null;
+    },
+    [decryptedUrls],
+  );
+
+  /** A outra pessoa da conversa (para preparar a cifra antes de enviar). */
+  function otherUserIdFor(conversationId: number): number | null {
+    return (
+      activePerson?.id ??
+      conversationsRef.current.find((item) => item.id === conversationId)?.other?.id ??
+      null
+    );
+  }
+
+  /** Texto do aviso quando o envio precisou ir sem criptografia. */
+  function legacyNotice(): string {
+    return identityRef.current
+      ? "Enviada sem criptografia: a outra pessoa ainda não abriu o chat com a criptografia ativa. Quando ela abrir, as próximas já vão cifradas."
+      : "Enviada sem criptografia: este aparelho/navegador não oferece a criptografia de ponta a ponta.";
+  }
+
   const refreshPeople = useCallback(async (): Promise<Person[]> => {
     try {
       const data = await fetchJson<{ people: Person[] }>("/api/chat/people");
@@ -721,7 +1310,11 @@ export default function ChatPanel({
       setPickerOpen(false);
       setThreadError(null);
       setSendError(null);
+      setCryptoNotice(null);
       setActivePerson(person);
+      // Medição da pintura instantânea (follow-up): do início da abertura
+      // até o histórico do aparelho aparecer na tela.
+      const paintStart = typeof performance !== "undefined" ? performance.now() : 0;
       // Histórico em cache (se houver): a conversa abre na hora com as
       // mensagens já conhecidas, e a rede atualiza em segundo plano.
       const cachedMessages =
@@ -759,6 +1352,33 @@ export default function ChatPanel({
           if (historyMode === "replace") router.replace(url, { scroll: false });
           else router.push(url, { scroll: false });
         }
+        // Histórico persistente do aparelho (IndexedDB): pinta na hora —
+        // ou completa o cache desta aba — sem esperar a rede. Vale para
+        // texto, figurinhas do bloco e pessoais e fotos/vídeos já vistos.
+        const localThread = await readCachedThread(conversationId);
+        if (activeIdRef.current !== conversationId) return;
+        if (localThread && localThread.length > 0) {
+          const mergedLocal = mergeServerMessages(messagesRef.current, localThread, true);
+          messagesRef.current = mergedLocal;
+          setMessages(mergedLocal);
+          setThreadLoading(false);
+          if (paintStart > 0) {
+            const ms = Math.round(performance.now() - paintStart);
+            setLastPaintMs(ms);
+            if (typeof console !== "undefined") {
+              console.info(`[chat] conversa ${conversationId} pintada do aparelho em ${ms} ms`);
+            }
+          }
+        }
+        // Chaves antes da rede: busca envelopes novos para mim e prepara
+        // a cifra desta conversa, para as mensagens cifradas decifrarem
+        // já na primeira leva (a pintura acima não espera por isso).
+        await ensureIdentity();
+        const learned = await runKeyCycle();
+        void prepareEncryption(conversationId, person.id).catch(() => undefined);
+        for (const learnedId of learned) {
+          if (learnedId === conversationId) void redecryptThread(conversationId);
+        }
         // 1ª leva: só as 30 mensagens mais recentes, para a conversa
         // aparecer rápido; o restante chega em seguida, sem trocar de tela.
         if (!cachedMessages || cachedMessages.length === 0) {
@@ -766,10 +1386,11 @@ export default function ChatPanel({
             `/api/chat/conversations/${conversationId}/messages?limit=30`,
           );
           if (activeIdRef.current !== conversationId) return;
-          setMessages(first.messages);
-          messagesRef.current = first.messages;
+          const decryptedFirst = await decryptViews(first.messages);
+          setMessages(decryptedFirst);
+          messagesRef.current = decryptedFirst;
           setThreadLoading(false);
-          writeThreadCache(conversationId, first.messages);
+          writeCaches(conversationId, decryptedFirst);
         }
         // A conversa está aberta e visível: marca como lidas as mensagens
         // recebidas (o GET acima só marcou "entregue").
@@ -785,10 +1406,11 @@ export default function ChatPanel({
           `/api/chat/conversations/${conversationId}/messages`,
         );
         if (activeIdRef.current !== conversationId) return;
-        const merged = mergeServerMessages(messagesRef.current, full.messages, true);
+        const decryptedFull = await decryptViews(full.messages);
+        const merged = mergeServerMessages(messagesRef.current, decryptedFull, true);
         messagesRef.current = merged;
         setMessages(merged);
-        writeThreadCache(conversationId, merged);
+        writeCaches(conversationId, merged);
       } catch (error) {
         // Se já há mensagens na tela (cache ou 1ª leva), o erro não as
         // esconde: o polling tenta de novo em 5 s.
@@ -799,7 +1421,16 @@ export default function ChatPanel({
         setThreadLoading(false);
       }
     },
-    [refreshConversations, markThreadRead, router],
+    [
+      refreshConversations,
+      markThreadRead,
+      router,
+      ensureIdentity,
+      runKeyCycle,
+      prepareEncryption,
+      redecryptThread,
+      decryptViews,
+    ],
   );
 
   /**
@@ -903,12 +1534,14 @@ export default function ChatPanel({
   // Polling: conversas a cada 5 s e mensagens novas da conversa aberta.
   // Mensagens: busca incremental (?afterId) a cada ciclo e recarga
   // completa a cada 12 ciclos (~60 s) para atualizar reações, "lida" e
-  // mensagens apagadas nas mais antigas.
+  // mensagens apagadas nas mais antigas. O ciclo de chaves roda junto:
+  // envelopes novos para mim e pedidos de chave para responder.
   useEffect(() => {
     const timer = window.setInterval(async () => {
       // refreshConversations não lança: guarda o próprio erro e o
       // próximo ciclo tenta de novo sem apagar o que já está na tela.
       await refreshConversations();
+      const learned = await runKeyCycle();
       const conversationId = activeIdRef.current;
       if (!conversationId) return;
       try {
@@ -931,10 +1564,12 @@ export default function ChatPanel({
         // Mescla com as mensagens otimistas locais (ver
         // mergeServerMessages): sem duplicar a confirmada nem perder a
         // que falhou. Incremental: mantém o histórico já carregado e
-        // soma só as novas; na recarga completa, troca tudo.
+        // soma só as novas; na recarga completa, troca tudo. O que chega
+        // cifrado é decifrado no aparelho antes de pintar.
+        const decrypted = await decryptViews(data.messages);
         const merged = mergeServerMessages(
           previous,
-          data.messages,
+          decrypted,
           fullReload || lastId === 0,
         );
         const signature = (list: ChatMessage[]) =>
@@ -952,7 +1587,10 @@ export default function ChatPanel({
         if (signature(merged) === signature(previous)) return;
         messagesRef.current = merged;
         setMessages(merged);
-        writeThreadCache(conversationId, merged);
+        writeCaches(conversationId, merged);
+        // Aprendi uma chave nova neste ciclo: as mensagens que estavam
+        // travadas passam a mostrar o conteúdo.
+        if (learned.includes(conversationId)) void redecryptThread(conversationId);
         window.dispatchEvent(new Event("bsp:chat-changed"));
         // Chegou mensagem nova do outro lado e a conversa está aberta:
         // marca como lida (a aba precisa estar visível; senão, o
@@ -967,7 +1605,78 @@ export default function ChatPanel({
       }
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refreshConversations, currentUserId, markThreadRead]);
+  }, [refreshConversations, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread]);
+
+  // Identidade criptográfica + chaves: uma vez, ao abrir Conversas.
+  // Sem identidade, o chat segue sem cifra (legado) e a interface avisa.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const identity = await ensureIdentity();
+      if (cancelled || !identity) return;
+      await runKeyCycle();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ensureIdentity, runKeyCycle]);
+
+  // Anexos cifrados na tela: resolve a URL decifrada (cache do aparelho
+  // primeiro; senão baixa, decifra e guarda para as próximas aberturas).
+  useEffect(() => {
+    const pending = messages.filter(
+      (message) =>
+        message.attachment?.encrypted &&
+        !decryptedUrls[message.attachment.id] &&
+        !objectUrlsRef.current.has(message.attachment.id),
+    );
+    if (pending.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const message of pending) {
+        const url = await resolveAttachmentUrl(message);
+        if (cancelled || !url || !message.attachment) continue;
+        setDecryptedUrls((previous) =>
+          previous[message.attachment!.id] ? previous : { ...previous, [message.attachment!.id]: url },
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, decryptedUrls, resolveAttachmentUrl]);
+
+  // Prévia da lista de conversas: a última mensagem cifrada é decifrada
+  // no aparelho (ou mostra o cadeado, sem a chave). Uma vez por mensagem.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      for (const conversation of conversations) {
+        const last = conversation.lastMessage;
+        if (!last || last.deletedAt || !last.encrypted) continue;
+        if (previewForRef.current[conversation.id] === last.id) continue;
+        const decrypted = await decryptView(last);
+        if (cancelled) continue;
+        if (decrypted.decryptionFailed) {
+          // Sem a chave ainda: não marca como resolvido — o próximo
+          // ciclo tenta de novo quando o envelope chegar.
+          setPreviewTexts((previous) => ({
+            ...previous,
+            [conversation.id]: "🔒 Mensagem criptografada",
+          }));
+        } else {
+          previewForRef.current[conversation.id] = last.id;
+          setPreviewTexts((previous) => ({
+            ...previous,
+            [conversation.id]: decrypted.body,
+          }));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversations, previewTexts, decryptView]);
 
   // Pessoas: recarga leve a cada 5 min (a lista só muda com novo
   // cadastro ou edição de perfil) — ver comentário no polling acima.
@@ -1142,6 +1851,26 @@ export default function ChatPanel({
   async function uploadPendingFile(conversationId: number): Promise<ChatMessage> {
     if (!pendingFile) throw new Error("Nenhum arquivo selecionado.");
     const { file } = pendingFile;
+    // Cifra no aparelho, antes de subir: o servidor guarda só bytes
+    // opacos. A assinatura do arquivo é conferida aqui (o servidor não
+    // consegue conferir o arquivo cifrado).
+    const otherId = otherUserIdFor(conversationId);
+    const key = otherId ? await prepareEncryption(conversationId, otherId) : null;
+    let uploadBlob: Blob = file;
+    let encrypted = false;
+    let captionToSend: string | null = draft.trim() || null;
+    if (key) {
+      if (!(await checkFileMagic(file))) {
+        throw new Error("O conteúdo do arquivo não combina com o formato declarado.");
+      }
+      const plain = new Uint8Array(await file.arrayBuffer());
+      const sealed = await encryptBytes(key, plain);
+      uploadBlob = new Blob([sealed as BlobPart], { type: file.type });
+      encrypted = true;
+      if (captionToSend) captionToSend = await encryptText(key, captionToSend);
+    } else {
+      setCryptoNotice(legacyNotice());
+    }
     const init = await fetchJson<{
       attachmentId: number;
       chunkSize: number;
@@ -1152,14 +1881,15 @@ export default function ChatPanel({
       body: JSON.stringify({
         fileName: file.name,
         mimeType: file.type,
-        sizeBytes: file.size,
-        caption: draft.trim() || null,
+        sizeBytes: uploadBlob.size,
+        caption: captionToSend,
+        encrypted,
       }),
     });
     for (let index = 0; index < init.chunkCount; index += 1) {
-      const slice = file.slice(
+      const slice = uploadBlob.slice(
         index * init.chunkSize,
-        Math.min(file.size, (index + 1) * init.chunkSize),
+        Math.min(uploadBlob.size, (index + 1) * init.chunkSize),
       );
       const response = await fetch(
         `/api/chat/attachments/${init.attachmentId}/chunks/${index}`,
@@ -1175,7 +1905,18 @@ export default function ChatPanel({
       `/api/chat/attachments/${init.attachmentId}/complete`,
       { method: "POST" },
     );
-    return completed.message;
+    const message = await decryptView(completed.message);
+    // Guarda o arquivo claro no aparelho: na próxima abertura, a foto ou
+    // o vídeo pinta do cache local, sem baixar nem decifrar de novo.
+    if (message.attachment) {
+      await putCachedAttachmentBlob({
+        attachmentId: message.attachment.id,
+        mimeType: file.type,
+        fileName: file.name,
+        blob: file,
+      });
+    }
+    return message;
   }
 
   async function sendMessage() {
@@ -1225,19 +1966,36 @@ export default function ChatPanel({
       deliveredAt: null,
       pending: true,
       clientId: `local-${conversationId}-${tempId}`,
+      // Na conversa que já era cifrada, a otimista já mostra o cadeado.
+      encrypted: e2eeByConvRef.current[conversationId] === true,
     };
     appendMessage(optimistic);
     setDraft("");
     try {
+      // Cifra no aparelho antes de enviar (ou cai para o legado, com
+      // aviso, quando o outro lado ainda não tem chave registrada).
+      const otherId = otherUserIdFor(conversationId);
+      const key = otherId ? await prepareEncryption(conversationId, otherId) : null;
+      const payload = key
+        ? {
+            body: await encryptText(key, text),
+            encrypted: true,
+            clientId: optimistic.clientId,
+          }
+        : { body: text, clientId: optimistic.clientId };
+      if (!key) setCryptoNotice(legacyNotice());
       const data = await fetchJson<{ message: ChatMessage }>(
         `/api/chat/conversations/${conversationId}/messages`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body: text }),
+          body: JSON.stringify(payload),
         },
       );
-      replaceMessage(tempId, data.message);
+      // A confirmada volta cifrada do servidor: decifra antes de trocar
+      // a otimista por ela (o clientId casa as duas).
+      const confirmed = await decryptView(data.message);
+      replaceMessage(tempId, confirmed);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
@@ -1402,6 +2160,24 @@ export default function ChatPanel({
   /** Upload em pedaços de uma figurinha pessoal; devolve a mensagem criada. */
   async function uploadStickerFile(file: File, stickerName: string): Promise<ChatMessage> {
     if (!activeConversationId) throw new Error("Abra uma conversa para enviar a figurinha.");
+    // Figurinha pessoal cifrada como a foto: o arquivo e o nome viajam
+    // opacos; o servidor guarda só os pedaços cifrados.
+    const otherId = otherUserIdFor(activeConversationId);
+    const key = otherId ? await prepareEncryption(activeConversationId, otherId) : null;
+    let uploadBlob: Blob = file;
+    let encrypted = false;
+    let captionToSend = stickerName;
+    if (key) {
+      if (!(await checkFileMagic(file))) {
+        throw new Error("O conteúdo do arquivo não combina com o formato declarado.");
+      }
+      const sealed = await encryptBytes(key, new Uint8Array(await file.arrayBuffer()));
+      uploadBlob = new Blob([sealed as BlobPart], { type: file.type });
+      encrypted = true;
+      captionToSend = await encryptText(key, stickerName);
+    } else {
+      setCryptoNotice(legacyNotice());
+    }
     const init = await fetchJson<{
       attachmentId: number;
       chunkSize: number;
@@ -1412,15 +2188,16 @@ export default function ChatPanel({
       body: JSON.stringify({
         fileName: file.name,
         mimeType: file.type,
-        sizeBytes: file.size,
-        caption: stickerName,
+        sizeBytes: uploadBlob.size,
+        caption: captionToSend,
         purpose: "sticker",
+        encrypted,
       }),
     });
     for (let index = 0; index < init.chunkCount; index += 1) {
-      const slice = file.slice(
+      const slice = uploadBlob.slice(
         index * init.chunkSize,
-        Math.min(file.size, (index + 1) * init.chunkSize),
+        Math.min(uploadBlob.size, (index + 1) * init.chunkSize),
       );
       const response = await fetch(
         `/api/chat/attachments/${init.attachmentId}/chunks/${index}`,
@@ -1436,7 +2213,17 @@ export default function ChatPanel({
       `/api/chat/attachments/${init.attachmentId}/complete`,
       { method: "POST" },
     );
-    return completed.message;
+    const message = await decryptView(completed.message);
+    // Guarda a figurinha clara no aparelho: pinta do cache na próxima vez.
+    if (message.attachment) {
+      await putCachedAttachmentBlob({
+        attachmentId: message.attachment.id,
+        mimeType: file.type,
+        fileName: file.name,
+        blob: file,
+      });
+    }
+    return message;
   }
 
   async function sendPersonalStickerFile(file: File, stickerName: string) {
@@ -1539,9 +2326,9 @@ export default function ChatPanel({
     setSavingReceivedId(message.id);
     setPersonalNote(null);
     try {
-      const response = await fetch(message.attachment.url, { cache: "no-store" });
-      if (!response.ok) throw new Error("Não consegui baixar essa figurinha.");
-      const blob = await response.blob();
+      // Anexo cifrado: baixa os bytes opacos e decifra no aparelho.
+      const blob = await fetchAttachmentBlob(message);
+      if (!blob) throw new Error("Não consegui baixar essa figurinha.");
       const check = validateStickerFile(blob);
       if (!check.ok) throw new Error(check.error);
       await savePersonalSticker({
@@ -1595,15 +2382,27 @@ export default function ChatPanel({
     setMessages(merged);
     setSendError(null);
     try {
+      // Tenta de novo cifrando, como no envio original (o texto guardado
+      // no aparelho está claro; o que foi para o servidor estava cifrado).
+      const otherId = otherUserIdFor(activeConversationId);
+      const key = otherId ? await prepareEncryption(activeConversationId, otherId) : null;
+      const payload = key
+        ? {
+            body: await encryptText(key, message.body),
+            encrypted: true,
+            clientId: message.clientId ?? undefined,
+          }
+        : { body: message.body, clientId: message.clientId ?? undefined };
+      if (!key) setCryptoNotice(legacyNotice());
       const data = await fetchJson<{ message: ChatMessage }>(
         `/api/chat/conversations/${activeConversationId}/messages`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body: message.body }),
+          body: JSON.stringify(payload),
         },
       );
-      replaceMessage(message.id, data.message);
+      replaceMessage(message.id, await decryptView(data.message));
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
     } catch (error) {
@@ -1655,7 +2454,7 @@ export default function ChatPanel({
       );
       messagesRef.current = merged;
       setMessages(merged);
-      writeThreadCache(activeConversationId, merged);
+      writeCaches(activeConversationId, merged);
       setDeleteTarget(null);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
@@ -1778,6 +2577,14 @@ export default function ChatPanel({
     setSending(true);
     setSendError(null);
     try {
+      // O recado que acompanha o estudo também é cifrado (o arranjo em
+      // si é um artefato do estúdio e continua com título/metadados no
+      // servidor). Sem cifra, o recado claro vai como antes.
+      const otherId = otherUserIdFor(activeConversationId);
+      const key = otherId ? await prepareEncryption(activeConversationId, otherId) : null;
+      const note = draft.trim() || null;
+      const encryptedNote = key && note ? await encryptText(key, note) : null;
+      if (note && !key) setCryptoNotice(legacyNotice());
       const data = await fetchJson<{ message: ChatMessage }>(
         `/api/chat/conversations/${activeConversationId}/messages`,
         {
@@ -1786,11 +2593,12 @@ export default function ChatPanel({
           body: JSON.stringify({
             kind: "arrangement",
             compositionId: song.id,
-            body: draft.trim() || null,
+            body: encryptedNote ? null : note,
+            encryptedNote,
           }),
         },
       );
-      appendMessage(data.message);
+      appendMessage(await decryptView(data.message));
       setDraft("");
       setSavedPickerOpen(false);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
@@ -2038,13 +2846,23 @@ export default function ChatPanel({
             <div className="border-b-2 border-[#0E2E3E]/10 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="min-w-0 font-display text-xl text-lago">Suas conversas</h2>
-                <button
-                  type="button"
-                  onClick={() => { setPickerOpen(true); void refreshPeople(); }}
-                  className="shrink-0 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition hover:-translate-y-0.5"
-                >
-                  + Nova conversa
-                </button>
+                <span className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBackupOpen(true)}
+                    className="rounded-full border border-lago px-3 py-2 text-sm font-extrabold text-lago transition hover:-translate-y-0.5"
+                    title="Backup e privacidade das conversas"
+                  >
+                    🔒 Backup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setPickerOpen(true); void refreshPeople(); }}
+                    className="rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition hover:-translate-y-0.5"
+                  >
+                    + Nova conversa
+                  </button>
+                </span>
               </div>
               <label className="sr-only" htmlFor="chat-search">
                 Buscar conversa por nome ou naipe
@@ -2207,7 +3025,10 @@ export default function ChatPanel({
                                     ? "Você: "
                                     : ""}
                                   {conversation.lastMessage.kind === "sticker" ? "🔱 " : ""}
-                                  {conversation.lastMessage.body}
+                                  {conversation.lastMessage.encrypted
+                                    ? (previewTexts[conversation.id] ??
+                                      "🔒 Mensagem criptografada")
+                                    : conversation.lastMessage.body}
                                 </>
                               )}
                             </span>
@@ -2254,8 +3075,19 @@ export default function ChatPanel({
                   <p className="truncate font-extrabold">{activePerson.displayName}</p>
                   <p className="truncate text-xs font-semibold text-tinta/60">
                     {personSubtitle(activePerson)}
+                    {activeConversationId !== null &&
+                      e2eeByConv[activeConversationId] === true &&
+                      " · 🔒 Criptografada"}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setBackupOpen(true)}
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold"
+                  title="Backup e privacidade das conversas"
+                >
+                  🔒 Backup
+                </button>
               </header>
 
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
@@ -2284,6 +3116,9 @@ export default function ChatPanel({
                               !message.body.startsWith("🎼 Estudo:")
                             ? message.body
                             : null;
+                    // URL da mídia: legível vem do servidor; cifrada vem
+                    // do blob decifrado no aparelho (null = decifrando).
+                    const mediaSrc = message.attachment ? attachmentSrc(message) : null;
                     // Mensagem apagada: aviso discreto no lugar, sem
                     // conteúdo, mídia, arranjo, reações, checks ou "Visto".
                     if (message.deletedAt) {
@@ -2346,15 +3181,22 @@ export default function ChatPanel({
                                 <span className="block">
                                   {/* GIF/WebP animado toca sozinho no <img>; o
                                       arquivo vem do anexo da conversa, só
-                                      para os dois participantes. */}
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={message.attachment.url}
-                                    alt={message.body || "Figurinha enviada na conversa"}
-                                    className="h-36 w-36 object-contain sm:h-40 sm:w-40"
-                                    loading="lazy"
-                                    draggable={false}
-                                  />
+                                      para os dois participantes. Cifrado:
+                                      o blob decifrado no aparelho. */}
+                                  {mediaSrc ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={mediaSrc}
+                                      alt={message.body || "Figurinha enviada na conversa"}
+                                      className="h-36 w-36 object-contain sm:h-40 sm:w-40"
+                                      loading="lazy"
+                                      draggable={false}
+                                    />
+                                  ) : (
+                                    <span className="flex h-36 w-36 items-center justify-center rounded-2xl bg-black/5 px-2 text-center text-xs font-bold text-tinta/60 sm:h-40 sm:w-40">
+                                      🔒 Decifrando figurinha…
+                                    </span>
+                                  )}
                                   {!mine && (
                                     <span className="mt-1 block">
                                       <button
@@ -2383,17 +3225,23 @@ export default function ChatPanel({
                                 }
                               >
                                 {message.attachment.kind === "photo" ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img
-                                    src={message.attachment.url}
-                                    alt={caption ?? "Foto enviada na conversa"}
-                                    className="max-h-72 w-full object-cover"
-                                    loading="lazy"
-                                  />
-                                ) : (
+                                  mediaSrc ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={mediaSrc}
+                                      alt={caption ?? "Foto enviada na conversa"}
+                                      className="max-h-72 w-full object-cover"
+                                      loading="lazy"
+                                    />
+                                  ) : (
+                                    <span className="flex h-40 w-full items-center justify-center bg-black/5 text-xs font-bold text-tinta/60">
+                                      🔒 Decifrando foto…
+                                    </span>
+                                  )
+                                ) : mediaSrc ? (
                                   <span className="relative block bg-black">
                                     <video
-                                      src={message.attachment.url}
+                                      src={mediaSrc}
                                       className="max-h-72 w-full"
                                       preload="metadata"
                                       muted
@@ -2404,6 +3252,10 @@ export default function ChatPanel({
                                         ▶
                                       </span>
                                     </span>
+                                  </span>
+                                ) : (
+                                  <span className="flex h-40 w-full items-center justify-center bg-black text-xs font-bold text-white/70">
+                                    🔒 Decifrando vídeo…
                                   </span>
                                 )}
                                 <span
@@ -2456,7 +3308,9 @@ export default function ChatPanel({
                               message.kind !== "arrangement" &&
                               message.kind !== "sticker" && (
                                 <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
-                                  {message.body}
+                                  {message.decryptionFailed
+                                    ? "🔒 Mensagem criptografada — este aparelho ainda não tem a chave desta conversa. Restaure o backup do aparelho antigo para ler."
+                                    : message.body}
                                 </p>
                               )}
                             {caption && (
@@ -2472,6 +3326,9 @@ export default function ChatPanel({
                               }`}
                             >
                               <span>{formatWhen(message.createdAt)}</span>
+                              {message.encrypted && (
+                                <span title="Criptografada de ponta a ponta">🔒</span>
+                              )}
                               {mine && (
                                 <DeliveryTicks
                                   status={message.deliveryStatus ?? "sent"}
@@ -2595,6 +3452,18 @@ export default function ChatPanel({
 
               <div className="relative border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4">
                 {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
+                {cryptoNotice && (
+                  <p className="mb-2 rounded-2xl bg-[#FFF4E0] px-3 py-2 text-sm font-bold text-[#7A4A00]">
+                    {cryptoNotice}{" "}
+                    <button
+                      type="button"
+                      onClick={() => setBackupOpen(true)}
+                      className="underline"
+                    >
+                      Abrir backup e privacidade
+                    </button>
+                  </p>
+                )}
 
                 {stickerOpen && (
                   <div
@@ -3392,20 +4261,30 @@ export default function ChatPanel({
               </button>
             </div>
             {lightbox.attachment.kind === "photo" ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={lightbox.attachment.url}
-                alt="Foto enviada na conversa"
-                className="max-h-[75dvh] w-full rounded-3xl object-contain"
-              />
-            ) : (
+              attachmentSrc(lightbox) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={attachmentSrc(lightbox) ?? ""}
+                  alt="Foto enviada na conversa"
+                  className="max-h-[75dvh] w-full rounded-3xl object-contain"
+                />
+              ) : (
+                <p className="flex h-64 items-center justify-center rounded-3xl bg-black/5 text-sm font-bold text-tinta/60">
+                  🔒 Decifrando foto…
+                </p>
+              )
+            ) : attachmentSrc(lightbox) ? (
               <video
-                src={lightbox.attachment.url}
+                src={attachmentSrc(lightbox) ?? ""}
                 className="max-h-[75dvh] w-full rounded-3xl bg-black"
                 controls
                 autoPlay
                 playsInline
               />
+            ) : (
+              <p className="flex h-64 items-center justify-center rounded-3xl bg-black text-sm font-bold text-white/70">
+                🔒 Decifrando vídeo…
+              </p>
             )}
             <p className="mt-2 text-xs font-semibold text-tinta/55">
               {formatBytes(lightbox.attachment.sizeBytes)} · visível só para vocês dois
@@ -3764,6 +4643,36 @@ export default function ChatPanel({
           />
         </Suspense>
       )}
+
+      <ChatBackupPanel
+        userId={currentUserId}
+        open={backupOpen}
+        onClose={() => setBackupOpen(false)}
+        onRestored={() => {
+          // Depois de restaurar: repinta as conversas a partir do
+          // armazenamento local (o histórico voltou para o aparelho).
+          convKeyMemory.clear();
+          keyRequestSentRef.current.clear();
+          void (async () => {
+            await ensureIdentity();
+            await runKeyCycle();
+            const id = activeIdRef.current;
+            if (id) {
+              const local = await readCachedThread(id);
+              if (local && local.length > 0) {
+                const decrypted = await decryptViews(local);
+                messagesRef.current = decrypted;
+                setMessages(decrypted);
+              }
+            }
+            void refreshConversations();
+          })();
+        }}
+        identityReady={identityReady}
+        encryptedConversations={Object.values(e2eeByConv).filter(Boolean).length}
+        totalConversations={conversations.length}
+        lastPaintMs={lastPaintMs}
+      />
 
     </div>
   );

@@ -18,6 +18,7 @@ export async function POST(req: Request) {
     bpm: body.bpm,
     arrangement: body.arrangement,
     note: body.note ?? null,
+    encryptedNote: typeof body.encryptedNote === "string" ? body.encryptedNote : null,
   });
   if (!result.ok) return json({ error: result.error }, result.status);
   return json(

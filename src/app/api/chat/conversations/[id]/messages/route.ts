@@ -81,9 +81,27 @@ export async function POST(req: Request, context: Context) {
       sender: user,
       compositionId,
       note: body.body ?? null,
+      encryptedNote: typeof body.encryptedNote === "string" ? body.encryptedNote : null,
     });
     if (!result.ok) return json({ error: result.error }, result.status);
     return json({ message: result.message }, 201);
+  }
+  // Texto cifrado no aparelho (base64 opaco): o servidor guarda sem ler.
+  // Sem cifra, o texto claro continua com o limite de 2000 caracteres.
+  const clientId =
+    typeof body.clientId === "string" && body.clientId.length > 0 && body.clientId.length <= 200
+      ? body.clientId
+      : null;
+  if (body.encrypted === true) {
+    const ciphertext = typeof body.body === "string" ? body.body : "";
+    if (ciphertext.length < 29 || ciphertext.length > 20000) {
+      return json({ error: "Mensagem cifrada inválida." }, 400);
+    }
+    const message = await sendChatMessage(conversationId, user.id, ciphertext, {
+      encrypted: true,
+      clientId,
+    });
+    return json({ message }, 201);
   }
   const text = cleanText(body.body, CHAT_BODY_MAX);
   if (!text) {
@@ -92,6 +110,6 @@ export async function POST(req: Request, context: Context) {
       400,
     );
   }
-  const message = await sendChatMessage(conversationId, user.id, text);
+  const message = await sendChatMessage(conversationId, user.id, text, { clientId });
   return json({ message }, 201);
 }

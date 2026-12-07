@@ -20,6 +20,8 @@ export async function POST(req: Request, context: Context) {
     caption: typeof body.caption === "string" && body.caption.trim() ? body.caption : null,
     // "sticker": figurinha pessoal/importada (GIF/PNG/JPG/WebP, até 3 MB).
     purpose: body.purpose === "sticker" ? "sticker" : "media",
+    // true = pedaços já cifrados no aparelho (o servidor guarda opaco).
+    encrypted: body.encrypted === true,
   });
   if (!result.ok) return json({ error: result.error }, result.status);
   return json(result, 201);
