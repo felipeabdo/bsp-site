@@ -14,6 +14,7 @@ import {
 // no pacote quando o usuário abre o criador, não ao abrir Conversas.
 const StickerCreator = lazy(() => import("@/components/StickerCreator"));
 import {
+  computeStickerSyncKey,
   deletePersonalSticker,
   exportPersonalStickersForSync,
   getPersonalStickerBlob,
@@ -36,6 +37,20 @@ import {
   uploadStickerSyncPackage,
   type StickerSyncStatus,
 } from "@/lib/sticker-sync";
+// Figurinhas favoritas: só neste aparelho (localStorage), nunca viajam
+// ao servidor nem aparecem para a outra pessoa — como no WhatsApp.
+import {
+  favoriteKeyForBsp,
+  favoriteKeyForPersonal,
+  isFavoriteKey,
+  listFavorites,
+  setFavoriteKey,
+  toggleFavoriteKey,
+  type FavoriteEntry,
+} from "@/lib/sticker-favorites";
+// Giphy: o cliente fala só com a rota do próprio site; a chave fica no
+// servidor (GIPHY_API_KEY) e nunca vem para o navegador.
+import { searchGiphy, type GiphyStickerResult } from "@/lib/giphy";
 // Criptografia de ponta a ponta + histórico local (IndexedDB): o conteúdo
 // é cifrado no aparelho de quem envia e só decifrado no aparelho de quem
 // recebe; o servidor vira correio temporário e o histórico principal vive
@@ -746,10 +761,25 @@ export default function ChatPanel({
   /** Painel próprio de figurinhas (botão 🔱 no compositor). */
   const [stickerOpen, setStickerOpen] = useState(false);
   const [stickerSearch, setStickerSearch] = useState("");
-  /** Aba do painel: figurinhas do bloco ou biblioteca pessoal do aparelho. */
-  const [stickerTab, setStickerTab] = useState<"bloco" | "minhas">("bloco");
+  /** Aba do painel: figurinhas do bloco, biblioteca pessoal, favoritas ou Giphy. */
+  const [stickerTab, setStickerTab] = useState<"bloco" | "minhas" | "favoritas" | "giphy">("bloco");
   /** Biblioteca pessoal: vive no IndexedDB deste aparelho, nunca no servidor. */
   const [personalStickers, setPersonalStickers] = useState<PersonalSticker[]>([]);
+  /** Favoritas deste aparelho (localStorage): nunca viajam ao outro lado. */
+  const [favorites, setFavorites] = useState<FavoriteEntry[]>(() => listFavorites());
+  /** Figurinha recebida (anexo) sendo favoritada — o hash leva um instante. */
+  const [favoriteBusy, setFavoriteBusy] = useState<string | null>(null);
+  /** Chave de favorita de cada figurinha recebida como anexo, por mensagem. */
+  const [attachmentFavKeys, setAttachmentFavKeys] = useState<Record<number, string>>({});
+  /** Giphy: busca em português, com prévia animada e envio como figurinha. */
+  const [giphyQuery, setGiphyQuery] = useState("");
+  const [giphyResults, setGiphyResults] = useState<GiphyStickerResult[]>([]);
+  const [giphyTotal, setGiphyTotal] = useState(0);
+  const [giphyLoading, setGiphyLoading] = useState(false);
+  const [giphyLoaded, setGiphyLoaded] = useState(false);
+  const [giphyConfigured, setGiphyConfigured] = useState<boolean | null>(null);
+  const [giphyError, setGiphyError] = useState<string | null>(null);
+  const [giphySendingId, setGiphySendingId] = useState<string | null>(null);
   const [personalUrls, setPersonalUrls] = useState<Record<string, string>>({});
   const [personalLoading, setPersonalLoading] = useState(false);
   const [personalNote, setPersonalNote] = useState<string | null>(null);
@@ -1244,6 +1274,37 @@ export default function ChatPanel({
     },
     [decryptedUrls],
   );
+
+  // Chave de favorita de cada figurinha recebida como anexo: o anexo não
+  // carrega o hash dos bytes, então ele é calculado dos bytes decifrados
+  // (que já estão em cache, pois a figurinha está na tela) uma vez por
+  // mensagem — é o que deixa o botão ☆/★ saber se já está favoritada.
+  const attachmentFavKeysRef = useRef(new Set<number>());
+  useEffect(() => {
+    let cancelled = false;
+    const pending = messages.filter(
+      (message) =>
+        message.kind === "sticker" &&
+        message.attachment?.kind === "sticker" &&
+        !attachmentFavKeysRef.current.has(message.id),
+    );
+    if (pending.length === 0) return;
+    for (const message of pending) attachmentFavKeysRef.current.add(message.id);
+    void (async () => {
+      const entries: Record<number, string> = {};
+      for (const message of pending) {
+        const blob = await fetchAttachmentBlob(message);
+        if (!blob) continue;
+        entries[message.id] = favoriteKeyForPersonal(await computeStickerSyncKey(blob));
+      }
+      if (!cancelled && Object.keys(entries).length > 0) {
+        setAttachmentFavKeys((current) => ({ ...current, ...entries }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, fetchAttachmentBlob]);
 
   /** A outra pessoa da conversa (para preparar a cifra antes de enviar). */
   function otherUserIdFor(conversationId: number): number | null {
@@ -2391,6 +2452,117 @@ export default function ChatPanel({
     }
   }
 
+  /** Conjunto das chaves favoritadas, para o ☆/★ saber o estado na hora. */
+  const favKeySet = useMemo(
+    () => new Set(favorites.map((entry) => entry.key)),
+    [favorites],
+  );
+
+  /** Inverte a estrela de uma figurinha do bloco (na mensagem ou na grade). */
+  function toggleBspFavorite(stickerId: string) {
+    setFavorites(toggleFavoriteKey(favoriteKeyForBsp(stickerId)).favorites);
+  }
+
+  /** Inverte a estrela de uma figurinha da biblioteca pessoal. */
+  function togglePersonalFavorite(sticker: PersonalSticker) {
+    if (!sticker.syncKey) return;
+    setFavorites(toggleFavoriteKey(favoriteKeyForPersonal(sticker.syncKey)).favorites);
+  }
+
+  /**
+   * Favorita uma figurinha recebida na conversa (do bloco, pessoal ou
+   * externa/Giphy): tocar de novo tira a estrela, sem apagar nada.
+   * Figurinha de anexo ainda não salva na biblioteca é guardada junto
+   * com a estrela — sem os bytes, a favorita sumiria ao fechar o site.
+   */
+  async function favoriteReceivedSticker(message: ChatMessage) {
+    if (message.kind === "sticker" && message.stickerId && bspStickerById(message.stickerId)) {
+      toggleBspFavorite(message.stickerId);
+      return;
+    }
+    if (!message.attachment || message.attachment.kind !== "sticker") return;
+    const busyKey = `msg:${message.id}`;
+    if (favoriteBusy === busyKey) return;
+    setFavoriteBusy(busyKey);
+    setPersonalNote(null);
+    try {
+      const blob = await fetchAttachmentBlob(message);
+      if (!blob) throw new Error("Não consegui baixar essa figurinha.");
+      const syncKey = await computeStickerSyncKey(blob);
+      const key = favoriteKeyForPersonal(syncKey);
+      if (isFavoriteKey(key)) {
+        setFavorites(setFavoriteKey(key, false).favorites);
+        setPersonalNote("Figurinha tirada das favoritas. Ela continua na sua biblioteca, se já estava lá.");
+        return;
+      }
+      const existing = await listPersonalStickers();
+      if (!existing.some((item) => item.syncKey === syncKey)) {
+        await savePersonalSticker({
+          name: personalStickerNameFromFile(message.attachment.fileName),
+          mimeType: blob.type || message.attachment.mimeType,
+          blob,
+          source: "importada",
+        });
+        await refreshPersonalStickers();
+      }
+      setFavorites(setFavoriteKey(key, true).favorites);
+      setAttachmentFavKeys((current) => ({ ...current, [message.id]: key }));
+      setPersonalNote("Figurinha favoritada — ela está em ❤️ Favoritas e nas suas figurinhas.");
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui favoritar essa figurinha.",
+      );
+    } finally {
+      setFavoriteBusy(null);
+    }
+  }
+
+  // --- Giphy: busca em português, prévia animada, envio como figurinha ---
+  // A figurinha do Giphy viaja como anexo de figurinha (o mesmo caminho
+  // das pessoais, cifrado quando a conversa tem chave); não entra na
+  // biblioteca sozinha — quem quiser guardar toca na ★ da mensagem.
+
+  const loadGiphy = useCallback(async (query: string, offset = 0) => {
+    setGiphyLoading(true);
+    setGiphyError(null);
+    try {
+      const data = await searchGiphy(query, offset);
+      setGiphyConfigured(data.configured);
+      setGiphyLoaded(true);
+      setGiphyResults((current) => (offset === 0 ? data.results : [...current, ...data.results]));
+      setGiphyTotal(data.total);
+    } catch (error) {
+      setGiphyError(
+        error instanceof Error ? error.message : "Não consegui buscar no Giphy. Tente de novo.",
+      );
+    } finally {
+      setGiphyLoading(false);
+    }
+  }, []);
+
+  async function sendGiphySticker(result: GiphyStickerResult) {
+    if (!activeConversationId || sending || giphySendingId) return;
+    setGiphySendingId(result.id);
+    setSendError(null);
+    try {
+      const response = await fetch(result.sendUrl);
+      if (!response.ok) throw new Error("Não consegui baixar essa figurinha do Giphy.");
+      const blob = await response.blob();
+      const check = validateStickerFile(blob);
+      if (!check.ok) throw new Error(check.error);
+      const file = new File([blob], `giphy-${result.id}.gif`, {
+        type: blob.type || "image/gif",
+      });
+      await sendPersonalStickerFile(file, result.title);
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : "Não consegui enviar essa figurinha do Giphy.",
+      );
+    } finally {
+      setGiphySendingId(null);
+    }
+  }
+
   /** Criador: salva a figurinha feita no aparelho (e envia, se pedido). */
   async function handleCreatedSticker(blob: Blob, stickerName: string, send: boolean) {
     try {
@@ -2749,6 +2921,29 @@ export default function ChatPanel({
     if (!term) return personalStickers;
     return personalStickers.filter((sticker) => normalizeText(sticker.name).includes(term));
   }, [stickerSearch, personalStickers]);
+
+  /** Favoritas do bloco, filtradas pela mesma busca do painel. */
+  const panelFavoriteBsp = useMemo(() => {
+    const term = normalizeText(stickerSearch);
+    return BSP_STICKERS.filter(
+      (sticker) =>
+        favKeySet.has(favoriteKeyForBsp(sticker.id)) &&
+        (!term ||
+          normalizeText(sticker.name).includes(term) ||
+          normalizeText("bloco").includes(term)),
+    );
+  }, [stickerSearch, favKeySet]);
+
+  /** Favoritas pessoais (só as que ainda estão na biblioteca do aparelho). */
+  const panelFavoritePersonal = useMemo(() => {
+    const term = normalizeText(stickerSearch);
+    return personalStickers.filter(
+      (sticker) =>
+        sticker.syncKey &&
+        favKeySet.has(favoriteKeyForPersonal(sticker.syncKey)) &&
+        (!term || normalizeText(sticker.name).includes(term)),
+    );
+  }, [stickerSearch, personalStickers, favKeySet]);
 
   const reactionVisibleStickers = useMemo(() => {
     const term = normalizeText(reactionEmojiSearch);
@@ -3200,6 +3395,12 @@ export default function ChatPanel({
                     // URL da mídia: legível vem do servidor; cifrada vem
                     // do blob decifrado no aparelho (null = decifrando).
                     const mediaSrc = message.attachment ? attachmentSrc(message) : null;
+                    // Chave de favorita desta figurinha de anexo (calculada
+                    // dos bytes quando a mensagem apareceu na tela).
+                    const attachmentFavKey = attachmentFavKeys[message.id];
+                    const attachmentFavorited = attachmentFavKey
+                      ? favKeySet.has(attachmentFavKey)
+                      : false;
                     // Mensagem apagada: aviso discreto no lugar, sem
                     // conteúdo, mídia, arranjo, reações, checks ou "Visto".
                     if (message.deletedAt) {
@@ -3246,11 +3447,29 @@ export default function ChatPanel({
                             }
                           >
                             {message.kind === "sticker" && sticker && (
-                              <StickerImg
-                                sticker={sticker}
-                                alt={`Figurinha do bloco: ${sticker.name}`}
-                                className="h-36 w-36 sm:h-40 sm:w-40"
-                              />
+                              <span className="block">
+                                <StickerImg
+                                  sticker={sticker}
+                                  alt={`Figurinha do bloco: ${sticker.name}`}
+                                  className="h-36 w-36 sm:h-40 sm:w-40"
+                                />
+                                <span className="mt-1 block">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleBspFavorite(sticker.id)}
+                                    aria-label={
+                                      favKeySet.has(favoriteKeyForBsp(sticker.id))
+                                        ? `Tirar ${sticker.name} das favoritas`
+                                        : `Favoritar ${sticker.name}`
+                                    }
+                                    className="rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold text-tinta"
+                                  >
+                                    {favKeySet.has(favoriteKeyForBsp(sticker.id))
+                                      ? "★ Favorita"
+                                      : "☆ Favoritar"}
+                                  </button>
+                                </span>
+                              </span>
                             )}
                             {message.kind === "sticker" && !sticker && !message.attachment && (
                               <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
@@ -3278,8 +3497,25 @@ export default function ChatPanel({
                                       🔒 Decifrando figurinha…
                                     </span>
                                   )}
-                                  {!mine && (
-                                    <span className="mt-1 block">
+                                  <span className="mt-1 flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => void favoriteReceivedSticker(message)}
+                                      disabled={favoriteBusy === `msg:${message.id}`}
+                                      aria-label={
+                                        attachmentFavorited
+                                          ? "Tirar esta figurinha das favoritas"
+                                          : "Favoritar esta figurinha"
+                                      }
+                                      className="rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold text-tinta disabled:opacity-50"
+                                    >
+                                      {favoriteBusy === `msg:${message.id}`
+                                        ? "Favoritando…"
+                                        : attachmentFavorited
+                                          ? "★ Favorita"
+                                          : "☆ Favoritar"}
+                                    </button>
+                                    {!mine && (
                                       <button
                                         type="button"
                                         onClick={() => void saveReceivedSticker(message)}
@@ -3290,8 +3526,8 @@ export default function ChatPanel({
                                           ? "Salvando…"
                                           : "＋ Salvar nas minhas figurinhas"}
                                       </button>
-                                    </span>
-                                  )}
+                                    )}
+                                  </span>
                                 </span>
                               )}
                             {message.attachment && message.attachment.kind !== "sticker" && (
@@ -3561,7 +3797,7 @@ export default function ChatPanel({
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-extrabold">Figurinhas</p>
                         <p className="truncate text-xs font-semibold text-tinta/60">
-                          Do bloco e as suas, guardadas neste aparelho
+                          Do bloco, as suas, favoritas e do Giphy
                         </p>
                       </div>
                       <button
@@ -3577,14 +3813,14 @@ export default function ChatPanel({
                     <div
                       className="mt-3 flex gap-1 rounded-full bg-creme p-1"
                       role="tablist"
-                      aria-label="Figurinhas do bloco ou minhas figurinhas"
+                      aria-label="Figurinhas do bloco, minhas, favoritas ou do Giphy"
                     >
                       <button
                         type="button"
                         role="tab"
                         aria-selected={stickerTab === "bloco"}
                         onClick={() => setStickerTab("bloco")}
-                        className={`min-w-0 flex-1 truncate rounded-full px-3 py-2 text-sm font-extrabold ${
+                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
                           stickerTab === "bloco" ? "bg-lago text-creme" : "text-tinta"
                         }`}
                       >
@@ -3599,22 +3835,52 @@ export default function ChatPanel({
                           void refreshPersonalStickers();
                           void refreshSyncStatus();
                         }}
-                        className={`min-w-0 flex-1 truncate rounded-full px-3 py-2 text-sm font-extrabold ${
+                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
                           stickerTab === "minhas" ? "bg-lago text-creme" : "text-tinta"
                         }`}
                       >
-                        ⭐ Minhas figurinhas
+                        ⭐ Minhas
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={stickerTab === "favoritas"}
+                        onClick={() => {
+                          setStickerTab("favoritas");
+                          void refreshPersonalStickers();
+                        }}
+                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
+                          stickerTab === "favoritas" ? "bg-lago text-creme" : "text-tinta"
+                        }`}
+                      >
+                        ❤️ Favoritas
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={stickerTab === "giphy"}
+                        onClick={() => {
+                          setStickerTab("giphy");
+                          if (!giphyLoaded) void loadGiphy(giphyQuery);
+                        }}
+                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
+                          stickerTab === "giphy" ? "bg-lago text-creme" : "text-tinta"
+                        }`}
+                      >
+                        GIPHY
                       </button>
                     </div>
 
-                    <input
-                      type="search"
-                      value={stickerSearch}
-                      onChange={(event) => setStickerSearch(event.target.value)}
-                      placeholder="Buscar figurinha…"
-                      aria-label="Buscar figurinha"
-                      className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
-                    />
+                    {stickerTab !== "giphy" && (
+                      <input
+                        type="search"
+                        value={stickerSearch}
+                        onChange={(event) => setStickerSearch(event.target.value)}
+                        placeholder="Buscar figurinha…"
+                        aria-label="Buscar figurinha"
+                        className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                      />
+                    )}
 
                     {stickerTab === "minhas" && (
                       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -3791,30 +4057,243 @@ export default function ChatPanel({
                         <>
                           <div className="mt-3 grid grid-cols-3 gap-2">
                             {panelStickers.map((sticker) => (
-                              <button
-                                key={sticker.id}
-                                type="button"
-                                title={sticker.name}
-                                aria-label={`Enviar figurinha ${sticker.name}`}
-                                onClick={() => void sendSticker(sticker)}
-                                className="flex flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
-                              >
-                                <StickerImg
-                                  sticker={sticker}
-                                  alt=""
-                                  className="h-16 w-16 sm:h-20 sm:w-20"
-                                />
-                                <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
-                                  {sticker.name}
-                                </span>
-                              </button>
+                              <div key={sticker.id} className="relative">
+                                <button
+                                  type="button"
+                                  title={sticker.name}
+                                  aria-label={`Enviar figurinha ${sticker.name}`}
+                                  onClick={() => void sendSticker(sticker)}
+                                  className="flex w-full flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                                >
+                                  <StickerImg
+                                    sticker={sticker}
+                                    alt=""
+                                    className="h-16 w-16 sm:h-20 sm:w-20"
+                                  />
+                                  <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                    {sticker.name}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleBspFavorite(sticker.id)}
+                                  aria-label={
+                                    favKeySet.has(favoriteKeyForBsp(sticker.id))
+                                      ? `Tirar ${sticker.name} das favoritas`
+                                      : `Favoritar ${sticker.name}`
+                                  }
+                                  title={
+                                    favKeySet.has(favoriteKeyForBsp(sticker.id))
+                                      ? "Tirar das favoritas"
+                                      : "Favoritar"
+                                  }
+                                  className="absolute -left-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold"
+                                >
+                                  <span
+                                    className={
+                                      favKeySet.has(favoriteKeyForBsp(sticker.id))
+                                        ? "text-sol-600"
+                                        : "text-tinta/50"
+                                    }
+                                  >
+                                    {favKeySet.has(favoriteKeyForBsp(sticker.id)) ? "★" : "☆"}
+                                  </span>
+                                </button>
+                              </div>
                             ))}
                           </div>
                           <p className="mt-2 text-xs font-semibold text-tinta/55">
-                            Tocar numa figurinha envia ela grande na conversa.
+                            Tocar numa figurinha envia ela grande na conversa. A
+                            estrela ☆ guarda ela em ❤️ Favoritas, neste aparelho.
                           </p>
                         </>
                       )
+                    ) : stickerTab === "favoritas" ? (
+                      panelFavoriteBsp.length === 0 && panelFavoritePersonal.length === 0 ? (
+                        <p className="p-3 text-sm font-semibold text-tinta/65">
+                          Você ainda não favoritou nenhuma figurinha. Toque na ☆
+                          embaixo de uma figurinha recebida na conversa, ou na
+                          estrela de uma figurinha do bloco ou das suas, para ela
+                          aparecer aqui — só neste aparelho.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="mt-3 grid grid-cols-3 gap-2">
+                            {panelFavoriteBsp.map((sticker) => (
+                              <div key={`bsp-${sticker.id}`} className="relative">
+                                <button
+                                  type="button"
+                                  title={sticker.name}
+                                  aria-label={`Enviar figurinha ${sticker.name}`}
+                                  onClick={() => void sendSticker(sticker)}
+                                  className="flex w-full flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                                >
+                                  <StickerImg
+                                    sticker={sticker}
+                                    alt=""
+                                    className="h-16 w-16 sm:h-20 sm:w-20"
+                                  />
+                                  <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                    {sticker.name}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleBspFavorite(sticker.id)}
+                                  aria-label={`Tirar ${sticker.name} das favoritas`}
+                                  title="Tirar das favoritas"
+                                  className="absolute -left-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold"
+                                >
+                                  <span className="text-sol-600">★</span>
+                                </button>
+                              </div>
+                            ))}
+                            {panelFavoritePersonal.map((sticker) => (
+                              <div key={`pessoal-${sticker.id}`} className="relative">
+                                <button
+                                  type="button"
+                                  title={sticker.name}
+                                  aria-label={`Enviar figurinha ${sticker.name}`}
+                                  onClick={() => void sendPersonalSticker(sticker)}
+                                  className="flex w-full flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={personalUrls[sticker.id]}
+                                    alt=""
+                                    className="h-16 w-16 object-contain sm:h-20 sm:w-20"
+                                    loading="lazy"
+                                    draggable={false}
+                                  />
+                                  <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                    {sticker.animated ? "▶ " : ""}
+                                    {sticker.name}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => togglePersonalFavorite(sticker)}
+                                  aria-label={`Tirar ${sticker.name} das favoritas`}
+                                  title="Tirar das favoritas"
+                                  className="absolute -left-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold"
+                                >
+                                  <span className="text-sol-600">★</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-xs font-semibold text-tinta/55">
+                            Tocar envia de novo. A estrela ★ tira daqui, sem apagar
+                            a figurinha da biblioteca.
+                          </p>
+                        </>
+                      )
+                    ) : stickerTab === "giphy" ? (
+                      <>
+                        <div className="mt-3 flex gap-2">
+                          <input
+                            type="search"
+                            value={giphyQuery}
+                            onChange={(event) => setGiphyQuery(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") void loadGiphy(giphyQuery);
+                            }}
+                            placeholder="Buscar no Giphy… ex.: parabéns"
+                            aria-label="Buscar figurinha no Giphy"
+                            className="box-border min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void loadGiphy(giphyQuery)}
+                            disabled={giphyLoading}
+                            className="shrink-0 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                          >
+                            Buscar
+                          </button>
+                        </div>
+                        {giphyConfigured === false ? (
+                          <div className="mt-3 rounded-2xl border border-[#0E2E3E]/12 bg-creme p-3">
+                            <p className="text-sm font-extrabold">Giphy ainda não ligado neste site</p>
+                            <p className="mt-1 text-xs font-semibold leading-relaxed text-tinta/65">
+                              A busca do Giphy é gratuita: basta criar uma chave em{" "}
+                              <a
+                                href="https://developers.giphy.com"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="font-extrabold text-lago underline"
+                              >
+                                developers.giphy.com
+                              </a>{" "}
+                              (conta grátis; a chave beta dá 100 buscas por hora) e
+                              configurar GIPHY_API_KEY no servidor do site. Sem a
+                              chave, esta aba só mostra este aviso — nada quebra.
+                            </p>
+                          </div>
+                        ) : giphyError ? (
+                          <p className="mt-3 rounded-2xl bg-sol-100 p-3 text-sm font-bold text-tinta">
+                            {giphyError}
+                          </p>
+                        ) : giphyLoading && giphyResults.length === 0 ? (
+                          <p className="p-3 text-sm font-semibold text-tinta/65">
+                            Buscando no Giphy…
+                          </p>
+                        ) : giphyResults.length === 0 ? (
+                          <p className="p-3 text-sm font-semibold text-tinta/65">
+                            Nenhuma figurinha encontrada. Tente outra palavra em
+                            português.
+                          </p>
+                        ) : (
+                          <>
+                            <div className="mt-3 grid grid-cols-3 gap-2">
+                              {giphyResults.map((result) => (
+                                <button
+                                  key={result.id}
+                                  type="button"
+                                  title={result.title}
+                                  aria-label={`Enviar figurinha ${result.title} do Giphy`}
+                                  onClick={() => void sendGiphySticker(result)}
+                                  disabled={giphySendingId === result.id}
+                                  className="flex w-full flex-col items-center gap-1 rounded-2xl p-2 transition hover:scale-105 hover:bg-sol-100 disabled:opacity-50"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={result.previewUrl}
+                                    alt=""
+                                    className="h-16 w-16 object-contain sm:h-20 sm:w-20"
+                                    loading="lazy"
+                                    draggable={false}
+                                  />
+                                  <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+                                    {giphySendingId === result.id ? "Enviando…" : result.title}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                            {giphyResults.length < giphyTotal && (
+                              <button
+                                type="button"
+                                onClick={() => void loadGiphy(giphyQuery, giphyResults.length)}
+                                disabled={giphyLoading}
+                                className="mt-3 w-full truncate rounded-full border border-[#0E2E3E]/20 px-3 py-2.5 text-sm font-extrabold disabled:opacity-50"
+                              >
+                                {giphyLoading ? "Carregando…" : "Carregar mais"}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        <p className="mt-3 text-center text-xs font-semibold text-tinta/55">
+                          Figurinhas por{" "}
+                          <a
+                            href="https://giphy.com"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-extrabold text-tinta underline"
+                          >
+                            GIPHY
+                          </a>{" "}
+                          · Powered by GIPHY
+                        </p>
+                      </>
                     ) : personalLoading ? (
                       <p className="p-3 text-sm font-semibold text-tinta/65">
                         Carregando suas figurinhas…
@@ -3850,6 +4329,33 @@ export default function ChatPanel({
                                   {sticker.name}
                                 </span>
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => togglePersonalFavorite(sticker)}
+                                aria-label={
+                                  sticker.syncKey && favKeySet.has(favoriteKeyForPersonal(sticker.syncKey))
+                                    ? `Tirar ${sticker.name} das favoritas`
+                                    : `Favoritar ${sticker.name}`
+                                }
+                                title={
+                                  sticker.syncKey && favKeySet.has(favoriteKeyForPersonal(sticker.syncKey))
+                                    ? "Tirar das favoritas"
+                                    : "Favoritar"
+                                }
+                                className="absolute -left-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold"
+                              >
+                                <span
+                                  className={
+                                    sticker.syncKey && favKeySet.has(favoriteKeyForPersonal(sticker.syncKey))
+                                      ? "text-sol-600"
+                                      : "text-tinta/50"
+                                  }
+                                >
+                                  {sticker.syncKey && favKeySet.has(favoriteKeyForPersonal(sticker.syncKey))
+                                    ? "★"
+                                    : "☆"}
+                                </span>
+                              </button>
                               {confirmDeleteId === sticker.id ? (
                                 <button
                                   type="button"
@@ -3873,8 +4379,9 @@ export default function ChatPanel({
                           ))}
                         </div>
                         <p className="mt-2 text-xs font-semibold text-tinta/55">
-                          Tocar envia de novo, sem reimportar. Apagar tira só deste
-                          aparelho — o que já foi enviado continua na conversa.
+                          Tocar envia de novo, sem reimportar. A estrela ☆ guarda
+                          em ❤️ Favoritas. Apagar tira só deste aparelho — o que já
+                          foi enviado continua na conversa.
                         </p>
                       </>
                     )}
