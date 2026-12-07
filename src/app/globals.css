@@ -2703,7 +2703,7 @@ textarea.input {
 .dark .mobile-page-strip__label { color: #8ACBDF; }
 
 /* Home: álbuns, agenda e calendário. */
-.dark .artists-logo-card { background: #123043; border-color: rgba(140, 200, 220, 0.25); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25); }
+.dark .artists-logo-card { background: #FFFFFF; border-color: rgba(14, 46, 62, 0.24); box-shadow: 0 8px 20px rgba(14, 46, 62, 0.12); }
 .dark .home-album-card { background: #123043; border-color: rgba(140, 200, 220, 0.14); box-shadow: 0 7px 24px rgba(0, 0, 0, 0.25); }
 .dark .home-album-card__title { color: #8ACBDF; }
 .dark .home-album-card__description { color: rgba(180, 220, 235, 0.85); }

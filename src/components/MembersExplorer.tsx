@@ -163,7 +163,8 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
   const since = m.category === "ex" && m.leftYear ? `${m.joinYear} – ${m.leftYear}` : `desde ${m.joinYear}`;
   const label = (m.instrument ?? "Bloco Santo Pecado").toUpperCase();
   return (
-    <div className="fixed inset-0 z-50 animate-fade overflow-y-auto bg-lago text-creme" role="dialog" aria-modal="true" aria-label={displayName(m)}>
+    <div className="fixed inset-0 z-50 animate-fade overflow-x-hidden overflow-y-auto bg-lago text-creme" role="dialog" aria-modal="true" aria-label={displayName(m)}>
+      {/* Sem rolagem lateral no celular: a espiral de fundo (50rem, -left-40) e o recorte da foto ultrapassam as bordas do overlay. Com só overflow-y-auto, o overflow-x virava auto e o overlay rolava para o lado. overflow-x-hidden recorta o excesso e mantém só a rolagem vertical. */}
       <SpiralBackdrop className="pointer-events-none absolute -left-40 top-1/4 h-[44rem] w-[50rem] text-creme/10" />
       <div className="pointer-events-none absolute inset-0 select-none overflow-hidden" aria-hidden="true">
         <span className="font-display absolute -right-10 top-10 whitespace-nowrap text-[18vw] uppercase leading-none text-creme/[0.07]">{label}</span>

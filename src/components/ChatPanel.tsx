@@ -1,6 +1,7 @@
 "use client";
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
   BSP_STICKERS,
   BSP_TRIDENT_REACTION,
@@ -223,6 +224,108 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+// ---------------------------------------------------------------------------
+// Cache local (sessionStorage, só nesta aba): a abertura de Conversas
+// mostrava "Carregando conversas…" até as duas listas chegarem do
+// servidor, e abrir uma conversa apagava as mensagens até o histórico
+// inteiro (100) voltar — em toda visita, sem exceção. O cache faz a
+// tela pintar na hora com o que já existe; a rede atualiza em segundo
+// plano. É só um atalho de exibição: a verdade continua vindo do
+// servidor a cada abertura (e o polling de 5 s corrige o resto).
+// ---------------------------------------------------------------------------
+
+function readSessionJson<T>(key: string): T | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionJson(key: string, value: unknown) {
+  try {
+    if (typeof window === "undefined") return;
+    window.sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Armazenamento cheio ou bloqueado: o chat segue sem cache.
+  }
+}
+
+type ListsCache = { people: Person[]; conversations: ConversationSummary[] };
+
+function listsCacheKey(userId: number) {
+  return `bsp:chat:lists:${userId}`;
+}
+
+function readListsCache(userId: number): ListsCache | null {
+  const cached = readSessionJson<ListsCache>(listsCacheKey(userId));
+  if (!cached || !Array.isArray(cached.people) || !Array.isArray(cached.conversations)) {
+    return null;
+  }
+  return cached;
+}
+
+function writeListsCache(userId: number, patch: Partial<ListsCache>) {
+  const current = readListsCache(userId) ?? { people: [], conversations: [] };
+  writeSessionJson(listsCacheKey(userId), { ...current, ...patch });
+}
+
+function threadCacheKey(conversationId: number) {
+  return `bsp:chat:thread:${conversationId}`;
+}
+
+/** Só mensagens confirmadas vão para o cache (nunca otimista/falha). */
+function readThreadCache(conversationId: number): ChatMessage[] | null {
+  const cached = readSessionJson<ChatMessage[]>(threadCacheKey(conversationId));
+  if (!cached || !Array.isArray(cached)) return null;
+  return cached.filter((item) => item && item.id > 0 && !item.pending && !item.failed);
+}
+
+function writeThreadCache(conversationId: number, list: ChatMessage[]) {
+  writeSessionJson(
+    threadCacheKey(conversationId),
+    list.filter((item) => item.id > 0 && !item.pending && !item.failed),
+  );
+}
+
+/**
+ * Mescla o que o servidor devolveu com as mensagens otimistas locais
+ * (o polling pode trazer a confirmada antes do POST resolver, e a
+ * otimista viraria duplicata). Na recarga completa, troca o histórico
+ * confirmado; no incremental, soma só as novas.
+ */
+function mergeServerMessages(
+  previous: ChatMessage[],
+  fetched: ChatMessage[],
+  fullReload: boolean,
+): ChatMessage[] {
+  const fetchedIds = new Set(fetched.map((item) => item.id));
+  const keptLocal = previous.filter((local) => {
+    if (fetchedIds.has(local.id)) return false;
+    if (!local.pending && !local.failed) return false;
+    if (local.failed) return true;
+    const hasTwin = fetched.some(
+      (server) =>
+        server.id > 0 &&
+        server.senderId === local.senderId &&
+        server.kind === local.kind &&
+        server.body === local.body &&
+        Math.abs(
+          new Date(server.createdAt).getTime() - new Date(local.createdAt).getTime(),
+        ) < 120_000,
+    );
+    return !hasTwin;
+  });
+  if (fullReload) return [...fetched, ...keptLocal];
+  const confirmedPrev = previous.filter(
+    (message) => !message.pending && !message.failed && !fetchedIds.has(message.id),
+  );
+  return [...confirmedPrev, ...fetched, ...keptLocal];
+}
+
 const AVATAR_COLORS = [
   "bg-lago text-creme",
   "bg-sol text-white",
@@ -417,9 +520,14 @@ export default function ChatPanel({
   initialUserId?: number | null;
   initialConversationId?: number | null;
 }) {
+  const router = useRouter();
   const [people, setPeople] = useState<Person[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  // A lista de conversas não espera mais as pessoas (só o seletor de
+  // nova conversa precisa delas); este estado alimenta o "Carregando
+  // pessoas…" do seletor enquanto elas não chegam.
+  const [peopleLoading, setPeopleLoading] = useState(true);
   // Erros separados: falha nas conversas nunca esconde a busca de pessoas,
   // e falha nas pessoas nunca finge que não há ninguém cadastrado.
   const [peopleError, setPeopleError] = useState<string | null>(null);
@@ -531,6 +639,26 @@ export default function ChatPanel({
   const activeIdRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const initialOpenedRef = useRef(false);
+  // Última conversa refletida na URL (?conversa=<id>): o botão voltar
+  // do celular e o voltar/avançar do navegador mudam a URL, e a prop
+  // initialConversationId (lida no servidor) traz a mudança para cá.
+  const urlConversationIdRef = useRef<number | null>(initialConversationId ?? null);
+  // Listas espelhadas em refs para abrir uma conversa a partir da URL
+  // (voltar/avançar) sem depender do estado do render.
+  const conversationsRef = useRef<ConversationSummary[]>([]);
+  const peopleRef = useRef<Person[]>([]);
+  // Valores da URL na primeira montagem: o efeito inicial lê os refs
+  // (não as props), para não rodar de novo a cada voltar/avançar.
+  const initialConversationIdRef = useRef<number | null>(initialConversationId ?? null);
+  const initialUserIdRef = useRef<number | null>(initialUserId ?? null);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    peopleRef.current = people;
+  }, [people]);
 
   // Lista de pessoas (nome, naipe, foto): com centenas de pessoas o
   // JSON dela vira o maior custo do polling, e ela quase nunca muda —
@@ -541,6 +669,7 @@ export default function ChatPanel({
       const data = await fetchJson<{ people: Person[] }>("/api/chat/people");
       setPeople(data.people);
       setPeopleError(null);
+      writeListsCache(currentUserId, { people: data.people });
       return data.people;
     } catch (error) {
       setPeopleError(
@@ -550,7 +679,7 @@ export default function ChatPanel({
       );
       return [];
     }
-  }, []);
+  }, [currentUserId]);
 
   const refreshConversations = useCallback(async (): Promise<ConversationSummary[]> => {
     try {
@@ -559,6 +688,7 @@ export default function ChatPanel({
       );
       setConversations(data.conversations);
       setConversationsError(null);
+      writeListsCache(currentUserId, { conversations: data.conversations });
       return data.conversations;
     } catch (error) {
       setConversationsError(
@@ -568,7 +698,7 @@ export default function ChatPanel({
       );
       return [];
     }
-  }, []);
+  }, [currentUserId]);
 
   const refreshLists = useCallback(async () => {
     // Carregamentos independentes: antes era Promise.all, então um erro na
@@ -582,14 +712,29 @@ export default function ChatPanel({
   }, [refreshPeople, refreshConversations]);
 
   const openConversation = useCallback(
-    async (person: Person, knownConversationId?: number) => {
+    async (
+      person: Person,
+      knownConversationId?: number,
+      options?: { history?: "push" | "replace" | "none" },
+    ) => {
+      const historyMode = options?.history ?? "push";
       setPickerOpen(false);
       setThreadError(null);
       setSendError(null);
       setActivePerson(person);
-      setMessages([]);
-      messagesRef.current = [];
-      setThreadLoading(true);
+      // Histórico em cache (se houver): a conversa abre na hora com as
+      // mensagens já conhecidas, e a rede atualiza em segundo plano.
+      const cachedMessages =
+        knownConversationId != null ? readThreadCache(knownConversationId) : null;
+      if (cachedMessages && cachedMessages.length > 0) {
+        setMessages(cachedMessages);
+        messagesRef.current = cachedMessages;
+        setThreadLoading(false);
+      } else {
+        setMessages([]);
+        messagesRef.current = [];
+        setThreadLoading(true);
+      }
       try {
         let conversationId = knownConversationId ?? null;
         if (!conversationId) {
@@ -605,45 +750,126 @@ export default function ChatPanel({
         }
         setActiveConversationId(conversationId);
         activeIdRef.current = conversationId;
-        const data = await fetchJson<{ messages: ChatMessage[] }>(
-          `/api/chat/conversations/${conversationId}/messages`,
-        );
-        if (activeIdRef.current !== conversationId) return;
-        setMessages(data.messages);
-        messagesRef.current = data.messages;
+        // A URL passa a refletir a conversa aberta: o primeiro voltar do
+        // celular volta para a lista de conversas, e recarregar a página
+        // reabre esta conversa (a página lê ?conversa= no servidor).
+        if (historyMode !== "none" && urlConversationIdRef.current !== conversationId) {
+          urlConversationIdRef.current = conversationId;
+          const url = `/conversas?conversa=${conversationId}`;
+          if (historyMode === "replace") router.replace(url, { scroll: false });
+          else router.push(url, { scroll: false });
+        }
+        // 1ª leva: só as 30 mensagens mais recentes, para a conversa
+        // aparecer rápido; o restante chega em seguida, sem trocar de tela.
+        if (!cachedMessages || cachedMessages.length === 0) {
+          const first = await fetchJson<{ messages: ChatMessage[] }>(
+            `/api/chat/conversations/${conversationId}/messages?limit=30`,
+          );
+          if (activeIdRef.current !== conversationId) return;
+          setMessages(first.messages);
+          messagesRef.current = first.messages;
+          setThreadLoading(false);
+          writeThreadCache(conversationId, first.messages);
+        }
         // A conversa está aberta e visível: marca como lidas as mensagens
         // recebidas (o GET acima só marcou "entregue").
         void markThreadRead(conversationId);
         // O histórico lido limpa o selo do cabeçalho e os contadores da lista.
         window.dispatchEvent(new Event("bsp:chat-changed"));
-        refreshLists().catch(() => undefined);
+        // Só a lista de conversas precisa atualizar aqui (não lidas); as
+        // pessoas quase nunca mudam e já têm o próprio ciclo de 5 min.
+        refreshConversations().catch(() => undefined);
+        // 2ª leva: o restante do histórico (até 100) em segundo plano,
+        // mesclado sem duplicar nem perder o que foi enviado no meio.
+        const full = await fetchJson<{ messages: ChatMessage[] }>(
+          `/api/chat/conversations/${conversationId}/messages`,
+        );
+        if (activeIdRef.current !== conversationId) return;
+        const merged = mergeServerMessages(messagesRef.current, full.messages, true);
+        messagesRef.current = merged;
+        setMessages(merged);
+        writeThreadCache(conversationId, merged);
       } catch (error) {
-        setThreadError(error instanceof Error ? error.message : "Não foi possível abrir a conversa.");
+        // Se já há mensagens na tela (cache ou 1ª leva), o erro não as
+        // esconde: o polling tenta de novo em 5 s.
+        if (messagesRef.current.length === 0) {
+          setThreadError(error instanceof Error ? error.message : "Não foi possível abrir a conversa.");
+        }
       } finally {
         setThreadLoading(false);
       }
     },
-    [refreshLists, markThreadRead],
+    [refreshConversations, markThreadRead, router],
   );
 
-  // Carga inicial (+ abertura direta via /conversas?com=<id>).
+  /**
+   * Abre uma conversa só pelo id da URL (voltar/avançar do navegador),
+   * sem empilhar outro estado no histórico. A pessoa vem da lista já
+   * carregada; se ainda não estiver lá, recarrega as listas uma vez.
+   */
+  const openConversationById = useCallback(
+    async (conversationId: number) => {
+      const findPerson = (list: ConversationSummary[]) =>
+        list.find((item) => item.id === conversationId)?.other ?? null;
+      let person = findPerson(conversationsRef.current);
+      if (!person) {
+        const loaded = await refreshLists();
+        person =
+          findPerson(loaded.conversations) ??
+          findPerson(conversationsRef.current);
+      }
+      if (person) await openConversation(person, conversationId, { history: "none" });
+    },
+    [openConversation, refreshLists],
+  );
+
+  // Carga inicial (+ abertura direta via /conversas?com=<id> ou
+  // ?conversa=<id>). A lista aparece assim que as conversas chegam —
+  // sem esperar as pessoas, que só o seletor de nova conversa usa — e,
+  // numa revisita, aparece na hora com o cache desta aba, com a rede
+  // atualizando em segundo plano.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const loaded = await refreshLists();
+        const cached = readListsCache(currentUserId);
+        if (cached && !cancelled) {
+          setPeople(cached.people);
+          setConversations(cached.conversations);
+          setLoading(false);
+          setPeopleLoading(cached.people.length === 0);
+        }
+        const conversationsPromise = refreshConversations();
+        const peoplePromise = refreshPeople();
+        void peoplePromise.then(
+          () => {
+            if (!cancelled) setPeopleLoading(false);
+          },
+          () => {
+            if (!cancelled) setPeopleLoading(false);
+          },
+        );
+        const loadedConversations = await conversationsPromise;
         if (cancelled) return;
-        if (!initialOpenedRef.current && (initialConversationId || initialUserId)) {
-          initialOpenedRef.current = true;
-          const summary = initialConversationId
-            ? loaded.conversations.find((item) => item.id === initialConversationId)
-            : undefined;
-          const person =
-            summary?.other ??
-            (initialUserId
-              ? loaded.people.find((item) => item.id === initialUserId)
-              : undefined);
-          if (person) await openConversation(person, summary?.id);
+        setLoading(false);
+        if (!initialOpenedRef.current) {
+          const initialConvId = initialConversationIdRef.current;
+          const initialUid = initialUserIdRef.current;
+          if (initialConvId || initialUid) {
+            initialOpenedRef.current = true;
+            const summary = initialConvId
+              ? loadedConversations.find((item) => item.id === initialConvId)
+              : undefined;
+            const loadedPeople = initialUid ? await peoplePromise : [];
+            const person =
+              summary?.other ??
+              (initialUid
+                ? loadedPeople.find((item) => item.id === initialUid)
+                : undefined);
+            if (person) {
+              await openConversation(person, summary?.id, { history: "replace" });
+            }
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -652,7 +878,27 @@ export default function ChatPanel({
     return () => {
       cancelled = true;
     };
-  }, [initialConversationId, initialUserId, openConversation, refreshLists]);
+  }, [openConversation, refreshConversations, refreshPeople, currentUserId]);
+
+  // Voltar/avançar do navegador (e o botão voltar do celular): a URL
+  // muda (?conversa=<id> some ou aparece) e a prop vinda do servidor
+  // traz a mudança — abre a conversa ou volta para a lista sem
+  // recarregar nada e sem empilhar outro estado no histórico.
+  useEffect(() => {
+    if (initialConversationId === urlConversationIdRef.current) return;
+    urlConversationIdRef.current = initialConversationId ?? null;
+    if (initialConversationId) {
+      if (activeIdRef.current === initialConversationId) return;
+      void openConversationById(initialConversationId);
+    } else {
+      if (activeIdRef.current === null) return;
+      setActiveConversationId(null);
+      activeIdRef.current = null;
+      setActivePerson(null);
+      setMessages([]);
+      messagesRef.current = [];
+    }
+  }, [initialConversationId, openConversationById]);
 
   // Polling: conversas a cada 5 s e mensagens novas da conversa aberta.
   // Mensagens: busca incremental (?afterId) a cada ciclo e recarga
@@ -682,38 +928,15 @@ export default function ChatPanel({
         const data = await fetchJson<{ messages: ChatMessage[] }>(url);
         if (activeIdRef.current !== conversationId) return;
         const previous = messagesRef.current;
-        // Mescla com as mensagens otimistas locais: o polling pode trazer
-        // a confirmada antes da resposta do POST resolver, e a otimista
-        // viraria duplicata. Descarta a otimista quando existe uma
-        // confirmada gêmea (mesmo autor, tipo e texto, criada perto); a
-        // que falhou continua visível até tentar de novo.
-        const fetched = data.messages;
-        const fetchedIds = new Set(fetched.map((item) => item.id));
-        const keptLocal = previous.filter((local) => {
-          if (fetchedIds.has(local.id)) return false;
-          if (!local.pending && !local.failed) return false;
-          if (local.failed) return true;
-          const hasTwin = fetched.some(
-            (server) =>
-              server.id > 0 &&
-              server.senderId === local.senderId &&
-              server.kind === local.kind &&
-              server.body === local.body &&
-              Math.abs(
-                new Date(server.createdAt).getTime() - new Date(local.createdAt).getTime(),
-              ) < 120_000,
-          );
-          return !hasTwin;
-        });
-        // Incremental: mantém o histórico já carregado e soma só as
-        // novas; na recarga completa, troca tudo (como era antes).
-        const confirmedPrev = previous.filter(
-          (message) => !message.pending && !message.failed && !fetchedIds.has(message.id),
+        // Mescla com as mensagens otimistas locais (ver
+        // mergeServerMessages): sem duplicar a confirmada nem perder a
+        // que falhou. Incremental: mantém o histórico já carregado e
+        // soma só as novas; na recarga completa, troca tudo.
+        const merged = mergeServerMessages(
+          previous,
+          data.messages,
+          fullReload || lastId === 0,
         );
-        const merged =
-          fullReload || lastId === 0
-            ? [...fetched, ...keptLocal]
-            : [...confirmedPrev, ...fetched, ...keptLocal];
         const signature = (list: ChatMessage[]) =>
           JSON.stringify(
             list.map((message) => [
@@ -729,6 +952,7 @@ export default function ChatPanel({
         if (signature(merged) === signature(previous)) return;
         messagesRef.current = merged;
         setMessages(merged);
+        writeThreadCache(conversationId, merged);
         window.dispatchEvent(new Event("bsp:chat-changed"));
         // Chegou mensagem nova do outro lado e a conversa está aberta:
         // marca como lida (a aba precisa estar visível; senão, o
@@ -1431,6 +1655,7 @@ export default function ChatPanel({
       );
       messagesRef.current = merged;
       setMessages(merged);
+      writeThreadCache(activeConversationId, merged);
       setDeleteTarget(null);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
       refreshLists().catch(() => undefined);
@@ -1712,12 +1937,24 @@ export default function ChatPanel({
 
   useEffect(() => () => arrangementStopRef.current?.(), []);
 
-  function closeThread() {
+  /**
+   * Fecha a conversa e volta para a lista — empilhando a lista no
+   * histórico, para o botão voltar do celular (e o do navegador) sair
+   * da conversa para a lista, e só o segundo voltar sair de Conversas.
+   * Quando o voltar já andou (a URL já está na lista), fecha só o
+   * estado, sem empilhar nada (history: "none").
+   */
+  function closeThread(options?: { history?: "push" | "none" }) {
     setActiveConversationId(null);
     activeIdRef.current = null;
     setActivePerson(null);
     setMessages([]);
     messagesRef.current = [];
+    if (options?.history === "none") return;
+    if (urlConversationIdRef.current !== null) {
+      urlConversationIdRef.current = null;
+      router.push("/conversas", { scroll: false });
+    }
   }
 
   const threadOpen = activePerson !== null;
@@ -1778,7 +2015,7 @@ export default function ChatPanel({
               </select>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-bold text-tinta/60" aria-live="polite">
-                  {loading
+                  {peopleLoading
                     ? "Carregando pessoas…"
                     : peopleError
                       ? "Não foi possível carregar as pessoas"
@@ -1833,10 +2070,8 @@ export default function ChatPanel({
                 </p>
                 <button
                   type="button"
-                  onClick={async () => {
-                    setLoading(true);
-                    await refreshLists();
-                    setLoading(false);
+                  onClick={() => {
+                    void refreshLists();
                   }}
                   className="mt-3 max-w-full rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
                 >
@@ -1850,10 +2085,8 @@ export default function ChatPanel({
                 </p>
                 <button
                   type="button"
-                  onClick={async () => {
-                    setLoading(true);
-                    await refreshLists();
-                    setLoading(false);
+                  onClick={() => {
+                    void refreshLists();
                   }}
                   className="mt-3 max-w-full rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme"
                 >
@@ -1864,9 +2097,11 @@ export default function ChatPanel({
               pickerPeople.length === 0 ? (
                 <div className="p-5">
                   <p className="text-sm font-semibold text-tinta/70">
-                    {people.length === 0
-                      ? "Ainda não há outras pessoas cadastradas para conversar."
-                      : "Ninguém encontrado com esse nome e instrumento. Tente outro nome ou veja todas as pessoas."}
+                    {peopleLoading && people.length === 0
+                      ? "Carregando pessoas…"
+                      : people.length === 0
+                        ? "Ainda não há outras pessoas cadastradas para conversar."
+                        : "Ninguém encontrado com esse nome e instrumento. Tente outro nome ou veja todas as pessoas."}
                   </p>
                   {pickerHasFilters && (
                     <button
@@ -2009,7 +2244,7 @@ export default function ChatPanel({
               <header className="flex min-w-0 items-center gap-3 border-b-2 border-[#0E2E3E]/10 p-4">
                 <button
                   type="button"
-                  onClick={closeThread}
+                  onClick={() => closeThread()}
                   className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold md:hidden"
                 >
                   ← Voltar
