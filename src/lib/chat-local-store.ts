@@ -69,6 +69,8 @@ export type StoredChatMessage = {
   deletedAt?: string | null;
   /** Quem já leu (só em grupos: o "Visto por"). */
   readByUserIds?: number[];
+  /** Quem foi mencionado com @ nesta mensagem (só em grupos). */
+  mentions?: number[];
   /** Veio cifrada do servidor (e já foi decifrada aqui, no aparelho). */
   encrypted?: boolean;
   /** Cifrada, mas este aparelho não tem a chave (ainda). */

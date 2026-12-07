@@ -114,6 +114,11 @@ export async function POST(req: Request, context: Context) {
     typeof body.clientId === "string" && body.clientId.length > 0 && body.clientId.length <= 200
       ? body.clientId
       : null;
+  // Menções com @ (só em grupos; o servidor valida os ids e ignora quem
+  // não é membro). O aparelho extrai do texto antes de enviar.
+  const mentionedUserIds = Array.isArray(body.mentionedUserIds)
+    ? body.mentionedUserIds
+    : undefined;
   if (body.encrypted === true) {
     const ciphertext = typeof body.body === "string" ? body.body : "";
     if (ciphertext.length < 29 || ciphertext.length > 20000) {
@@ -122,6 +127,7 @@ export async function POST(req: Request, context: Context) {
     const message = await sendChatMessage(conversationId, user.id, ciphertext, {
       encrypted: true,
       clientId,
+      mentionedUserIds,
     });
     return json({ message }, 201);
   }
@@ -132,6 +138,6 @@ export async function POST(req: Request, context: Context) {
       400,
     );
   }
-  const message = await sendChatMessage(conversationId, user.id, text, { clientId });
+  const message = await sendChatMessage(conversationId, user.id, text, { clientId, mentionedUserIds });
   return json({ message }, 201);
 }

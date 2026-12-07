@@ -26,6 +26,7 @@ import {
   chatKeyEnvelopes,
   chatKeyRequests,
   chatMessageReads,
+  chatMessageMentions,
   chatMessageReactions,
   chatMessages,
   musicCompositions,
@@ -523,6 +524,19 @@ export function ensureCommunicationsSchema(): Promise<void> {
         )`,
         `CREATE INDEX IF NOT EXISTS chat_message_reads_user_idx
           ON chat_message_reads (user_id)`,
+        // --- Menções com @ em grupos (2026-12-07): quem foi mencionado
+        // em cada mensagem. Só metadado (quem, não o conteúdo): o
+        // servidor valida que só membros do grupo são mencionados e as
+        // linhas somem junto com a mensagem. Mensagens antigas não têm
+        // linhas — é como não ter menção.
+        `CREATE TABLE IF NOT EXISTS chat_message_mentions (
+          message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (message_id, user_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_message_mentions_user_idx
+          ON chat_message_mentions (user_id)`,
       ];
       for (const statement of statements) {
         await db.execute(sql.raw(statement));
@@ -595,6 +609,12 @@ export type ChatMessageView = {
    * 'read' já diz tudo; no grupo, é a lista de quem viu a mensagem).
    */
   readByUserIds: number[];
+  /**
+   * Quem foi mencionado com @ nesta mensagem (só em grupos; na direta é
+   * sempre vazio). O cliente destaca "@Nome" na bolha a partir daqui e
+   * avisa quem foi mencionado na janelinha de mensagens.
+   */
+  mentions: number[];
 };
 
 type MessageRow = typeof chatMessages.$inferSelect;
@@ -638,6 +658,7 @@ function toMessageView(row: MessageRow): ChatMessageView {
     deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
     deletedAt: deleted && row.deletedAt ? row.deletedAt.toISOString() : null,
     readByUserIds: [],
+    mentions: [],
   };
 }
 
@@ -657,7 +678,7 @@ async function enrichMessages(
     .map((row) => row.arrangementShareId)
     .filter((id): id is number => typeof id === "number");
 
-  const [reactionRows, attachmentRows, shareRows, readRows] = await Promise.all([
+  const [reactionRows, attachmentRows, shareRows, readRows, mentionRows] = await Promise.all([
     db
       .select()
       .from(chatMessageReactions)
@@ -677,10 +698,20 @@ async function enrichMessages(
       .select()
       .from(chatMessageReads)
       .where(inArray(chatMessageReads.messageId, messageIds)),
+    // Menções com @: quem foi mencionado em cada mensagem.
+    db
+      .select()
+      .from(chatMessageMentions)
+      .where(inArray(chatMessageMentions.messageId, messageIds)),
   ]);
   for (const read of readRows) {
     const view = byId.get(read.messageId);
     if (view) view.readByUserIds.push(read.userId);
+  }
+  for (const mention of mentionRows) {
+    const view = byId.get(mention.messageId);
+    // Apagada: sem menções — nada do conteúdo original volta a aparecer.
+    if (view && !view.deletedAt) view.mentions.push(mention.userId);
   }
 
   for (const reaction of reactionRows) {
@@ -1600,6 +1631,11 @@ type NewChatMessage = {
   encrypted?: boolean;
   /** Id do cliente (otimista), para o aparelho casar a confirmada. */
   clientId?: string | null;
+  /**
+   * Quem foi mencionado com @ (só em grupos; o aparelho extrai do texto
+   * e o servidor valida que só membros do grupo são mencionados).
+   */
+  mentionedUserIds?: number[];
 };
 
 /**
@@ -1624,6 +1660,21 @@ async function createChatMessageWithNotification(
         : [];
   const groupName =
     access.kind === "group" ? (access.conversation.name ?? "Grupo") : null;
+  // Menções com @: só em grupo, só membros, nunca o próprio remetente.
+  // Qualquer id fora do grupo é descartado — o texto continua como foi
+  // escrito, mas ninguém de fora é marcado nem notificado como mencionado.
+  const mentionedIds =
+    access.kind === "group" && Array.isArray(input.mentionedUserIds)
+      ? [
+          ...new Set(
+            input.mentionedUserIds
+              .map((id) => parsePositiveInt(id))
+              .filter((id): id is number => id !== null),
+          ),
+        ]
+          .filter((id) => id !== senderId && access.memberIds.includes(id))
+          .slice(0, 50)
+      : [];
   const [sender] = await db
     .select({
       firstName: users.firstName,
@@ -1700,6 +1751,14 @@ async function createChatMessageWithNotification(
         messageId: created.id,
       })
       .returning({ id: notifications.id });
+    if (mentionedIds.length > 0) {
+      await tx
+        .insert(chatMessageMentions)
+        .values(
+          mentionedIds.map((userId) => ({ messageId: created.id, userId })),
+        )
+        .onConflictDoNothing();
+    }
     if (recipientIds.length > 0) {
       await tx.insert(notificationRecipients).values(
         recipientIds.map((userId) => ({
@@ -1718,13 +1777,14 @@ export async function sendChatMessage(
   conversationId: number,
   senderId: number,
   body: string,
-  options?: { encrypted?: boolean; clientId?: string | null },
+  options?: { encrypted?: boolean; clientId?: string | null; mentionedUserIds?: number[] },
 ): Promise<ChatMessageView> {
   return createChatMessageWithNotification(conversationId, senderId, {
     body,
     kind: "text",
     encrypted: options?.encrypted === true,
     clientId: options?.clientId ?? null,
+    mentionedUserIds: options?.mentionedUserIds,
   });
 }
 
@@ -1806,6 +1866,11 @@ export async function deleteChatMessage(
     await tx
       .delete(chatMessageReactions)
       .where(eq(chatMessageReactions.messageId, messageId));
+    // Menções com @ somem junto: ninguém fica marcado numa mensagem
+    // que não existe mais.
+    await tx
+      .delete(chatMessageMentions)
+      .where(eq(chatMessageMentions.messageId, messageId));
     // Anexo some de verdade: sem a linha, os pedaços caem em cascata e
     // o download passa a responder 404.
     if (message.attachmentId) {

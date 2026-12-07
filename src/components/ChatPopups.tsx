@@ -24,7 +24,7 @@
  * no fechar/responder, nunca por este polling.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   decryptBytes,
@@ -33,6 +33,15 @@ import {
   importConversationKey,
   isCiphertextPayload,
 } from "@/lib/chat-crypto";
+// Menções com @ em grupos: as mesmas funções do painel de Conversas.
+import {
+  extractMentionedIds,
+  filterMentionCandidates,
+  findMentionQuery,
+  insertMention,
+  isMentionQueryLive,
+  splitMessageMentions,
+} from "@/lib/chat-mentions";
 import {
   getCachedAttachmentBlob,
   getStoredConversationKey,
@@ -82,6 +91,8 @@ type PopupMessage = {
   readByUserIds: number[];
   deletedAt: string | null;
   encrypted?: boolean;
+  /** Quem foi mencionado com @ nesta mensagem (só em grupos). */
+  mentions?: number[];
   /** Texto já decifrado para mostrar (ou o rótulo/legenda da mídia). */
   text: string;
   /** URL do blob decifrado (foto/vídeo), quando já resolvida. */
@@ -110,6 +121,9 @@ type PopupState = {
   draft: string;
   sending: boolean;
   error: string | null;
+  /** Menção com @ em curso no grupo (posição + consulta) e o destaque do teclado. */
+  mention: { start: number; query: string } | null;
+  mentionIndex: number;
 };
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -390,7 +404,7 @@ export default function ChatPopups() {
             }
             // A mais recente primeiro (empilha da direita para a esquerda).
             return [
-              { conv, messages, lastSeenId, minimized: true, pinned: false, draft: "", sending: false, error: null },
+              { conv, messages, lastSeenId, minimized: true, pinned: false, draft: "", sending: false, error: null, mention: null, mentionIndex: 0 },
               ...current,
             ];
           });
@@ -469,9 +483,14 @@ export default function ChatPopups() {
       );
       try {
         const key = await getConvKey(conversationId);
+        // Menções com @ (só em grupos): quem foi mencionado no texto.
+        const mentionedIds =
+          popup.conv.kind === "group"
+            ? extractMentionedIds(text, popup.conv.members)
+            : [];
         const payload = key
-          ? { body: await encryptText(key, text), encrypted: true }
-          : { body: text };
+          ? { body: await encryptText(key, text), encrypted: true, mentionedUserIds: mentionedIds }
+          : { body: text, mentionedUserIds: mentionedIds };
         const data = await fetchJson<{ message: PopupMessage }>(
           `/api/chat/conversations/${conversationId}/messages`,
           {
@@ -489,6 +508,8 @@ export default function ChatPopups() {
                   messages: [...item.messages, sent].slice(-POPUP_MESSAGE_LIMIT),
                   draft: "",
                   sending: false,
+                  mention: null,
+                  mentionIndex: 0,
                   // Respondi: fica lida e a janelinha fica até eu fechar.
                   pinned: true,
                   conv: { ...item.conv, unreadCount: 0 },
@@ -519,6 +540,90 @@ export default function ChatPopups() {
     [decryptPopupMessage, getConvKey, markRead, updatePopups],
   );
 
+  /** Menção com @: recalcula a lista da janelinha a partir do texto e do cursor. */
+  const updatePopupMention = useCallback(
+    (conversationId: number, value: string, caret: number) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      const found =
+        popup?.conv.kind === "group" ? findMentionQuery(value, caret) : null;
+      // Só fica aberta enquanto digitam um nome; nome completo + espaço
+      // (ou frase depois da menção) fecha — senão ela reabriria sozinha
+      // depois de escolher alguém na lista.
+      const mention =
+        found && popup && isMentionQueryLive(found.query, popup.conv.members)
+          ? found
+          : null;
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, mention, mentionIndex: 0 }
+            : item,
+        ),
+      );
+    },
+    [updatePopups],
+  );
+
+  /** Escolhe alguém da lista de menção da janelinha: insere "@Nome ". */
+  const choosePopupMention = useCallback(
+    (conversationId: number, person: PersonLite) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      if (!popup || !popup.mention) return;
+      const textarea = document.getElementById(
+        `chat-popup-reply-${conversationId}`,
+      ) as HTMLTextAreaElement | null;
+      const caret = textarea?.selectionStart ?? popup.draft.length;
+      const next = insertMention(popup.draft, popup.mention.start, caret, person);
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, draft: next.text, mention: null, mentionIndex: 0 }
+            : item,
+        ),
+      );
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(
+          `chat-popup-reply-${conversationId}`,
+        ) as HTMLTextAreaElement | null;
+        el?.focus();
+        el?.setSelectionRange(next.caret, next.caret);
+      });
+    },
+    [updatePopups],
+  );
+
+  /**
+   * Texto da mensagem com as menções destacadas (só em grupos). Na bolha
+   * azul (minha), fundo claro; na branca, laranja — igual no claro e no escuro.
+   */
+  function renderPopupText(
+    message: PopupMessage,
+    conv: PopupConversation,
+    mine: boolean,
+  ): ReactNode {
+    if (conv.kind !== "group") return message.text;
+    const segments = splitMessageMentions(message.text, conv.members, message.mentions);
+    if (!segments.some((segment) => segment.mentionedUserId !== null)) {
+      return message.text;
+    }
+    return segments.map((segment, index) =>
+      segment.mentionedUserId === null ? (
+        <span key={index}>{segment.text}</span>
+      ) : (
+        <span
+          key={index}
+          className={
+            mine
+              ? "rounded-md bg-white/25 px-1 font-extrabold text-creme"
+              : "rounded-md bg-sol px-1 font-extrabold text-white"
+          }
+        >
+          {segment.text}
+        </span>
+      ),
+    );
+  }
+
   if (popups.length === 0) return null;
 
   const desktopVisible = popups.slice(0, MAX_DESKTOP_POPUPS);
@@ -534,6 +639,16 @@ export default function ChatPopups() {
         const conv = popup.conv;
         const name = displayNameOf(conv);
         const hiddenOnMobile = index > 0 ? "hidden sm:flex" : "flex";
+        // Menção com @ nesta janelinha (só em grupos): participantes que
+        // batem com o que vem depois do @ (sem mim).
+        const mentionCandidates =
+          popup.mention && conv.kind === "group"
+            ? filterMentionCandidates(conv.members, popup.mention.query, meId ?? undefined)
+            : [];
+        const mentionOpen = popup.mention !== null && conv.kind === "group";
+        // A última mensagem me mencionou? A barrinha avisa na hora.
+        const lastMentionsMe =
+          conv.lastMessage?.mentions?.includes(meId ?? -1) ?? false;
         return (
           <section
             key={conv.id}
@@ -556,6 +671,11 @@ export default function ChatPopups() {
                   <span className="min-w-0 flex-1 truncate text-sm font-extrabold leading-tight">
                     {name}
                   </span>
+                  {lastMentionsMe && (
+                    <span className="shrink-0 rounded-full bg-sol px-1.5 py-0.5 text-[0.65rem] font-extrabold text-white">
+                      @ você
+                    </span>
+                  )}
                   {conv.unreadCount > 0 && (
                     <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sol px-1.5 text-[0.7rem] font-extrabold text-white">
                       {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
@@ -650,6 +770,13 @@ export default function ChatPopups() {
                                 {senderName}
                               </p>
                             )}
+                            {!mine && (message.mentions ?? []).includes(meId ?? -1) && (
+                              <p className="mb-1">
+                                <span className="rounded-full bg-sol px-2 py-0.5 text-[0.65rem] font-extrabold text-white">
+                                  Você foi mencionado
+                                </span>
+                              </p>
+                            )}
                             {message.kind === "photo" && message.mediaUrl ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
@@ -675,7 +802,7 @@ export default function ChatPopups() {
                               </span>
                             ) : null}
                             <p className="whitespace-pre-wrap break-words text-[0.9rem] font-semibold leading-snug">
-                              {message.text}
+                              {renderPopupText(message, conv, mine)}
                             </p>
                             <p
                               className={`mt-0.5 text-right text-[0.65rem] font-semibold ${
@@ -691,30 +818,177 @@ export default function ChatPopups() {
                   )}
                 </div>
                 <div className="border-t border-[#0E2E3E]/10 bg-white p-2">
-                  <div className="flex items-end gap-2">
+                  <div className="relative flex items-end gap-2">
                     <label className="sr-only" htmlFor={`chat-popup-reply-${conv.id}`}>
                       Responder para {name}
                     </label>
+                    {/* Lista de menção com @ (só em grupos): como no painel. */}
+                    {mentionOpen && (
+                      <div
+                        role="listbox"
+                        aria-label="Mencionar alguém do grupo"
+                        className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-sm overflow-hidden rounded-3xl border border-[#0E2E3E]/15 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.25)]"
+                      >
+                        <p className="border-b border-[#0E2E3E]/10 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-tinta/60">
+                          Mencionar no grupo
+                        </p>
+                        {mentionCandidates.length === 0 ? (
+                          <p className="px-4 py-3 text-sm font-semibold text-tinta/60">
+                            Ninguém com esse nome no grupo.
+                          </p>
+                        ) : (
+                          <ul className="max-h-56 overflow-y-auto py-1">
+                            {mentionCandidates.map((person, candidateIndex) => (
+                              <li key={person.id}>
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={candidateIndex === popup.mentionIndex}
+                                  onMouseDown={(event) => {
+                                    event.preventDefault();
+                                    choosePopupMention(conv.id, person);
+                                  }}
+                                  onMouseEnter={() =>
+                                    updatePopups((current) =>
+                                      current.map((item) =>
+                                        item.conv.id === conv.id
+                                          ? { ...item, mentionIndex: candidateIndex }
+                                          : item,
+                                      ),
+                                    )
+                                  }
+                                  className={`flex w-full items-center gap-3 px-3 py-2 text-left transition ${
+                                    candidateIndex === popup.mentionIndex ? "bg-sol-100" : ""
+                                  }`}
+                                >
+                                  <span
+                                    className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-lago text-xs font-extrabold text-creme"
+                                    aria-hidden="true"
+                                  >
+                                    {person.hasPortrait ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={`/api/photo/${person.memberId}/portrait?v=${person.photoVersion}`}
+                                        alt=""
+                                        className="block h-full w-full object-cover object-center"
+                                        loading="lazy"
+                                      />
+                                    ) : (
+                                      initialsOf(person.displayName)
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-extrabold">
+                                      {person.displayName}
+                                    </span>
+                                    <span className="block truncate text-xs font-semibold text-tinta/60">
+                                      {person.instrument ?? "Integrante"}
+                                    </span>
+                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-sm font-extrabold text-sol"
+                                  >
+                                    @
+                                  </span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                     <textarea
                       id={`chat-popup-reply-${conv.id}`}
                       value={popup.draft}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const value = event.target.value.slice(0, 2000);
                         updatePopups((current) =>
                           current.map((item) =>
-                            item.conv.id === conv.id
-                              ? { ...item, draft: event.target.value.slice(0, 2000) }
-                              : item,
+                            item.conv.id === conv.id ? { ...item, draft: value } : item,
                           ),
-                        )
-                      }
+                        );
+                        updatePopupMention(
+                          conv.id,
+                          value,
+                          event.target.selectionStart ?? value.length,
+                        );
+                      }}
+                      onSelect={(event) => {
+                        const el = event.target as HTMLTextAreaElement;
+                        updatePopupMention(conv.id, popup.draft, el.selectionStart ?? popup.draft.length);
+                      }}
                       onKeyDown={(event) => {
+                        if (mentionOpen) {
+                          if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            updatePopups((current) =>
+                              current.map((item) =>
+                                item.conv.id === conv.id
+                                  ? {
+                                      ...item,
+                                      mentionIndex:
+                                        mentionCandidates.length === 0
+                                          ? 0
+                                          : (item.mentionIndex + 1) % mentionCandidates.length,
+                                    }
+                                  : item,
+                              ),
+                            );
+                            return;
+                          }
+                          if (event.key === "ArrowUp") {
+                            event.preventDefault();
+                            updatePopups((current) =>
+                              current.map((item) =>
+                                item.conv.id === conv.id
+                                  ? {
+                                      ...item,
+                                      mentionIndex:
+                                        mentionCandidates.length === 0
+                                          ? 0
+                                          : (item.mentionIndex - 1 + mentionCandidates.length) %
+                                            mentionCandidates.length,
+                                    }
+                                  : item,
+                              ),
+                            );
+                            return;
+                          }
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            updatePopups((current) =>
+                              current.map((item) =>
+                                item.conv.id === conv.id
+                                  ? { ...item, mention: null, mentionIndex: 0 }
+                                  : item,
+                              ),
+                            );
+                            return;
+                          }
+                          if (
+                            (event.key === "Enter" || event.key === "Tab") &&
+                            mentionCandidates.length > 0
+                          ) {
+                            event.preventDefault();
+                            choosePopupMention(
+                              conv.id,
+                              mentionCandidates[popup.mentionIndex] ?? mentionCandidates[0],
+                            );
+                            return;
+                          }
+                        }
                         if (event.key === "Enter" && !event.shiftKey) {
                           event.preventDefault();
                           void sendReply(conv.id);
                         }
                       }}
                       rows={1}
-                      placeholder={`Responder para ${name}…`}
+                      placeholder={
+                        conv.kind === "group"
+                          ? `Responder para ${name}… (use @ para mencionar alguém)`
+                          : `Responder para ${name}…`
+                      }
                       className="min-h-10 min-w-0 flex-1 resize-none rounded-2xl border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-sm font-semibold outline-none focus:border-lago"
                     />
                     <button

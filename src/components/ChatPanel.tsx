@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { BackArrow } from "@/components/BackArrow";
 import {
@@ -88,6 +88,16 @@ import {
   type StoredChatMessage,
   type StoredDeviceIdentity,
 } from "@/lib/chat-local-store";
+// Menções com @ em grupos: lista ao digitar @, filtro por nome, destaque
+// na bolha e aviso para quem foi mencionado. Funções puras, sem banco.
+import {
+  extractMentionedIds,
+  filterMentionCandidates,
+  findMentionQuery,
+  insertMention,
+  isMentionQueryLive,
+  splitMessageMentions,
+} from "@/lib/chat-mentions";
 import {
   getAccountBackupStatus,
   scheduleAccountBackupUpload,
@@ -909,6 +919,94 @@ function MediaStickerIcon({ className = "" }: { className?: string }) {
   );
 }
 
+/**
+ * Ícones das abas do painel de figurinhas (identidade do bloco, manual
+ * BSP 2026). Só a aba ativa mostra o nome; as outras mostram só o ícone
+ * (ver o tablist do painel). Cores fixas oficiais, legíveis no claro e
+ * no escuro: o laranja #F9834E é o acento oficial nos dois temas, o
+ * azul-petróleo #28799F é o lago do modo claro e o vermelho #FD0100 é o
+ * do coração anexado pelo Felipe.
+ */
+function StickerTabBlocoIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="164 158 266 220" className={className} aria-hidden="true">
+      {/* Tridente alado oficial do bloco (public/brand/vectors/
+          symbol-winged-trident-mask.svg), só recolorido em laranja. */}
+      <path transform="matrix(1,0,0,-1,297.6401,169.2384)" d="M0 0C18.834 0 34.103-3.486 34.103-7.785 34.103-12.085 18.834-15.57 0-15.57-18.834-15.57-34.102-12.085-34.102-7.785-34.102-3.486-18.834 0 0 0M0-18.264C27.809-18.264 50.352-13.572 50.352-7.785 50.352-1.998 27.809 2.693 0 2.693-27.809 2.693-50.352-1.998-50.352-7.785-50.352-13.572-27.809-18.264 0-18.264" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,272.8073,315.07679)" d="M0 0C-8.649 1.698-31.502-4.668-39.53-9.385-49.011-14.956-59.728-13.075-65.299-11.448-66.092-11.216-66.625-12.244-65.971-12.75-61.221-16.429-51.69-22.638-41.485-22.638-24.897-22.638-2.433-6.635 .569-4.442 .78-4.287 .891-4.033 .868-3.772 .762-2.562 .673-1.476 .58-.647 .544-.328 .315-.062 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,234.3961,316.5537)" d="M0 0C16.217 8.201 33.733 4.657 37.941 3.618 38.418 3.501 38.873 3.871 38.86 4.363 38.833 5.436 38.797 7.138 38.81 8.222 38.812 8.457 38.704 8.682 38.518 8.826 30.137 15.301 17.384 16.15 10.521 14.971 3.576 13.778-5.734 9.821-23.185 9.638-37.145 9.492-42.75 12.922-46.352 16.751-46.926 17.362-47.903 16.682-47.567 15.915-44.049 7.872-35.615 1.601-35.201 1.296-35.187 1.286-35.178 1.28-35.163 1.271-34.496 .85-18.205-9.207 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,229.8289,297.3883)" d="M0 0C26.256 3.689 38.696-3.524 42.27-6.185 42.748-6.542 43.428-6.207 43.454-5.612 43.481-4.995 43.51-4.419 43.547-3.739 43.557-3.559 43.508-3.377 43.398-3.234 40.066 1.086 31.159 6.482 25.333 8.75 16.827 12.062-4.577 12.275-4.577 12.275-4.577 12.275-20.673 12.569-30.413 16.288-46.869 22.395-50.669 33.313-54.613 42.377-54.963 43.182-56.179 42.815-56.036 41.948-53.525 26.713-49.516 17.539-47.407 14.985-45.077 12.163-36.741-5.162 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,265.3827,273.53529)" d="M0 0C-7.655 4.126-17.136 5.68-23.731 6.359-34.533 7.47-51.498 7.939-67.882 15.489-82.134 22.056-88.601 41.157-92.264 52.468-92.531 53.29-93.753 53.069-93.724 52.204-92.956 29.45-82.179 14.173-77.653 9.092-66.994-2.876-36.086-6.312-22.361-7.287-7.133-8.37 .589-15.47 6.262-22.666 6.948-23.536 8.349-23.125 8.467-22.023 8.737-19.502 9.182-15.862 9.787-12.626 9.808-12.513 9.804-12.398 9.774-12.287 8.384-7.163 4.92-2.652 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,304.2517,270.54176)" d="M0 0C3.875 .03 7.483 .12 10.241 .174 19.858 .366 24.937 1.333 28.729 4.81 31.261 7.13 34.071 10.625 34.484 19.664 34.821 27.038 34.516 51.431 34.486 53.727 34.485 53.846 34.5 53.959 34.533 54.074L36.903 62.486C36.994 62.811 36.95 63.159 36.78 63.45L31.45 72.581C30.97 73.403 29.781 73.403 29.301 72.581L23.971 63.45C23.801 63.159 23.757 62.811 23.848 62.486L26.221 54.065C26.251 53.956 26.267 53.849 26.267 53.735 26.274 49.687 26.267 25.169 26.267 19.822 26.267 8.55 17.115 7.285 12.007 7.285 8.313 7.285 4.045 7.255-.194 7.229-.874 7.225-1.431 7.767-1.445 8.446L-2.499 57.576C-2.502 57.7-2.486 57.823-2.452 57.942L-.085 66.301C.007 66.626-.037 66.975-.208 67.267L-5.537 76.397C-6.017 77.22-7.206 77.22-7.686 76.397L-13.015 67.267C-13.186 66.975-13.23 66.626-13.138 66.301L-10.771 57.942C-10.737 57.823-10.721 57.7-10.724 57.576L-11.778 8.446C-11.793 7.767-12.349 7.225-13.029 7.229-17.268 7.255-21.536 7.285-25.23 7.285-30.338 7.285-39.49 8.55-39.49 19.822-39.49 25.169-39.498 49.687-39.491 53.735-39.49 53.849-39.475 53.956-39.444 54.065L-37.071 62.486C-36.98 62.811-37.024 63.159-37.194 63.45L-42.524 72.581C-43.004 73.403-44.193 73.403-44.673 72.581L-50.003 63.45C-50.173 63.159-50.218 62.811-50.126 62.486L-47.756 54.074C-47.724 53.959-47.708 53.846-47.709 53.727-47.739 51.431-48.044 27.038-47.707 19.664-47.294 10.625-44.484 7.13-41.952 4.81-38.16 1.333-33.082 .366-23.464 .174-20.706 .12-17.098 .03-13.223 0-12.528-.005-11.971-.576-11.986-1.271L-14.105-100.057C-14.12-100.754-13.559-101.328-12.862-101.328H-.362C.336-101.328 .897-100.754 .882-100.057L-1.237-1.271C-1.252-.576-.695-.005 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,387.7719,326.52455)" d="M0 0C-5.571-1.627-16.288-3.508-25.769 2.063-33.797 6.78-56.65 13.145-65.299 11.448-65.614 11.386-65.843 11.12-65.879 10.801-65.973 9.971-66.061 8.886-66.167 7.675-66.19 7.415-66.079 7.16-65.868 7.006-62.866 4.812-40.402-11.19-23.814-11.19-13.609-11.19-4.078-4.981 .672-1.303 1.326-.797 .793 .232 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,407.2362,299.80226)" d="M0 0C-3.602-3.829-9.207-7.26-23.167-7.114-40.618-6.93-49.928-2.973-56.873-1.78-63.736-.601-76.489-1.45-84.87-7.926-85.056-8.069-85.164-8.294-85.162-8.529-85.149-9.613-85.185-11.315-85.212-12.389-85.225-12.88-84.77-13.251-84.293-13.133-80.085-12.095-62.569-8.55-46.352-16.751-28.147-25.958-11.856-15.901-11.189-15.481-11.174-15.472-11.165-15.466-11.152-15.456-10.737-15.151-2.303-8.88 1.215-.837 1.551-.069 .574 .61 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,420.0642,255.01172)" d="M0 0C-3.944-9.063-7.743-19.981-24.2-26.089-33.94-29.807-50.036-30.102-50.036-30.102-50.036-30.102-71.44-30.315-79.946-33.626-85.772-35.894-94.679-41.291-98.011-45.611-98.121-45.754-98.17-45.935-98.16-46.115-98.123-46.796-98.094-47.372-98.067-47.988-98.041-48.584-97.361-48.918-96.883-48.562-93.309-45.901-80.869-38.688-54.613-42.377-17.872-47.538-9.536-30.213-7.206-27.391-5.097-24.837-1.088-15.664 1.423-.428 1.566 .438 .35 .805 0 0" fill="#F9834E"/>
+      <path transform="matrix(1,0,0,-1,323.6358,296.20094)" d="M0 0C5.673 7.195 13.395 14.296 28.623 15.378 42.348 16.354 73.256 19.79 83.915 31.758 88.441 36.839 99.218 52.116 99.986 74.87 100.015 75.734 98.792 75.956 98.526 75.134 94.863 63.823 88.396 44.722 74.144 38.154 57.759 30.604 40.795 30.136 29.993 29.025 23.398 28.346 13.916 26.792 6.262 22.666 1.342 20.014-2.123 15.502-3.513 10.379-3.543 10.268-3.547 10.153-3.526 10.04-2.92 6.804-2.475 3.164-2.205 .643-2.087-.46-.687-.871 0 0" fill="#F9834E"/>
+    </svg>
+  );
+}
+
+function StickerTabMinhasIcon({ className = "" }: { className?: string }) {
+  // O clipPath precisa de id único por instância (o ":" do useId não
+  // vale dentro de url(#...), então é removido).
+  const clipId = useId().replace(/:/g, "");
+  return (
+    <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
+      {/* Estrela laranja da imagem anexada, sem a auréola: faixa
+          azul-petróleo na diagonal e o tridente oficial em branco. */}
+      <defs>
+        <clipPath id={clipId}>
+          <polygon points="50,2 61.5,34.2 95.6,35.2 68.5,56 78.2,88.8 50,69.5 21.8,88.8 31.5,56 4.4,35.2 38.5,34.2" />
+        </clipPath>
+      </defs>
+      <polygon
+        points="50,2 61.5,34.2 95.6,35.2 68.5,56 78.2,88.8 50,69.5 21.8,88.8 31.5,56 4.4,35.2 38.5,34.2"
+        fill="#F9834E"
+      />
+      <g clipPath={`url(#${clipId})`}>
+        <rect x="-30" y="37" width="160" height="26" fill="#28799F" transform="rotate(-30 50 50)" />
+      </g>
+      <g transform="rotate(-30 50 50)">
+        <svg x="35" y="37" width="30" height="25" viewBox="164 158 266 220">
+          <path transform="matrix(1,0,0,-1,297.6401,169.2384)" d="M0 0C18.834 0 34.103-3.486 34.103-7.785 34.103-12.085 18.834-15.57 0-15.57-18.834-15.57-34.102-12.085-34.102-7.785-34.102-3.486-18.834 0 0 0M0-18.264C27.809-18.264 50.352-13.572 50.352-7.785 50.352-1.998 27.809 2.693 0 2.693-27.809 2.693-50.352-1.998-50.352-7.785-50.352-13.572-27.809-18.264 0-18.264" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,272.8073,315.07679)" d="M0 0C-8.649 1.698-31.502-4.668-39.53-9.385-49.011-14.956-59.728-13.075-65.299-11.448-66.092-11.216-66.625-12.244-65.971-12.75-61.221-16.429-51.69-22.638-41.485-22.638-24.897-22.638-2.433-6.635 .569-4.442 .78-4.287 .891-4.033 .868-3.772 .762-2.562 .673-1.476 .58-.647 .544-.328 .315-.062 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,234.3961,316.5537)" d="M0 0C16.217 8.201 33.733 4.657 37.941 3.618 38.418 3.501 38.873 3.871 38.86 4.363 38.833 5.436 38.797 7.138 38.81 8.222 38.812 8.457 38.704 8.682 38.518 8.826 30.137 15.301 17.384 16.15 10.521 14.971 3.576 13.778-5.734 9.821-23.185 9.638-37.145 9.492-42.75 12.922-46.352 16.751-46.926 17.362-47.903 16.682-47.567 15.915-44.049 7.872-35.615 1.601-35.201 1.296-35.187 1.286-35.178 1.28-35.163 1.271-34.496 .85-18.205-9.207 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,229.8289,297.3883)" d="M0 0C26.256 3.689 38.696-3.524 42.27-6.185 42.748-6.542 43.428-6.207 43.454-5.612 43.481-4.995 43.51-4.419 43.547-3.739 43.557-3.559 43.508-3.377 43.398-3.234 40.066 1.086 31.159 6.482 25.333 8.75 16.827 12.062-4.577 12.275-4.577 12.275-4.577 12.275-20.673 12.569-30.413 16.288-46.869 22.395-50.669 33.313-54.613 42.377-54.963 43.182-56.179 42.815-56.036 41.948-53.525 26.713-49.516 17.539-47.407 14.985-45.077 12.163-36.741-5.162 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,265.3827,273.53529)" d="M0 0C-7.655 4.126-17.136 5.68-23.731 6.359-34.533 7.47-51.498 7.939-67.882 15.489-82.134 22.056-88.601 41.157-92.264 52.468-92.531 53.29-93.753 53.069-93.724 52.204-92.956 29.45-82.179 14.173-77.653 9.092-66.994-2.876-36.086-6.312-22.361-7.287-7.133-8.37 .589-15.47 6.262-22.666 6.948-23.536 8.349-23.125 8.467-22.023 8.737-19.502 9.182-15.862 9.787-12.626 9.808-12.513 9.804-12.398 9.774-12.287 8.384-7.163 4.92-2.652 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,304.2517,270.54176)" d="M0 0C3.875 .03 7.483 .12 10.241 .174 19.858 .366 24.937 1.333 28.729 4.81 31.261 7.13 34.071 10.625 34.484 19.664 34.821 27.038 34.516 51.431 34.486 53.727 34.485 53.846 34.5 53.959 34.533 54.074L36.903 62.486C36.994 62.811 36.95 63.159 36.78 63.45L31.45 72.581C30.97 73.403 29.781 73.403 29.301 72.581L23.971 63.45C23.801 63.159 23.757 62.811 23.848 62.486L26.221 54.065C26.251 53.956 26.267 53.849 26.267 53.735 26.274 49.687 26.267 25.169 26.267 19.822 26.267 8.55 17.115 7.285 12.007 7.285 8.313 7.285 4.045 7.255-.194 7.229-.874 7.225-1.431 7.767-1.445 8.446L-2.499 57.576C-2.502 57.7-2.486 57.823-2.452 57.942L-.085 66.301C.007 66.626-.037 66.975-.208 67.267L-5.537 76.397C-6.017 77.22-7.206 77.22-7.686 76.397L-13.015 67.267C-13.186 66.975-13.23 66.626-13.138 66.301L-10.771 57.942C-10.737 57.823-10.721 57.7-10.724 57.576L-11.778 8.446C-11.793 7.767-12.349 7.225-13.029 7.229-17.268 7.255-21.536 7.285-25.23 7.285-30.338 7.285-39.49 8.55-39.49 19.822-39.49 25.169-39.498 49.687-39.491 53.735-39.49 53.849-39.475 53.956-39.444 54.065L-37.071 62.486C-36.98 62.811-37.024 63.159-37.194 63.45L-42.524 72.581C-43.004 73.403-44.193 73.403-44.673 72.581L-50.003 63.45C-50.173 63.159-50.218 62.811-50.126 62.486L-47.756 54.074C-47.724 53.959-47.708 53.846-47.709 53.727-47.739 51.431-48.044 27.038-47.707 19.664-47.294 10.625-44.484 7.13-41.952 4.81-38.16 1.333-33.082 .366-23.464 .174-20.706 .12-17.098 .03-13.223 0-12.528-.005-11.971-.576-11.986-1.271L-14.105-100.057C-14.12-100.754-13.559-101.328-12.862-101.328H-.362C.336-101.328 .897-100.754 .882-100.057L-1.237-1.271C-1.252-.576-.695-.005 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,387.7719,326.52455)" d="M0 0C-5.571-1.627-16.288-3.508-25.769 2.063-33.797 6.78-56.65 13.145-65.299 11.448-65.614 11.386-65.843 11.12-65.879 10.801-65.973 9.971-66.061 8.886-66.167 7.675-66.19 7.415-66.079 7.16-65.868 7.006-62.866 4.812-40.402-11.19-23.814-11.19-13.609-11.19-4.078-4.981 .672-1.303 1.326-.797 .793 .232 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,407.2362,299.80226)" d="M0 0C-3.602-3.829-9.207-7.26-23.167-7.114-40.618-6.93-49.928-2.973-56.873-1.78-63.736-.601-76.489-1.45-84.87-7.926-85.056-8.069-85.164-8.294-85.162-8.529-85.149-9.613-85.185-11.315-85.212-12.389-85.225-12.88-84.77-13.251-84.293-13.133-80.085-12.095-62.569-8.55-46.352-16.751-28.147-25.958-11.856-15.901-11.189-15.481-11.174-15.472-11.165-15.466-11.152-15.456-10.737-15.151-2.303-8.88 1.215-.837 1.551-.069 .574 .61 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,420.0642,255.01172)" d="M0 0C-3.944-9.063-7.743-19.981-24.2-26.089-33.94-29.807-50.036-30.102-50.036-30.102-50.036-30.102-71.44-30.315-79.946-33.626-85.772-35.894-94.679-41.291-98.011-45.611-98.121-45.754-98.17-45.935-98.16-46.115-98.123-46.796-98.094-47.372-98.067-47.988-98.041-48.584-97.361-48.918-96.883-48.562-93.309-45.901-80.869-38.688-54.613-42.377-17.872-47.538-9.536-30.213-7.206-27.391-5.097-24.837-1.088-15.664 1.423-.428 1.566 .438 .35 .805 0 0" fill="#ffffff"/>
+          <path transform="matrix(1,0,0,-1,323.6358,296.20094)" d="M0 0C5.673 7.195 13.395 14.296 28.623 15.378 42.348 16.354 73.256 19.79 83.915 31.758 88.441 36.839 99.218 52.116 99.986 74.87 100.015 75.734 98.792 75.956 98.526 75.134 94.863 63.823 88.396 44.722 74.144 38.154 57.759 30.604 40.795 30.136 29.993 29.025 23.398 28.346 13.916 26.792 6.262 22.666 1.342 20.014-2.123 15.502-3.513 10.379-3.543 10.268-3.547 10.153-3.526 10.04-2.92 6.804-2.475 3.164-2.205 .643-2.087-.46-.687-.871 0 0" fill="#ffffff"/>
+        </svg>
+      </g>
+    </svg>
+  );
+}
+
+function StickerTabFavoritasIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 121 100" className={className} aria-hidden="true">
+      {/* Coração vermelho da imagem nova anexada pelo Felipe (só o
+          coração, sem fundo): as duas espirais do manual, traçadas do
+          arquivo original — contorno externo + interior em fill-rule
+          evenodd — na cor vermelha da imagem (#FD0100). */}
+      <path d="M31.19,1.97 L28.23,2.22 L23.29,3.39 L20.62,4.44 L17.23,6.2 L12.86,9.4 L9.84,12.44 L7.05,16.38 L5.08,20.19 L3.67,24.0 L2.79,27.24 L2.08,31.47 L1.93,33.73 L2.08,39.37 L3.39,45.86 L5.56,51.5 L7.9,55.45 L11.25,59.82 L14.48,63.06 L17.33,65.46 L23.01,69.44 L43.74,81.37 L49.81,85.57 L53.82,89.01 L57.2,92.68 L59.85,96.63 L62.06,101.56 L62.36,101.75 L64.79,96.63 L66.73,93.63 L68.78,91.13 L73.78,86.41 L76.74,84.19 L83.37,79.96 L97.47,72.12 L103.26,68.59 L109.46,63.97 L113.2,60.38 L115.16,58.13 L117.39,55.03 L119.72,50.79 L121.47,46.28 L122.63,41.35 L123.07,37.12 L123.07,33.73 L122.77,30.49 L121.61,24.99 L119.44,19.21 L116.82,14.69 L114.89,12.15 L112.14,9.41 L109.36,7.22 L105.94,5.14 L103.26,3.95 L99.73,2.82 L94.09,1.94 L89.29,2.08 L84.5,2.96 L79.85,4.64 L77.31,5.92 L74.87,7.5 L71.1,10.82 L67.55,15.54 L65.3,19.91 L63.75,24.28 L62.5,30.47 L61.4,24.85 L59.29,18.92 L56.72,14.37 L54.52,11.59 L52.06,9.13 L49.71,7.22 L47.69,5.92 L43.18,3.81 L37.82,2.37 L33.87,1.93 L31.19,1.97 Z M32.11,12.44 L35.56,12.52 L38.53,13.12 L41.35,14.09 L44.87,16.18 L47.47,18.64 L49.83,22.03 L51.38,25.41 L52.54,29.5 L52.98,32.46 L53.11,36.55 L52.23,41.21 L51.04,44.03 L49.31,46.28 L47.55,47.45 L45.44,48.17 L42.19,48.47 L39.09,48.03 L36.55,47.29 L34.29,46.25 L32.46,45.08 L30.49,43.39 L28.63,40.92 L27.5,38.53 L27.03,36.41 L27.05,32.88 L27.5,30.77 L28.2,29.22 L28.94,28.16 L30.35,26.94 L31.76,26.37 L33.87,26.06 L36.47,26.68 L38.45,28.09 L39.69,29.92 L40.67,32.46 L41.26,35.85 L41.33,38.53 L41.91,38.73 L44.03,38.64 L45.07,34.72 L45.21,30.35 L44.75,28.09 L43.99,26.12 L42.92,24.28 L41.91,23.09 L39.65,21.29 L36.41,19.88 L34.58,19.56 L30.63,19.74 L27.24,20.86 L24.42,22.81 L22.28,25.41 L21.01,27.95 L19.85,32.46 L19.7,34.44 L19.85,38.1 L20.31,40.36 L21.16,42.9 L22.99,46.28 L26.05,49.95 L30.21,53.08 L35.0,55.33 L40.5,56.63 L45.01,56.79 L48.68,56.18 L52.06,54.92 L54.81,53.05 L57.42,50.27 L59.64,46.56 L61.4,41.91 L62.5,36.41 L62.67,36.55 L63.32,40.78 L64.31,44.17 L65.57,46.99 L67.13,49.67 L70.22,53.05 L72.23,54.49 L75.33,55.9 L77.73,56.49 L80.69,56.79 L84.08,56.63 L87.6,56.04 L91.13,54.91 L94.51,53.22 L97.19,51.42 L99.73,49.17 L102.58,45.44 L103.7,43.18 L104.55,40.78 L105.3,36.97 L105.15,32.46 L103.99,27.95 L102.72,25.41 L101.91,24.28 L99.59,22.0 L97.62,20.8 L95.64,20.03 L93.24,19.56 L89.44,19.71 L86.47,20.65 L83.9,22.31 L82.08,24.28 L80.67,26.82 L79.93,29.36 L79.65,32.18 L80.07,35.56 L80.88,38.53 L81.26,38.73 L83.51,38.71 L83.72,38.38 L83.88,34.58 L84.48,32.04 L85.6,29.36 L86.9,27.74 L88.59,26.64 L90.14,26.19 L93.24,26.34 L95.08,27.22 L96.41,28.51 L96.95,29.5 L97.64,31.47 L97.97,33.31 L97.97,36.69 L97.78,37.68 L96.59,40.5 L95.22,42.54 L92.58,45.01 L89.29,46.95 L86.05,48.03 L82.67,48.47 L79.71,48.17 L77.17,47.3 L74.99,45.58 L73.46,43.04 L72.77,41.21 L72.17,38.67 L71.88,33.87 L72.46,29.36 L73.61,25.27 L75.59,21.32 L77.73,18.47 L80.09,16.24 L83.09,14.4 L86.47,13.12 L90.99,12.37 L95.78,12.8 L100.15,14.25 L103.44,16.24 L105.72,18.36 L108.08,21.6 L110.05,25.55 L110.9,28.23 L111.63,32.32 L111.79,35.42 L111.49,39.09 L110.75,42.62 L109.63,46.0 L108.07,49.24 L106.1,52.35 L103.68,55.38 L98.88,59.88 L95.36,62.53 L79.67,73.08 L75.47,76.4 L71.74,79.85 L69.07,82.81 L66.14,86.9 L64.37,90.0 L62.36,94.99 L62.05,94.65 L60.69,90.71 L59.14,87.74 L56.64,84.08 L53.47,80.34 L50.09,77.1 L45.33,73.22 L41.21,70.23 L30.35,63.09 L24.36,58.41 L21.4,55.45 L18.61,51.92 L16.95,49.31 L14.95,44.87 L13.65,40.08 L13.21,36.55 L13.21,34.15 L13.51,31.05 L14.25,27.81 L15.37,24.56 L16.56,22.17 L17.94,20.01 L19.63,18.01 L23.29,15.09 L27.53,13.26 L30.77,12.52 L32.11,12.44 Z" fill="#FD0100" fillRule="evenodd" />
+    </svg>
+  );
+}
+
+function StickerTabGiphyIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {/* Moldura de GIF com o play em laranja, no mesmo traço dos
+          ícones da janela de mídia. */}
+      <rect x="2.5" y="5" width="19" height="14" rx="4" />
+      <path d="M10.2 9.3v5.4c0 .8.9 1.3 1.6.9l4.4-2.7c.6-.4.6-1.4 0-1.8l-4.4-2.7c-.7-.4-1.6.1-1.6.9Z" fill="#F9834E" stroke="none" />
+    </svg>
+  );
+}
+
 function MediaFileIcon({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1130,6 +1228,24 @@ export default function ChatPanel({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // Menção com @ no grupo aberto: o "@..." digitado (posição + consulta)
+  // e qual candidato está destacado no teclado. Só em grupos — na
+  // conversa direta não há lista, pois só há uma pessoa do outro lado.
+  const [mentionQuery, setMentionQuery] = useState<{
+    start: number;
+    query: string;
+  } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  /** Participantes do grupo que batem com o que vem depois do @. */
+  const mentionCandidates = useMemo(() => {
+    if (!mentionQuery || !activeGroup) return [] as Person[];
+    return filterMentionCandidates(
+      activeGroup.members,
+      mentionQuery.query,
+      currentUserId,
+    );
+  }, [mentionQuery, activeGroup, currentUserId]);
+  const mentionOpen = mentionQuery !== null && activeGroup !== null;
   // Busca por texto dentro da conversa aberta (com destaque e pulo).
   // Ela vive dentro da janela de mídia (um só botão no cabeçalho abre
   // a janela); o cabeçalho da conversa não tem mais botão de busca.
@@ -2007,6 +2123,9 @@ export default function ChatPanel({
       setThreadSearchIndex(0);
       setThreadSearchFocusId(null);
       setMediaOpen(false);
+      // Trocar de conversa fecha a lista de menção (ela é do grupo anterior).
+      setMentionQuery(null);
+      setMentionIndex(0);
       if (target.kind === "direct") {
         setActivePerson(target.person);
         setActiveGroup(null);
@@ -2820,6 +2939,80 @@ export default function ChatPanel({
     );
   }
 
+  /**
+   * Menção com @: recalcula a lista a partir do texto e da posição do
+   * cursor. Só no grupo aberto; fora dele (direta, ou cursor fora do
+   * "@..."), a lista fecha. Chamar a cada tecla e a cada movimento do
+   * cursor dentro do campo.
+   */
+  function updateMention(value: string, caret: number) {
+    const group = activeGroupRef.current;
+    if (!group) {
+      setMentionQuery(null);
+      return;
+    }
+    const found = findMentionQuery(value, caret);
+    // A lista só fica aberta enquanto digitam um nome; nome completo +
+    // espaço (ou frase depois da menção) fecha — senão ela reabriria
+    // sozinha depois de escolher alguém na lista.
+    setMentionQuery(
+      found && isMentionQueryLive(found.query, group.members) ? found : null,
+    );
+    setMentionIndex(0);
+  }
+
+  /** Escolhe alguém da lista de menção: insere "@Nome Completo ". */
+  function chooseMention(person: Person) {
+    if (!mentionQuery) return;
+    const caret = draftRef.current?.selectionStart ?? draft.length;
+    const next = insertMention(draft, mentionQuery.start, caret, person);
+    setDraft(next.text);
+    setMentionQuery(null);
+    setMentionIndex(0);
+    window.requestAnimationFrame(() => {
+      draftRef.current?.focus();
+      draftRef.current?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
+  /**
+   * Texto com as menções destacadas (só em grupos). A menção de quem
+   * escreveu fica com fundo claro na bolha azul; a dos outros, laranja —
+   * igual no claro e no escuro. Com busca ativa, o destaque da busca
+   * continua valendo (a busca já acha "@Nome" no texto).
+   */
+  function renderMentionedText(
+    text: string,
+    message: ChatMessage,
+    mine: boolean,
+  ): ReactNode {
+    if (!isGroupThread || !activeGroup) return text;
+    const segments = splitMessageMentions(
+      text,
+      activeGroup.members,
+      message.mentions,
+    );
+    if (!segments.some((segment) => segment.mentionedUserId !== null)) {
+      return text;
+    }
+    return segments.map((segment, index) =>
+      segment.mentionedUserId === null ? (
+        <span key={index}>{segment.text}</span>
+      ) : (
+        <span
+          key={index}
+          className={
+            mine
+              ? "rounded-md bg-white/25 px-1 font-extrabold text-creme"
+              : "rounded-md bg-sol px-1 font-extrabold text-white"
+          }
+        >
+          {segment.text}
+        </span>
+      ),
+    );
+  }
+
   /** Mídia da conversa aberta, separada por tipo (como no WhatsApp). */
   const mediaItems = useMemo((): MediaItem[] => {
     const items: MediaItem[] = [];
@@ -3108,6 +3301,8 @@ export default function ChatPanel({
     const end = textarea?.selectionEnd ?? draft.length;
     const next = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`.slice(0, BODY_MAX);
     setDraft(next);
+    // O emoji quebra qualquer "@..." em curso: a lista de menção fecha.
+    updateMention(next, Math.min(start + emoji.length, next.length));
     window.requestAnimationFrame(() => {
       const position = Math.min(start + emoji.length, next.length);
       draftRef.current?.focus();
@@ -3412,6 +3607,12 @@ export default function ChatPanel({
     const conversationId = activeConversationId;
     const tempId = tempIdRef.current;
     tempIdRef.current -= 1;
+    // Menções com @ (só em grupos): quem foi mencionado no texto final.
+    // O aparelho extrai do texto — apagar ou editar o "@Nome" antes de
+    // enviar já tira a pessoa da lista — e o servidor valida os ids.
+    const mentionedIds = activeGroup
+      ? extractMentionedIds(text, activeGroup.members)
+      : [];
     const optimistic: ChatMessage = {
       id: tempId,
       conversationId,
@@ -3429,9 +3630,12 @@ export default function ChatPanel({
       clientId: `local-${conversationId}-${tempId}`,
       // Na conversa que já era cifrada, a otimista já mostra o cadeado.
       encrypted: e2eeByConvRef.current[conversationId] === true,
+      mentions: mentionedIds,
     };
     appendMessage(optimistic);
     setDraft("");
+    setMentionQuery(null);
+    setMentionIndex(0);
     try {
       // Cifra no aparelho antes de enviar (ou cai para o legado, com
       // aviso, quando o outro lado ainda não tem chave registrada).
@@ -3441,8 +3645,9 @@ export default function ChatPanel({
             body: await encryptText(key, text),
             encrypted: true,
             clientId: optimistic.clientId,
+            mentionedUserIds: mentionedIds,
           }
-        : { body: text, clientId: optimistic.clientId };
+        : { body: text, clientId: optimistic.clientId, mentionedUserIds: mentionedIds };
       if (!key) setCryptoNotice(legacyNotice());
       const data = await fetchJson<{ message: ChatMessage }>(
         `/api/chat/conversations/${conversationId}/messages`,
@@ -3960,14 +4165,23 @@ export default function ChatPanel({
     try {
       // Tenta de novo cifrando, como no envio original (o texto guardado
       // no aparelho está claro; o que foi para o servidor estava cifrado).
+      // A menção vai junto de novo: o "@Nome" continua no texto.
       const key = await prepareEncryptionFor(activeConversationId);
+      const mentionedIds =
+        message.mentions ??
+        (activeGroup ? extractMentionedIds(message.body, activeGroup.members) : []);
       const payload = key
         ? {
             body: await encryptText(key, message.body),
             encrypted: true,
             clientId: message.clientId ?? undefined,
+            mentionedUserIds: mentionedIds,
           }
-        : { body: message.body, clientId: message.clientId ?? undefined };
+        : {
+            body: message.body,
+            clientId: message.clientId ?? undefined,
+            mentionedUserIds: mentionedIds,
+          };
       if (!key) setCryptoNotice(legacyNotice());
       const data = await fetchJson<{ message: ChatMessage }>(
         `/api/chat/conversations/${activeConversationId}/messages`,
@@ -4773,6 +4987,15 @@ export default function ChatPanel({
                                 </span>
                               ) : (
                                 <>
+                                  {/* Menção com @: a mensagem fica fácil de
+                                      achar na lista — quem foi mencionado vê
+                                      o selo antes mesmo de abrir o grupo. */}
+                                  {last.senderId !== currentUserId &&
+                                    (last.mentions ?? []).includes(currentUserId) && (
+                                      <span className="mr-1 rounded-full bg-sol px-1.5 py-0.5 text-[0.65rem] font-extrabold text-white">
+                                        mencionou você
+                                      </span>
+                                    )}
                                   {last.senderId === currentUserId
                                     ? "Você: "
                                     : isGroup
@@ -5034,6 +5257,15 @@ export default function ChatPanel({
                                   }`
                             }
                           >
+                            {/* Menção com @: quem foi mencionado vê o aviso
+                                na bolha; o "@Nome" vem destacado no texto. */}
+                            {!mine && (message.mentions ?? []).includes(currentUserId) && (
+                              <p className="mb-1.5 px-1">
+                                <span className="rounded-full bg-sol px-2 py-0.5 text-[0.65rem] font-extrabold text-white">
+                                  Você foi mencionado
+                                </span>
+                              </p>
+                            )}
                             {message.kind === "sticker" && sticker && (
                               <span className="block">
                                 <StickerImg
@@ -5220,14 +5452,14 @@ export default function ChatPanel({
                                     ? "🔒 Mensagem criptografada — buscando a chave nos seus outros aparelhos; ela aparece sozinha por aqui."
                                     : threadSearch.trim()
                                       ? highlightSearch(message.body, threadSearch)
-                                      : message.body}
+                                      : renderMentionedText(message.body, message, mine)}
                                 </p>
                               )}
                             {caption && (
                               <p className="mt-1.5 whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                 {threadSearch.trim()
                                   ? highlightSearch(caption, threadSearch)
-                                  : caption}
+                                  : renderMentionedText(caption, message, mine)}
                               </p>
                             )}
                             <p
@@ -5388,11 +5620,11 @@ export default function ChatPanel({
 
                 {stickerOpen && (
                   <div
-                    className="absolute bottom-full left-3 right-3 z-30 mb-2 max-h-80 overflow-y-auto rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4 sm:right-auto sm:w-96"
+                    className="absolute bottom-full left-3 right-3 z-30 mb-2 flex h-80 max-h-[calc(100dvh-220px)] flex-col overflow-hidden rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.22)] sm:left-4 sm:right-auto sm:w-96"
                     role="dialog"
                     aria-label="Figurinhas"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <StickerImg
                         sticker={BSP_STICKERS[0]}
                         alt=""
@@ -5415,7 +5647,7 @@ export default function ChatPanel({
                     </div>
 
                     <div
-                      className="mt-3 flex gap-1 rounded-full bg-creme p-1"
+                      className="mt-3 flex shrink-0 gap-1 rounded-full bg-creme p-1"
                       role="tablist"
                       aria-label="Figurinhas do bloco, minhas, favoritas ou do Giphy"
                     >
@@ -5424,11 +5656,18 @@ export default function ChatPanel({
                         role="tab"
                         aria-selected={stickerTab === "bloco"}
                         onClick={() => setStickerTab("bloco")}
-                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
-                          stickerTab === "bloco" ? "bg-lago text-creme" : "text-tinta"
+                        className={`flex min-w-0 items-center justify-center gap-1.5 rounded-full px-2 py-2 text-sm font-extrabold transition-all duration-300 ${
+                          stickerTab === "bloco" ? "flex-1 bg-lago text-creme" : "flex-none text-tinta"
                         }`}
                       >
-                        🔱 Bloco
+                        <StickerTabBlocoIcon className="h-5 w-5 shrink-0" />
+                        <span
+                          className={`overflow-hidden whitespace-nowrap transition-all duration-300 ${
+                            stickerTab === "bloco" ? "max-w-32 opacity-100" : "max-w-0 opacity-0"
+                          }`}
+                        >
+                          Bloco
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -5439,11 +5678,18 @@ export default function ChatPanel({
                           void refreshPersonalStickers();
                           void refreshSyncStatus();
                         }}
-                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
-                          stickerTab === "minhas" ? "bg-lago text-creme" : "text-tinta"
+                        className={`flex min-w-0 items-center justify-center gap-1.5 rounded-full px-2 py-2 text-sm font-extrabold transition-all duration-300 ${
+                          stickerTab === "minhas" ? "flex-1 bg-lago text-creme" : "flex-none text-tinta"
                         }`}
                       >
-                        ⭐ Minhas
+                        <StickerTabMinhasIcon className="h-5 w-5 shrink-0" />
+                        <span
+                          className={`overflow-hidden whitespace-nowrap transition-all duration-300 ${
+                            stickerTab === "minhas" ? "max-w-32 opacity-100" : "max-w-0 opacity-0"
+                          }`}
+                        >
+                          Minhas
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -5453,11 +5699,18 @@ export default function ChatPanel({
                           setStickerTab("favoritas");
                           void refreshPersonalStickers();
                         }}
-                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
-                          stickerTab === "favoritas" ? "bg-lago text-creme" : "text-tinta"
+                        className={`flex min-w-0 items-center justify-center gap-1.5 rounded-full px-2 py-2 text-sm font-extrabold transition-all duration-300 ${
+                          stickerTab === "favoritas" ? "flex-1 bg-lago text-creme" : "flex-none text-tinta"
                         }`}
                       >
-                        ❤️ Favoritas
+                        <StickerTabFavoritasIcon className="h-5 w-5 shrink-0" />
+                        <span
+                          className={`overflow-hidden whitespace-nowrap transition-all duration-300 ${
+                            stickerTab === "favoritas" ? "max-w-32 opacity-100" : "max-w-0 opacity-0"
+                          }`}
+                        >
+                          Favoritas
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -5467,14 +5720,26 @@ export default function ChatPanel({
                           setStickerTab("giphy");
                           if (!giphyLoaded) void loadGiphy(giphyQuery);
                         }}
-                        className={`min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-extrabold ${
-                          stickerTab === "giphy" ? "bg-lago text-creme" : "text-tinta"
+                        className={`flex min-w-0 items-center justify-center gap-1.5 rounded-full px-2 py-2 text-sm font-extrabold transition-all duration-300 ${
+                          stickerTab === "giphy" ? "flex-1 bg-lago text-creme" : "flex-none text-tinta"
                         }`}
                       >
-                        GIPHY
+                        <StickerTabGiphyIcon className="h-5 w-5 shrink-0" />
+                        <span
+                          className={`overflow-hidden whitespace-nowrap transition-all duration-300 ${
+                            stickerTab === "giphy" ? "max-w-32 opacity-100" : "max-w-0 opacity-0"
+                          }`}
+                        >
+                          GIPHY
+                        </span>
                       </button>
                     </div>
 
+                    {/* Área de conteúdo com altura reservada: o painel tem
+                        altura fixa (h-80) e só esta área rola por dentro.
+                        Trocar de aba — mesmo para uma aba vazia — nunca
+                        muda a altura do painel nem move a janela. */}
+                    <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
                     {stickerTab !== "giphy" && (
                       <input
                         type="search"
@@ -5482,7 +5747,7 @@ export default function ChatPanel({
                         onChange={(event) => setStickerSearch(event.target.value)}
                         placeholder="Buscar figurinha…"
                         aria-label="Buscar figurinha"
-                        className="mt-3 box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                        className="box-border w-full min-w-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
                       />
                     )}
 
@@ -5794,7 +6059,7 @@ export default function ChatPanel({
                       )
                     ) : stickerTab === "giphy" ? (
                       <>
-                        <div className="mt-3 flex gap-2">
+                        <div className="flex gap-2">
                           <input
                             type="search"
                             value={giphyQuery}
@@ -5989,6 +6254,7 @@ export default function ChatPanel({
                         </p>
                       </>
                     )}
+                    </div>
                   </div>
                 )}
 
@@ -6407,18 +6673,124 @@ export default function ChatPanel({
                       📹
                     </button>
                   </div>
-                  <div className="order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
+                  <div className="relative order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
                     <label className="sr-only" htmlFor="chat-draft">
                       {activeGroup
                         ? `Mensagem para o grupo ${activeGroup.name}`
                         : `Mensagem para ${activePerson?.displayName ?? "a outra pessoa"}`}
                     </label>
+                    {/* Lista de menção com @ (só em grupos): abre ao digitar
+                        @, filtra enquanto escreve, setas + Enter escolhem,
+                        Esc fecha sem mencionar. */}
+                    {mentionOpen && (
+                      <div
+                        role="listbox"
+                        aria-label="Mencionar alguém do grupo"
+                        className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-sm overflow-hidden rounded-3xl border border-[#0E2E3E]/15 bg-white shadow-[0_16px_40px_rgba(14,46,62,0.25)]"
+                      >
+                        <p className="border-b border-[#0E2E3E]/10 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-tinta/60">
+                          Mencionar no grupo
+                        </p>
+                        {mentionCandidates.length === 0 ? (
+                          <p className="px-4 py-3 text-sm font-semibold text-tinta/60">
+                            Ninguém com esse nome no grupo.
+                          </p>
+                        ) : (
+                          <ul className="max-h-64 overflow-y-auto py-1">
+                            {mentionCandidates.map((person, index) => (
+                              <li key={person.id}>
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={index === mentionIndex}
+                                  onMouseDown={(event) => {
+                                    // Antes do clique tirar o foco do campo:
+                                    // escolhe e devolve o cursor ao texto.
+                                    event.preventDefault();
+                                    chooseMention(person);
+                                  }}
+                                  onMouseEnter={() => setMentionIndex(index)}
+                                  className={`flex w-full items-center gap-3 px-3 py-2 text-left transition ${
+                                    index === mentionIndex ? "bg-sol-100" : ""
+                                  }`}
+                                >
+                                  <Avatar
+                                    person={person}
+                                    className="h-9 w-9"
+                                    initialsClassName="text-xs leading-none"
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-extrabold">
+                                      {person.displayName}
+                                    </span>
+                                    <span className="block truncate text-xs font-semibold text-tinta/60">
+                                      {personSubtitle(person)}
+                                    </span>
+                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-sm font-extrabold text-sol"
+                                  >
+                                    @
+                                  </span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                     <textarea
                       ref={draftRef}
                       id="chat-draft"
                       value={draft}
-                      onChange={(event) => setDraft(event.target.value.slice(0, BODY_MAX))}
+                      onChange={(event) => {
+                        const value = event.target.value.slice(0, BODY_MAX);
+                        setDraft(value);
+                        updateMention(value, event.target.selectionStart ?? value.length);
+                      }}
+                      onSelect={() => {
+                        const el = draftRef.current;
+                        if (el) updateMention(draft, el.selectionStart ?? draft.length);
+                      }}
                       onKeyDown={(event) => {
+                        if (mentionOpen) {
+                          if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            setMentionIndex((index) =>
+                              mentionCandidates.length === 0
+                                ? 0
+                                : (index + 1) % mentionCandidates.length,
+                            );
+                            return;
+                          }
+                          if (event.key === "ArrowUp") {
+                            event.preventDefault();
+                            setMentionIndex((index) =>
+                              mentionCandidates.length === 0
+                                ? 0
+                                : (index - 1 + mentionCandidates.length) %
+                                  mentionCandidates.length,
+                            );
+                            return;
+                          }
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            setMentionQuery(null);
+                            return;
+                          }
+                          if (
+                            (event.key === "Enter" || event.key === "Tab") &&
+                            mentionCandidates.length > 0
+                          ) {
+                            event.preventDefault();
+                            chooseMention(
+                              mentionCandidates[mentionIndex] ?? mentionCandidates[0],
+                            );
+                            return;
+                          }
+                          // Sem ninguém com esse nome: Enter envia normal.
+                        }
                         if (event.key === "Enter" && !event.shiftKey) {
                           event.preventDefault();
                           sendMessage();
@@ -6430,7 +6802,9 @@ export default function ChatPanel({
                           ? "Gravação pronta — toque em Enviar"
                           : pendingFile
                             ? "Legenda opcional…"
-                            : "Escreva sua mensagem…"
+                            : activeGroup
+                              ? "Escreva sua mensagem… (use @ para mencionar alguém)"
+                              : "Escreva sua mensagem…"
                       }
                       disabled={pendingFile?.recorded === true}
                       className="max-h-40 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-3xl border border-[#0E2E3E]/20 bg-creme px-3 py-2.5 text-[0.95rem] font-semibold leading-snug outline-none focus:border-lago sm:px-4"
@@ -6451,7 +6825,10 @@ export default function ChatPanel({
                   </div>
                 </div>
                 <p className="mt-1.5 flex items-center justify-between gap-2 px-1 text-xs font-semibold text-tinta/50 [@media(max-height:480px)]:hidden">
-                  <span>Enter envia · Shift+Enter quebra a linha</span>
+                  <span>
+                    Enter envia · Shift+Enter quebra a linha
+                    {activeGroup ? " · @ menciona alguém do grupo" : ""}
+                  </span>
                   <span className="shrink-0 tabular-nums">
                     {draft.length}/{BODY_MAX}
                   </span>

@@ -272,6 +272,29 @@ export const chatMessageReads = pgTable(
   ],
 );
 
+/**
+ * Menções com @ em grupos: quem foi mencionado em cada mensagem.
+ * Metadado (não é conteúdo): o servidor valida que só membros do grupo
+ * são mencionados e as linhas somem junto com a mensagem (cascade).
+ * Mensagens antigas não têm linhas aqui — é como não ter menção.
+ */
+export const chatMessageMentions = pgTable(
+  "chat_message_mentions",
+  {
+    messageId: integer("message_id")
+      .notNull()
+      .references(() => chatMessages.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.userId] }),
+    index("chat_message_mentions_user_idx").on(t.userId),
+  ],
+);
+
 export const chatMessages = pgTable(
   "chat_messages",
   {
