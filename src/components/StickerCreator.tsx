@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { personalStickerNameFromFile, validateStickerFile } from "@/lib/personal-stickers";
+import {
+  maskTo512,
+  segmentAtPoints,
+  type SegPoint,
+} from "@/lib/interactive-segmentation";
 
 /**
  * Criador de figurinhas estilo WhatsApp, 100% no aparelho.
@@ -14,9 +19,17 @@ import { personalStickerNameFromFile, validateStickerFile } from "@/lib/personal
  * animado vira só o primeiro quadro aqui — para manter a animação, use
  * "Importar" no painel de figurinhas, que envia o arquivo original.
  *
- * Ordem de uso: recorte/zoom/rotação primeiro; depois "Remover fundo"
- * (o recorte trava enquanto o fundo estiver removido, porque a máscara
- * é calculada sobre a imagem já recortada; "Refazer fundo" destrava).
+ * Seleção por clique (principal): o usuário toca num elemento da foto
+ * e o MediaPipe InteractiveSegmenter (modelo MagicTouch, local, sem
+ * rede externa — ver src/lib/interactive-segmentation.ts) identifica
+ * só aquele elemento; "Isolar elemento" deixa só ele na figurinha.
+ * O "Remover fundo" por cor dos cantos continua como alternativa
+ * rápida para fundo de cor parecida.
+ *
+ * Ordem de uso: recorte/zoom/rotação primeiro; depois selecione o
+ * elemento (ou "Remover fundo" por cor). O recorte trava enquanto
+ * houver máscara aplicada, porque a máscara é calculada sobre a
+ * imagem já recortada; "Refazer fundo" destrava.
  */
 
 const SIZE = 512;
@@ -44,6 +57,43 @@ function colorDistance(a: number, b: number, c: number, r: number, g: number, bl
   const dg = b - g;
   const db = c - bl;
   return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+// Suavização da máscara (borra para a borda não ficar serrilhada).
+// Usada tanto pelo "Remover fundo" por cor quanto por "Isolar elemento".
+function blurMask(mask: Uint8Array, radius: number): void {
+  if (radius <= 0) return;
+  const blurred = new Uint8Array(mask);
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let y = 0; y < SIZE; y += 1) {
+      for (let x = 0; x < SIZE; x += 1) {
+        let sum = 0;
+        let count = 0;
+        for (let d = -radius; d <= radius; d += 1) {
+          const xx = x + d;
+          if (xx < 0 || xx >= SIZE) continue;
+          sum += mask[y * SIZE + xx];
+          count += 1;
+        }
+        blurred[y * SIZE + x] = Math.round(sum / count);
+      }
+    }
+    mask.set(blurred);
+    for (let x = 0; x < SIZE; x += 1) {
+      for (let y = 0; y < SIZE; y += 1) {
+        let sum = 0;
+        let count = 0;
+        for (let d = -radius; d <= radius; d += 1) {
+          const yy = y + d;
+          if (yy < 0 || yy >= SIZE) continue;
+          sum += mask[yy * SIZE + x];
+          count += 1;
+        }
+        blurred[y * SIZE + x] = Math.round(sum / count);
+      }
+    }
+    mask.set(blurred);
+  }
 }
 
 // A galeria do Android às vezes devolve a foto sem tipo MIME: aceita
@@ -103,6 +153,22 @@ export default function StickerCreator({
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // --- seleção de elemento por clique (MediaPipe, local) -------------------
+  const [selectMode, setSelectMode] = useState(false);
+  const [segStatus, setSegStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [segError, setSegError] = useState<string | null>(null);
+  const [segBusy, setSegBusy] = useState(false);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [refineMode, setRefineMode] = useState<"add" | "subtract">("add");
+  // Máscara da seleção (confiança 0–1, já em 512×512) e pontos clicados.
+  const selectionMaskRef = useRef<Float32Array | null>(null);
+  const selectPointsRef = useRef<SegPoint[]>([]);
+
+  function clearSelection() {
+    selectionMaskRef.current = null;
+    selectPointsRef.current = [];
+    setHasSelection(false);
+  }
 
   const previewRef = useRef<HTMLCanvasElement>(null);
   const pickAnotherInputRef = useRef<HTMLInputElement>(null);
@@ -150,6 +216,11 @@ export default function StickerCreator({
     baseRef.current = ctx.getImageData(0, 0, SIZE, SIZE);
     // Máscara zerada no sentido de "tudo visível": 255 = opaco.
     maskRef.current = new Uint8Array(SIZE * SIZE).fill(255);
+    // A seleção por clique vale para a base anterior: com a base nova
+    // ela não vale mais (os manipuladores de recorte também limpam o
+    // state; aqui só o ref, porque este helper roda dentro de efeito).
+    selectionMaskRef.current = null;
+    selectPointsRef.current = [];
     // Não mexe em bgRemoved aqui: este helper roda dentro de efeito e
     // setState em efeito é proibido pelo lint. Quem muda o recorte
     // (sliders/botões) ou troca a foto reseta bgRemoved no manipulador.
@@ -242,14 +313,61 @@ export default function StickerCreator({
     }
   }, []);
 
+  // Contorno da seleção por clique: elemento selecionado em laranja
+  // translúcido + marcadores dos pontos clicados (verde = incluir,
+  // vermelho = excluir). Só prévia: não entra na figurinha exportada.
+  const drawSelectionOverlay = useCallback((ctx: CanvasRenderingContext2D) => {
+    const mask = selectionMaskRef.current;
+    if (!mask) return;
+    const overlay = ctx.createImageData(SIZE, SIZE);
+    for (let i = 0; i < SIZE * SIZE; i += 1) {
+      if (mask[i] > 0.5) {
+        const p = i * 4;
+        overlay.data[p] = 249;
+        overlay.data[p + 1] = 131;
+        overlay.data[p + 2] = 78;
+        overlay.data[p + 3] = 110;
+      }
+    }
+    const tmp = document.createElement("canvas");
+    tmp.width = SIZE;
+    tmp.height = SIZE;
+    tmp.getContext("2d")?.putImageData(overlay, 0, 0);
+    ctx.drawImage(tmp, 0, 0);
+    for (const point of selectPointsRef.current) {
+      const x = point.x * SIZE;
+      const y = point.y * SIZE;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, 12, 0, Math.PI * 2);
+      ctx.fillStyle = point.positive ? "#22C55E" : "#EF4444";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 3;
+      ctx.moveTo(x - 6, y);
+      ctx.lineTo(x + 6, y);
+      if (point.positive) {
+        ctx.moveTo(x, y - 6);
+        ctx.lineTo(x, y + 6);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, []);
+
   const renderPreview = useCallback(() => {
     const canvas = previewRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
     ctx.clearRect(0, 0, SIZE, SIZE);
     ctx.drawImage(getComposedCanvas(), 0, 0);
+    drawSelectionOverlay(ctx);
     drawOverlays(ctx);
-  }, [drawOverlays]);
+  }, [drawOverlays, drawSelectionOverlay]);
 
   const refresh = useCallback(() => {
     rebuildComposed();
@@ -285,6 +403,7 @@ export default function StickerCreator({
       setImg(image);
       setLoadError(null);
       setBgRemoved(false);
+      clearSelection();
     };
     image.onerror = () => setLoadError("Não consegui abrir essa imagem. Tente outra foto.");
     image.src = url;
@@ -306,6 +425,7 @@ export default function StickerCreator({
     setImg(null);
     setLoadError(null);
     setBgRemoved(false);
+    clearSelection();
     setName(personalStickerNameFromFile(chosen.name));
     setCurrentFile(chosen);
   }
@@ -365,40 +485,7 @@ export default function StickerCreator({
         colorDistance(base.data[p], base.data[p + 1], base.data[p + 2], r, g, b) < threshold ? 0 : 255;
     }
     // Suavização: borra a máscara para a borda não ficar serrilhada.
-    const radius = Math.max(0, Math.round(feather));
-    if (radius > 0) {
-      const blurred = new Uint8Array(mask);
-      for (let pass = 0; pass < 2; pass += 1) {
-        for (let y = 0; y < SIZE; y += 1) {
-          for (let x = 0; x < SIZE; x += 1) {
-            let sum = 0;
-            let count = 0;
-            for (let d = -radius; d <= radius; d += 1) {
-              const xx = x + d;
-              if (xx < 0 || xx >= SIZE) continue;
-              sum += mask[y * SIZE + xx];
-              count += 1;
-            }
-            blurred[y * SIZE + x] = Math.round(sum / count);
-          }
-        }
-        mask.set(blurred);
-        for (let x = 0; x < SIZE; x += 1) {
-          for (let y = 0; y < SIZE; y += 1) {
-            let sum = 0;
-            let count = 0;
-            for (let d = -radius; d <= radius; d += 1) {
-              const yy = y + d;
-              if (yy < 0 || yy >= SIZE) continue;
-              sum += mask[yy * SIZE + x];
-              count += 1;
-            }
-            blurred[y * SIZE + x] = Math.round(sum / count);
-          }
-        }
-        mask.set(blurred);
-      }
-    }
+    blurMask(mask, Math.max(0, Math.round(feather)));
     setBgRemoved(true);
     setError(null);
     refresh();
@@ -407,6 +494,81 @@ export default function StickerCreator({
   function resetBackground() {
     maskRef.current = new Uint8Array(SIZE * SIZE).fill(255);
     setBgRemoved(false);
+    clearSelection();
+    refresh();
+  }
+
+  // --- seleção de elemento por clique (MediaPipe, tudo local) -------------
+  function getBaseCanvas(): HTMLCanvasElement | null {
+    const base = baseRef.current;
+    if (!base) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = SIZE;
+    canvas.height = SIZE;
+    canvas.getContext("2d")?.putImageData(base, 0, 0);
+    return canvas;
+  }
+
+  // Por que o "Remover fundo" por cor falha numa foto comum: ele só
+  // apaga pixels de cor parecida com a dos cantos. Numa foto de pessoa,
+  // animal ou objeto com fundo bagunçado, o fundo tem muitas cores e o
+  // elemento tem cores parecidas com o fundo — então ou sobra fundo, ou
+  // some pedaço do elemento. A seleção por clique não olha cor: o modelo
+  // entende o que é o elemento apontado e devolve o contorno dele.
+  async function handleSelectClick(nx: number, ny: number) {
+    if (segBusy) return;
+    const base = getBaseCanvas();
+    if (!base) return;
+    // Clique dentro da seleção atual = refinar (incluir/excluir);
+    // clique fora dela = trocar de elemento e começar outra seleção.
+    const current = selectionMaskRef.current;
+    const inside =
+      current !== null &&
+      current[Math.max(0, Math.min(SIZE - 1, Math.floor(ny * SIZE))) * SIZE +
+        Math.max(0, Math.min(SIZE - 1, Math.floor(nx * SIZE)))] > 0.5;
+    const points: SegPoint[] = inside
+      ? [...selectPointsRef.current, { x: nx, y: ny, positive: refineMode === "add" }]
+      : [{ x: nx, y: ny, positive: true }];
+    if (!inside) setRefineMode("add");
+    selectPointsRef.current = points;
+    setSegBusy(true);
+    setSegError(null);
+    if (segStatus !== "ready") setSegStatus("loading");
+    try {
+      const result = await segmentAtPoints(base, points);
+      selectionMaskRef.current = maskTo512(result);
+      setHasSelection(true);
+      setSegStatus("ready");
+      setError(null);
+    } catch (caught) {
+      // Falha de segmentação não trava o editor: o modo antigo e o
+      // pincel continuam disponíveis logo abaixo.
+      setSegStatus("error");
+      setSegError(
+        "Não consegui identificar o elemento. Verifique a conexão com o site e toque de novo — ou use “Remover fundo por cor” e o pincel abaixo.",
+      );
+      console.error("Falha na seleção por clique:", caught);
+    } finally {
+      setSegBusy(false);
+      refresh();
+    }
+  }
+
+  function isolateSelection() {
+    const selection = selectionMaskRef.current;
+    if (!selection) return;
+    // Valores suaves (0–255) em vez de corte seco: a borda fica
+    // degradê e o "Suavizar borda" do painel refina mais ainda.
+    const mask = new Uint8Array(SIZE * SIZE);
+    for (let i = 0; i < SIZE * SIZE; i += 1) {
+      mask[i] = Math.round(Math.max(0, Math.min(1, selection[i])) * 255);
+    }
+    blurMask(mask, Math.max(0, Math.round(feather)));
+    maskRef.current = mask;
+    clearSelection();
+    setSelectMode(false);
+    setBgRemoved(true);
+    setError(null);
     refresh();
   }
 
@@ -441,6 +603,11 @@ export default function StickerCreator({
     event.preventDefault();
     previewRef.current?.setPointerCapture(event.pointerId);
     const pos = canvasPos(event);
+    if (selectMode) {
+      // Toque = selecionar o elemento apontado (ou refinar/trocar).
+      void handleSelectClick(pos.x / SIZE, pos.y / SIZE);
+      return;
+    }
     if (brushMode) {
       dragRef.current = { kind: "brush" };
       paintMask(pos.x, pos.y);
@@ -623,15 +790,23 @@ export default function StickerCreator({
               <p className="mt-2 text-center text-sm font-bold text-tinta/70">Carregando foto…</p>
             )}
             <p className="mt-2 text-center text-xs font-semibold text-tinta/60">
-              {brushMode === "erase"
-                ? "Pincel apagar: passe sobre o que deve sumir."
-                : brushMode === "restore"
-                  ? "Pincel restaurar: passe sobre o que deve voltar."
-                  : drawMode
-                    ? "Desenho: arraste o dedo para desenhar."
-                    : selectedTextId
-                      ? "Arraste o texto para mover. Toque no fundo para mover a foto."
-                      : "Arraste na prévia para mover a foto. Toque num texto para movê-lo."}
+              {selectMode
+                ? segBusy
+                  ? "Identificando o elemento… pode levar alguns segundos."
+                  : segStatus === "loading"
+                    ? "Carregando o modelo de seleção… só na primeira vez."
+                    : hasSelection
+                      ? "Elemento selecionado (laranja). Toque noutro elemento para trocar, ou dentro dele para refinar."
+                      : "Toque num elemento da foto — pessoa, animal ou objeto — para selecionar só ele."
+                : brushMode === "erase"
+                  ? "Pincel apagar: passe sobre o que deve sumir."
+                  : brushMode === "restore"
+                    ? "Pincel restaurar: passe sobre o que deve voltar."
+                    : drawMode
+                      ? "Desenho: arraste o dedo para desenhar."
+                      : selectedTextId
+                        ? "Arraste o texto para mover. Toque no fundo para mover a foto."
+                        : "Arraste na prévia para mover a foto. Toque num texto para movê-lo."}
             </p>
 
             <label className="mt-3 block text-xs font-extrabold uppercase tracking-wide text-tinta/70" htmlFor="sticker-name">
@@ -650,25 +825,84 @@ export default function StickerCreator({
               <legend className="px-1 text-xs font-extrabold uppercase tracking-wide text-tinta/70">Recorte</legend>
               <label className="flex items-center gap-2 text-sm font-bold">
                 <span className="w-16 shrink-0">Zoom</span>
-                <input type="range" min={0.5} max={3} step={0.05} value={zoom} disabled={bgRemoved} onChange={(e) => { setZoom(Number(e.target.value)); setBgRemoved(false); }} className="min-w-0 flex-1" aria-label="Zoom" />
+                <input type="range" min={0.5} max={3} step={0.05} value={zoom} disabled={bgRemoved} onChange={(e) => { setZoom(Number(e.target.value)); setBgRemoved(false); clearSelection(); }} className="min-w-0 flex-1" aria-label="Zoom" />
                 <span className="w-10 shrink-0 text-right text-xs">{Math.round(zoom * 100)}%</span>
               </label>
               <label className="mt-2 flex items-center gap-2 text-sm font-bold">
                 <span className="w-16 shrink-0">Girar</span>
-                <input type="range" min={-180} max={180} step={1} value={rotate} disabled={bgRemoved} onChange={(e) => { setRotate(Number(e.target.value)); setBgRemoved(false); }} className="min-w-0 flex-1" aria-label="Rotação" />
+                <input type="range" min={-180} max={180} step={1} value={rotate} disabled={bgRemoved} onChange={(e) => { setRotate(Number(e.target.value)); setBgRemoved(false); clearSelection(); }} className="min-w-0 flex-1" aria-label="Rotação" />
                 <span className="w-10 shrink-0 text-right text-xs">{rotate}°</span>
               </label>
               <div className="mt-2 flex gap-2">
-                <button type="button" disabled={bgRemoved} onClick={() => { setRotate((v) => (v - 90 + 540) % 360 - 180); setBgRemoved(false); }} className="rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-40">⟲ 90°</button>
-                <button type="button" disabled={bgRemoved} onClick={() => { setRotate((v) => (v + 90 + 540) % 360 - 180); setBgRemoved(false); }} className="rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-40">90° ⟳</button>
-                <button type="button" onClick={() => { setZoom(1); setRotate(0); setOffsetX(0); setOffsetY(0); setBgRemoved(false); }} disabled={bgRemoved} className="rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-40">Centralizar</button>
+                <button type="button" disabled={bgRemoved} onClick={() => { setRotate((v) => (v - 90 + 540) % 360 - 180); setBgRemoved(false); clearSelection(); }} className="rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-40">⟲ 90°</button>
+                <button type="button" disabled={bgRemoved} onClick={() => { setRotate((v) => (v + 90 + 540) % 360 - 180); setBgRemoved(false); clearSelection(); }} className="rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-40">90° ⟳</button>
+                <button type="button" onClick={() => { setZoom(1); setRotate(0); setOffsetX(0); setOffsetY(0); setBgRemoved(false); clearSelection(); }} disabled={bgRemoved} className="rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-40">Centralizar</button>
               </div>
               {bgRemoved && <p className="mt-2 text-xs font-semibold text-tinta/60">Recorte travado com o fundo removido. Use “Refazer fundo” para ajustar o recorte de novo.</p>}
             </fieldset>
 
             <fieldset className="mt-3 rounded-2xl border border-[#0E2E3E]/12 p-3">
-              <legend className="px-1 text-xs font-extrabold uppercase tracking-wide text-tinta/70">Fundo</legend>
-              <p className="text-xs font-semibold text-tinta/60">Remove o fundo da foto no aparelho (sem enviar nada). Funciona melhor com fundo de cor parecida.</p>
+              <legend className="px-1 text-xs font-extrabold uppercase tracking-wide text-tinta/70">Selecionar elemento</legend>
+              <p className="text-xs font-semibold text-tinta/60">
+                Toque num elemento da foto — pessoa, animal ou objeto — e o criador identifica só ele, mesmo com fundo bagunçado. Tudo no aparelho: a foto não é enviada para lugar nenhum. Na primeira vez, o modelo de seleção (~30 MB) é carregado e fica guardado no aparelho.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={segBusy}
+                  onClick={() => {
+                    const next = !selectMode;
+                    setSelectMode(next);
+                    setBrushMode(null);
+                    setDrawMode(false);
+                    if (!next) clearSelection();
+                  }}
+                  aria-pressed={selectMode}
+                  className={`rounded-full px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${selectMode ? "bg-sol text-white" : "bg-lago text-creme"}`}
+                >
+                  {selectMode ? "✕ Sair da seleção" : "👆 Selecionar elemento"}
+                </button>
+                {hasSelection && (
+                  <>
+                    <button type="button" disabled={segBusy} onClick={isolateSelection} className="rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white disabled:opacity-50">
+                      Isolar elemento
+                    </button>
+                    <button type="button" onClick={clearSelection} className="rounded-full border border-[#0E2E3E]/20 px-4 py-2 text-sm font-extrabold">
+                      Limpar seleção
+                    </button>
+                  </>
+                )}
+              </div>
+              {selectMode && hasSelection && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-tinta/70">Refinar toque:</span>
+                  <button type="button" onClick={() => setRefineMode("add")} aria-pressed={refineMode === "add"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${refineMode === "add" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>＋ Incluir</button>
+                  <button type="button" onClick={() => setRefineMode("subtract")} aria-pressed={refineMode === "subtract"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${refineMode === "subtract" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>－ Excluir</button>
+                  <span className="text-xs font-semibold text-tinta/60">Toque dentro da seleção para incluir ou tirar um pedaço.</span>
+                </div>
+              )}
+              {selectMode && segStatus === "loading" && (
+                <p className="mt-2 text-xs font-bold text-tinta/70">Carregando o modelo de seleção… só na primeira vez.</p>
+              )}
+              {segBusy && (
+                <p className="mt-2 text-xs font-bold text-tinta/70">Identificando o elemento… pode levar alguns segundos.</p>
+              )}
+              {segError && (
+                <p className="mt-2 text-xs font-bold text-sol-600">
+                  {segError}
+                  <button type="button" onClick={() => { setSegError(null); setSegStatus("idle"); }} className="ml-2 underline">Tentar de novo</button>
+                </p>
+              )}
+              {hasSelection && (
+                <p className="mt-2 text-xs font-semibold text-tinta/60">
+                  Depois de isolar, a borda pode ser corrigida com o pincel apagar/restaurar abaixo e com o “Suavizar borda”. Recorte, zoom, texto, emoji, desenho e contorno branco continuam funcionando.
+                </p>
+              )}
+            </fieldset>
+
+            <fieldset className="mt-3 rounded-2xl border border-[#0E2E3E]/12 p-3">
+              <legend className="px-1 text-xs font-extrabold uppercase tracking-wide text-tinta/70">Fundo por cor (rápido)</legend>
+              <p className="text-xs font-semibold text-tinta/60">Alternativa rápida para fundo de cor parecida: remove a cor dos cantos da foto, no aparelho. Para fundo bagunçado, use “Selecionar elemento” acima — este aqui só olha a cor, não entende o que é pessoa, animal ou objeto.</p>
               <label className="mt-2 flex items-center gap-2 text-sm font-bold">
                 <span className="w-24 shrink-0">Tolerância</span>
                 <input type="range" min={0} max={100} step={1} value={tolerance} onChange={(e) => setTolerance(Number(e.target.value))} className="min-w-0 flex-1" aria-label="Tolerância da remoção de fundo" />
@@ -680,15 +914,15 @@ export default function StickerCreator({
                 <span className="w-10 shrink-0 text-right text-xs">{feather}</span>
               </label>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" onClick={applyRemoveBackground} className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme">Remover fundo</button>
+                <button type="button" onClick={applyRemoveBackground} className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme">Remover fundo por cor</button>
                 {bgRemoved && (
                   <button type="button" onClick={resetBackground} className="rounded-full border border-[#0E2E3E]/20 px-4 py-2 text-sm font-extrabold">Refazer fundo</button>
                 )}
               </div>
-              <p className="mt-2 text-xs font-semibold text-tinta/60">Depois de remover, corrija as bordas com o pincel:</p>
+              <p className="mt-2 text-xs font-semibold text-tinta/60">Depois de remover ou isolar, corrija as bordas com o pincel:</p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => { setBrushMode(brushMode === "erase" ? null : "erase"); setDrawMode(false); }} aria-pressed={brushMode === "erase"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "erase" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>🧽 Apagar</button>
-                <button type="button" onClick={() => { setBrushMode(brushMode === "restore" ? null : "restore"); setDrawMode(false); }} aria-pressed={brushMode === "restore"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "restore" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>🖌️ Restaurar</button>
+                <button type="button" onClick={() => { setBrushMode(brushMode === "erase" ? null : "erase"); setDrawMode(false); setSelectMode(false); }} aria-pressed={brushMode === "erase"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "erase" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>🧽 Apagar</button>
+                <button type="button" onClick={() => { setBrushMode(brushMode === "restore" ? null : "restore"); setDrawMode(false); setSelectMode(false); }} aria-pressed={brushMode === "restore"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "restore" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>🖌️ Restaurar</button>
                 <label className="flex min-w-0 flex-1 items-center gap-2 text-sm font-bold">
                   <span className="shrink-0 text-xs">Tamanho</span>
                   <input type="range" min={6} max={80} step={1} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} className="min-w-0 flex-1" aria-label="Tamanho do pincel" />
@@ -741,7 +975,7 @@ export default function StickerCreator({
                 </div>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#0E2E3E]/10 pt-3">
-                <button type="button" onClick={() => { setDrawMode(!drawMode); setBrushMode(null); }} aria-pressed={drawMode} className={`rounded-full px-3 py-2 text-sm font-extrabold ${drawMode ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>✏️ Desenhar</button>
+                <button type="button" onClick={() => { setDrawMode(!drawMode); setBrushMode(null); setSelectMode(false); }} aria-pressed={drawMode} className={`rounded-full px-3 py-2 text-sm font-extrabold ${drawMode ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>✏️ Desenhar</button>
                 {DRAW_COLORS.map((color) => (
                   <button key={color} type="button" onClick={() => setDrawColor(color)} aria-label={`Cor de desenho ${color}`} style={{ backgroundColor: color }} className={`h-8 w-8 shrink-0 rounded-full border-2 ${drawColor === color ? "border-sol" : "border-[#0E2E3E]/20"}`} />
                 ))}
