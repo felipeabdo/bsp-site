@@ -392,7 +392,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     const pending = samplePromisesRef.current.get(key); if (pending) return pending;
     const task = (async () => {
       try {
-        const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "no-store" });
+        const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
         if (!response.ok) return null;
         const bytes = await response.arrayBuffer();
         const decoded = await ctx.decodeAudioData(bytes.slice(0));

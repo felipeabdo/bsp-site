@@ -42,13 +42,13 @@ export async function GET(_req: Request, ctx: Ctx) {
   // publicado (era a textura antiga do kit CC0 que soava lá).
   if (isGuiraBaseSlot(target)) {
     const bytes = await readFile(join(process.cwd(), "public", "audio", "guira", GUIRA_BUNDLED_FILES[target.slotId]));
-    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "audio/wav", "Content-Length": String(bytes.byteLength), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "audio/wav", "Content-Length": String(bytes.byteLength), "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400", "X-Content-Type-Options": "nosniff" } });
   }
   const [row] = await db.select({ data: musicSoundSamples.sampleData, mime: musicSoundSamples.sampleMime, name: musicSoundSamples.sampleName })
     .from(musicSoundSamples).where(and(eq(musicSoundSamples.voice, target.voice), eq(musicSoundSamples.slotId, target.slotId))).limit(1);
   if (row) {
     const bytes = Buffer.from(row.data, "base64");
-    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": row.mime, "Content-Length": String(bytes.byteLength), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": row.mime, "Content-Length": String(bytes.byteLength), "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400", "X-Content-Type-Options": "nosniff" } });
   }
   // Compatibility: the old single upload remains available as the first sound of an instrument.
   if (target.slotId === "sound-1") {
@@ -56,7 +56,7 @@ export async function GET(_req: Request, ctx: Ctx) {
       .from(musicInstrumentSettings).where(eq(musicInstrumentSettings.voice, target.voice)).limit(1);
     if (legacy?.data) {
       const bytes = Buffer.from(legacy.data, "base64");
-      return new Response(new Uint8Array(bytes), { headers: { "Content-Type": legacy.mime ?? "audio/wav", "Content-Length": String(bytes.byteLength), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+      return new Response(new Uint8Array(bytes), { headers: { "Content-Type": legacy.mime ?? "audio/wav", "Content-Length": String(bytes.byteLength), "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400", "X-Content-Type-Options": "nosniff" } });
     }
   }
   return json({ error: "Este tipo de som ainda não tem gravação." }, 404);

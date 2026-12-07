@@ -6,7 +6,13 @@ import { AccountPanel, PhotosManager, PrintButton, ProfileForm } from "@/compone
 import { LogoMark } from "@/components/art";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
-import MusicStudioAdmin from "@/components/MusicStudioAdmin";
+import nextDynamic from "next/dynamic";
+
+// Estúdio do admin só entra no pacote quando a aba é aberta (só admin
+// vê; os demais nunca baixam esse JavaScript).
+const MusicStudioAdmin = nextDynamic(() => import("@/components/MusicStudioAdmin"), {
+  loading: () => <p className="text-sm text-tinta/70">Carregando estúdio…</p>,
+});
 import PrivateAssignments from "@/components/PrivateAssignments";
 import { displayName } from "@/lib/member-utils";
 import { createMemberQrToken } from "@/lib/member-qr";

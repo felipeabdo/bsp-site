@@ -37,7 +37,7 @@ export async function GET(_req: Request, context: RouteContext) {
     headers: {
       "Content-Type": row.sampleMime ?? "audio/wav",
       "Content-Length": String(bytes.byteLength),
-      "Cache-Control": "no-store",
+      "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
       "X-Content-Type-Options": "nosniff",
     },
   });

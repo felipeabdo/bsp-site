@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   BSP_STICKERS,
   BSP_TRIDENT_REACTION,
@@ -9,7 +9,9 @@ import {
   stickerReactionValue,
   type BspSticker,
 } from "@/lib/stickers";
-import StickerCreator from "@/components/StickerCreator";
+// Criador de figurinhas sob demanda: o MediaPipe e o editor só entram
+// no pacote quando o usuário abre o criador, não ao abrir Conversas.
+const StickerCreator = lazy(() => import("@/components/StickerCreator"));
 import {
   deletePersonalSticker,
   exportPersonalStickersForSync,
@@ -134,6 +136,10 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 
 const POLL_MS = 5000;
+// Pessoas: a lista só muda com novo cadastro/edição de perfil.
+const PEOPLE_POLL_MS = 300000;
+// Mensagens: recarga completa a cada 12 ciclos (~60 s).
+const FULL_RELOAD_EVERY = 12;
 const BODY_MAX = 2000;
 const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
@@ -521,48 +527,59 @@ export default function ChatPanel({
   const arrangementStopRef = useRef<(() => void) | null>(null);
 
   const messagesRef = useRef<ChatMessage[]>([]);
+  const pollCountRef = useRef(0);
   const activeIdRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const initialOpenedRef = useRef(false);
+
+  // Lista de pessoas (nome, naipe, foto): com centenas de pessoas o
+  // JSON dela vira o maior custo do polling, e ela quase nunca muda —
+  // por isso tem o próprio ciclo (5 min + abrir o seletor), separado
+  // do ciclo de 5 s das conversas.
+  const refreshPeople = useCallback(async (): Promise<Person[]> => {
+    try {
+      const data = await fetchJson<{ people: Person[] }>("/api/chat/people");
+      setPeople(data.people);
+      setPeopleError(null);
+      return data.people;
+    } catch (error) {
+      setPeopleError(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível carregar as pessoas.",
+      );
+      return [];
+    }
+  }, []);
+
+  const refreshConversations = useCallback(async (): Promise<ConversationSummary[]> => {
+    try {
+      const data = await fetchJson<{ conversations: ConversationSummary[] }>(
+        "/api/chat/conversations",
+      );
+      setConversations(data.conversations);
+      setConversationsError(null);
+      return data.conversations;
+    } catch (error) {
+      setConversationsError(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível carregar as conversas.",
+      );
+      return [];
+    }
+  }, []);
 
   const refreshLists = useCallback(async () => {
     // Carregamentos independentes: antes era Promise.all, então um erro na
     // lista de conversas descartava também as pessoas já carregadas e a
     // busca de nova conversa aparecia vazia mesmo com gente cadastrada.
-    const [peopleResult, conversationsResult] = await Promise.allSettled([
-      fetchJson<{ people: Person[] }>("/api/chat/people"),
-      fetchJson<{ conversations: ConversationSummary[] }>("/api/chat/conversations"),
+    const [people, conversations] = await Promise.all([
+      refreshPeople(),
+      refreshConversations(),
     ]);
-    let loadedPeople: Person[] = [];
-    if (peopleResult.status === "fulfilled") {
-      loadedPeople = peopleResult.value.people;
-      setPeople(loadedPeople);
-      setPeopleError(null);
-    } else {
-      setPeopleError(
-        peopleResult.reason instanceof Error
-          ? peopleResult.reason.message
-          : "Não foi possível carregar as pessoas.",
-      );
-    }
-    if (conversationsResult.status === "fulfilled") {
-      setConversations(conversationsResult.value.conversations);
-      setConversationsError(null);
-    } else {
-      setConversationsError(
-        conversationsResult.reason instanceof Error
-          ? conversationsResult.reason.message
-          : "Não foi possível carregar as conversas.",
-      );
-    }
-    return {
-      people: loadedPeople,
-      conversations:
-        conversationsResult.status === "fulfilled"
-          ? conversationsResult.value.conversations
-          : [],
-    };
-  }, []);
+    return { people, conversations };
+  }, [refreshPeople, refreshConversations]);
 
   const openConversation = useCallback(
     async (person: Person, knownConversationId?: number) => {
@@ -637,20 +654,32 @@ export default function ChatPanel({
     };
   }, [initialConversationId, initialUserId, openConversation, refreshLists]);
 
-  // Polling: lista a cada 5s e mensagens novas da conversa aberta.
+  // Polling: conversas a cada 5 s e mensagens novas da conversa aberta.
+  // Mensagens: busca incremental (?afterId) a cada ciclo e recarga
+  // completa a cada 12 ciclos (~60 s) para atualizar reações, "lida" e
+  // mensagens apagadas nas mais antigas.
   useEffect(() => {
     const timer = window.setInterval(async () => {
-      // refreshLists não lança: cada lista guarda o próprio erro e o
+      // refreshConversations não lança: guarda o próprio erro e o
       // próximo ciclo tenta de novo sem apagar o que já está na tela.
-      await refreshLists();
+      await refreshConversations();
       const conversationId = activeIdRef.current;
       if (!conversationId) return;
       try {
-        // Recarrega as mais recentes: assim reações, entrega e "lida" de
-        // mensagens antigas também atualizam, não só mensagens novas.
-        const data = await fetchJson<{ messages: ChatMessage[] }>(
-          `/api/chat/conversations/${conversationId}/messages`,
+        pollCountRef.current += 1;
+        const fullReload = pollCountRef.current % FULL_RELOAD_EVERY === 0;
+        const lastId = messagesRef.current.reduce(
+          (acc, message) =>
+            message.id > 0 && !message.pending && !message.failed
+              ? Math.max(acc, message.id)
+              : acc,
+          0,
         );
+        const url =
+          fullReload || lastId === 0
+            ? `/api/chat/conversations/${conversationId}/messages`
+            : `/api/chat/conversations/${conversationId}/messages?afterId=${lastId}`;
+        const data = await fetchJson<{ messages: ChatMessage[] }>(url);
         if (activeIdRef.current !== conversationId) return;
         const previous = messagesRef.current;
         // Mescla com as mensagens otimistas locais: o polling pode trazer
@@ -676,7 +705,15 @@ export default function ChatPanel({
           );
           return !hasTwin;
         });
-        const merged = [...fetched, ...keptLocal];
+        // Incremental: mantém o histórico já carregado e soma só as
+        // novas; na recarga completa, troca tudo (como era antes).
+        const confirmedPrev = previous.filter(
+          (message) => !message.pending && !message.failed && !fetchedIds.has(message.id),
+        );
+        const merged =
+          fullReload || lastId === 0
+            ? [...fetched, ...keptLocal]
+            : [...confirmedPrev, ...fetched, ...keptLocal];
         const signature = (list: ChatMessage[]) =>
           JSON.stringify(
             list.map((message) => [
@@ -706,7 +743,16 @@ export default function ChatPanel({
       }
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refreshLists, currentUserId, markThreadRead]);
+  }, [refreshConversations, currentUserId, markThreadRead]);
+
+  // Pessoas: recarga leve a cada 5 min (a lista só muda com novo
+  // cadastro ou edição de perfil) — ver comentário no polling acima.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refreshPeople();
+    }, PEOPLE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [refreshPeople]);
 
   // Ao voltar para a aba com a conversa aberta, marca o que chegou como lido.
   useEffect(() => {
@@ -1757,7 +1803,7 @@ export default function ChatPanel({
                 <h2 className="min-w-0 font-display text-xl text-lago">Suas conversas</h2>
                 <button
                   type="button"
-                  onClick={() => setPickerOpen(true)}
+                  onClick={() => { setPickerOpen(true); void refreshPeople(); }}
                   className="shrink-0 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition hover:-translate-y-0.5"
                 >
                   + Nova conversa
@@ -1872,7 +1918,7 @@ export default function ChatPanel({
                 {!search.trim() && (
                   <button
                     type="button"
-                    onClick={() => setPickerOpen(true)}
+                    onClick={() => { setPickerOpen(true); void refreshPeople(); }}
                     className="mt-3 max-w-full rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white"
                   >
                     + Nova conversa
@@ -3474,12 +3520,14 @@ export default function ChatPanel({
       )}
 
       {creatorFile && (
-        <StickerCreator
-          file={creatorFile}
-          onClose={() => setCreatorFile(null)}
-          onSave={(blob, stickerName) => handleCreatedSticker(blob, stickerName, false)}
-          onSend={(blob, stickerName) => handleCreatedSticker(blob, stickerName, true)}
-        />
+        <Suspense fallback={null}>
+          <StickerCreator
+            file={creatorFile}
+            onClose={() => setCreatorFile(null)}
+            onSave={(blob, stickerName) => handleCreatedSticker(blob, stickerName, false)}
+            onSend={(blob, stickerName) => handleCreatedSticker(blob, stickerName, true)}
+          />
+        </Suspense>
       )}
 
     </div>

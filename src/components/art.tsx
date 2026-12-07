@@ -92,7 +92,7 @@ export function LogoMark({ className = "", wing: _wing }: { className?: string; 
   return (
     <span
       className={`block shrink-0 ${className}`}
-      style={brandMask("symbol-mask.svg")}
+      style={brandMask("symbol-winged-trident-mask.svg")}
       aria-hidden="true"
     />
   );

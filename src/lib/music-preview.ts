@@ -103,7 +103,7 @@ async function loadPreviewSample(ctx: AudioContext, voice: Voice, slotId: string
   if (existing) return existing;
   const pending = (async () => {
     try {
-      const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "no-store" });
+      const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
       if (!response.ok) return null;
       const bytes = await response.arrayBuffer();
       return await ctx.decodeAudioData(bytes.slice(0));

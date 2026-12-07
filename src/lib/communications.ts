@@ -4,6 +4,7 @@ import {
   asc,
   count,
   desc,
+  max,
   eq,
   gt,
   inArray,
@@ -660,13 +661,17 @@ export async function listConversations(userId: number): Promise<ConversationSum
     row.userLowId === userId ? row.userHighId : row.userLowId,
   );
 
-  const [peopleRows, messageRows, unreadRows] = await Promise.all([
+  // Antes: buscava TODAS as mensagens de TODAS as conversas (sem
+  // limite) só para ficar com a última de cada uma — o custo no banco
+  // crescia com o histórico inteiro a cada polling de 5 s. Agora:
+  // 1º o maior id por conversa, depois só essas linhas.
+  const [peopleRows, latestIdRows, unreadRows] = await Promise.all([
     db.select(personColumns).from(users).where(inArray(users.id, otherIds)),
     db
-      .select()
+      .select({ conversationId: chatMessages.conversationId, maxId: max(chatMessages.id) })
       .from(chatMessages)
       .where(inArray(chatMessages.conversationId, conversationIds))
-      .orderBy(desc(chatMessages.id)),
+      .groupBy(chatMessages.conversationId),
     db
       .select({ conversationId: chatMessages.conversationId, total: count() })
       .from(chatMessages)
@@ -679,6 +684,14 @@ export async function listConversations(userId: number): Promise<ConversationSum
       )
       .groupBy(chatMessages.conversationId),
   ]);
+
+  const latestIds = latestIdRows
+    .map((row) => row.maxId)
+    .filter((id): id is number => typeof id === "number");
+  const messageRows =
+    latestIds.length > 0
+      ? await db.select().from(chatMessages).where(inArray(chatMessages.id, latestIds))
+      : [];
 
   const peopleById = new Map(peopleRows.map((row) => [row.id, toPublicPerson(row)]));
   const lastRows: MessageRow[] = [];
