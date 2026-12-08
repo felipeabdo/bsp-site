@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CloseIcon, MicIcon, VideoRecordIcon } from "@/components/BspIcons";
+import { CloseIcon, MicIcon, TridentIcon, VideoRecordIcon } from "@/components/BspIcons";
 import {
   JITSI_DOMAIN,
   JITSI_SCRIPT_URL,
@@ -28,7 +28,11 @@ import {
  * vai do aparelho de cada participante para os servidores do Jitsi e de lá
  * para os outros — nunca passa pelo servidor do bloco. O modal só orquestra:
  * entra na sala, mostra quem está dentro, liga/desliga microfone e câmera
- * (os mesmos botões existem na barra do próprio Jitsi) e sai da chamada.
+ * e sai da chamada. A interface do Jitsi fica escondida por configuração
+ * (sem barra de ferramentas, sem marcas d'água, sem tela de "entrar pelo
+ * aplicativo", sem avisos em inglês): o que a pessoa vê é só a barra do
+ * site, no topo, e os vídeos dos participantes. Por baixo continua sendo
+ * o Jitsi — só a cara é do bloco.
  *
  * Aviso honesto: a chamada NÃO é cifrada de ponta a ponta como as mensagens
  * do chat. O Jitsi transporta a mídia com TLS, mas o servidor dele faz o
@@ -126,7 +130,7 @@ function loadJitsiScript(): Promise<void> {
         jitsiScriptPromise = null;
         reject(
           new Error(
-            "Não foi possível carregar o Jitsi Meet. Verifique a internet e tente de novo.",
+            "Não foi possível carregar a chamada de vídeo. Verifique a internet e tente de novo.",
           ),
         );
       };
@@ -171,7 +175,7 @@ function describeJitsiError(event: JitsiErrorOccurredEvent): string {
   if ((event.error?.type ?? "") === "CONNECTION") {
     return "Não consegui falar com o servidor da chamada. Veja se a internet está funcionando e tente de novo.";
   }
-  return "O Jitsi não conseguiu entrar na sala. Tente de novo ou entre pelo link direto.";
+  return "A chamada não conseguiu entrar na sala. Tente de novo ou entre pelo link direto.";
 }
 
 /** Aparelho de mídia listado para os seletores da prévia. */
@@ -682,7 +686,7 @@ export default function VideoCallModal({
       !navigator.mediaDevices?.getUserMedia
     ) {
       setPreviewError(
-        "Este navegador não permite usar a câmera e o microfone aqui dentro. Dá para entrar direto no Jitsi pelo link abaixo.",
+        "Este navegador não permite usar a câmera e o microfone aqui dentro. Dá para entrar direto pelo link abaixo.",
       );
       setPreviewStarting(false);
       return;
@@ -840,11 +844,49 @@ export default function VideoCallModal({
           prejoinConfig: { enabled: false },
           startWithAudioMuted: chosen.audioMuted || chosen.audioOnly,
           startWithVideoMuted: chosen.videoMuted || chosen.audioOnly,
+          // Entrar sempre direto no navegador, sem a tela "Join in app /
+          // Join in browser": a chave antiga `disableDeepLinking` está
+          // DEPRECADA no Jitsi atual (o próprio código-fonte diz "Use
+          // deeplinking.disabled instead") e o servidor a ignora — por
+          // isso a tela aparecia mesmo com ela ligada. A chave certa é
+          // `deeplinking.disabled`. A antiga fica também, por
+          // compatibilidade com versões mais velhas.
           disableDeepLinking: true,
+          deeplinking: { disabled: true },
+          // Sem a barra de ferramentas do Jitsi: microfone, câmera,
+          // gravar e sair ficam na barra do site, no topo do modal.
+          // A lista vazia é a forma documentada de esconder a barra.
+          toolbarButtons: [],
+          // Sem convites, assunto da sala, cronômetro, perfil nem bate-papo
+          // do Jitsi (o bate-papo é a própria conversa do site) e sem o
+          // menu de clique com o botão direito nos vídeos.
+          disableInviteFunctions: true,
+          hideConferenceSubject: true,
+          hideConferenceTimer: true,
+          disableProfile: true,
+          disableChat: true,
+          remoteVideoMenu: { disabled: true },
         },
         interfaceConfigOverwrite: {
+          // Sem marcas d'água: nem o logo do Jitsi nem a marca do
+          // servidor (o logo "fairmeeting" que aparecia no canto do vídeo).
           SHOW_JITSI_WATERMARK: false,
           SHOW_WATERMARK_FOR_GUESTS: false,
+          SHOW_BRAND_WATERMARK: false,
+          // Sem a promoção do aplicativo no celular nem o cabeçalho
+          // "convide mais pessoas" quando se está sozinho na sala.
+          MOBILE_APP_PROMO: false,
+          HIDE_INVITE_MORE_HEADER: true,
+          SHOW_CHROME_EXTENSION_BANNER: false,
+          // Sem avisos de "fulano entrou/saiu", status de presença, selo
+          // de qualidade do vídeo nem "Powered by" do Jitsi.
+          DISABLE_JOIN_LEAVE_NOTIFICATIONS: true,
+          DISABLE_PRESENCE_STATUS: true,
+          VIDEO_QUALITY_LABEL_DISABLED: true,
+          SHOW_POWERED_BY: false,
+          // Legado (a barra hoje é `toolbarButtons` no config): sem
+          // botões do Jitsi, por compatibilidade com versões mais velhas.
+          TOOLBAR_BUTTONS: [],
         },
       });
       apiRef.current = api;
@@ -923,7 +965,7 @@ export default function VideoCallModal({
       api.addListener("recordingStatusChanged", (event: RecordingStatusEvent) => {
         if (event.error) {
           setRecordingError(
-            "O Jitsi não conseguiu gravar. Tente de novo ou use a gravação só da sua voz e imagem.",
+            "Não foi possível gravar. Tente de novo ou use a gravação só da sua voz e imagem.",
           );
           setRecordingStarting(false);
           return;
@@ -960,12 +1002,12 @@ export default function VideoCallModal({
       // sem vídeo ou sem áudio — vira aviso, não tela de erro.
       api.addListener("cameraError", () => {
         setJoinWarning(
-          "O Jitsi não conseguiu usar a câmera neste aparelho — você continua na chamada sem vídeo. Dá para tentar ligar a câmera pela barra do Jitsi.",
+          "A chamada não conseguiu usar a câmera neste aparelho — você continua na chamada sem vídeo. Dá para tentar ligar a câmera pelo botão Câmera acima.",
         );
       });
       api.addListener("micError", () => {
         setJoinWarning(
-          "O Jitsi não conseguiu usar o microfone neste aparelho — os outros não vão te ouvir. Veja se o navegador permitiu o microfone.",
+          "A chamada não conseguiu usar o microfone neste aparelho — os outros não vão te ouvir. Veja se o navegador permitiu o microfone.",
         );
       });
       // Saiu pelo botão de desligar do Jitsi ou a sala fechou.
@@ -1222,7 +1264,7 @@ export default function VideoCallModal({
       } catch {
         setRecordingStarting(false);
         setRecordingError(
-          "O Jitsi não aceitou começar a gravação. Tente de novo ou use a gravação só da sua voz e imagem.",
+          "Não foi possível começar a gravação. Tente de novo ou use a gravação só da sua voz e imagem.",
         );
       }
       return;
@@ -1273,7 +1315,7 @@ export default function VideoCallModal({
           </span>
           <span className="block truncate text-xs font-semibold text-white/60">
             {stage === "ready"
-              ? `${participantCount} ${participantCount === 1 ? "pessoa" : "pessoas"} na chamada · Jitsi Meet (gratuito)`
+              ? `${participantCount} ${participantCount === 1 ? "pessoa" : "pessoas"} na chamada`
               : stage === "error"
                 ? "Não foi possível entrar na sala"
                 : stage === "lobby"
@@ -1330,7 +1372,7 @@ export default function VideoCallModal({
               ? "Parar a gravação"
               : canJitsiRecord
                 ? "Gravar a reunião (o vídeo fica no seu computador)"
-                : "Gravar só a minha voz e imagem (o Jitsi não grava no celular)"
+                : "Gravar só a minha voz e imagem (a gravação da reunião inteira não funciona no celular)"
           }
           className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             isRecording
@@ -1373,6 +1415,32 @@ export default function VideoCallModal({
 
       <div className="relative min-h-0 flex-1">
         <div ref={containerRef} className="h-full w-full" />
+        {(stage === "joining" || stage === "ready") && (
+          // Selo do bloco por cima do canto do vídeo: a marca d'água do
+          // servidor (o logo "fairmeeting") continua aparecendo mesmo com
+          // SHOW_BRAND_WATERMARK e SHOW_JITSI_WATERMARK desligados, então
+          // o selo cobre aquele canto com a nossa identidade — e de quebra
+          // a chamada passa a ter a cara do bloco. O selo é alto de
+          // propósito (cobre do topo do vídeo até embaixo da marca): no
+          // computador a marca fica mais em cima, no celular ela desce
+          // uns 30 px por causa da fileira de miniaturas no topo. Não
+          // rouba clique (pointer-events-none) nem aparece no lobby ou
+          // no erro.
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2 top-9 z-10 flex h-16 items-center gap-2 rounded-2xl border border-white/10 bg-[#0A1F2D] px-3 shadow-lg"
+          >
+            <TridentIcon className="h-6 w-6 shrink-0 text-[#F9834E]" />
+            <span className="leading-tight">
+              <span className="block text-xs font-extrabold tracking-wide text-[#F2EFE3]">
+                Bloco Santo Pecado
+              </span>
+              <span className="block text-[10px] font-semibold text-white/60">
+                desde 2013
+              </span>
+            </span>
+          </div>
+        )}
         {stage === "lobby" && (
           <div className="absolute inset-0 overflow-y-auto bg-[#0A1F2D] px-4 py-6">
             <div className="mx-auto flex w-full max-w-lg flex-col gap-4">
@@ -1547,7 +1615,7 @@ export default function VideoCallModal({
           </div>
         )}
         {stage === "joining" && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-3 pt-3">
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-3 pt-28">
             <p className="rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
               Entrando na chamada de vídeo…
             </p>
@@ -1561,7 +1629,7 @@ export default function VideoCallModal({
           </div>
         )}
         {stage === "ready" && participantCount === 1 && (
-          <p className="pointer-events-none absolute inset-x-0 top-0 mx-auto mt-3 w-fit max-w-[calc(100%-2rem)] rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
+          <p className="pointer-events-none absolute inset-x-0 top-0 mx-auto mt-28 w-fit max-w-[calc(100%-2rem)] rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
             Você está na sala — esperando a outra pessoa entrar…
           </p>
         )}
@@ -1595,7 +1663,7 @@ export default function VideoCallModal({
                   rel="noreferrer"
                   className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
                 >
-                  Abrir no Jitsi
+                  Abrir em outra aba
                 </a>
               </div>
             )}
@@ -1606,8 +1674,8 @@ export default function VideoCallModal({
             <p className="max-w-md text-sm font-bold text-[#F2EFE3]">{error}</p>
             <p className="max-w-md text-xs font-semibold text-white/60">
               A sala continua valendo para os outros participantes. Se o vídeo embutido não
-              abrir (por exemplo, bloqueio do navegador), dá para entrar pelo link direto do
-              Jitsi — no celular, se o navegador nem pedir a permissão, o link direto resolve.
+              abrir (por exemplo, bloqueio do navegador), dá para entrar pelo link direto —
+              no celular, se o navegador nem pedir a permissão, o link direto resolve.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
@@ -1623,7 +1691,7 @@ export default function VideoCallModal({
                 rel="noreferrer"
                 className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
               >
-                Abrir no Jitsi
+                Abrir em outra aba
               </a>
               <button
                 type="button"
@@ -1644,17 +1712,17 @@ export default function VideoCallModal({
               </p>
               {consentFor === "jitsi" ? (
                 <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
-                  O vídeo de todos é gravado no seu computador pelo Jitsi e
+                  O vídeo de todos é gravado no seu computador e
                   salvo na sua pasta Downloads quando a gravação parar. Todos
                   na chamada verão o aviso de gravação. Nada vai para o
                   servidor do bloco.
                 </p>
               ) : (
                 <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
-                  O Jitsi não grava no celular, então esta gravação tem só
-                  você — sua voz e imagem, neste aparelho. Os outros
-                  participantes não aparecem no vídeo. Ao sair da chamada,
-                  você baixa ou descarta.
+                  A gravação da reunião inteira não funciona no celular,
+                  então esta gravação tem só você — sua voz e imagem, neste
+                  aparelho. Os outros participantes não aparecem no vídeo.
+                  Ao sair da chamada, você baixa ou descarta.
                 </p>
               )}
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">

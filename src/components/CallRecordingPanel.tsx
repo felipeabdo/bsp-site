@@ -362,7 +362,7 @@ export default function CallRecordingPanel({
           <span className="block truncate text-xs font-semibold text-white/60">
             {formatDurationMs(ended.durationMs)} ·{" "}
             {ended.source === "jitsi"
-              ? "gravada pelo Jitsi no computador"
+              ? "gravada no computador"
               : ended.source === "self"
                 ? "só a sua voz e imagem"
                 : "sem gravação"}
@@ -413,9 +413,9 @@ export default function CallRecordingPanel({
                 {ended.source === "self" && (
                   <p className="mt-1 text-sm font-semibold leading-relaxed text-white/75">
                     Esta gravação tem só você (voz e imagem do seu aparelho) —
-                    o Jitsi não grava no celular, então os outros participantes
-                    não aparecem nela. Baixe agora ou descarte: se fechar sem
-                    baixar, o vídeo some.
+                    a gravação da reunião inteira não funciona no celular,
+                    então os outros participantes não aparecem nela. Baixe
+                    agora ou descarte: se fechar sem baixar, o vídeo some.
                   </p>
                 )}
                 {ended.source === null && (
@@ -501,7 +501,7 @@ export default function CallRecordingPanel({
                     acabarem, o site usa sozinho a Groq (reserva gratuita,
                     com limite diário que renova) e avisa aqui qual serviço
                     foi usado. Sem a AssemblyAI, quem separa as falas é a
-                    linha do tempo da chamada — o Jitsi registra quem
+                    linha do tempo da chamada — a chamada registra quem
                     estava falando em cada momento — combinada com a voz
                     de quem gravou. Os nomes já vêm atribuídos
                     automaticamente e dá para corrigir tocando no nome.
@@ -518,7 +518,7 @@ export default function CallRecordingPanel({
                         vai usar a Groq (reserva gratuita, limite diário que
                         renova). A Groq não separa quem fala — os nomes são
                         identificados pela linha do tempo da chamada (quem
-                        estava falando em cada momento, segundo o Jitsi) e
+                        estava falando em cada momento, segundo a chamada) e
                         pela voz de quem gravou.
                       </p>
                     )}
@@ -545,7 +545,7 @@ export default function CallRecordingPanel({
                           {transcript.providerNote ? ` ${transcript.providerNote}` : ""}
                           {!transcript.diarization &&
                             (transcript.autoAttribution?.method === "linha-do-tempo"
-                              ? " A Groq não separa quem fala — os nomes acima foram identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo o Jitsi)."
+                              ? " A Groq não separa quem fala — os nomes acima foram identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo a chamada)."
                               : transcript.autoAttribution?.method === "voz"
                                 ? " A Groq não separa quem fala — os nomes acima foram identificados pela voz de quem gravou."
                                 : " A Groq não separa quem fala — confira os nomes acima.")}
@@ -557,7 +557,7 @@ export default function CallRecordingPanel({
                           {transcript.diarization
                             ? "AssemblyAI (diarização automática)"
                             : transcript.autoAttribution.method === "linha-do-tempo"
-                              ? "linha do tempo da chamada (Jitsi — gratuito e sem limite de créditos)"
+                              ? "linha do tempo da chamada (gratuito e sem limite de créditos)"
                               : transcript.autoAttribution.method === "voz"
                                 ? "voz de quem gravou"
                                 : transcript.autoAttribution.method === "so-voce"

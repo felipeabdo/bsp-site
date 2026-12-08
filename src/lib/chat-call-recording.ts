@@ -211,10 +211,10 @@ export function jitsiRecordingBlockReason(): string | null {
   if (typeof navigator === "undefined") return "Gravação indisponível.";
   const ua = navigator.userAgent || "";
   if (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) {
-    return "O Jitsi não grava no celular: a gravação local dele só funciona em navegador de computador (Chrome ou Edge).";
+    return "A gravação da reunião inteira não funciona no celular: ela só funciona em navegador de computador (Chrome ou Edge).";
   }
   if (/Firefox|FxiOS/i.test(ua) || !/Chrome|Chromium|Edg\//i.test(ua)) {
-    return "A gravação local do Jitsi só funciona no Chrome ou Edge de computador. Neste navegador, dá para gravar só a sua voz e imagem.";
+    return "A gravação da reunião inteira só funciona no Chrome ou Edge de computador. Neste navegador, dá para gravar só a sua voz e imagem.";
   }
   if (typeof MediaRecorder === "undefined") {
     return "Este navegador não permite gravar.";
@@ -445,7 +445,7 @@ export async function audioToWavChunks(
     decoded = await audioContext.decodeAudioData(await audio.arrayBuffer());
   } catch {
     throw new Error(
-      "Não consegui ler o áudio deste arquivo neste navegador. Se for o vídeo do Jitsi, tente abrir no Chrome de computador.",
+      "Não consegui ler o áudio deste arquivo neste navegador. Se for o vídeo da gravação da reunião, tente abrir no Chrome de computador.",
     );
   } finally {
     await audioContext.close().catch(() => undefined);
@@ -804,8 +804,8 @@ export function attributeSpeakers(
       const method: "voz" | "linha-do-tempo" = usedTimeline ? "linha-do-tempo" : "voz";
       const note = usedTimeline
         ? byVoice > 0
-          ? `Nomes identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo o Jitsi) e confirmados pela voz de quem gravou${unresolved > 0 ? `; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão` : "."}`
-          : `Nomes identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo o Jitsi)${unresolved > 0 ? `; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão` : "."}`
+          ? `Nomes identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo a chamada) e confirmados pela voz de quem gravou${unresolved > 0 ? `; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão` : "."}`
+          : `Nomes identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo a chamada)${unresolved > 0 ? `; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão` : "."}`
         : unresolved > 0
           ? `Nomes identificados pela voz de quem gravou; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão.`
           : others.length === 1
