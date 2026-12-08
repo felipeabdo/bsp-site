@@ -2604,8 +2604,9 @@ export default function VideoCallModal({
       className="fixed inset-0 z-[90] flex flex-col bg-[#0A1F2D] text-[#F2EFE3]"
     >
       <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2 sm:px-4">
-        <VideoRecordIcon className="h-6 w-6 shrink-0 text-[#F9834E]" />
-        <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 grow basis-full items-center gap-2 sm:basis-0">
+          <VideoRecordIcon className="h-6 w-6 shrink-0 text-[#F9834E]" />
+          <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-extrabold sm:text-base">
             Chamada de vídeo · {title}
           </span>
@@ -2617,6 +2618,7 @@ export default function VideoCallModal({
                 : stage === "lobby"
                   ? "Confira sua câmera e som antes de entrar"
                   : "Entrando na chamada…"}
+          </span>
           </span>
         </span>
         {isRecording && (
@@ -2632,7 +2634,7 @@ export default function VideoCallModal({
           aria-label={audioMuted ? "Ligar o microfone" : "Desligar o microfone"}
           aria-pressed={audioMuted}
           title={audioMuted ? "Ligar o microfone" : "Desligar o microfone"}
-          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+          className={`flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             audioMuted
               ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
               : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
@@ -2648,7 +2650,7 @@ export default function VideoCallModal({
           aria-label={videoMuted ? "Ligar a câmera" : "Desligar a câmera"}
           aria-pressed={videoMuted}
           title={videoMuted ? "Ligar a câmera" : "Desligar a câmera"}
-          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+          className={`flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             videoMuted
               ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
               : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
@@ -2672,7 +2674,7 @@ export default function VideoCallModal({
               ? "Parar de compartilhar a tela"
               : "Compartilhar a tela (a tela aparece para todos; no celular, o navegador quase nunca permite)"
           }
-          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+          className={`flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             isSharingLocal
               ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
               : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
@@ -2694,7 +2696,7 @@ export default function VideoCallModal({
               ? "Abaixar a mão"
               : "Levantar a mão para pedir para falar (todos veem, na ordem da fila)"
           }
-          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+          className={`flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             handRaised
               ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
               : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
@@ -2718,7 +2720,7 @@ export default function VideoCallModal({
                 ? "Gravar a reunião (o vídeo fica no seu computador)"
                 : "Gravar só a minha voz e imagem (a gravação da reunião inteira não funciona no celular)"
           }
-          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+          className={`flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             isRecording
               ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
               : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
@@ -2739,7 +2741,7 @@ export default function VideoCallModal({
           aria-label={`Participantes e fila para falar (${participantCount} ${participantCount === 1 ? "pessoa" : "pessoas"})`}
           aria-pressed={drawerOpen}
           title="Participantes, fila para falar e controles do moderador"
-          className={`relative flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+          className={`relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             drawerOpen
               ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
               : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
@@ -2762,10 +2764,10 @@ export default function VideoCallModal({
           disabled={leaving}
           aria-label="Sair da chamada de vídeo e voltar para a conversa"
           title="Sair da chamada"
-          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#F9834E] px-4 text-sm font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5 disabled:opacity-50"
+          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#F9834E] px-3 text-sm font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5 disabled:opacity-50 sm:h-11 sm:px-4"
         >
           <CloseIcon className="h-5 w-5" />
-          {leaving ? "Saindo…" : "Sair da chamada"}
+          <span className="hidden sm:inline">{leaving ? "Saindo…" : "Sair da chamada"}</span>
         </button>
       </header>
 
