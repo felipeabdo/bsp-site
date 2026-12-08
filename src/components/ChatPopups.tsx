@@ -11,6 +11,14 @@
  * - Já começa minimizada: só uma barrinha com foto/nome e quantas novas.
  * - Expandida, mostra as mensagens novas e dá para responder ali mesmo
  *   (com cifra, checks e tudo — o mesmo envio de Conversas).
+ * - A expandida tem o mesmo compositor da conversa: emojis, figurinhas
+ *   (do bloco, as suas, favoritas e do Giphy) e envio de foto/vídeo, com
+ *   cifra quando a conversa tem chave — igual ao painel de Conversas.
+ *   Criar figurinha e sincronizar continuam só na conversa completa.
+ * - Quando o convite é uma chamada de vídeo, a bolha tem "Atender" (e a
+ *   barrinha minimizada também, quando a chamada está ao vivo): abre o
+ *   mesmo modal de vídeo da conversa, por cima da tela em que a pessoa
+ *   estava — sem navegar. Sair da chamada volta para a mesma tela.
  * - Várias pessoas ao mesmo tempo empilham lado a lado (até 3 no desktop;
  *   no celular só a mais recente vira uma barrinha embaixo).
  * - Fechar (×) ou responder marca a conversa como lida, como abrir a
@@ -24,11 +32,12 @@
  * no fechar/responder, nunca por este polling.
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   decryptBytes,
   decryptText,
+  encryptBytes,
   encryptText,
   importConversationKey,
   isCiphertextPayload,
@@ -47,14 +56,46 @@ import {
   getStoredConversationKey,
   putCachedAttachmentBlob,
 } from "@/lib/chat-local-store";
-import { bspStickerById } from "@/lib/stickers";
+import { BSP_STICKERS, bspStickerById, type BspSticker } from "@/lib/stickers";
+// Figurinhas favoritas: só neste aparelho (localStorage), como no painel.
+import {
+  favoriteKeyForBsp,
+  favoriteKeyForPersonal,
+  isFavoriteKey,
+  listFavorites,
+  toggleFavoriteKey,
+  type FavoriteEntry,
+} from "@/lib/sticker-favorites";
+// Figurinhas pessoais: biblioteca no aparelho (IndexedDB), como no painel.
+import {
+  getPersonalStickerBlob,
+  listPersonalStickers,
+  personalStickerNameFromFile,
+  validateStickerFile,
+  type PersonalSticker,
+} from "@/lib/personal-stickers";
+// Giphy: o cliente fala só com a rota do próprio site; a chave fica no
+// servidor (GIPHY_API_KEY) e nunca vem para o navegador.
+import { searchGiphy, type GiphyStickerResult } from "@/lib/giphy";
+// Emojis e conferência de arquivo: a mesma lista e as mesmas regras da
+// conversa completa.
+import { EMOJI_CATEGORIES } from "@/lib/emoji";
+import { baseMimeType, checkFileMagic } from "@/lib/chat-files";
 // Chamada de vídeo: o convite é um JSON no corpo da mensagem — a janelinha
 // mostra o rótulo ("Chamada de vídeo") no lugar, nunca o JSON cru.
-import { ChevronDownIcon, PlayIcon } from "@/components/BspIcons";
+import { ChevronDownIcon, PlayIcon, SmileIcon, VideoRecordIcon } from "@/components/BspIcons";
 import { previewIconKind, PreviewLabel } from "@/components/ChatPreview";
-import { displayPreviewText } from "@/lib/chat-video-calls";
+import {
+  displayPreviewText,
+  parseVideoCallInvite,
+  type ActiveVideoCall,
+  type VideoCallInvite,
+} from "@/lib/chat-video-calls";
 
 const POLL_MS = 5000;
+/** Limites de envio de arquivo, iguais aos da conversa completa. */
+const POPUP_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+const POPUP_VIDEO_MAX_BYTES = 15 * 1024 * 1024;
 /** Quantas janelinhas cabem lado a lado no desktop (o resto vira "+N"). */
 const MAX_DESKTOP_POPUPS = 3;
 /** Quantas mensagens novas cada janelinha mostra quando expandida. */
@@ -102,6 +143,8 @@ type PopupMessage = {
   text: string;
   /** URL do blob decifrado (foto/vídeo), quando já resolvida. */
   mediaUrl?: string | null;
+  /** Convite de chamada de vídeo, quando o texto é um (null nas outras). */
+  invite?: VideoCallInvite | null;
 };
 
 type PopupConversation = {
@@ -129,6 +172,27 @@ type PopupState = {
   /** Menção com @ em curso no grupo (posição + consulta) e o destaque do teclado. */
   mention: { start: number; query: string } | null;
   mentionIndex: number;
+  /** Chamada de vídeo ao vivo nesta conversa (id do servidor; undefined
+      enquanto não conferido, null quando conferido e sem chamada ativa). */
+  activeCallId: number | null | undefined;
+  /** Compositor: painéis de emoji/figurinha abertos e a busca de cada um. */
+  emojiOpen: boolean;
+  emojiSearch: string;
+  stickerOpen: boolean;
+  stickerTab: "bloco" | "minhas" | "favoritas" | "giphy";
+  stickerSearch: string;
+  /** Giphy: busca em português, com prévia animada e envio como figurinha. */
+  giphyQuery: string;
+  giphyResults: GiphyStickerResult[];
+  giphyLoading: boolean;
+  giphyError: string | null;
+  giphyLoaded: boolean;
+  giphyConfigured: boolean | null;
+  giphyHasMore: boolean;
+  giphySendingId: string | null;
+  /** Envio de arquivo em andamento (foto/vídeo/figurinha), com progresso. */
+  uploading: boolean;
+  uploadProgress: number | null;
 };
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -232,6 +296,54 @@ function PopupAvatar({ conv }: { conv: PopupConversation }) {
   );
 }
 
+/** Uma figurinha na grade do painel: tocar envia, a ☆ favorita. */
+function PopupStickerCell({
+  imgSrc,
+  name,
+  favorited,
+  disabled,
+  onSend,
+  onToggleFavorite,
+}: {
+  imgSrc: string;
+  name: string;
+  favorited: boolean;
+  disabled: boolean;
+  onSend: () => void;
+  onToggleFavorite: () => void;
+}) {
+  return (
+    <div className="relative flex flex-col items-center gap-1 rounded-2xl p-1.5 transition hover:bg-sol-100">
+      <button
+        type="button"
+        title={name}
+        aria-label={`Enviar figurinha ${name}`}
+        disabled={disabled}
+        onClick={onSend}
+        className="flex min-w-0 flex-col items-center gap-1 disabled:opacity-50"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={imgSrc} alt="" className="h-14 w-14 object-contain" loading="lazy" />
+        <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
+          {name}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onToggleFavorite}
+        aria-label={favorited ? `Tirar ${name} das favoritas` : `Favoritar ${name}`}
+        aria-pressed={favorited}
+        title={favorited ? "Tirar das favoritas" : "Favoritar"}
+        className={`absolute right-0.5 top-0.5 flex h-6 w-6 items-center justify-center rounded-full text-base leading-none ${
+          favorited ? "text-sol" : "text-tinta/40 hover:text-sol"
+        }`}
+      >
+        {favorited ? "★" : "☆"}
+      </button>
+    </div>
+  );
+}
+
 export default function ChatPopups() {
   const [meId, setMeId] = useState<number | null>(null);
   const [popups, setPopups] = useState<PopupState[]>([]);
@@ -240,6 +352,13 @@ export default function ChatPopups() {
   const convKeysRef = useRef(new Map<number, CryptoKey>());
   const mediaUrlsRef = useRef(new Map<number, string>());
   const busyRef = useRef(false);
+  /** Figurinhas favoritas e pessoais: do aparelho, não da conversa. */
+  const [favorites, setFavorites] = useState<FavoriteEntry[]>(() => listFavorites());
+  const [personalStickers, setPersonalStickers] = useState<PersonalSticker[]>([]);
+  const [personalUrls, setPersonalUrls] = useState<Record<string, string>>({});
+  const [personalLoading, setPersonalLoading] = useState(false);
+  /** Input de arquivo de cada janelinha expandida (um por conversa). */
+  const fileInputRefs = useRef(new Map<number, HTMLInputElement | null>());
 
   const updatePopups = useCallback((fn: (current: PopupState[]) => PopupState[]) => {
     const next = fn(popupsRef.current);
@@ -267,11 +386,20 @@ export default function ChatPopups() {
       if (view.deletedAt) return { ...view, text: "Mensagem apagada" };
       if (view.kind === "text") {
         if (!view.encrypted || !isCiphertextPayload(view.body)) {
-          return { ...view, text: displayPreviewText(view.body) };
+          return {
+            ...view,
+            text: displayPreviewText(view.body),
+            invite: parseVideoCallInvite(view.body),
+          };
         }
         if (!key) return { ...view, text: "Mensagem criptografada" };
         try {
-          return { ...view, text: displayPreviewText(await decryptText(key, view.body)) };
+          const plain = await decryptText(key, view.body);
+          return {
+            ...view,
+            text: displayPreviewText(plain),
+            invite: parseVideoCallInvite(plain),
+          };
         } catch {
           return { ...view, text: "Mensagem criptografada" };
         }
@@ -420,12 +548,38 @@ export default function ChatPopups() {
             }
             // A mais recente primeiro (empilha da direita para a esquerda).
             return [
-              { conv, messages, lastSeenId, minimized: true, pinned: false, draft: "", sending: false, error: null, mention: null, mentionIndex: 0 },
+              { conv, messages, lastSeenId, minimized: true, pinned: false, draft: "", sending: false, error: null, mention: null, mentionIndex: 0, activeCallId: undefined, emojiOpen: false, emojiSearch: "", stickerOpen: false, stickerTab: "bloco", stickerSearch: "", giphyQuery: "", giphyResults: [], giphyLoading: false, giphyError: null, giphyLoaded: false, giphyConfigured: null, giphyHasMore: false, giphySendingId: null, uploading: false, uploadProgress: null },
               ...current,
             ];
           });
         } catch {
           // Uma conversa com erro não some com as outras janelinhas.
+        }
+      }
+      // Convite de chamada na janelinha: confere se a chamada ainda está
+      // ativa no servidor, para o botão "Atender" só aparecer enquanto dá
+      // para entrar — convite de chamada encerrada mostra "encerrada".
+      for (const popup of popupsRef.current) {
+        const invite = [...popup.messages]
+          .reverse()
+          .find((message) => message.invite)?.invite;
+        if (!invite) continue;
+        try {
+          const data = await fetchJson<{ call: ActiveVideoCall | null }>(
+            `/api/chat/calls?conversationId=${popup.conv.id}`,
+          );
+          const activeId = data.call?.id ?? null;
+          if (activeId !== popup.activeCallId) {
+            updatePopups((current) =>
+              current.map((item) =>
+                item.conv.id === popup.conv.id
+                  ? { ...item, activeCallId: activeId }
+                  : item,
+              ),
+            );
+          }
+        } catch {
+          // Sem a conferência, vale o último estado conhecido.
         }
       }
     } catch {
@@ -442,14 +596,31 @@ export default function ChatPopups() {
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
+    // O hospedeiro da chamada não conseguiu entrar: o erro aparece na
+    // janelinha de onde a pessoa tocou em "Atender".
+    const onCallFailed = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ conversationId: number; message: string }>
+      ).detail;
+      if (!detail) return;
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === detail.conversationId
+            ? { ...item, error: detail.message }
+            : item,
+        ),
+      );
+    };
     window.addEventListener("bsp:chat-changed", onChanged);
+    window.addEventListener("bsp:video-call-failed", onCallFailed);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("bsp:chat-changed", onChanged);
+      window.removeEventListener("bsp:video-call-failed", onCallFailed);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh]);
+  }, [refresh, updatePopups]);
 
   const markRead = useCallback(async (conversationId: number) => {
     try {
@@ -608,6 +779,546 @@ export default function ChatPopups() {
     [updatePopups],
   );
 
+  /** Fecha os painéis de emoji/figurinha de uma janelinha. */
+  const closePopupPanels = useCallback(
+    (conversationId: number) => {
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, emojiOpen: false, stickerOpen: false }
+            : item,
+        ),
+      );
+    },
+    [updatePopups],
+  );
+
+  /**
+   * Atender a chamada de vídeo da janelinha: confere na hora se a chamada
+   * do convite ainda está ativa (se acabou, mostra "encerrada" em vez de
+   * abrir uma chamada nova e tocar para todo mundo de novo) e pede ao
+   * hospedeiro global para abrir o mesmo modal da conversa — por cima da
+   * tela em que a pessoa estava, sem navegar. Fechar o modal volta para
+   * a mesma tela; a janelinha continua onde estava.
+   */
+  const answerCall = useCallback(
+    async (conversationId: number, invite: VideoCallInvite) => {
+      try {
+        const data = await fetchJson<{ call: ActiveVideoCall | null }>(
+          `/api/chat/calls?conversationId=${conversationId}`,
+        );
+        if (!data.call || data.call.id !== invite.callId) {
+          updatePopups((current) =>
+            current.map((item) =>
+              item.conv.id === conversationId
+                ? { ...item, activeCallId: null, error: "A chamada já foi encerrada." }
+                : item,
+            ),
+          );
+          return;
+        }
+        const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+        if (!popup) return;
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? { ...item, activeCallId: data.call?.id ?? null, error: null }
+              : item,
+          ),
+        );
+        window.dispatchEvent(
+          new CustomEvent("bsp:answer-video-call", {
+            detail: { conversationId, title: displayNameOf(popup.conv) },
+          }),
+        );
+      } catch (error) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Não foi possível entrar na chamada.",
+                }
+              : item,
+          ),
+        );
+      }
+    },
+    [updatePopups],
+  );
+
+  /** Insere um emoji no rascunho, onde está o cursor — igual ao painel. */
+  const insertPopupEmoji = useCallback(
+    (conversationId: number, emoji: string) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      if (!popup) return;
+      const textarea = document.getElementById(
+        `chat-popup-reply-${conversationId}`,
+      ) as HTMLTextAreaElement | null;
+      const start = textarea?.selectionStart ?? popup.draft.length;
+      const end = textarea?.selectionEnd ?? popup.draft.length;
+      const next = `${popup.draft.slice(0, start)}${emoji}${popup.draft.slice(end)}`.slice(
+        0,
+        2000,
+      );
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, draft: next, mention: null, mentionIndex: 0 }
+            : item,
+        ),
+      );
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(
+          `chat-popup-reply-${conversationId}`,
+        ) as HTMLTextAreaElement | null;
+        const position = Math.min(start + emoji.length, next.length);
+        el?.focus();
+        el?.setSelectionRange(position, position);
+      });
+    },
+    [updatePopups],
+  );
+
+  /** Figurinhas pessoais deste aparelho (para as abas Minhas e Favoritas). */
+  const refreshPopupPersonalStickers = useCallback(async () => {
+    setPersonalLoading(true);
+    try {
+      const items = await listPersonalStickers();
+      setPersonalUrls((current) => {
+        for (const url of Object.values(current)) URL.revokeObjectURL(url);
+        const next: Record<string, string> = {};
+        for (const item of items) next[item.id] = URL.createObjectURL(item.blob);
+        return next;
+      });
+      setPersonalStickers(items);
+    } catch {
+      // A aba Minhas mostra que não conseguiu carregar.
+    } finally {
+      setPersonalLoading(false);
+    }
+  }, []);
+
+  /** Inverte a estrela de uma figurinha (bloco ou pessoal). */
+  const togglePopupFavorite = useCallback((key: string) => {
+    setFavorites(toggleFavoriteKey(key).favorites);
+  }, []);
+
+  /** Favoritas resolvidas para figurinha (bloco ou pessoal) — aba Favoritas. */
+  const favoriteStickers = useMemo(() => {
+    const out: { key: string; bsp?: BspSticker; personal?: PersonalSticker }[] = [];
+    for (const entry of favorites) {
+      if (entry.key.startsWith("bsp:")) {
+        const sticker = bspStickerById(entry.key.slice(4));
+        if (sticker) out.push({ key: entry.key, bsp: sticker });
+      } else if (entry.key.startsWith("personal:")) {
+        const personal = personalStickers.find(
+          (item) => item.syncKey === entry.key.slice(9),
+        );
+        if (personal) out.push({ key: entry.key, personal });
+      }
+    }
+    return out;
+  }, [favorites, personalStickers]);
+
+  /**
+   * Mostra na janelinha o que acabou de ser enviado (figurinha ou arquivo):
+   * decifra, resolve a mídia e deixa a janelinha fixada até a pessoa fechar
+   * — igual a responder por aqui — e marca a conversa como lida.
+   */
+  const appendPopupMessage = useCallback(
+    async (conversationId: number, raw: PopupMessage) => {
+      const key = await getConvKey(conversationId);
+      const decrypted = await decryptPopupMessage(raw, key);
+      if (
+        (raw.kind === "photo" || raw.kind === "video" || raw.kind === "sticker") &&
+        raw.attachment
+      ) {
+        decrypted.mediaUrl = await resolveMediaUrl(decrypted, key);
+      }
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? {
+                ...item,
+                messages: [...item.messages, decrypted].slice(-POPUP_MESSAGE_LIMIT),
+                pinned: true,
+                conv: { ...item.conv, unreadCount: 0 },
+              }
+            : item,
+        ),
+      );
+      await markRead(conversationId);
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+    },
+    [decryptPopupMessage, getConvKey, markRead, resolveMediaUrl, updatePopups],
+  );
+
+  /**
+   * Upload em pedaços de um arquivo (foto, vídeo ou figurinha), igual ao
+   * da conversa completa: cifra no aparelho quando a conversa tem chave
+   * (senão vai claro, como o texto daqui) e a legenda viaja junto.
+   */
+  const uploadPopupAttachment = useCallback(
+    async (
+      conversationId: number,
+      file: File,
+      opts: { caption: string | null; purpose?: "sticker" },
+    ): Promise<PopupMessage> => {
+      const key = await getConvKey(conversationId);
+      let uploadBlob: Blob = file;
+      let encrypted = false;
+      let captionToSend = opts.caption;
+      if (key) {
+        if (!(await checkFileMagic(file))) {
+          throw new Error("O conteúdo do arquivo não combina com o formato declarado.");
+        }
+        const sealed = await encryptBytes(key, new Uint8Array(await file.arrayBuffer()));
+        uploadBlob = new Blob([sealed as BlobPart], { type: file.type });
+        encrypted = true;
+        if (captionToSend) captionToSend = await encryptText(key, captionToSend);
+      }
+      const init = await fetchJson<{
+        attachmentId: number;
+        chunkSize: number;
+        chunkCount: number;
+      }>(`/api/chat/conversations/${conversationId}/attachments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: baseMimeType(file.type),
+          sizeBytes: uploadBlob.size,
+          caption: captionToSend,
+          ...(opts.purpose ? { purpose: opts.purpose } : {}),
+          encrypted,
+        }),
+      });
+      for (let index = 0; index < init.chunkCount; index += 1) {
+        const slice = uploadBlob.slice(
+          index * init.chunkSize,
+          Math.min(uploadBlob.size, (index + 1) * init.chunkSize),
+        );
+        const response = await fetch(
+          `/api/chat/attachments/${init.attachmentId}/chunks/${index}`,
+          { method: "PUT", body: slice, cache: "no-store" },
+        );
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || "O envio do arquivo falhou. Tente de novo.");
+        }
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? { ...item, uploadProgress: Math.round(((index + 1) / init.chunkCount) * 100) }
+              : item,
+          ),
+        );
+      }
+      const completed = await fetchJson<{ message: PopupMessage }>(
+        `/api/chat/attachments/${init.attachmentId}/complete`,
+        { method: "POST" },
+      );
+      const message = completed.message;
+      // Guarda o arquivo claro no aparelho: na próxima abertura, a foto, o
+      // vídeo ou a figurinha pinta do cache local, sem baixar de novo.
+      if (message.attachment) {
+        await putCachedAttachmentBlob({
+          attachmentId: message.attachment.id,
+          mimeType: baseMimeType(file.type),
+          fileName: file.name,
+          blob: file,
+        });
+      }
+      return message;
+    },
+    [getConvKey, updatePopups],
+  );
+
+  /** Envia uma figurinha do bloco (mensagem de figurinha, sem anexo). */
+  const sendPopupSticker = useCallback(
+    async (conversationId: number, sticker: BspSticker) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      if (!popup || popup.sending || popup.uploading) return;
+      closePopupPanels(conversationId);
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId ? { ...item, sending: true, error: null } : item,
+        ),
+      );
+      try {
+        const data = await fetchJson<{ message: PopupMessage }>(
+          `/api/chat/conversations/${conversationId}/messages`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind: "sticker", stickerId: sticker.id }),
+          },
+        );
+        await appendPopupMessage(conversationId, data.message);
+      } catch (error) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Não foi possível enviar a figurinha.",
+                }
+              : item,
+          ),
+        );
+      } finally {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId ? { ...item, sending: false } : item,
+          ),
+        );
+      }
+    },
+    [appendPopupMessage, closePopupPanels, updatePopups],
+  );
+
+  /** Envia uma figurinha pessoal (anexo de figurinha, cifrado se há chave). */
+  const sendPopupPersonalSticker = useCallback(
+    async (conversationId: number, sticker: PersonalSticker) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      if (!popup || popup.sending || popup.uploading) return;
+      closePopupPanels(conversationId);
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, uploading: true, uploadProgress: 0, error: null }
+            : item,
+        ),
+      );
+      try {
+        const blob = await getPersonalStickerBlob(sticker.id);
+        if (!blob) throw new Error("Essa figurinha não está mais neste aparelho.");
+        const file = new File(
+          [blob],
+          `${sticker.name}.${sticker.mimeType.split("/")[1] ?? "webp"}`,
+          { type: sticker.mimeType },
+        );
+        const message = await uploadPopupAttachment(conversationId, file, {
+          caption: sticker.name,
+          purpose: "sticker",
+        });
+        await appendPopupMessage(conversationId, message);
+      } catch (error) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Não foi possível enviar a figurinha.",
+                }
+              : item,
+          ),
+        );
+      } finally {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? { ...item, uploading: false, uploadProgress: null }
+              : item,
+          ),
+        );
+      }
+    },
+    [appendPopupMessage, closePopupPanels, updatePopups, uploadPopupAttachment],
+  );
+
+  /** Busca do Giphy em português (ou em alta, sem texto), com "ver mais". */
+  const loadPopupGiphy = useCallback(
+    async (conversationId: number, query: string, offset = 0) => {
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, giphyLoading: true, giphyError: null }
+            : item,
+        ),
+      );
+      try {
+        const data = await searchGiphy(query, offset);
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  giphyConfigured: data.configured,
+                  giphyLoaded: true,
+                  giphyResults:
+                    offset === 0 ? data.results : [...item.giphyResults, ...data.results],
+                  giphyHasMore: data.hasMore,
+                }
+              : item,
+          ),
+        );
+      } catch (error) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  giphyError:
+                    error instanceof Error
+                      ? error.message
+                      : "Não consegui buscar no Giphy. Tente de novo.",
+                }
+              : item,
+          ),
+        );
+      } finally {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId ? { ...item, giphyLoading: false } : item,
+          ),
+        );
+      }
+    },
+    [updatePopups],
+  );
+
+  /** Envia uma figurinha do Giphy (baixa, confere e manda como figurinha). */
+  const sendPopupGiphySticker = useCallback(
+    async (conversationId: number, result: GiphyStickerResult) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      if (!popup || popup.sending || popup.uploading || popup.giphySendingId) return;
+      closePopupPanels(conversationId);
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, uploading: true, uploadProgress: 0, error: null, giphySendingId: result.id }
+            : item,
+        ),
+      );
+      try {
+        const response = await fetch(result.sendUrl);
+        if (!response.ok) throw new Error("Não consegui baixar essa figurinha do Giphy.");
+        const blob = await response.blob();
+        const check = validateStickerFile(blob);
+        if (!check.ok) throw new Error(check.error);
+        const file = new File([blob], `giphy-${result.id}.gif`, {
+          type: blob.type || "image/gif",
+        });
+        const message = await uploadPopupAttachment(conversationId, file, {
+          caption: result.title,
+          purpose: "sticker",
+        });
+        await appendPopupMessage(conversationId, message);
+      } catch (error) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Não consegui enviar essa figurinha do Giphy.",
+                }
+              : item,
+          ),
+        );
+      } finally {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? { ...item, uploading: false, uploadProgress: null, giphySendingId: null }
+              : item,
+          ),
+        );
+      }
+    },
+    [appendPopupMessage, closePopupPanels, updatePopups, uploadPopupAttachment],
+  );
+
+  /** Envia uma foto ou um vídeo (o rascunho vira a legenda, como no painel). */
+  const sendPopupFile = useCallback(
+    async (conversationId: number, file: File) => {
+      const popup = popupsRef.current.find((item) => item.conv.id === conversationId);
+      if (!popup || popup.sending || popup.uploading) return;
+      const isPhoto = file.type.startsWith("image/");
+      const isVideo = file.type.startsWith("video/");
+      if (!isPhoto && !isVideo) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? { ...item, error: "Escolha uma foto ou um vídeo." }
+              : item,
+          ),
+        );
+        return;
+      }
+      const max = isPhoto ? POPUP_PHOTO_MAX_BYTES : POPUP_VIDEO_MAX_BYTES;
+      if (file.size > max) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  error: isPhoto
+                    ? "A foto pode ter no máximo 8 MB. Escolha uma menor."
+                    : "O vídeo pode ter no máximo 15 MB. Escolha um mais curto ou menor.",
+                }
+              : item,
+          ),
+        );
+        return;
+      }
+      closePopupPanels(conversationId);
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId
+            ? { ...item, uploading: true, uploadProgress: 0, error: null }
+            : item,
+        ),
+      );
+      try {
+        const caption = popup.draft.trim() || null;
+        const message = await uploadPopupAttachment(conversationId, file, { caption });
+        await appendPopupMessage(conversationId, message);
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId ? { ...item, draft: "" } : item,
+          ),
+        );
+      } catch (error) {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? {
+                  ...item,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Não foi possível enviar o arquivo.",
+                }
+              : item,
+          ),
+        );
+      } finally {
+        updatePopups((current) =>
+          current.map((item) =>
+            item.conv.id === conversationId
+              ? { ...item, uploading: false, uploadProgress: null }
+              : item,
+          ),
+        );
+      }
+    },
+    [appendPopupMessage, closePopupPanels, updatePopups, uploadPopupAttachment],
+  );
+
   /**
    * Texto da mensagem com as menções destacadas (só em grupos). Na bolha
    * azul (minha), fundo claro; na branca, laranja — igual no claro e no escuro.
@@ -665,6 +1376,35 @@ export default function ChatPopups() {
         // A última mensagem me mencionou? A barrinha avisa na hora.
         const lastMentionsMe =
           conv.lastMessage?.mentions?.includes(meId ?? -1) ?? false;
+        // Convite de chamada ao vivo nesta conversa: a barrinha já atende.
+        const liveInvite =
+          [...popup.messages]
+            .reverse()
+            .find(
+              (message) =>
+                message.invite && popup.activeCallId === message.invite.callId,
+            )?.invite ?? null;
+        // Emojis e figurinhas do bloco visíveis com a busca do painel.
+        const emojiTerm = popup.emojiSearch.trim().toLocaleLowerCase("pt-BR");
+        const visibleEmojiCategories = emojiTerm
+          ? EMOJI_CATEGORIES.map((category) => ({
+              ...category,
+              emojis: category.emojis.filter((item) =>
+                item.name.toLocaleLowerCase("pt-BR").includes(emojiTerm),
+              ),
+            })).filter((category) => category.emojis.length > 0)
+          : EMOJI_CATEGORIES;
+        const stickerTerm = popup.stickerSearch.trim().toLocaleLowerCase("pt-BR");
+        const visibleBspStickers = stickerTerm
+          ? BSP_STICKERS.filter((sticker) =>
+              sticker.name.toLocaleLowerCase("pt-BR").includes(stickerTerm),
+            )
+          : BSP_STICKERS;
+        const visiblePersonalStickers = stickerTerm
+          ? personalStickers.filter((sticker) =>
+              sticker.name.toLocaleLowerCase("pt-BR").includes(stickerTerm),
+            )
+          : personalStickers;
         return (
           <section
             key={conv.id}
@@ -698,6 +1438,17 @@ export default function ChatPopups() {
                     </span>
                   )}
                 </button>
+                {liveInvite && (
+                  <button
+                    type="button"
+                    onClick={() => void answerCall(conv.id, liveInvite)}
+                    aria-label={`Atender chamada de vídeo com ${name}`}
+                    title="Atender chamada"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sol text-white transition hover:opacity-85"
+                  >
+                    <VideoRecordIcon className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => closePopup(conv.id)}
@@ -769,6 +1520,7 @@ export default function ChatPopups() {
                           ? conv.members.find((member) => member.id === message.senderId)
                               ?.displayName ?? "Alguém do grupo"
                           : null;
+                      const invite = message.invite ?? null;
                       return (
                         <div
                           key={message.id}
@@ -816,6 +1568,15 @@ export default function ChatPopups() {
                                   </span>
                                 </span>
                               </span>
+                            ) : message.kind === "sticker" && message.mediaUrl ? (
+                              // Figurinha pessoal ou do Giphy, enviada ou recebida.
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={message.mediaUrl}
+                                alt={message.text}
+                                className="max-h-36 w-full rounded-xl object-contain"
+                                loading="lazy"
+                              />
                             ) : null}
                             <p className="whitespace-pre-wrap break-words text-[0.9rem] font-semibold leading-snug">
                               {previewIconKind(message.text, message.kind) ? (
@@ -824,6 +1585,28 @@ export default function ChatPopups() {
                                 renderPopupText(message, conv, mine)
                               )}
                             </p>
+                            {invite && (
+                              <div className="mt-1.5">
+                                {popup.activeCallId === invite.callId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void answerCall(conv.id, invite)}
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-sol px-3 py-1.5 text-xs font-extrabold text-white transition hover:opacity-85"
+                                  >
+                                    <VideoRecordIcon className="h-4 w-4" />
+                                    Atender chamada
+                                  </button>
+                                ) : popup.activeCallId === undefined ? (
+                                  <span className="text-xs font-bold text-tinta/55">
+                                    Verificando a chamada…
+                                  </span>
+                                ) : (
+                                  <span className="text-xs font-bold text-tinta/55">
+                                    Chamada encerrada
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             <p
                               className={`mt-0.5 text-right text-[0.65rem] font-semibold ${
                                 mine ? "text-creme/70" : "text-tinta/50"
@@ -837,7 +1620,454 @@ export default function ChatPopups() {
                     })
                   )}
                 </div>
-                <div className="border-t border-[#0E2E3E]/10 bg-white p-2">
+                <div className="relative border-t border-[#0E2E3E]/10 bg-white p-2">
+                  {/* Barra do compositor: emojis, figurinhas e arquivo — o
+                      mesmo trio da conversa completa. No celular a janelinha
+                      expandida é estreita, por isso os botões ficam numa
+                      linha própria acima do texto, sem apertar o envio. */}
+                  <div className="mb-2 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const open = !popup.emojiOpen;
+                        updatePopups((current) =>
+                          current.map((item) =>
+                            item.conv.id === conv.id
+                              ? {
+                                  ...item,
+                                  emojiOpen: open,
+                                  stickerOpen: false,
+                                  mention: null,
+                                  mentionIndex: 0,
+                                }
+                              : item,
+                          ),
+                        );
+                      }}
+                      disabled={popup.sending || popup.uploading}
+                      aria-expanded={popup.emojiOpen}
+                      aria-label="Emojis"
+                      title="Emojis"
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-50 ${
+                        popup.emojiOpen
+                          ? "border-lago bg-lago text-creme"
+                          : "border-[#0E2E3E]/15 text-tinta hover:bg-creme"
+                      }`}
+                    >
+                      <SmileIcon className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const open = !popup.stickerOpen;
+                        updatePopups((current) =>
+                          current.map((item) =>
+                            item.conv.id === conv.id
+                              ? {
+                                  ...item,
+                                  stickerOpen: open,
+                                  emojiOpen: false,
+                                  mention: null,
+                                  mentionIndex: 0,
+                                }
+                              : item,
+                          ),
+                        );
+                        if (
+                          open &&
+                          (popup.stickerTab === "minhas" ||
+                            popup.stickerTab === "favoritas")
+                        ) {
+                          void refreshPopupPersonalStickers();
+                        }
+                      }}
+                      disabled={popup.sending || popup.uploading}
+                      aria-expanded={popup.stickerOpen}
+                      aria-label="Figurinhas"
+                      title="Figurinhas"
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-50 ${
+                        popup.stickerOpen
+                          ? "border-lago bg-lago text-creme"
+                          : "border-[#0E2E3E]/15 text-tinta hover:bg-creme"
+                      }`}
+                    >
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="4" />
+                        <path d="M9 10h.01M15 10h.01M9 14.5c.8.8 1.8 1.2 3 1.2s2.2-.4 3-1.2" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRefs.current.get(conv.id)?.click()}
+                      disabled={popup.sending || popup.uploading}
+                      aria-label="Enviar foto ou vídeo"
+                      title="Enviar foto ou vídeo"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/15 text-tinta transition hover:bg-creme disabled:opacity-50"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m21 12-8.5 8.5a5.5 5.5 0 0 1-7.78-7.78L13 4.5a3.67 3.67 0 0 1 5.19 5.19l-8.5 8.5a1.83 1.83 0 0 1-2.6-2.6L15 7.5" />
+                      </svg>
+                    </button>
+                    {popup.uploading && (
+                      <span className="ml-1 min-w-0 flex-1 truncate text-xs font-extrabold text-lago">
+                        Enviando… {popup.uploadProgress ?? 0}%
+                      </span>
+                    )}
+                  </div>
+
+                  {popup.emojiOpen && (
+                    <div
+                      className="absolute bottom-full left-2 right-2 z-30 mb-2 max-h-64 overflow-y-auto rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.25)]"
+                      role="dialog"
+                      aria-label="Emojis"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="search"
+                          value={popup.emojiSearch}
+                          onChange={(event) =>
+                            updatePopups((current) =>
+                              current.map((item) =>
+                                item.conv.id === conv.id
+                                  ? { ...item, emojiSearch: event.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                          placeholder="Buscar emoji…"
+                          aria-label="Buscar emoji"
+                          className="box-border min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => closePopupPanels(conv.id)}
+                          aria-label="Fechar emojis"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 text-tinta"
+                        >
+                          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" aria-hidden="true">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                          </svg>
+                        </button>
+                      </div>
+                      {visibleEmojiCategories.length === 0 ? (
+                        <p className="p-3 text-sm font-semibold text-tinta/65">
+                          Nenhum emoji com esse nome.
+                        </p>
+                      ) : (
+                        visibleEmojiCategories.map((category) => (
+                          <div key={category.label} className="mt-3">
+                            <p className="text-xs font-extrabold uppercase tracking-wide text-tinta/55">
+                              {category.label}
+                            </p>
+                            <div className="mt-1 grid grid-cols-8 gap-0.5">
+                              {category.emojis.map((item) => (
+                                <button
+                                  key={`${category.label}-${item.emoji}`}
+                                  type="button"
+                                  title={item.name}
+                                  aria-label={`Inserir emoji ${item.name}`}
+                                  onClick={() => insertPopupEmoji(conv.id, item.emoji)}
+                                  className="flex h-10 items-center justify-center rounded-xl text-xl transition hover:scale-110 hover:bg-sol-100"
+                                >
+                                  {item.emoji}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {popup.stickerOpen && (
+                    <div
+                      className="absolute bottom-full left-2 right-2 z-30 mb-2 flex max-h-72 flex-col overflow-hidden rounded-3xl border border-[#0E2E3E]/12 bg-white p-3 shadow-[0_16px_40px_rgba(14,46,62,0.25)]"
+                      role="dialog"
+                      aria-label="Figurinhas"
+                    >
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-extrabold">Figurinhas</p>
+                          <p className="truncate text-xs font-semibold text-tinta/60">
+                            Do bloco, as suas, favoritas e do Giphy
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => closePopupPanels(conv.id)}
+                          aria-label="Fechar figurinhas"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 text-tinta"
+                        >
+                          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" aria-hidden="true">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                          </svg>
+                        </button>
+                      </div>
+
+                      <div
+                        className="mt-3 flex shrink-0 gap-1 rounded-full bg-creme p-1"
+                        role="tablist"
+                        aria-label="Figurinhas do bloco, suas, favoritas ou do Giphy"
+                      >
+                        {(["bloco", "minhas", "favoritas", "giphy"] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            type="button"
+                            role="tab"
+                            aria-selected={popup.stickerTab === tab}
+                            onClick={() => {
+                              updatePopups((current) =>
+                                current.map((item) =>
+                                  item.conv.id === conv.id
+                                    ? { ...item, stickerTab: tab }
+                                    : item,
+                                ),
+                              );
+                              if (tab === "minhas" || tab === "favoritas") {
+                                void refreshPopupPersonalStickers();
+                              }
+                              if (tab === "giphy" && !popup.giphyLoaded) {
+                                void loadPopupGiphy(conv.id, popup.giphyQuery);
+                              }
+                            }}
+                            className={`flex-1 rounded-full px-2 py-1.5 text-xs font-extrabold transition ${
+                              popup.stickerTab === tab
+                                ? "bg-lago text-creme"
+                                : "text-tinta/65"
+                            }`}
+                          >
+                            {tab === "bloco"
+                              ? "Bloco"
+                              : tab === "minhas"
+                                ? "Minhas"
+                                : tab === "favoritas"
+                                  ? "Favoritas"
+                                  : "GIPHY"}
+                          </button>
+                        ))}
+                      </div>
+
+                      {popup.stickerTab !== "giphy" && (
+                        <input
+                          type="search"
+                          value={popup.stickerSearch}
+                          onChange={(event) =>
+                            updatePopups((current) =>
+                              current.map((item) =>
+                                item.conv.id === conv.id
+                                  ? { ...item, stickerSearch: event.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                          placeholder="Buscar figurinha…"
+                          aria-label="Buscar figurinha"
+                          className="mt-3 box-border w-full min-w-0 shrink-0 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                        />
+                      )}
+
+                      <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
+                        {popup.stickerTab === "bloco" ? (
+                          visibleBspStickers.length === 0 ? (
+                            <p className="p-3 text-sm font-semibold text-tinta/65">
+                              Nenhuma figurinha com esse nome.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-4 gap-2">
+                              {visibleBspStickers.map((sticker) => (
+                                <PopupStickerCell
+                                  key={sticker.id}
+                                  imgSrc={sticker.file}
+                                  name={sticker.name}
+                                  favorited={isFavoriteKey(favoriteKeyForBsp(sticker.id))}
+                                  disabled={popup.sending || popup.uploading}
+                                  onSend={() => void sendPopupSticker(conv.id, sticker)}
+                                  onToggleFavorite={() =>
+                                    togglePopupFavorite(favoriteKeyForBsp(sticker.id))
+                                  }
+                                />
+                              ))}
+                            </div>
+                          )
+                        ) : popup.stickerTab === "minhas" ? (
+                          personalLoading ? (
+                            <p className="p-3 text-sm font-semibold text-tinta/65">
+                              Carregando suas figurinhas…
+                            </p>
+                          ) : visiblePersonalStickers.length === 0 ? (
+                            <p className="p-3 text-sm font-semibold text-tinta/65">
+                              Você ainda não tem figurinhas neste aparelho. Crie uma na
+                              conversa completa.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-4 gap-2">
+                              {visiblePersonalStickers.map((sticker) => (
+                                <PopupStickerCell
+                                  key={sticker.id}
+                                  imgSrc={personalUrls[sticker.id] ?? ""}
+                                  name={sticker.name}
+                                  favorited={
+                                    !!sticker.syncKey &&
+                                    isFavoriteKey(
+                                      favoriteKeyForPersonal(sticker.syncKey),
+                                    )
+                                  }
+                                  disabled={popup.sending || popup.uploading}
+                                  onSend={() =>
+                                    void sendPopupPersonalSticker(conv.id, sticker)
+                                  }
+                                  onToggleFavorite={() => {
+                                    if (sticker.syncKey) {
+                                      togglePopupFavorite(
+                                        favoriteKeyForPersonal(sticker.syncKey),
+                                      );
+                                    }
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          )
+                        ) : popup.stickerTab === "favoritas" ? (
+                          favoriteStickers.length === 0 ? (
+                            <p className="p-3 text-sm font-semibold text-tinta/65">
+                              Nenhuma favorita ainda. Toque na ☆ de uma figurinha para
+                              guardar aqui.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-4 gap-2">
+                              {favoriteStickers.map((fav) =>
+                                fav.bsp ? (
+                                  <PopupStickerCell
+                                    key={fav.key}
+                                    imgSrc={fav.bsp.file}
+                                    name={fav.bsp.name}
+                                    favorited
+                                    disabled={popup.sending || popup.uploading}
+                                    onSend={() => void sendPopupSticker(conv.id, fav.bsp!)}
+                                    onToggleFavorite={() => togglePopupFavorite(fav.key)}
+                                  />
+                                ) : fav.personal ? (
+                                  <PopupStickerCell
+                                    key={fav.key}
+                                    imgSrc={personalUrls[fav.personal.id] ?? ""}
+                                    name={fav.personal.name}
+                                    favorited
+                                    disabled={popup.sending || popup.uploading}
+                                    onSend={() =>
+                                      void sendPopupPersonalSticker(conv.id, fav.personal!)
+                                    }
+                                    onToggleFavorite={() => togglePopupFavorite(fav.key)}
+                                  />
+                                ) : null,
+                              )}
+                            </div>
+                          )
+                        ) : (
+                          <>
+                            <div className="flex gap-2">
+                              <input
+                                type="search"
+                                value={popup.giphyQuery}
+                                onChange={(event) =>
+                                  updatePopups((current) =>
+                                    current.map((item) =>
+                                      item.conv.id === conv.id
+                                        ? { ...item, giphyQuery: event.target.value }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") {
+                                    event.preventDefault();
+                                    void loadPopupGiphy(conv.id, popup.giphyQuery);
+                                  }
+                                }}
+                                placeholder="Buscar no Giphy…"
+                                aria-label="Buscar figurinha no Giphy"
+                                className="box-border min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-3 py-2 text-base font-semibold outline-none focus:border-lago sm:text-sm"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void loadPopupGiphy(conv.id, popup.giphyQuery)}
+                                disabled={popup.giphyLoading}
+                                className="shrink-0 rounded-full bg-sol px-3 text-sm font-extrabold text-white transition disabled:opacity-60"
+                              >
+                                Buscar
+                              </button>
+                            </div>
+                            {popup.giphyError && (
+                              <p className="mt-2 text-xs font-bold text-sol-600">
+                                {popup.giphyError}
+                              </p>
+                            )}
+                            {popup.giphyLoaded && popup.giphyConfigured === false && (
+                              <p className="mt-2 text-sm font-semibold text-tinta/65">
+                                O Giphy não está configurado neste site. As figurinhas do
+                                bloco e as suas continuam funcionando.
+                              </p>
+                            )}
+                            {popup.giphyLoading && popup.giphyResults.length === 0 ? (
+                              <p className="p-3 text-sm font-semibold text-tinta/65">
+                                Buscando…
+                              </p>
+                            ) : popup.giphyResults.length === 0 && popup.giphyLoaded ? (
+                              <p className="p-3 text-sm font-semibold text-tinta/65">
+                                Nenhuma figurinha encontrada. Tente outra palavra.
+                              </p>
+                            ) : (
+                              <>
+                                <div className="mt-2 grid grid-cols-3 gap-2">
+                                  {popup.giphyResults.map((result) => (
+                                    <button
+                                      key={result.id}
+                                      type="button"
+                                      title={result.title}
+                                      aria-label={`Enviar figurinha ${result.title || "do Giphy"}`}
+                                      disabled={
+                                        popup.sending ||
+                                        popup.uploading ||
+                                        popup.giphySendingId !== null
+                                      }
+                                      onClick={() =>
+                                        void sendPopupGiphySticker(conv.id, result)
+                                      }
+                                      className="overflow-hidden rounded-2xl transition hover:scale-105 disabled:opacity-50"
+                                    >
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={result.previewUrl}
+                                        alt=""
+                                        className="h-20 w-full object-cover"
+                                        loading="lazy"
+                                      />
+                                    </button>
+                                  ))}
+                                </div>
+                                {popup.giphyHasMore && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void loadPopupGiphy(
+                                        conv.id,
+                                        popup.giphyQuery,
+                                        popup.giphyResults.length,
+                                      )
+                                    }
+                                    disabled={popup.giphyLoading}
+                                    className="mt-2 w-full rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold transition disabled:opacity-60"
+                                  >
+                                    Ver mais
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="relative flex items-end gap-2">
                     <label className="sr-only" htmlFor={`chat-popup-reply-${conv.id}`}>
                       Responder para {name}
@@ -1021,6 +2251,21 @@ export default function ChatPopups() {
                       {popup.sending ? "…" : "Enviar"}
                     </button>
                   </div>
+                  <input
+                    ref={(el) => {
+                      fileInputRefs.current.set(conv.id, el);
+                    }}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file) void sendPopupFile(conv.id, file);
+                    }}
+                  />
                   {popup.error && (
                     <p className="mt-1.5 px-1 text-xs font-bold text-sol-600">{popup.error}</p>
                   )}

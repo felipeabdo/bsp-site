@@ -76,6 +76,10 @@ import {
 // Giphy: o cliente fala só com a rota do próprio site; a chave fica no
 // servidor (GIPHY_API_KEY) e nunca vem para o navegador.
 import { searchGiphy, type GiphyStickerResult } from "@/lib/giphy";
+// Emojis do seletor e utilidades de arquivo: a mesma lista e as mesmas
+// conferências na conversa completa e na janelinha.
+import { EMOJI_CATEGORIES } from "@/lib/emoji";
+import { baseMimeType, checkFileMagic } from "@/lib/chat-files";
 // Criptografia de ponta a ponta + histórico local (IndexedDB): o conteúdo
 // é cifrado no aparelho de quem envia e só decifrado no aparelho de quem
 // recebe; o servidor vira correio temporário e o histórico principal vive
@@ -270,42 +274,6 @@ const VIDEO_MIME_CANDIDATES = [
 /** Chave do sessionStorage que diz à janelinha qual conversa está aberta. */
 const OPEN_CONVERSATION_KEY = "bsp:chat-open-conversation";
 
-const EMOJI_CATEGORIES: { label: string; emojis: { emoji: string; name: string }[] }[] = [
-  {
-    label: "Favoritos",
-    emojis: [
-      ["😀", "sorriso"], ["😂", "risada"], ["🥰", "apaixonado"], ["😍", "olhos de coração"],
-      ["🤩", "estrela"], ["😎", "óculos de sol"], ["🥳", "festa"], ["😴", "sono"],
-      ["🤔", "pensando"], ["👍", "positivo"], ["👏", "palmas"], ["🙏", "obrigado"],
-      ["❤️", "coração"], ["🔥", "fogo"], ["🎉", "celebração"], ["✨", "brilho"],
-    ].map(([emoji, name]) => ({ emoji, name })),
-  },
-  {
-    label: "Música e bloco",
-    emojis: [
-      ["🥁", "tambor"], ["🎺", "trompete"], ["🎷", "saxofone"], ["🎸", "guitarra"],
-      ["🎤", "microfone"], ["🎵", "nota musical"], ["🎶", "notas musicais"], ["🎼", "partitura"],
-      ["💃", "dança"], ["🕺", "dançando"], ["🎭", "máscaras"], ["🎪", "circo"],
-      ["🌞", "sol"], ["🌴", "palmeira"], ["🏖️", "praia"], ["🍻", "cerveja"],
-    ].map(([emoji, name]) => ({ emoji, name })),
-  },
-  {
-    label: "Gestos",
-    emojis: [
-      ["👋", "oi"], ["🤝", "aperto de mão"], ["✌️", "paz"], ["🤙", "aloha"],
-      ["💪", "força"], ["🫶", "mãos de coração"], ["👀", "olhos"], ["🙌", "mãos para cima"],
-      ["👌", "ok"], ["🤌", "pinça"], ["☝️", "apontando"], ["🫡", "saudação"],
-    ].map(([emoji, name]) => ({ emoji, name })),
-  },
-  {
-    label: "Sentimentos",
-    emojis: [
-      ["😊", "feliz"], ["😁", "sorrisão"], ["🤣", "gargalhada"], ["😅", "alívio"],
-      ["😢", "triste"], ["😭", "choro"], ["😱", "susto"], ["🥹", "emocionado"],
-      ["😤", "determinado"], ["🤯", "explodindo"], ["🥵", "calor"], ["🤠", "caubói"],
-    ].map(([emoji, name]) => ({ emoji, name })),
-  },
-];
 
 const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 
@@ -670,14 +638,6 @@ async function envelopeConvKeyForUser(
   return sent;
 }
 
-/**
- * Tira parâmetros do MIME ("audio/webm;codecs=opus" → "audio/webm"):
- * o MediaRecorder devolve o tipo com os codecs, e é o tipo base que as
- * listas aceitam e o servidor guarda.
- */
-function baseMimeType(mimeType: string): string {
-  return mimeType.split(";")[0].trim().toLowerCase();
-}
 
 /**
  * Identifica o conteúdo real de uma gravação pelos primeiros bytes
@@ -777,61 +737,6 @@ function extensionForMime(mimeType: string): string {
   }
 }
 
-/** Confere a assinatura do arquivo (o servidor não vê o arquivo cifrado). */
-async function checkFileMagic(file: File): Promise<boolean> {
-  try {
-    const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-    const ascii = (start: number, length: number) =>
-      new TextDecoder("ascii").decode(head.subarray(start, start + length));
-    // O MIME pode vir com parâmetros ("audio/webm;codecs=opus"): vale o tipo base.
-    switch (baseMimeType(file.type)) {
-      case "image/jpeg":
-        return head[0] === 0xff && head[1] === 0xd8;
-      case "image/png":
-        return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every(
-          (byte, i) => head[i] === byte,
-        );
-      case "image/webp":
-        return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP";
-      case "image/gif":
-        return ascii(0, 4) === "GIF8";
-      case "video/webm":
-      case "video/x-matroska":
-        return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
-      case "video/mp4":
-      case "video/quicktime":
-      case "video/3gpp":
-        return ascii(4, 4) === "ftyp";
-      case "audio/webm":
-        return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
-      case "audio/mp4":
-      case "audio/3gpp":
-      case "audio/3gpp2":
-      case "audio/x-m4a":
-        return ascii(4, 4) === "ftyp";
-      case "audio/ogg":
-        return ascii(0, 4) === "OggS";
-      case "audio/wav":
-      case "audio/x-wav":
-        return ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE";
-      case "audio/mpeg":
-        // MP3: ID3 ou sincronia de quadro (bits de "layer" != 00, que é
-        // reservado no MP3 — é o que distingue do quadro ADTS do AAC).
-        return (
-          ascii(0, 3) === "ID3" ||
-          (head[0] === 0xff && (head[1] & 0xe0) === 0xe0 && (head[1] & 0x06) !== 0x00)
-        );
-      case "audio/flac":
-        return ascii(0, 4) === "fLaC";
-      case "audio/aac":
-        return head[0] === 0xff && (head[1] & 0xf6) === 0xf0;
-      default:
-        return false;
-    }
-  } catch {
-    return false;
-  }
-}
 
 const AVATAR_COLORS = [
   "bg-lago text-creme",

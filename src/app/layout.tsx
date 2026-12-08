@@ -5,6 +5,7 @@ import "./globals.css";
 import HeaderSlot from "@/components/HeaderSlot";
 import FooterSlot from "@/components/FooterSlot";
 import ChatPopups from "@/components/ChatPopups";
+import VideoCallHost from "@/components/VideoCallHost";
 
 export const metadata: Metadata = {
   title: {
@@ -67,6 +68,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <main>{children}</main>
         <Suspense fallback={null}><FooterSlot /></Suspense>
         <ChatPopups />
+        <VideoCallHost />
       </body>
     </html>
   );

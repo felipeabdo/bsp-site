@@ -119,6 +119,83 @@ function loadJitsiScript(): Promise<void> {
   return jitsiScriptPromise;
 }
 
+/**
+ * Quanto tempo esperar o Jitsi confirmar que entrou na sala antes de
+ * desistir e mostrar a tela de erro (com "Tentar de novo" e o link direto).
+ * Sem isso, se a entrada travar depois da permissão — câmera ocupada por
+ * outro aplicativo, rede lenta com o Jitsi, navegador bloqueando o vídeo
+ * dentro do site — o modal ficava para sempre em "Entrando na chamada…".
+ */
+const JOIN_TIMEOUT_MS = 30_000;
+
+/** Mensagem certa para cada jeito de o navegador recusar câmera/microfone. */
+function describeMediaError(error: unknown): string {
+  const name = error instanceof DOMException ? error.name : "";
+  switch (name) {
+    case "NotAllowedError":
+      return "O navegador não deixou usar a câmera e o microfone. Toque no cadeado ao lado do endereço, libere a câmera e o microfone para este site e tente de novo.";
+    case "NotFoundError":
+      return "Não achei câmera nem microfone neste aparelho. Veja se estão conectados e tente de novo.";
+    case "NotReadableError":
+      return "A câmera ou o microfone está sendo usado por outro aplicativo ou aba. Feche o outro aplicativo e tente de novo.";
+    case "OverconstrainedError":
+      return "A câmera deste aparelho não aceitou as configurações pedidas. Tente de novo.";
+    case "SecurityError":
+      return "O navegador bloqueou a câmera e o microfone porque a página não é segura. Abra o site pelo endereço https.";
+    default:
+      return "Não consegui usar a câmera e o microfone. Veja se o navegador permitiu o acesso e tente de novo.";
+  }
+}
+
+/**
+ * Pré-voo de permissão: pede câmera e microfone no documento do site,
+ * antes de criar a sala do Jitsi — e logo depois de o usuário tocar em
+ * "Vídeo", quando o gesto ainda vale.
+ *
+ * Por que aqui, e não só dentro do iframe do Jitsi: o pedido dentro do
+ * iframe é o que travava. O navegador pedia, a pessoa permitia, e a
+ * entrada na sala nunca se confirmava — o modal ficava parado em
+ * "Entrando na chamada…" sem erro e sem saída, porque nada distinguia
+ * "permissão negada", "câmera ocupada" e "o Jitsi não entrou". Pedindo
+ * antes, cada caso vira uma mensagem clara com "Tentar de novo", e o
+ * Jitsi só é criado quando já se sabe que os aparelhos funcionam.
+ *
+ * Se a câmera falhar mas o microfone funcionar (negada, ocupada ou
+ * inexistente), entra só com áudio (`audioOnly`): o Jitsi começa com o
+ * vídeo desligado em vez de travar pedindo a câmera de novo — a pessoa
+ * continua na chamada e pode tentar ligar a câmera pela barra do Jitsi.
+ * O stream do pré-voo é parado logo em seguida: o pedido só verifica os
+ * aparelhos, não grava nada nem deixa a câmera ligada.
+ */
+async function requestLocalMedia(): Promise<{ audioOnly: boolean }> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.mediaDevices?.getUserMedia
+  ) {
+    throw new Error(
+      "Este navegador não permite usar a câmera e o microfone aqui dentro. Dá para entrar direto no Jitsi pelo link abaixo.",
+    );
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: true,
+    });
+    stream.getTracks().forEach((track) => track.stop());
+    return { audioOnly: false };
+  } catch (firstError) {
+    try {
+      const audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+      audioStream.getTracks().forEach((track) => track.stop());
+      return { audioOnly: true };
+    } catch {
+      throw new Error(describeMediaError(firstError));
+    }
+  }
+}
+
 function pickMimeType(candidates: string[]): string {
   for (const candidate of candidates) {
     try {
@@ -161,6 +238,10 @@ export default function VideoCallModal({
     displayNameRef.current = displayName;
   }, [displayName]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  // Em que parte da entrada o modal está, para a tela de espera dizer o
+  // que está acontecendo ("permission" pede câmera e microfone no site;
+  // "joining" já está entrando na sala do Jitsi).
+  const [joinStep, setJoinStep] = useState<"permission" | "joining">("permission");
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [audioMuted, setAudioMuted] = useState(false);
@@ -444,8 +525,21 @@ export default function VideoCallModal({
   useEffect(() => {
     let cancelled = false;
     leftRef.current = false;
+    let joinTimer: number | undefined;
     (async () => {
       try {
+        // 1. Pré-voo de permissão, no documento do site e logo depois do
+        // toque em "Vídeo": pede câmera e microfone antes de criar a sala.
+        // Se falhar, a tela de erro já explica o motivo (negada, ocupada,
+        // sem aparelho) com "Tentar de novo" — em vez de travar em
+        // "Entrando na chamada…" depois de o navegador já ter perguntado.
+        setJoinStep("permission");
+        const media = await requestLocalMedia();
+        if (cancelled) return;
+        // 2. Só com os aparelhos confirmados, carrega o Jitsi e entra na
+        // sala. Sem câmera (só áudio), começa com o vídeo desligado para
+        // o Jitsi não travar pedindo a câmera de novo.
+        setJoinStep("joining");
         await loadJitsiScript();
         if (cancelled || !containerRef.current || !window.JitsiMeetExternalAPI) return;
         const api = new window.JitsiMeetExternalAPI(JITSI_DOMAIN, {
@@ -458,7 +552,7 @@ export default function VideoCallModal({
             // Entra direto na sala, sem a tela de "entrar" do Jitsi.
             prejoinPageEnabled: false,
             startWithAudioMuted: false,
-            startWithVideoMuted: false,
+            startWithVideoMuted: media.audioOnly,
             disableDeepLinking: true,
           },
           interfaceConfigOverwrite: {
@@ -467,6 +561,22 @@ export default function VideoCallModal({
           },
         });
         apiRef.current = api;
+        // 3. Se o Jitsi não confirmar a entrada, desiste e mostra a tela
+        // de erro (com "Tentar de novo" e o link direto): a espera não
+        // pode durar para sempre sem dizer nada.
+        joinTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          try {
+            api.dispose();
+          } catch {
+            // Sair não depende do Jitsi responder.
+          }
+          if (apiRef.current === api) apiRef.current = null;
+          setError(
+            "A chamada demorou demais para entrar. Pode ser a câmera ocupada por outro aplicativo, a internet lenta com o Jitsi, ou o navegador bloqueando o vídeo dentro do site. Tente de novo ou entre direto no Jitsi.",
+          );
+          setStatus("error");
+        }, JOIN_TIMEOUT_MS);
         const countParticipants = () => {
           try {
             const info = api.getParticipantsInfo();
@@ -494,6 +604,7 @@ export default function VideoCallModal({
         };
         api.addListener("videoConferenceJoined", () => {
           if (cancelled) return;
+          window.clearTimeout(joinTimer);
           setStatus("ready");
           countParticipants();
         });
@@ -547,6 +658,7 @@ export default function VideoCallModal({
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(joinTimer);
       try {
         apiRef.current?.dispose();
       } catch {
@@ -788,7 +900,9 @@ export default function VideoCallModal({
               ? `${participantCount} ${participantCount === 1 ? "pessoa" : "pessoas"} na chamada · Jitsi Meet (gratuito)`
               : status === "error"
                 ? "Não foi possível entrar na sala"
-                : "Entrando na chamada…"}
+                : joinStep === "permission"
+                  ? "Pedindo acesso à câmera e ao microfone…"
+                  : "Entrando na chamada…"}
           </span>
         </span>
         {isRecording && (
@@ -885,7 +999,9 @@ export default function VideoCallModal({
         <div ref={containerRef} className="h-full w-full" />
         {status === "loading" && (
           <p className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0A1F2D] px-6 text-center text-sm font-bold text-white/70">
-            Entrando na chamada de vídeo… permita a câmera e o microfone se o navegador pedir.
+            {joinStep === "permission"
+              ? "Pedindo acesso à câmera e ao microfone… permita no navegador se ele perguntar."
+              : "Entrando na chamada de vídeo…"}
           </p>
         )}
         {status === "error" && (
@@ -894,7 +1010,7 @@ export default function VideoCallModal({
             <p className="max-w-md text-xs font-semibold text-white/60">
               A sala continua valendo para os outros participantes. Se o vídeo embutido não
               abrir (por exemplo, bloqueio do navegador), dá para entrar pelo link direto do
-              Jitsi.
+              Jitsi — no celular, se o navegador nem pedir a permissão, o link direto resolve.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
