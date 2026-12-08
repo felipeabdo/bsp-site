@@ -80,11 +80,12 @@ import {
  * escondida atrás do loading do bloco ("Preparando a chamada…") e só
  * aparece 6 s depois de entrar, com um fade — ninguém vê a tela de
  * conexão do servidor. E o logo, que demora mais para sumir, fica coberto
- * pelo selo do bloco no canto do vídeo (o selo é permanente, como a marca
- * de canal de TV). O comando `avatarUrl` da API não funciona nesta versão
+ * por uma tampa opaca discreta no canto do vídeo, na cor de fundo do
+ * site, sem texto nem logo (o selo aparece uma única vez, só na barra
+ * acima da chamada). O comando `avatarUrl` da API não funciona nesta versão
  * do Jitsi (provado no mesmo teste: com a câmera desligada, o mosaico
  * continua mostrando a inicial "A" vermelha, não o emblema do bloco),
- * então ele não é usado — o disfarce é o loading + o selo, não o avatar.
+ * então ele não é usado — o disfarce é o loading + a tampa, não o avatar.
  */
 
 
@@ -576,7 +577,7 @@ export default function VideoCallModal({
    * ("fair use") está opaca ao entrar e já é só um fantasma ~4 s depois
    * no celular (~1 s no computador) — 6 s deixa margem para rede lenta
    * e câmera real demorando a ligar. O logo do servidor, que some mais
-   * devagar, fica coberto pelo selo do bloco no canto do vídeo.
+   * devagar, fica coberto pela tampa opaca discreta no canto do vídeo.
    */
   function scheduleMeetingReveal() {
     clearRevealTimers();
@@ -1608,8 +1609,9 @@ export default function VideoCallModal({
           Antes eram três pílulas soltas por cima do vídeo (selo,
           "Entrando…", "Voltar e ajustar…", "Você está na sala…") — nada
           mais fica solto por cima da imagem. O selo da barra é a
-          identidade da chamada; o canto do vídeo tem o seu próprio selo
-          (abaixo), que cobre a marca do servidor enquanto ela não some. */}
+          identidade da chamada e aparece uma única vez; o canto do vídeo
+          tem só uma tampa opaca discreta (abaixo), sem texto nem logo,
+          que cobre a marca do servidor enquanto ela não some. */}
       <div className="flex min-h-0 flex-1 flex-col">
         {(stage === "joining" || stage === "ready") && (
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 bg-[#0F2C3E] px-3 py-2">
@@ -1646,29 +1648,23 @@ export default function VideoCallModal({
         )}
         <div className="relative min-h-0 flex-1">
           <div ref={containerRef} className="h-full w-full" />
-          {/* Selo do bloco no canto do vídeo: cobre a marca do servidor
-              ("fairmeeting"), que fica no canto superior esquerdo do
-              vídeo e demora para sumir — medido em teste real: ainda
-              visível 30 s depois de entrar. É permanente, como a marca de
-              canal de TV: não rouba clique (pointer-events-none) e o vídeo
-              dos participantes passa por baixo. Sem ele, a marca do
+          {/* Tampa opaca discreta no canto do vídeo: cobre a marca do
+              servidor ("fairmeeting"), que fica no canto superior
+              esquerdo do vídeo e demora para sumir — medido em teste
+              real: ainda visível 30 s depois de entrar. É só um retângulo
+              na cor de fundo do site, sem texto e sem logo, permanente:
+              antes havia aqui um segundo selo "Bloco Santo Pecado desde
+              2013" e a marca aparecia 2x na tela (na barra acima e no
+              canto do vídeo). O selo aparece uma única vez, só na barra
+              acima. A tampa não rouba clique (pointer-events-none) e o
+              vídeo dos participantes passa por baixo. Sem ela, a marca do
               servidor apareceria no canto mesmo com as marcas d'água
               desligadas por configuração. */}
           {(stage === "joining" || stage === "ready") && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-2 top-2 z-10 flex h-[4.5rem] items-center gap-2 rounded-2xl border border-white/10 bg-[#0A1F2D] px-3 shadow-lg"
-            >
-              <LogoMark className="h-6 w-8 shrink-0 text-[#F9834E]" />
-              <span className="leading-tight">
-                <span className="block font-display text-sm font-normal tracking-wide text-[#F2EFE3]">
-                  Bloco Santo Pecado
-                </span>
-                <span className="block text-[10px] font-semibold text-white/60">
-                  desde 2013
-                </span>
-              </span>
-            </div>
+              className="pointer-events-none absolute left-2 top-2 z-10 h-[4.5rem] w-56 bg-[#0A1F2D]"
+            />
           )}
           {/* A sala entra escondida: enquanto o Jitsi conecta e a marca
               do servidor ("fair use") ainda está na tela, o espaço da
