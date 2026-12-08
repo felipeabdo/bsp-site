@@ -496,7 +496,7 @@ export async function audioToWavChunks(
 //    vai para quem estava falando naquele momento. É gratuito, sem
 //    crédito que acaba e sem limite diário: não é uma IA de diarização,
 //    é a informação que o Jitsi já tem sobre a chamada. Funciona na
-//    instância pública meet.jit.si, que é a usada pelo site.
+//    instância pública fairmeeting.net, que é a usada pelo site.
 // 2) Atividade de voz de quem gravou: durante a gravação do Jitsi, o
 //    navegador grava em paralelo só o microfone de quem gravou.
 //    Comparando quando quem gravou estava falando com os tempos de cada

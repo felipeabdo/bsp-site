@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CloseIcon, MicIcon, VideoRecordIcon } from "@/components/BspIcons";
-import { videoCallRoomUrl } from "@/lib/chat-video-calls";
+import {
+  JITSI_DOMAIN,
+  JITSI_SCRIPT_URL,
+  videoCallRoomUrl,
+} from "@/lib/chat-video-calls";
 import {
   formatDurationMs,
   jitsiRecordingBlockReason,
@@ -13,7 +17,11 @@ import {
 } from "@/lib/chat-call-recording";
 
 /**
- * Chamada de vídeo em tela cheia com o Jitsi Meet gratuito (meet.jit.si).
+ * Chamada de vídeo em tela cheia com o Jitsi Meet gratuito (o servidor é o
+ * fairmeeting.net, da fundação Fairkom — Jitsi aberto, sem conta e sem
+ * login: o meet.jit.si passou a exigir que um moderador entre com Google ou
+ * GitHub para criar a sala, então a chamada anônima embutida não entrava
+ * lá de jeito nenhum e ficava parada na tela de pré-entrada do Jitsi).
  *
  * O Jitsi entra por `external_api.js` (carregado sob demanda, só quando
  * alguém abre uma chamada) e vive num iframe dentro deste modal: a mídia
@@ -50,8 +58,7 @@ import {
  *   pós-reunião, onde dá para baixar ou descartar. Nada fica no servidor.
  */
 
-const JITSI_DOMAIN = "meet.jit.si";
-const JITSI_SCRIPT_URL = "https://meet.jit.si/external_api.js";
+
 
 type JitsiApiOptions = {
   roomName: string;
@@ -59,6 +66,12 @@ type JitsiApiOptions = {
   width: string | number;
   height: string | number;
   userInfo?: { displayName?: string };
+  /** Aparelhos iniciais, pelos rótulos (como o Jitsi documenta). */
+  devices?: {
+    audioInput?: string;
+    audioOutput?: string;
+    videoInput?: string;
+  };
   configOverwrite?: Record<string, unknown>;
   interfaceConfigOverwrite?: Record<string, unknown>;
 };
@@ -68,6 +81,10 @@ type JitsiApi = {
   executeCommand: (command: string, ...args: unknown[]) => void;
   dispose: () => void;
   getParticipantsInfo: () => { displayName?: string; participantId?: string }[];
+  /** Troca o aparelho de entrada (rótulo e id, como o Jitsi documenta). */
+  setAudioInputDevice: (deviceLabel: string, deviceId?: string) => void;
+  setVideoInputDevice: (deviceLabel: string, deviceId?: string) => void;
+  setAudioOutputDevice: (deviceLabel: string, deviceId?: string) => void;
 };
 
 type DominantSpeakerEvent = {
@@ -120,13 +137,53 @@ function loadJitsiScript(): Promise<void> {
 }
 
 /**
- * Quanto tempo esperar o Jitsi confirmar que entrou na sala antes de
- * desistir e mostrar a tela de erro (com "Tentar de novo" e o link direto).
- * Sem isso, se a entrada travar depois da permissão — câmera ocupada por
- * outro aplicativo, rede lenta com o Jitsi, navegador bloqueando o vídeo
- * dentro do site — o modal ficava para sempre em "Entrando na chamada…".
+ * Quanto tempo esperar o Jitsi confirmar que entrou na sala antes de avisar
+ * que está demorando — sem desistir nem fechar a chamada. A espera pode ser
+ * longa por motivo legítimo (a sala pedindo um moderador, a outra pessoa
+ * demorando para aceitar o convite), então o aviso é só um aviso: mostra
+ * "Tentar de novo" e o link direto, mas a chamada continua viva por baixo
+ * e entra sozinha se o Jitsi liberar. O erro fatal de antes (desistir aos
+ * 30 s e fechar a sala) é o que escondia a causa real e matava a entrada.
  */
-const JOIN_TIMEOUT_MS = 30_000;
+const JOIN_SLOW_NOTICE_MS = 90_000;
+
+/** Erro que o Jitsi emite pelo evento `errorOccurred` (`{ error: {...} }`). */
+type JitsiErrorOccurredEvent = {
+  error?: {
+    name?: string;
+    type?: string;
+    isFatal?: boolean;
+    recoverable?: boolean;
+  };
+};
+
+/** A sala pediu um moderador (`membersOnly`): ninguém entra sem ele. */
+function isMembersOnlyError(event: JitsiErrorOccurredEvent): boolean {
+  return (event.error?.name ?? "").includes("membersOnly");
+}
+
+/** Mensagem certa para um erro fatal que o Jitsi reportou. */
+function describeJitsiError(event: JitsiErrorOccurredEvent): string {
+  const name = event.error?.name ?? "";
+  if (name.includes("membersOnly")) {
+    return "Esta sala precisa de um moderador para começar. Peça para a outra pessoa abrir a chamada também — quando alguém com a sala aberta entrar, você entra junto.";
+  }
+  if ((event.error?.type ?? "") === "CONNECTION") {
+    return "Não consegui falar com o servidor da chamada. Veja se a internet está funcionando e tente de novo.";
+  }
+  return "O Jitsi não conseguiu entrar na sala. Tente de novo ou entre pelo link direto.";
+}
+
+/** Aparelho de mídia listado para os seletores da prévia. */
+type MediaDeviceChoice = {
+  deviceId: string;
+  label: string;
+};
+
+/** Para todos os trilhos de um stream (a câmera apaga de verdade). */
+function stopStreamTracks(stream: MediaStream | null | undefined) {
+  stream?.getTracks().forEach((track) => track.stop());
+}
 
 /** Mensagem certa para cada jeito de o navegador recusar câmera/microfone. */
 function describeMediaError(error: unknown): string {
@@ -148,52 +205,32 @@ function describeMediaError(error: unknown): string {
 }
 
 /**
- * Pré-voo de permissão: pede câmera e microfone no documento do site,
- * antes de criar a sala do Jitsi — e logo depois de o usuário tocar em
- * "Vídeo", quando o gesto ainda vale.
- *
- * Por que aqui, e não só dentro do iframe do Jitsi: o pedido dentro do
- * iframe é o que travava. O navegador pedia, a pessoa permitia, e a
- * entrada na sala nunca se confirmava — o modal ficava parado em
- * "Entrando na chamada…" sem erro e sem saída, porque nada distinguia
- * "permissão negada", "câmera ocupada" e "o Jitsi não entrou". Pedindo
- * antes, cada caso vira uma mensagem clara com "Tentar de novo", e o
- * Jitsi só é criado quando já se sabe que os aparelhos funcionam.
- *
- * Se a câmera falhar mas o microfone funcionar (negada, ocupada ou
- * inexistente), entra só com áudio (`audioOnly`): o Jitsi começa com o
- * vídeo desligado em vez de travar pedindo a câmera de novo — a pessoa
- * continua na chamada e pode tentar ligar a câmera pela barra do Jitsi.
- * O stream do pré-voo é parado logo em seguida: o pedido só verifica os
- * aparelhos, não grava nada nem deixa a câmera ligada.
+ * Lista câmeras e microfones com rótulo (só há rótulo depois da permissão,
+ * por isso a prévia pede a mídia primeiro). Devolve listas separadas para
+ * os seletores; sem rótulo, mostra "Câmera 1", "Microfone 1".
  */
-async function requestLocalMedia(): Promise<{ audioOnly: boolean }> {
-  if (
-    typeof navigator === "undefined" ||
-    !navigator.mediaDevices?.getUserMedia
-  ) {
-    throw new Error(
-      "Este navegador não permite usar a câmera e o microfone aqui dentro. Dá para entrar direto no Jitsi pelo link abaixo.",
-    );
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: true,
-      audio: true,
-    });
-    stream.getTracks().forEach((track) => track.stop());
-    return { audioOnly: false };
-  } catch (firstError) {
-    try {
-      const audioStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
+async function listMediaDevices(): Promise<{
+  videoInputs: MediaDeviceChoice[];
+  audioInputs: MediaDeviceChoice[];
+}> {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const videoInputs: MediaDeviceChoice[] = [];
+  const audioInputs: MediaDeviceChoice[] = [];
+  for (const device of devices) {
+    if (device.kind === "videoinput") {
+      videoInputs.push({
+        deviceId: device.deviceId,
+        label: device.label || `Câmera ${videoInputs.length + 1}`,
       });
-      audioStream.getTracks().forEach((track) => track.stop());
-      return { audioOnly: true };
-    } catch {
-      throw new Error(describeMediaError(firstError));
+    }
+    if (device.kind === "audioinput") {
+      audioInputs.push({
+        deviceId: device.deviceId,
+        label: device.label || `Microfone ${audioInputs.length + 1}`,
+      });
     }
   }
+  return { videoInputs, audioInputs };
 }
 
 function pickMimeType(candidates: string[]): string {
@@ -237,16 +274,58 @@ export default function VideoCallModal({
   useEffect(() => {
     displayNameRef.current = displayName;
   }, [displayName]);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  // Em que parte da entrada o modal está, para a tela de espera dizer o
-  // que está acontecendo ("permission" pede câmera e microfone no site;
-  // "joining" já está entrando na sala do Jitsi).
-  const [joinStep, setJoinStep] = useState<"permission" | "joining">("permission");
+  // Em que parte o modal está: "lobby" é a prévia da própria câmera com as
+  // configurações (antes de entrar); "joining" já está entrando na sala do
+  // Jitsi; "ready" entrou; "error" não conseguiu entrar de jeito nenhum.
+  const [stage, setStage] = useState<"lobby" | "joining" | "ready" | "error">("lobby");
+  const stageRef = useRef(stage);
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
   const [error, setError] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
   const [audioMuted, setAudioMuted] = useState(false);
   const [videoMuted, setVideoMuted] = useState(false);
   const [participantCount, setParticipantCount] = useState(1);
+  // A entrada está demorando (aviso, não desistência) e a sala pediu um
+  // moderador (aviso do Jitsi, a chamada continua viva por baixo).
+  const [joinSlow, setJoinSlow] = useState(false);
+  const [lobbyNotice, setLobbyNotice] = useState<string | null>(null);
+  // Aviso não fatal do Jitsi (câmera ou microfone falhou lá dentro): a
+  // chamada continua, sem vídeo ou sem áudio.
+  const [joinWarning, setJoinWarning] = useState<string | null>(null);
+
+  // Prévia da própria câmera (o stream só existe enquanto a prévia está
+  // na tela; ao entrar na chamada ele é parado antes de o Jitsi adquirir
+  // a câmera — nunca os dois ao mesmo tempo).
+  const previewStreamRef = useRef<MediaStream | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewRunRef = useRef(0);
+  const [previewStarting, setPreviewStarting] = useState(true);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewAudioOnly, setPreviewAudioOnly] = useState(false);
+  const [videoInputs, setVideoInputs] = useState<MediaDeviceChoice[]>([]);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceChoice[]>([]);
+  const [selectedVideoId, setSelectedVideoId] = useState<string>("");
+  const [selectedAudioId, setSelectedAudioId] = useState<string>("");
+  const [previewVideoOff, setPreviewVideoOff] = useState(false);
+  const [previewAudioOff, setPreviewAudioOff] = useState(false);
+  // Medidor do microfone: a barra é mexida direto no DOM (ref), sem
+  // estado do React a cada quadro, para não renderizar sem parar.
+  const meterBarRef = useRef<HTMLDivElement | null>(null);
+  const meterRafRef = useRef(0);
+  const meterAudioContextRef = useRef<AudioContext | null>(null);
+  // O que a pessoa escolheu na prévia (rótulos para o Jitsi, mudo inicial
+  // e só-áudio), guardado em ref para o "Tentar de novo" reutilizar sem
+  // precisar abrir a prévia outra vez.
+  const chosenDevicesRef = useRef<{
+    audioLabel?: string;
+    videoLabel?: string;
+    audioMuted: boolean;
+    videoMuted: boolean;
+    audioOnly: boolean;
+  }>({ audioMuted: false, videoMuted: false, audioOnly: false });
+  const joiningRef = useRef(false);
+  const joinTimerRef = useRef<number | undefined>(undefined);
 
   // Gravação: o estado "de verdade" vive em refs (para o leave não ler
   // valor velho); os estados abaixo só desenham a tela.
@@ -341,7 +420,7 @@ export default function VideoCallModal({
    * desde o começo da gravação. Só vale durante a gravação do Jitsi: fora
    * dela não há áudio para transcrever depois. O evento é da API externa
    * do Jitsi (`dominantSpeakerChanged`, `{ id }`) e funciona na
-   * instância pública meet.jit.si, que é a usada pelo site.
+   * instância pública fairmeeting.net, que é a usada pelo site.
    */
   function noteDominantSpeaker(id: string | undefined) {
     if (!id || !jitsiRecordingRef.current || !recordingStartedAtRef.current) return;
@@ -452,12 +531,36 @@ export default function VideoCallModal({
     return result;
   }
 
+  // Para o stream da prévia e o medidor: ficam aqui em cima (estáveis, via
+  // useCallback) porque o `leave` usa eles e é definido antes do resto.
+  /** Para o medidor do microfone da prévia. */
+  const stopMeter = useCallback(() => {
+    window.cancelAnimationFrame(meterRafRef.current);
+    meterRafRef.current = 0;
+    if (meterAudioContextRef.current) {
+      void meterAudioContextRef.current.close().catch(() => undefined);
+      meterAudioContextRef.current = null;
+    }
+    if (meterBarRef.current) meterBarRef.current.style.width = "0%";
+  }, []);
+
+  /** Para o stream da prévia (a câmera apaga) e o medidor. */
+  const stopPreview = useCallback(() => {
+    stopMeter();
+    stopStreamTracks(previewStreamRef.current);
+    previewStreamRef.current = null;
+  }, [stopMeter]);
+
   // Só usa refs (estáveis): pode ir nas dependências dos efeitos sem
   // recriar a chamada a cada render.
   const leave = useCallback(() => {
     if (leftRef.current) return;
     leftRef.current = true;
     setLeaving(true);
+    // A prévia apaga junto (a câmera não fica ligada ao sair).
+    stopPreview();
+    window.clearTimeout(joinTimerRef.current);
+    joiningRef.current = false;
     void (async () => {
       const startedAt = recordingStartedAtRef.current ?? new Date().toISOString();
       try {
@@ -520,145 +623,408 @@ export default function VideoCallModal({
       apiRef.current = null;
       onLeaveRef.current(info);
     })();
-  }, []);
+  }, [stopPreview]);
 
-  useEffect(() => {
-    let cancelled = false;
-    leftRef.current = false;
-    let joinTimer: number | undefined;
-    (async () => {
+  /** Liga o medidor do microfone da prévia (barra mexida direto no DOM). */
+  function startMeter(stream: MediaStream) {
+    const audioTrack = stream.getAudioTracks()[0];
+    if (!audioTrack) return;
+    try {
+      const AudioContextClass =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioContextClass) return;
+      const context = new AudioContextClass();
+      const source = context.createMediaStreamSource(new MediaStream([audioTrack]));
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      meterAudioContextRef.current = context;
+      const data = new Uint8Array(analyser.fftSize);
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const value = (data[i] - 128) / 128;
+          sum += value * value;
+        }
+        const level = Math.min(1, Math.sqrt(sum / data.length) * 3);
+        if (meterBarRef.current) {
+          meterBarRef.current.style.width = `${Math.round(level * 100)}%`;
+        }
+        meterRafRef.current = window.requestAnimationFrame(tick);
+      };
+      meterRafRef.current = window.requestAnimationFrame(tick);
+    } catch {
+      // Sem medidor, a prévia segue normal.
+    }
+  }
+
+  const previewVideoOffRef = useRef(false);
+  const previewAudioOffRef = useRef(false);
+
+  /**
+   * Monta a prévia: pede câmera e microfone (é a prévia que pede, não um
+   * pré-voo escondido — a pessoa vê a própria imagem e ajusta tudo ali),
+   * lista os aparelhos e liga o medidor. Se a câmera falhar mas o
+   * microfone funcionar, a prévia fica só com áudio e a chamada entra com
+   * o vídeo desligado. `runId` descarta corridas velhas (troca de aparelho
+   * rápida ou fechar o modal no meio do pedido).
+   */
+  async function startPreview(videoDeviceId?: string, audioDeviceId?: string) {
+    const runId = ++previewRunRef.current;
+    setPreviewStarting(true);
+    setPreviewError(null);
+    stopPreview();
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setPreviewError(
+        "Este navegador não permite usar a câmera e o microfone aqui dentro. Dá para entrar direto no Jitsi pelo link abaixo.",
+      );
+      setPreviewStarting(false);
+      return;
+    }
+    let stream: MediaStream;
+    let audioOnly = false;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: videoDeviceId ? { deviceId: { exact: videoDeviceId } } : true,
+        audio: audioDeviceId ? { deviceId: { exact: audioDeviceId } } : true,
+      });
+    } catch (firstError) {
       try {
-        // 1. Pré-voo de permissão, no documento do site e logo depois do
-        // toque em "Vídeo": pede câmera e microfone antes de criar a sala.
-        // Se falhar, a tela de erro já explica o motivo (negada, ocupada,
-        // sem aparelho) com "Tentar de novo" — em vez de travar em
-        // "Entrando na chamada…" depois de o navegador já ter perguntado.
-        setJoinStep("permission");
-        const media = await requestLocalMedia();
-        if (cancelled) return;
-        // 2. Só com os aparelhos confirmados, carrega o Jitsi e entra na
-        // sala. Sem câmera (só áudio), começa com o vídeo desligado para
-        // o Jitsi não travar pedindo a câmera de novo.
-        setJoinStep("joining");
-        await loadJitsiScript();
-        if (cancelled || !containerRef.current || !window.JitsiMeetExternalAPI) return;
-        const api = new window.JitsiMeetExternalAPI(JITSI_DOMAIN, {
-          roomName: room,
-          parentNode: containerRef.current,
-          width: "100%",
-          height: "100%",
-          userInfo: { displayName },
-          configOverwrite: {
-            // Entra direto na sala, sem a tela de "entrar" do Jitsi.
-            prejoinPageEnabled: false,
-            startWithAudioMuted: false,
-            startWithVideoMuted: media.audioOnly,
-            disableDeepLinking: true,
-          },
-          interfaceConfigOverwrite: {
-            SHOW_JITSI_WATERMARK: false,
-            SHOW_WATERMARK_FOR_GUESTS: false,
-          },
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioDeviceId ? { deviceId: { exact: audioDeviceId } } : true,
         });
-        apiRef.current = api;
-        // 3. Se o Jitsi não confirmar a entrada, desiste e mostra a tela
-        // de erro (com "Tentar de novo" e o link direto): a espera não
-        // pode durar para sempre sem dizer nada.
-        joinTimer = window.setTimeout(() => {
-          if (cancelled) return;
+        audioOnly = true;
+      } catch {
+        if (previewRunRef.current !== runId) return;
+        setPreviewError(describeMediaError(firstError));
+        setPreviewStarting(false);
+        return;
+      }
+    }
+    if (previewRunRef.current !== runId) {
+      stopStreamTracks(stream);
+      return;
+    }
+    previewStreamRef.current = stream;
+    if (previewVideoRef.current) previewVideoRef.current.srcObject = stream;
+    const videoTrack = stream.getVideoTracks()[0];
+    const audioTrack = stream.getAudioTracks()[0];
+    if (videoTrack) videoTrack.enabled = !previewVideoOffRef.current;
+    if (audioTrack) audioTrack.enabled = !previewAudioOffRef.current;
+    setPreviewAudioOnly(audioOnly);
+    try {
+      const listed = await listMediaDevices();
+      if (previewRunRef.current !== runId) {
+        stopStreamTracks(stream);
+        return;
+      }
+      setVideoInputs(listed.videoInputs);
+      setAudioInputs(listed.audioInputs);
+      const videoChoice =
+        listed.videoInputs.find((device) => device.deviceId === videoDeviceId) ??
+        listed.videoInputs[0];
+      const audioChoice =
+        listed.audioInputs.find((device) => device.deviceId === audioDeviceId) ??
+        listed.audioInputs[0];
+      if (videoChoice) setSelectedVideoId(videoChoice.deviceId);
+      if (audioChoice) setSelectedAudioId(audioChoice.deviceId);
+      chosenDevicesRef.current = {
+        audioLabel: audioChoice?.label,
+        videoLabel: audioOnly ? undefined : videoChoice?.label,
+        audioMuted: previewAudioOffRef.current,
+        videoMuted: previewVideoOffRef.current,
+        audioOnly,
+      };
+    } catch {
+      // Sem a lista, a prévia segue com o aparelho padrão.
+    }
+    if (!audioOnly) startMeter(stream);
+    setPreviewStarting(false);
+  }
+
+  /** Troca a câmera ou o microfone da prévia (reabre só a prévia). */
+  async function switchPreviewDevice(kind: "video" | "audio", deviceId: string) {
+    if (kind === "video") {
+      setSelectedVideoId(deviceId);
+      await startPreview(deviceId, selectedAudioId || undefined);
+    } else {
+      setSelectedAudioId(deviceId);
+      await startPreview(selectedVideoId || undefined, deviceId);
+    }
+  }
+
+  function togglePreviewVideo() {
+    const next = !previewVideoOff;
+    setPreviewVideoOff(next);
+    previewVideoOffRef.current = next;
+    const track = previewStreamRef.current?.getVideoTracks()[0];
+    if (track) track.enabled = !next;
+    chosenDevicesRef.current.videoMuted = next;
+  }
+
+  function togglePreviewAudio() {
+    const next = !previewAudioOff;
+    setPreviewAudioOff(next);
+    previewAudioOffRef.current = next;
+    const track = previewStreamRef.current?.getAudioTracks()[0];
+    if (track) track.enabled = !next;
+    chosenDevicesRef.current.audioMuted = next;
+  }
+
+  /**
+   * Entra na chamada: libera a prévia e cria a sala do Jitsi.
+   *
+   * A ordem importa: a prévia é parada ANTES de o Jitsi adquirir a
+   * câmera, com uma pausa para o sistema liberar o aparelho — se os dois
+   * tentassem ao mesmo tempo, no celular a câmera podia continuar ocupada
+   * e o Jitsi falhava. A prova está no teste: depois de parar, todo trilho
+   * da prévia está `ended` (em desenvolvimento, `__bspPreviewReleased`).
+   */
+  async function joinCall() {
+    if (joiningRef.current || stageRef.current === "ready" || leftRef.current) return;
+    joiningRef.current = true;
+    setError(null);
+    setJoinSlow(false);
+    setLobbyNotice(null);
+    setJoinWarning(null);
+    setStage("joining");
+    const preview = previewStreamRef.current;
+    previewStreamRef.current = null;
+    stopMeter();
+    stopStreamTracks(preview);
+    const released = preview
+      ? preview.getTracks().every((track) => track.readyState === "ended")
+      : true;
+    if (process.env.NODE_ENV !== "production") {
+      (window as unknown as { __bspPreviewReleased?: boolean }).__bspPreviewReleased =
+        released;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    if (leftRef.current) {
+      joiningRef.current = false;
+      return;
+    }
+    try {
+      // Só com a prévia liberada, carrega o Jitsi e entra na sala, já com
+      // os aparelhos que a pessoa escolheu na prévia (rótulos) e o mudo
+      // inicial dela. Sem câmera (só áudio), começa com o vídeo desligado
+      // para o Jitsi não travar pedindo a câmera de novo.
+      await loadJitsiScript();
+      if (leftRef.current || !containerRef.current || !window.JitsiMeetExternalAPI) {
+        joiningRef.current = false;
+        return;
+      }
+      const chosen = chosenDevicesRef.current;
+      const devices: { audioInput?: string; videoInput?: string } = {};
+      if (chosen.audioLabel) devices.audioInput = chosen.audioLabel;
+      if (chosen.videoLabel) devices.videoInput = chosen.videoLabel;
+      const api = new window.JitsiMeetExternalAPI(JITSI_DOMAIN, {
+        roomName: room,
+        parentNode: containerRef.current,
+        width: "100%",
+        height: "100%",
+        userInfo: { displayName: displayNameRef.current },
+        ...(Object.keys(devices).length > 0 ? { devices } : {}),
+        configOverwrite: {
+          // Entra direto na sala, sem a tela de "entrar" do Jitsi.
+          // A chave antiga (`prejoinPageEnabled`) não existe mais no
+          // Jitsi atual e era ignorada: o app mostrava a pré-entrada e
+          // ficava esperando um clique em "Entrar" que nunca vinha — e o
+          // modal cobria essa tela com o overlay opaco e desistia aos 30 s.
+          prejoinConfig: { enabled: false },
+          startWithAudioMuted: chosen.audioMuted || chosen.audioOnly,
+          startWithVideoMuted: chosen.videoMuted || chosen.audioOnly,
+          disableDeepLinking: true,
+        },
+        interfaceConfigOverwrite: {
+          SHOW_JITSI_WATERMARK: false,
+          SHOW_WATERMARK_FOR_GUESTS: false,
+        },
+      });
+      apiRef.current = api;
+      // Se demorar, avisa sem desistir: a espera pode ser a rede lenta ou
+      // a sala pedindo um moderador — a chamada continua viva por baixo e
+      // entra sozinha se o Jitsi liberar. Nada de fechar a sala aos 30 s.
+      joinTimerRef.current = window.setTimeout(() => {
+        if (stageRef.current === "joining") setJoinSlow(true);
+      }, JOIN_SLOW_NOTICE_MS);
+      const countParticipants = () => {
+        try {
+          const info = api.getParticipantsInfo();
+          setParticipantCount(Math.max(info.length, 1));
+          // Guarda quem entrou, na ordem de entrada, para atribuir os
+          // nomes na transcrição depois (quem sai e volta mantém a
+          // primeira entrada).
+          for (const participant of info) {
+            const name = participant.displayName?.trim();
+            if (!name) continue;
+            if (participant.participantId) {
+              participantIdToNameRef.current.set(participant.participantId, name);
+            }
+            if (!participantsRef.current.some((p) => p.name === name)) {
+              participantsRef.current.push({
+                id: participant.participantId,
+                name,
+                joinedAt: Date.now(),
+              });
+            }
+          }
+        } catch {
+          // A contagem é só informativa; a chamada segue sem ela.
+        }
+      };
+      api.addListener("videoConferenceJoined", () => {
+        window.clearTimeout(joinTimerRef.current);
+        joiningRef.current = false;
+        setJoinSlow(false);
+        setLobbyNotice(null);
+        setStage("ready");
+        countParticipants();
+        // Aplica os aparelhos escolhidos na prévia (se o `devices` da
+        // criação não pegou, este é o plano B — sem erro se falhar).
+        try {
+          if (chosen.audioLabel) api.setAudioInputDevice(chosen.audioLabel);
+        } catch {
+          // O Jitsi já usa o aparelho padrão.
+        }
+        try {
+          if (chosen.videoLabel) api.setVideoInputDevice(chosen.videoLabel);
+        } catch {
+          // O Jitsi já usa o aparelho padrão.
+        }
+      });
+      api.addListener("participantJoined", countParticipants);
+      api.addListener("participantLeft", countParticipants);
+      // O Jitsi avisa quando o falante dominante muda; o id chega aqui
+      // e o nome vem do mapa id → nome (ou da lista de participantes).
+      api.addListener("participantJoined", (event: ParticipantJoinedEvent) => {
+        if (event.id && event.displayName?.trim()) {
+          participantIdToNameRef.current.set(event.id, event.displayName.trim());
+        }
+      });
+      api.addListener("dominantSpeakerChanged", (event: DominantSpeakerEvent) => {
+        noteDominantSpeaker(event.id);
+      });
+      api.addListener("audioMuteStatusChanged", (event: { muted?: boolean }) => {
+        setAudioMuted(event.muted === true);
+      });
+      api.addListener("videoMuteStatusChanged", (event: { muted?: boolean }) => {
+        setVideoMuted(event.muted === true);
+      });
+      // A gravação mudou (começou ou parou) — vale para quem apertou o
+      // botão aqui e para quem gravou pela barra do próprio Jitsi: o
+      // selo "● Gravando" aparece para todos os participantes.
+      api.addListener("recordingStatusChanged", (event: RecordingStatusEvent) => {
+        if (event.error) {
+          setRecordingError(
+            "O Jitsi não conseguiu gravar. Tente de novo ou use a gravação só da sua voz e imagem.",
+          );
+          setRecordingStarting(false);
+          return;
+        }
+        if (event.mode && event.mode !== "local") return;
+        setRecordingStarting(false);
+        setJitsiRecordingState(event.on === true);
+      });
+      // Erros que o Jitsi reporta de verdade (antes o modal era surdo a
+      // eles e só sabia desistir aos 30 s). A sala pedindo um moderador
+      // não é fatal: a chamada fica "batendo na porta" e entra sozinha se
+      // alguém começar a reunião; erro fatal vira tela de erro.
+      api.addListener("errorOccurred", (event: JitsiErrorOccurredEvent) => {
+        if (isMembersOnlyError(event)) {
+          setLobbyNotice(
+            "Esta sala precisa de um moderador para começar. Se a outra pessoa também abrir a chamada, vocês entram juntos quando a reunião começar.",
+          );
+          return;
+        }
+        if (event.error?.isFatal) {
+          window.clearTimeout(joinTimerRef.current);
+          joiningRef.current = false;
           try {
             api.dispose();
           } catch {
             // Sair não depende do Jitsi responder.
           }
           if (apiRef.current === api) apiRef.current = null;
-          setError(
-            "A chamada demorou demais para entrar. Pode ser a câmera ocupada por outro aplicativo, a internet lenta com o Jitsi, ou o navegador bloqueando o vídeo dentro do site. Tente de novo ou entre direto no Jitsi.",
-          );
-          setStatus("error");
-        }, JOIN_TIMEOUT_MS);
-        const countParticipants = () => {
-          try {
-            const info = api.getParticipantsInfo();
-            setParticipantCount(Math.max(info.length, 1));
-            // Guarda quem entrou, na ordem de entrada, para atribuir os
-            // nomes na transcrição depois (quem sai e volta mantém a
-            // primeira entrada).
-            for (const participant of info) {
-              const name = participant.displayName?.trim();
-              if (!name) continue;
-              if (participant.participantId) {
-                participantIdToNameRef.current.set(participant.participantId, name);
-              }
-              if (!participantsRef.current.some((p) => p.name === name)) {
-                participantsRef.current.push({
-                  id: participant.participantId,
-                  name,
-                  joinedAt: Date.now(),
-                });
-              }
-            }
-          } catch {
-            // A contagem é só informativa; a chamada segue sem ela.
-          }
-        };
-        api.addListener("videoConferenceJoined", () => {
-          if (cancelled) return;
-          window.clearTimeout(joinTimer);
-          setStatus("ready");
-          countParticipants();
-        });
-        api.addListener("participantJoined", countParticipants);
-        api.addListener("participantLeft", countParticipants);
-        // O Jitsi avisa quando o falante dominante muda; o id chega aqui
-        // e o nome vem do mapa id → nome (ou da lista de participantes).
-        api.addListener("participantJoined", (event: ParticipantJoinedEvent) => {
-          if (event.id && event.displayName?.trim()) {
-            participantIdToNameRef.current.set(event.id, event.displayName.trim());
-          }
-        });
-        api.addListener("dominantSpeakerChanged", (event: DominantSpeakerEvent) => {
-          if (cancelled) return;
-          noteDominantSpeaker(event.id);
-        });
-        api.addListener("audioMuteStatusChanged", (event: { muted?: boolean }) => {
-          setAudioMuted(event.muted === true);
-        });
-        api.addListener("videoMuteStatusChanged", (event: { muted?: boolean }) => {
-          setVideoMuted(event.muted === true);
-        });
-        // A gravação mudou (começou ou parou) — vale para quem apertou o
-        // botão aqui e para quem gravou pela barra do próprio Jitsi: o
-        // selo "● Gravando" aparece para todos os participantes.
-        api.addListener("recordingStatusChanged", (event: RecordingStatusEvent) => {
-          if (cancelled) return;
-          if (event.error) {
-            setRecordingError(
-              "O Jitsi não conseguiu gravar. Tente de novo ou use a gravação só da sua voz e imagem.",
-            );
-            setRecordingStarting(false);
-            return;
-          }
-          if (event.mode && event.mode !== "local") return;
-          setRecordingStarting(false);
-          setJitsiRecordingState(event.on === true);
-        });
-        // Saiu pelo botão de desligar do Jitsi ou a sala fechou.
-        api.addListener("videoConferenceLeft", () => leave());
-        api.addListener("readyToClose", () => leave());
-      } catch (caught) {
-        if (cancelled) return;
-        setError(
-          caught instanceof Error
-            ? caught.message
-            : "Não foi possível entrar na chamada de vídeo.",
+          setError(describeJitsiError(event));
+          setStage("error");
+        }
+      });
+      // Câmera ou microfone falhou lá dentro do Jitsi: a chamada continua,
+      // sem vídeo ou sem áudio — vira aviso, não tela de erro.
+      api.addListener("cameraError", () => {
+        setJoinWarning(
+          "O Jitsi não conseguiu usar a câmera neste aparelho — você continua na chamada sem vídeo. Dá para tentar ligar a câmera pela barra do Jitsi.",
         );
-        setStatus("error");
-      }
-    })();
+      });
+      api.addListener("micError", () => {
+        setJoinWarning(
+          "O Jitsi não conseguiu usar o microfone neste aparelho — os outros não vão te ouvir. Veja se o navegador permitiu o microfone.",
+        );
+      });
+      // Saiu pelo botão de desligar do Jitsi ou a sala fechou.
+      api.addListener("videoConferenceLeft", () => leave());
+      api.addListener("readyToClose", () => leave());
+    } catch (caught) {
+      joiningRef.current = false;
+      window.clearTimeout(joinTimerRef.current);
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Não foi possível entrar na chamada de vídeo.",
+      );
+      setStage("error");
+    }
+  }
+
+  /** Desiste da tentativa atual e entra de novo (a sala continua valendo). */
+  async function retryJoin() {
+    joiningRef.current = false;
+    window.clearTimeout(joinTimerRef.current);
+    try {
+      apiRef.current?.dispose();
+    } catch {
+      // Tentar de novo não depende do Jitsi responder.
+    }
+    apiRef.current = null;
+    await joinCall();
+  }
+
+  /** Volta para a prévia (desfaz a entrada e reabre câmera e som). */
+  async function backToLobby() {
+    joiningRef.current = false;
+    window.clearTimeout(joinTimerRef.current);
+    try {
+      apiRef.current?.dispose();
+    } catch {
+      // Voltar não depende do Jitsi responder.
+    }
+    apiRef.current = null;
+    setJoinSlow(false);
+    setLobbyNotice(null);
+    setJoinWarning(null);
+    setError(null);
+    setStage("lobby");
+    await startPreview(selectedVideoId || undefined, selectedAudioId || undefined);
+  }
+
+  // Ao abrir, monta a prévia; ao fechar, para a prévia e fecha o Jitsi.
+  useEffect(() => {
+    leftRef.current = false;
+    // A prévia é assíncrona (getUserMedia): agenda fora do efeito para
+    // não encadear renders na montagem.
+    const timer = window.setTimeout(() => void startPreview(), 0);
     return () => {
-      cancelled = true;
-      window.clearTimeout(joinTimer);
+      window.clearTimeout(timer);
+      previewRunRef.current += 1;
+      stopPreview();
+      window.clearTimeout(joinTimerRef.current);
       try {
         apiRef.current?.dispose();
       } catch {
@@ -666,7 +1032,17 @@ export default function VideoCallModal({
       }
       apiRef.current = null;
     };
-  }, [room, retry, leave, displayName, setJitsiRecordingState]);
+    // A prévia só monta uma vez; trocar de aparelho chama startPreview direto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // O <video> da prévia desmonta quando a câmera desliga e remonta quando
+  // liga: sem este efeito o stream se perdia na remontagem.
+  useEffect(() => {
+    if (previewVideoRef.current && previewStreamRef.current) {
+      previewVideoRef.current.srcObject = previewStreamRef.current;
+    }
+  });
 
   // Esc sai da chamada (o iframe do Jitsi não rouba o Esc do modal).
   useEffect(() => {
@@ -896,12 +1272,12 @@ export default function VideoCallModal({
             Chamada de vídeo · {title}
           </span>
           <span className="block truncate text-xs font-semibold text-white/60">
-            {status === "ready"
+            {stage === "ready"
               ? `${participantCount} ${participantCount === 1 ? "pessoa" : "pessoas"} na chamada · Jitsi Meet (gratuito)`
-              : status === "error"
+              : stage === "error"
                 ? "Não foi possível entrar na sala"
-                : joinStep === "permission"
-                  ? "Pedindo acesso à câmera e ao microfone…"
+                : stage === "lobby"
+                  ? "Confira sua câmera e som antes de entrar"
                   : "Entrando na chamada…"}
           </span>
         </span>
@@ -914,7 +1290,7 @@ export default function VideoCallModal({
         <button
           type="button"
           onClick={toggleAudio}
-          disabled={status !== "ready" || leaving}
+          disabled={stage !== "ready" || leaving}
           aria-label={audioMuted ? "Ligar o microfone" : "Desligar o microfone"}
           aria-pressed={audioMuted}
           title={audioMuted ? "Ligar o microfone" : "Desligar o microfone"}
@@ -930,7 +1306,7 @@ export default function VideoCallModal({
         <button
           type="button"
           onClick={toggleVideo}
-          disabled={status !== "ready" || leaving}
+          disabled={stage !== "ready" || leaving}
           aria-label={videoMuted ? "Ligar a câmera" : "Desligar a câmera"}
           aria-pressed={videoMuted}
           title={videoMuted ? "Ligar a câmera" : "Desligar a câmera"}
@@ -946,7 +1322,7 @@ export default function VideoCallModal({
         <button
           type="button"
           onClick={askToRecord}
-          disabled={status !== "ready" || leaving || recordingStarting}
+          disabled={stage !== "ready" || leaving || recordingStarting}
           aria-label={isRecording ? "Parar a gravação" : "Gravar a reunião"}
           aria-pressed={isRecording}
           title={
@@ -997,14 +1373,235 @@ export default function VideoCallModal({
 
       <div className="relative min-h-0 flex-1">
         <div ref={containerRef} className="h-full w-full" />
-        {status === "loading" && (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0A1F2D] px-6 text-center text-sm font-bold text-white/70">
-            {joinStep === "permission"
-              ? "Pedindo acesso à câmera e ao microfone… permita no navegador se ele perguntar."
-              : "Entrando na chamada de vídeo…"}
+        {stage === "lobby" && (
+          <div className="absolute inset-0 overflow-y-auto bg-[#0A1F2D] px-4 py-6">
+            <div className="mx-auto flex w-full max-w-lg flex-col gap-4">
+              <div className="text-center">
+                <p className="text-base font-extrabold text-[#F2EFE3]">
+                  Antes de entrar · {title}
+                </p>
+                <p className="mt-1 text-sm font-semibold text-white/70">
+                  É você na tela — ajuste câmera e som aqui, antes da outra
+                  pessoa entrar. Nada disso vai para o servidor.
+                </p>
+              </div>
+              {previewStarting && !previewError && (
+                <p className="text-center text-sm font-bold text-white/70">
+                  Ligando sua câmera e microfone… permita no navegador se ele
+                  perguntar.
+                </p>
+              )}
+              {previewError && (
+                <div className="rounded-2xl border border-[#F9834E]/40 bg-[#F9834E]/10 p-4 text-center">
+                  <p className="text-sm font-bold text-[#F2EFE3]">{previewError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void startPreview()}
+                    className="mt-3 rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                  >
+                    Tentar de novo
+                  </button>
+                </div>
+              )}
+              {!previewError && (
+                <>
+                  <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-black/40">
+                    {previewAudioOnly || previewVideoOff ? (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
+                        <VideoRecordIcon className="h-10 w-10 text-white/40" />
+                        <p className="text-sm font-bold text-white/70">
+                          {previewAudioOnly
+                            ? "Sem câmera neste aparelho — você entra só com áudio."
+                            : "Câmera desligada — ligue abaixo para se ver."}
+                        </p>
+                      </div>
+                    ) : (
+                      <video
+                        ref={previewVideoRef}
+                        autoPlay
+                        muted
+                        playsInline
+                        aria-label="Prévia da sua câmera"
+                        className="h-full w-full -scale-x-100 object-cover"
+                      />
+                    )}
+                  </div>
+                  {!previewAudioOnly && (
+                    <div>
+                      <p className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#F2EFE3]">
+                        <span>Microfone — fale para testar</span>
+                        <span className="font-semibold text-white/60">
+                          {previewAudioOff ? "desligado" : "ouvindo…"}
+                        </span>
+                      </p>
+                      <div
+                        aria-hidden="true"
+                        className="h-2 w-full overflow-hidden rounded-full bg-white/15"
+                      >
+                        <div
+                          ref={meterBarRef}
+                          className="h-full rounded-full bg-[#F9834E] transition-[width] duration-75"
+                          style={{ width: "0%" }}
+                        />
+                      </div>
+                      <p className="mt-1 text-xs font-semibold text-white/60">
+                        A barra laranja deve se mexer com a sua voz. Se não
+                        mexer, troque o microfone abaixo.
+                      </p>
+                    </div>
+                  )}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-extrabold text-[#F2EFE3]">
+                        Câmera
+                      </span>
+                      <select
+                        value={selectedVideoId}
+                        disabled={previewAudioOnly || videoInputs.length === 0}
+                        onChange={(event) =>
+                          void switchPreviewDevice("video", event.target.value)
+                        }
+                        aria-label="Escolher a câmera"
+                        className="w-full rounded-full border border-white/25 bg-[#0F2C3E] px-3 py-2.5 text-sm font-bold text-[#F2EFE3] disabled:opacity-50"
+                      >
+                        {videoInputs.map((device) => (
+                          <option key={device.deviceId} value={device.deviceId}>
+                            {device.label}
+                          </option>
+                        ))}
+                        {videoInputs.length === 0 && (
+                          <option value="">Nenhuma câmera encontrada</option>
+                        )}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-extrabold text-[#F2EFE3]">
+                        Microfone
+                      </span>
+                      <select
+                        value={selectedAudioId}
+                        disabled={audioInputs.length === 0}
+                        onChange={(event) =>
+                          void switchPreviewDevice("audio", event.target.value)
+                        }
+                        aria-label="Escolher o microfone"
+                        className="w-full rounded-full border border-white/25 bg-[#0F2C3E] px-3 py-2.5 text-sm font-bold text-[#F2EFE3] disabled:opacity-50"
+                      >
+                        {audioInputs.map((device) => (
+                          <option key={device.deviceId} value={device.deviceId}>
+                            {device.label}
+                          </option>
+                        ))}
+                        {audioInputs.length === 0 && (
+                          <option value="">Nenhum microfone encontrado</option>
+                        )}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={togglePreviewAudio}
+                      disabled={previewStarting}
+                      aria-pressed={previewAudioOff}
+                      className={`flex h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-extrabold transition disabled:opacity-50 ${
+                        previewAudioOff
+                          ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
+                          : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
+                      }`}
+                    >
+                      <MicIcon className="h-5 w-5" />
+                      {previewAudioOff ? "Microfone desligado" : "Microfone ligado"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={togglePreviewVideo}
+                      disabled={previewStarting || previewAudioOnly}
+                      aria-pressed={previewVideoOff}
+                      className={`flex h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-extrabold transition disabled:opacity-50 ${
+                        previewVideoOff
+                          ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
+                          : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
+                      }`}
+                    >
+                      <VideoRecordIcon className="h-5 w-5" />
+                      {previewVideoOff ? "Câmera desligada" : "Câmera ligada"}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void joinCall()}
+                    disabled={previewStarting}
+                    className="w-full rounded-full bg-[#F9834E] px-4 py-3 text-base font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5 disabled:opacity-50"
+                  >
+                    Entrar na chamada
+                  </button>
+                  <p className="text-center text-xs font-semibold text-white/60">
+                    Ao entrar, sua câmera e microfone passam para a chamada — a
+                    prévia apaga. Enquanto espera a outra pessoa, você se vê na
+                    tela da chamada.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {stage === "joining" && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-3 pt-3">
+            <p className="rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
+              Entrando na chamada de vídeo…
+            </p>
+            <button
+              type="button"
+              onClick={() => void backToLobby()}
+              className="pointer-events-auto rounded-full border border-white/25 bg-[#0A1F2D]/85 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3] shadow-lg"
+            >
+              Voltar e ajustar câmera e som
+            </button>
+          </div>
+        )}
+        {stage === "ready" && participantCount === 1 && (
+          <p className="pointer-events-none absolute inset-x-0 top-0 mx-auto mt-3 w-fit max-w-[calc(100%-2rem)] rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
+            Você está na sala — esperando a outra pessoa entrar…
           </p>
         )}
-        {status === "error" && (
+        {(joinSlow || lobbyNotice || joinWarning) && stage === "joining" && (
+          <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-3 pb-3">
+            {lobbyNotice && (
+              <p className="w-full max-w-lg rounded-2xl bg-[#0A1F2D]/90 px-4 py-3 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
+                {lobbyNotice}
+              </p>
+            )}
+            {joinWarning && (
+              <p className="w-full max-w-lg rounded-2xl bg-[#0A1F2D]/90 px-4 py-3 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
+                {joinWarning}
+              </p>
+            )}
+            {joinSlow && (
+              <div className="flex w-full max-w-lg flex-wrap items-center justify-center gap-2 rounded-2xl bg-[#0A1F2D]/90 px-4 py-3 shadow-lg">
+                <p className="w-full text-center text-sm font-bold text-[#F2EFE3]">
+                  Ainda entrando… a chamada continua tentando por baixo.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void retryJoin()}
+                  className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                >
+                  Tentar de novo
+                </button>
+                <a
+                  href={videoCallRoomUrl(room)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
+                >
+                  Abrir no Jitsi
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+        {stage === "error" && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0A1F2D] px-6 text-center">
             <p className="max-w-md text-sm font-bold text-[#F2EFE3]">{error}</p>
             <p className="max-w-md text-xs font-semibold text-white/60">
@@ -1015,11 +1612,7 @@ export default function VideoCallModal({
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setStatus("loading");
-                  setError(null);
-                  setRetry((value) => value + 1);
-                }}
+                onClick={() => void retryJoin()}
                 className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
               >
                 Tentar de novo

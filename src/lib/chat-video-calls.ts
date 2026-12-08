@@ -1,5 +1,10 @@
 /**
- * Chamadas de vídeo nas conversas (Jitsi Meet gratuito, meet.jit.si).
+ * Chamadas de vídeo nas conversas (Jitsi Meet gratuito, fairmeeting.net).
+ *
+ * O servidor é o fairmeeting.net, da fundação Fairkom (Jitsi aberto, sem
+ * conta e sem login): o meet.jit.si passou a exigir que um moderador entre
+ * com Google ou GitHub para criar a sala, então a chamada anônima embutida
+ * não entrava lá de jeito nenhum.
  *
  * O áudio e o vídeo nunca passam pelo servidor do bloco: a sala fica no
  * Jitsi, que faz o papel de central, e o nosso servidor guarda só os
@@ -19,6 +24,12 @@
  * conversa — sem ele, o nome da sala não é adivinhável. O cliente nunca
  * inventa o nome da sala.
  */
+
+/** Servidor Jitsi das chamadas (Jitsi aberto, sem conta e sem login). */
+export const JITSI_DOMAIN = "fairmeeting.net";
+
+/** Script da API externa do Jitsi (carregado sob demanda, só na chamada). */
+export const JITSI_SCRIPT_URL = "https://fairmeeting.net/external_api.js";
 
 /** Rótulo que aparece na lista, na busca e na janelinha no lugar do convite. */
 export const VIDEO_CALL_LABEL = "Chamada de vídeo";
@@ -88,5 +99,5 @@ export function displayPreviewText(body: string): string {
 
 /** Link direto da sala (só como saída de emergência quando o embutido falha). */
 export function videoCallRoomUrl(room: string): string {
-  return `https://meet.jit.si/${encodeURIComponent(room)}`;
+  return `https://${JITSI_DOMAIN}/${encodeURIComponent(room)}`;
 }
