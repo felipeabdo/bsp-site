@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CheckIcon } from "@/components/BspIcons";
 import { INSTRUMENT_OPTIONS } from "@/lib/site";
 
 export function CopyButton({ text, label = "Copiar chave Pix" }: { text: string; label?: string }) {
@@ -19,7 +20,7 @@ export function CopyButton({ text, label = "Copiar chave Pix" }: { text: string;
         setTimeout(() => setDone(false), 2200);
       }}
     >
-      {done ? "✓ Copiado!" : label}
+      {done ? (<><CheckIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Copiado!</>) : label}
     </button>
   );
 }

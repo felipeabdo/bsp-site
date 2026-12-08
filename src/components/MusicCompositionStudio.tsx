@@ -3,6 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type WheelEvent as ReactWheelEvent } from "react";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
 import { BackArrow } from "@/components/BackArrow";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  MusicNoteIcon,
+  PlayIcon,
+  PlusIcon,
+  RedoIcon,
+  SlidersIcon,
+  SparkleIcon,
+  StopIcon,
+  UndoIcon,
+} from "@/components/BspIcons";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import {
   BPM_DEFAULT,
@@ -994,22 +1008,22 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           <select aria-label="Fonte de áudio da composição" className="studio-transport-select mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option></select>
         </label>
         <div className="studio-transport-actions flex flex-wrap gap-2">
-          <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedInstrument?.name ?? selectedVoice}`}>{preparingPreview ? "Carregando…" : previewing && previewMode === "individual" ? "■ Parar" : `▶ Só ${selectedInstrument?.name ?? selectedVoice}`}</button>
-          <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "■ Parar" : "▶ Arranjo completo"}</button>
-          <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "selected" ? "■ Parar" : `▶ Só selecionados (${selectedListenVoices.length})`}</button>
+          <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedInstrument?.name ?? selectedVoice}`}>{preparingPreview ? "Carregando…" : previewing && previewMode === "individual" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Só {selectedInstrument?.name ?? selectedVoice}</>)}</button>
+          <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Arranjo completo</>)}</button>
+          <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "selected" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Só selecionados ({selectedListenVoices.length})</>)}</button>
           <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : selectedSongId ? "Salvar alterações" : "Salvar composição"}</button>
-          <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova">＋ Nova</button>
+          <button type="button" onClick={newSong} className="btn btn-creme" title="Começar uma composição nova"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova</button>
           <button type="button" onClick={toggleInspector} aria-pressed={inspectorOpen} className="btn btn-creme" title="Mostrar ou esconder o inspetor lateral">{inspectorOpen ? "Esconder inspetor" : "Mostrar inspetor"}</button>
-          <button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-creme" title="Abrir o mixer: volume, pan L/R, mute e solo de cada naipe">🎚 Mixer</button>
-          <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="btn btn-creme" title="Enviar este estudo em privado para uma pessoa">🎼 Enviar estudo</button>
+          <button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-creme" title="Abrir o mixer: volume, pan L/R, mute e solo de cada naipe"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button>
+          <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="btn btn-creme" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar estudo</button>
           <label className="studio-transport-repeat text-[11px] font-bold text-creme/75">Repetir
             <select aria-label="Modo de repetição" className="studio-transport-select mt-0.5 block rounded-full bg-creme px-3 py-2 text-xs font-bold text-tinta" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
             </select>
           </label>
           <button type="button" onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="btn btn-creme min-h-11" title="Voltar ao início (Home)"><BackArrow className="h-4 w-auto" /> Início</button>
-          <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="btn btn-creme disabled:opacity-40" title="Desfazer (Ctrl+Z)">↩ Desfazer</button>
-          <button type="button" onClick={redo} disabled={!historyCounts.future} className="btn btn-creme disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)">↪ Refazer</button>
+          <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="btn btn-creme disabled:opacity-40" title="Desfazer (Ctrl+Z)"><UndoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Desfazer</button>
+          <button type="button" onClick={redo} disabled={!historyCounts.future} className="btn btn-creme disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Refazer</button>
         </div>
       </div>
       <div className="studio-transport-chips mt-3 flex flex-wrap items-center gap-1.5" aria-label="Instrumentos selecionados para ouvir">
@@ -1019,7 +1033,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           : instruments.filter((instrument) => arrangementVoices.includes(instrument.id)).map((instrument) => {
               const included = selectedListenVoices.includes(instrument.id);
               const muted = Boolean(mixer.tracks[instrument.id]?.mute);
-              return <button key={instrument.id} type="button" aria-pressed={included} data-transport-chip="true" aria-label={`${instrument.name}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(instrument.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-creme/15 text-creme/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? "✓" : ""}</span><span>{instrument.name}</span><span aria-hidden="true" className={`w-10 shrink-0 text-left text-[10px] font-bold ${muted ? "opacity-90" : "invisible"}`}>· mudo</span></button>;
+              return <button key={instrument.id} type="button" aria-pressed={included} data-transport-chip="true" aria-label={`${instrument.name}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(instrument.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-creme/15 text-creme/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? <CheckIcon className="h-3 w-3" /> : null}</span><span>{instrument.name}</span><span aria-hidden="true" className={`w-10 shrink-0 text-left text-[10px] font-bold ${muted ? "opacity-90" : "invisible"}`}>· mudo</span></button>;
             })}
         {arrangementVoices.length > 0 && <>
           <button type="button" onClick={selectAllListenVoices} data-transport-chip-action="true" className="min-h-9 rounded-full px-2 py-1.5 text-[11px] font-bold text-creme/80 underline">Todos</button>
@@ -1032,7 +1046,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         <div className="flex min-w-0 flex-1 gap-1">{Array.from({ length: 16 }, (_, index) => <span key={index} className={`h-2 flex-1 rounded ${previewStep === index ? "bg-sol" : index % 4 === 0 ? "bg-creme/40" : "bg-creme/15"}`} />)}</div>
       </div>}
       <p className="studio-transport-help mt-2 text-[11px] text-creme/60">Comece fácil: “Base pronta” monta os naipes, ▶ ouve, Salvar guarda. Avançado: Mixer (volume/pan/mute/solo), pauta com técnicas e acordes nas abas do instrumento. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer. No modo real, baixo/guitarra/metais tocam gravações nota a nota; fora da tessitura gravada a nota fica em silêncio e é avisada, sem síntese disfarçada.</p>
-      {activeVoices.length === 0 && <button type="button" onClick={quickStart} className="studio-transport-base btn btn-sol mt-3">✨ Base pronta — montar os naipes desta parte</button>}
+      {activeVoices.length === 0 && <button type="button" onClick={quickStart} className="studio-transport-base btn btn-sol mt-3"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta — montar os naipes desta parte</button>}
     </div>
 
     {/* Tudo depois do box azul vive nesta região de rolagem própria,
@@ -1041,7 +1055,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     {message && <p role={isError ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
     {laneVoices.length > 0 && <div className="studio-lanes mt-4 overflow-x-auto rounded-3xl border border-tinta/10 bg-white p-3" aria-label="Linha do tempo da música por naipe">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="flex flex-wrap items-center gap-2"><span className="text-[11px] text-tinta/55">Clique numa célula para editar. M = mudo, S = solo. Gire as rodinhas de volume e pan L/R de cada trilha, mesmo durante o play.</span><button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-sol !px-3 !py-1.5 text-xs" title="Abrir o mixer em janela separada">🎚 Mixer</button></span></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="flex flex-wrap items-center gap-2"><span className="text-[11px] text-tinta/55">Clique numa célula para editar. M = mudo, S = solo. Gire as rodinhas de volume e pan L/R de cada trilha, mesmo durante o play.</span><button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-sol !px-3 !py-1.5 text-xs" title="Abrir o mixer em janela separada"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button></span></div>
       <div className="mt-2 space-y-2 sm:min-w-[640px] sm:space-y-1">
         <div className="studio-lane-sections">{arrangement.sections.map((section, index) => <button key={section.id} type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} className={`truncate rounded-full px-2 py-1 text-[11px] font-black ${section.id === activeSectionId ? "bg-lago text-creme" : "bg-areia text-tinta"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`} style={{ flex: section.bars }}>{section.name} · {section.bars}c</button>)}</div>
         {laneVoices.map((instrument) => {
@@ -1075,7 +1089,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
             <h4 className="font-display text-2xl text-lago">Mixer</h4>
             <p className="text-xs text-tinta/55">Ajuste fino de cada naipe, salvo com a composição e sincronizado com as rodinhas das trilhas. Solo isola; mudo silencia. Tudo regulável durante a reprodução, sem parar.</p>
           </div>
-          <button ref={mixerCloseRef} type="button" onClick={() => setMixerOpen(false)} aria-label="Fechar o mixer" title="Fechar (Esc)" className="btn btn-sol !px-3 !py-1.5 text-sm">✕ Fechar</button>
+          <button ref={mixerCloseRef} type="button" onClick={() => setMixerOpen(false)} aria-label="Fechar o mixer" title="Fechar (Esc)" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
         </div>
         <div className="studio-mixer-channels mt-4">
           {instruments.map((instrument) => {
@@ -1127,13 +1141,13 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         <div className="studio-rail-card studio-rail-structure rounded-3xl border border-tinta/10 bg-white p-3">
           <div className="studio-rail-card-header flex items-center justify-between gap-2">
             <h4 className="font-display text-lg text-lago">Estrutura</h4>
-            <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40">＋ Parte</button>
+            <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40"><PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Parte</button>
           </div>
           <div className="studio-rail-list studio-rail-structure-list mt-2">
             {arrangement.sections.map((section, index) => <div key={section.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${section.id === activeSectionId ? "border-lago bg-lago/5 ring-1 ring-lago/15" : "border-tinta/10 bg-areia/50"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}>
               <span className="flex flex-col">
-                <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} title="Mover para cima" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25">↑</button>
-                <button type="button" onClick={() => moveSection(section.id, 1)} disabled={index === arrangement.sections.length - 1} aria-label={`Mover ${section.name} para baixo`} title="Mover para baixo" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25">↓</button>
+                <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} title="Mover para cima" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25"><ChevronUpIcon className="h-3.5 w-3.5" /></button>
+                <button type="button" onClick={() => moveSection(section.id, 1)} disabled={index === arrangement.sections.length - 1} aria-label={`Mover ${section.name} para baixo`} title="Mover para baixo" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25"><ChevronDownIcon className="h-3.5 w-3.5" /></button>
               </span>
               <button type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} aria-pressed={section.id === activeSectionId} className="studio-rail-item flex min-w-0 flex-1 items-center gap-2 rounded-xl p-1 text-left">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sol text-xs font-black text-creme">{String(index + 1).padStart(2, "0")}</span>
@@ -1283,13 +1297,13 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
             <h4 className="font-display text-2xl text-lago">Enviar estudo</h4>
             <p className="text-xs text-tinta/55">“{sharePayload.title}” · {sharePayload.bpm} BPM · {sharePayload.arrangement.sections.length} partes. Vai uma cópia do momento do envio, em conversa privada, com notificação para a pessoa.</p>
           </div>
-          <button type="button" onClick={() => setSharePayload(null)} disabled={shareSendingId !== null} aria-label="Fechar envio de estudo" className="btn btn-sol !px-3 !py-1.5 text-sm disabled:opacity-40">✕ Fechar</button>
+          <button type="button" onClick={() => setSharePayload(null)} disabled={shareSendingId !== null} aria-label="Fechar envio de estudo" className="btn btn-sol !px-3 !py-1.5 text-sm disabled:opacity-40"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
         </div>
         <label className="mt-4 block text-xs font-extrabold uppercase tracking-wide text-tinta/60">Buscar pessoa
           <input type="search" value={shareSearch} onChange={(event) => setShareSearch(event.target.value)} placeholder="Digite um nome ou instrumento…" className="input mt-1 !py-2.5" />
         </label>
         <label className="mt-3 block text-xs font-extrabold uppercase tracking-wide text-tinta/60">Recado opcional
-          <input value={shareNote} maxLength={500} onChange={(event) => setShareNote(event.target.value)} placeholder="Ex.: dá uma olhada nesta virada 🎼" className="input mt-1 !py-2.5" />
+          <input value={shareNote} maxLength={500} onChange={(event) => setShareNote(event.target.value)} placeholder="Ex.: dá uma olhada nesta virada" className="input mt-1 !py-2.5" />
         </label>
         {shareError && <p role="alert" className="mt-3 rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-700">{shareError}</p>}
         {shareLoading ? <p className="mt-4 text-sm font-semibold text-tinta/65">Carregando pessoas…</p> : (
@@ -1329,7 +1343,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         <input className="w-16 rounded-full bg-creme px-2 py-2 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
       </label>
       <button type="button" onClick={() => void saveSong()} disabled={saving || !title.trim()} className="btn btn-creme">{saving ? "Salvando…" : "Salvar"}</button>
-      <button type="button" onClick={() => document.getElementById("studio-composition-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais ↑</button>
+      <button type="button" onClick={() => document.getElementById("studio-composition-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais <ChevronUpIcon className="ml-0.5 inline h-3.5 w-3.5 align-[-2px]" /></button>
     </div>
     </div>
   </section>;

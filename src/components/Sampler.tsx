@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
+import { RefreshIcon } from "@/components/BspIcons";
 import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, guiraSampleOnsetSeconds, guiraSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
@@ -539,7 +540,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             <p className="text-sm font-bold text-lago">Arranjos publicados pelo estúdio BSP</p>
             <p className="text-xs text-tinta/55">{lastPublicSync ? `Sincronizado em ${new Date(lastPublicSync).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "Carregando os arranjos publicados…"}</p>
           </div>
-          <button type="button" onClick={() => void syncPublicNow()} disabled={publicSyncing} className="btn btn-creme">{publicSyncing ? "Atualizando…" : "↻ Atualizar arranjos"}</button>
+          <button type="button" onClick={() => void syncPublicNow()} disabled={publicSyncing} className="btn btn-creme">{publicSyncing ? "Atualizando…" : (<><RefreshIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Atualizar arranjos</>)}</button>
         </div>
       )}
       {compact ? (

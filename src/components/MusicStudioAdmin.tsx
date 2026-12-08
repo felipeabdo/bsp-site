@@ -14,6 +14,7 @@ import {
   type Voice,
 } from "@/lib/music";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
+import { ChevronUpIcon, RefreshIcon } from "@/components/BspIcons";
 import MusicCompositionStudio from "@/components/MusicCompositionStudio";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import { startMusicPreview } from "@/lib/music-preview";
@@ -747,7 +748,7 @@ export default function MusicStudioAdmin() {
           <button type="button" role="tab" aria-selected={tab === "public"} onClick={() => setTab("public")} className={`studio-tab rounded-full px-4 py-2.5 text-sm font-bold ${tab === "public" ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>Instrumentos públicos</button>
           <button type="button" role="tab" aria-selected={tab === "private"} onClick={() => setTab("private")} className={`studio-tab rounded-full px-4 py-2.5 text-sm font-bold ${tab === "private" ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>Enviar estudo privado</button>
           <button type="button" role="tab" aria-selected={tab === "composition"} onClick={() => setTab("composition")} className={`studio-tab rounded-full px-4 py-2.5 text-sm font-bold ${tab === "composition" ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>Compor música inteira</button>
-          <button type="button" onClick={() => void refresh()} className="btn btn-creme" disabled={loading} title="Recarregar sons e entregas salvos">↻ Atualizar</button>
+          <button type="button" onClick={() => void refresh()} className="btn btn-creme" disabled={loading} title="Recarregar sons e entregas salvos"><RefreshIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Atualizar</button>
         </div>
       </div>
 
@@ -1070,7 +1071,7 @@ export default function MusicStudioAdmin() {
           <span className="shrink-0 text-[11px] font-bold text-creme/80">{privateBpm} BPM</span>
           <button type="button" onClick={() => void sendPrivate()} disabled={sending} className="btn btn-creme">{sending ? "Enviando…" : "Enviar"}</button>
         </>}
-        <button type="button" onClick={() => document.getElementById("studio-admin-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais ↑</button>
+        <button type="button" onClick={() => document.getElementById("studio-admin-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais <ChevronUpIcon className="ml-0.5 inline h-3.5 w-3.5 align-[-2px]" /></button>
       </div>}
       {loading && <p className="mt-4 text-sm text-tinta/60">Carregando configurações e materiais…</p>}
       {uploading && <p className="mt-3 text-sm font-semibold text-lago">Processando gravação de áudio…</p>}

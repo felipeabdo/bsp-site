@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ArrowRightIcon } from "@/components/BspIcons";
 
 type CalendarEvent = {
   id: number;
@@ -175,7 +176,7 @@ export default function HomeCalendar({ today, events }: HomeCalendarProps) {
             <p>{events.length ? "Nenhum compromisso publicado para esta data." : "A próxima programação será anunciada por aqui. A agenda é atualizada pela equipe do bloco."}</p>
           </div>
         )}
-        <a href="/galeria#agenda" className="home-calendar__more">Ver agenda completa <span aria-hidden="true">→</span></a>
+        <a href="/galeria#agenda" className="home-calendar__more">Ver agenda completa <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></a>
       </section>
     </div>
   );

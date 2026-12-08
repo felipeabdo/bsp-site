@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import PageHero from "@/components/PageHero";
+import { ArrowRightIcon } from "@/components/BspIcons";
 import GalleryClient from "@/components/GalleryClient";
 import { EventList, MiniCalendar, PastEventList } from "@/components/Calendar";
 import Img from "@/components/Img";
@@ -57,7 +58,7 @@ export default async function GaleriaPage() {
                 <div className="p-6">
                   <h3 className="font-display text-2xl text-lago">{v.title}</h3>
                   <p className="mt-1 text-sm text-tinta/75">{v.description}</p>
-                  <p className="mt-3 text-sm font-bold text-sol-600">Assistir no Instagram →</p>
+                  <p className="mt-3 text-sm font-bold text-sol-600">Assistir no Instagram <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></p>
                 </div>
               </a>
             ))}

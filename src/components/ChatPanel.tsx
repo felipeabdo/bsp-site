@@ -4,6 +4,29 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { useRouter } from "next/navigation";
 import { BackArrow } from "@/components/BackArrow";
 import {
+  CameraIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  GroupIcon,
+  LockIcon,
+  MicIcon,
+  MusicNoteIcon,
+  PauseIcon,
+  PencilIcon,
+  PhoneIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshIcon,
+  SmileIcon,
+  StarIcon,
+  StopIcon,
+  UploadIcon,
+  VideoIcon,
+  VideoRecordIcon,
+} from "@/components/BspIcons";
+import {
   BSP_STICKERS,
   BSP_TRIDENT_REACTION,
   bspStickerById,
@@ -1225,7 +1248,7 @@ function AudioMessagePlayer({ src, mine }: { src: string | null; mine: boolean }
   if (!src) {
     return (
       <span className="flex items-center gap-2 py-1 text-xs font-bold text-tinta/60">
-        🔒 Decifrando áudio…
+        <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando áudio…
       </span>
     );
   }
@@ -1238,7 +1261,7 @@ function AudioMessagePlayer({ src, mine }: { src: string | null; mine: boolean }
         aria-label={playing ? "Pausar áudio" : "Ouvir áudio"}
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sol text-base text-white transition hover:-translate-y-0.5"
       >
-        {playing ? "❚❚" : "▶"}
+        {playing ? <PauseIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4" />}
       </button>
       <span
         ref={barRef}
@@ -4915,14 +4938,14 @@ export default function ChatPanel({
                     className="rounded-full border border-lago px-3 py-2 text-sm font-extrabold text-lago transition hover:-translate-y-0.5"
                     title="Backup e privacidade das conversas"
                   >
-                    🔒 Backup
+                    <LockIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Backup
                   </button>
                   <button
                     type="button"
                     onClick={() => { setPickerOpen(true); void refreshPeople(); }}
                     className="rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition hover:-translate-y-0.5"
                   >
-                    + Nova conversa
+                    <PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova conversa
                   </button>
                   {isSiteAdmin && (
                     <button
@@ -4934,7 +4957,7 @@ export default function ChatPanel({
                       }}
                       className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme transition hover:-translate-y-0.5"
                     >
-                      ＋ Novo grupo
+                      <PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Novo grupo
                     </button>
                   )}
                 </span>
@@ -4956,7 +4979,7 @@ export default function ChatPanel({
           {accountBackupBanner && (
             <div className="border-b-2 border-[#0E2E3E]/10 bg-[#E7F2E4] p-4">
               <p className="text-sm font-extrabold text-[#1F5C2E]">
-                🔄 Suas conversas estão voltando para este aparelho
+                <RefreshIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Suas conversas estão voltando para este aparelho
               </p>
               <p className="mt-1 text-sm font-semibold text-tinta/75">
                 Este aparelho está buscando as chaves das suas conversas nos seus outros aparelhos —
@@ -5094,7 +5117,7 @@ export default function ChatPanel({
                     onClick={() => { setPickerOpen(true); void refreshPeople(); }}
                     className="mt-3 max-w-full rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white"
                   >
-                    + Nova conversa
+                    <PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova conversa
                   </button>
                 )}
               </div>
@@ -5320,7 +5343,7 @@ export default function ChatPanel({
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
                 {messages.some((message) => message.decryptionFailed) && (
                   <p className="rounded-2xl bg-white/80 px-3 py-2 text-center text-xs font-bold text-tinta/70">
-                    🔒 Algumas mensagens ainda estão buscando a chave nos seus outros aparelhos — elas
+                    <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Algumas mensagens ainda estão buscando a chave nos seus outros aparelhos — elas
                     aparecem sozinhas quando um deles estiver online.{" "}
                     <button
                       type="button"
@@ -5462,9 +5485,20 @@ export default function ChatPanel({
                                     }
                                     className="rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold text-tinta"
                                   >
-                                    {favKeySet.has(favoriteKeyForBsp(sticker.id))
-                                      ? "★ Favorita"
-                                      : "☆ Favoritar"}
+                                    {favKeySet.has(favoriteKeyForBsp(sticker.id)) ? (
+                                      <>
+                                        <StarIcon
+                                          filled
+                                          className="mr-1 inline h-3.5 w-3.5 align-[-2px]"
+                                        />{" "}
+                                        Favorita
+                                      </>
+                                    ) : (
+                                      <>
+                                        <StarIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{" "}
+                                        Favoritar
+                                      </>
+                                    )}
                                   </button>
                                 </span>
                               </span>
@@ -5492,7 +5526,7 @@ export default function ChatPanel({
                                     />
                                   ) : (
                                     <span className="flex h-36 w-36 items-center justify-center rounded-2xl bg-black/5 px-2 text-center text-xs font-bold text-tinta/60 sm:h-40 sm:w-40">
-                                      🔒 Decifrando figurinha…
+                                      <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando figurinha…
                                     </span>
                                   )}
                                   <span className="mt-1 flex flex-wrap gap-2">
@@ -5507,11 +5541,22 @@ export default function ChatPanel({
                                       }
                                       className="rounded-full border border-[#0E2E3E]/20 bg-white px-3 py-1.5 text-xs font-extrabold text-tinta disabled:opacity-50"
                                     >
-                                      {favoriteBusy === `msg:${message.id}`
-                                        ? "Favoritando…"
-                                        : attachmentFavorited
-                                          ? "★ Favorita"
-                                          : "☆ Favoritar"}
+                                      {favoriteBusy === `msg:${message.id}` ? (
+                                        "Favoritando…"
+                                      ) : attachmentFavorited ? (
+                                        <>
+                                          <StarIcon
+                                            filled
+                                            className="mr-1 inline h-3.5 w-3.5 align-[-2px]"
+                                          />{" "}
+                                          Favorita
+                                        </>
+                                      ) : (
+                                        <>
+                                          <StarIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{" "}
+                                          Favoritar
+                                        </>
+                                      )}
                                     </button>
                                     {!mine && (
                                       <button
@@ -5552,7 +5597,7 @@ export default function ChatPanel({
                                     />
                                   ) : (
                                     <span className="flex h-40 w-full items-center justify-center bg-black/5 text-xs font-bold text-tinta/60">
-                                      🔒 Decifrando foto…
+                                      <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando foto…
                                     </span>
                                   )
                                 ) : mediaSrc ? (
@@ -5565,14 +5610,14 @@ export default function ChatPanel({
                                       playsInline
                                     />
                                     <span className="absolute inset-0 flex items-center justify-center">
-                                      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-xl text-white">
-                                        ▶
+                                      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white">
+                                        <PlayIcon className="h-5 w-5" />
                                       </span>
                                     </span>
                                   </span>
                                 ) : (
                                   <span className="flex h-40 w-full items-center justify-center bg-black text-xs font-bold text-white/70">
-                                    🔒 Decifrando vídeo…
+                                    <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando vídeo…
                                   </span>
                                 )}
                                 <span
@@ -5580,7 +5625,7 @@ export default function ChatPanel({
                                     mine ? "text-creme/80" : "text-tinta/60"
                                   }`}
                                 >
-                                  {message.attachment.kind === "photo" ? "📷" : "🎬"}{" "}
+                                  {message.attachment.kind === "photo" ? <CameraIcon className="inline h-3.5 w-3.5 align-[-2px]" /> : <VideoIcon className="inline h-3.5 w-3.5 align-[-2px]" />}{" "}
                                   {message.attachment.fileName} ·{" "}
                                   {formatBytes(message.attachment.sizeBytes)}
                                 </span>
@@ -5593,7 +5638,7 @@ export default function ChatPanel({
                                 }`}
                               >
                                 <p className="text-xs font-extrabold uppercase tracking-wide opacity-75">
-                                  🎼 Estudo privado
+                                  <MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Estudo privado
                                 </p>
                                 <p className="mt-0.5 break-words font-display text-lg leading-tight">
                                   {message.arrangement.title}
@@ -5649,7 +5694,7 @@ export default function ChatPanel({
                             >
                               <span>{formatWhen(message.createdAt)}</span>
                               {message.encrypted && (
-                                <span title="Criptografada de ponta a ponta">🔒</span>
+                                <span title="Criptografada de ponta a ponta"><LockIcon className="h-3.5 w-3.5" /></span>
                               )}
                               {mine && (
                                 <DeliveryTicks
@@ -5729,7 +5774,7 @@ export default function ChatPanel({
                               aria-label="Reagir a esta mensagem"
                               className="rounded-full px-2 py-0.5 text-xs font-extrabold text-tinta/55 transition hover:bg-white hover:text-lago"
                             >
-                              ☺ Reagir
+                              <SmileIcon className="mr-0.5 inline h-3.5 w-3.5 align-[-2px]" /> Reagir
                             </button>
                             {mine && !message.pending && !message.failed && (
                               <button
@@ -5820,7 +5865,7 @@ export default function ChatPanel({
                         aria-label="Fechar figurinhas"
                         className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
                       >
-                        ✕
+                        <CloseIcon className="h-4 w-4" />
                       </button>
                     </div>
 
@@ -5936,21 +5981,21 @@ export default function ChatPanel({
                           onClick={() => stickerImportInputRef.current?.click()}
                           className="min-w-0 flex-1 truncate rounded-full bg-sol px-3 py-2.5 text-sm font-extrabold text-white"
                         >
-                          ⬆️ Importar
+                          <UploadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Importar
                         </button>
                         <button
                           type="button"
                           onClick={() => creatorInputRef.current?.click()}
                           className="min-w-0 flex-1 truncate rounded-full bg-lago px-3 py-2.5 text-sm font-extrabold text-creme"
                         >
-                          ✏️ Criar figurinha
+                          <PencilIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Criar figurinha
                         </button>
                       </div>
                     )}
                     {stickerTab === "minhas" && (
                       <div className="mt-3 rounded-2xl border border-[#0E2E3E]/12 bg-creme p-3">
                         <p className="text-sm font-extrabold">
-                          🔄 Sincronizar com meus outros aparelhos
+                          <RefreshIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Sincronizar com meus outros aparelhos
                         </p>
                         {syncProgress ? (
                           <p className="mt-1 text-xs font-semibold text-tinta/65">
@@ -5959,7 +6004,7 @@ export default function ChatPanel({
                         ) : syncStatus?.hasPackage && !syncStatus.fromThisDevice ? (
                           <>
                             <p className="mt-1 text-xs font-semibold text-tinta/65">
-                              📲 {syncStatus.stickerCount} figurinha(s) esperando de
+                              <PhoneIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> {syncStatus.stickerCount} figurinha(s) esperando de
                               outro aparelho · expira em{" "}
                               {formatSyncExpiry(syncStatus.expiresAt)}.
                             </p>
@@ -6005,7 +6050,7 @@ export default function ChatPanel({
                           </>
                         ) : (
                           <p className="mt-1 text-xs font-semibold text-tinta/65">
-                            ✓ Sincronizado neste aparelho — nada novo para enviar.
+                            <CheckIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-lago" /> Sincronizado neste aparelho — nada novo para enviar.
                           </p>
                         )}
                         <p className="mt-2 text-[0.65rem] font-semibold leading-relaxed text-tinta/55">
@@ -6143,7 +6188,11 @@ export default function ChatPanel({
                                         : "text-tinta/50"
                                     }
                                   >
-                                    {favKeySet.has(favoriteKeyForBsp(sticker.id)) ? "★" : "☆"}
+                                    {favKeySet.has(favoriteKeyForBsp(sticker.id)) ? (
+                                      <StarIcon filled className="h-4 w-4" />
+                                    ) : (
+                                      <StarIcon className="h-4 w-4" />
+                                    )}
                                   </span>
                                 </button>
                               </div>
@@ -6398,9 +6447,12 @@ export default function ChatPanel({
                                       : "text-tinta/50"
                                   }
                                 >
-                                  {sticker.syncKey && favKeySet.has(favoriteKeyForPersonal(sticker.syncKey))
-                                    ? "★"
-                                    : "☆"}
+                                  {sticker.syncKey &&
+                                  favKeySet.has(favoriteKeyForPersonal(sticker.syncKey)) ? (
+                                    <StarIcon filled className="h-4 w-4" />
+                                  ) : (
+                                    <StarIcon className="h-4 w-4" />
+                                  )}
                                 </span>
                               </button>
                               {confirmDeleteId === sticker.id ? (
@@ -6419,7 +6471,7 @@ export default function ChatPanel({
                                   aria-label={`Apagar ${sticker.name} deste aparelho`}
                                   className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold text-tinta"
                                 >
-                                  ✕
+                                  <CloseIcon className="h-3.5 w-3.5" />
                                 </button>
                               )}
                             </div>
@@ -6453,7 +6505,7 @@ export default function ChatPanel({
                         aria-label="Fechar emojis"
                         className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
                       >
-                        ✕
+                        <CloseIcon className="h-4 w-4" />
                       </button>
                     </div>
                     <div
@@ -6470,7 +6522,7 @@ export default function ChatPanel({
                           emojiTab === "emojis" ? "bg-lago text-creme" : "text-tinta/65"
                         }`}
                       >
-                        😀 Emojis
+                        <SmileIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Emojis
                       </button>
                       <button
                         type="button"
@@ -6481,7 +6533,7 @@ export default function ChatPanel({
                           emojiTab === "bloco" ? "bg-lago text-creme" : "text-tinta/65"
                         }`}
                       >
-                        🔱 Bloco
+                        <MediaStickerIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Bloco
                       </button>
                     </div>
                     {emojiTab === "bloco" ? (
@@ -6564,7 +6616,7 @@ export default function ChatPanel({
                       }}
                       className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
                     >
-                      <span className="text-xl" aria-hidden="true">😀</span>
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true"><SmileIcon className="h-5 w-5 text-lago" /></span>
                       <span>
                         Emoji
                         <span className="block text-xs font-semibold text-tinta/60">
@@ -6600,7 +6652,7 @@ export default function ChatPanel({
                       onClick={() => fileInputRef.current?.click()}
                       className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
                     >
-                      <span className="text-xl" aria-hidden="true">📷</span>
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true"><MediaPhotoIcon className="h-5 w-5" /></span>
                       <span>
                         Foto ou vídeo
                         <span className="block text-xs font-semibold text-tinta/60">
@@ -6614,7 +6666,7 @@ export default function ChatPanel({
                         onClick={openSavedPicker}
                         className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold transition hover:bg-sol-100"
                       >
-                        <span className="text-xl" aria-hidden="true">🎼</span>
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true"><MusicNoteIcon className="h-5 w-5 text-lago" /></span>
                         <span>
                           Estudo / arranjo
                           <span className="block text-xs font-semibold text-tinta/60">
@@ -6828,9 +6880,9 @@ export default function ChatPanel({
                       aria-expanded={attachOpen}
                       aria-label="Anexar emoji, foto, vídeo ou estudo"
                       title="Anexar"
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl font-extrabold text-lago transition hover:-translate-y-0.5"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-lago transition hover:-translate-y-0.5"
                     >
-                      ＋
+                      <PlusIcon className="h-6 w-6" />
                     </button>
                     <button
                       type="button"
@@ -6842,9 +6894,9 @@ export default function ChatPanel({
                       aria-expanded={emojiOpen}
                       aria-label="Escolher emoji"
                       title="Emojis"
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-lago transition hover:-translate-y-0.5"
                     >
-                      😀
+                      <SmileIcon className="h-6 w-6" />
                     </button>
                     <button
                       type="button"
@@ -6878,9 +6930,9 @@ export default function ChatPanel({
                       disabled={sending || recording !== null}
                       aria-label="Gravar mensagem de áudio"
                       title="Gravar áudio (até 2 min)"
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5 disabled:opacity-40"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-lago transition hover:-translate-y-0.5 disabled:opacity-40"
                     >
-                      🎙️
+                      <MicIcon className="h-6 w-6" />
                     </button>
                     <button
                       type="button"
@@ -6888,9 +6940,9 @@ export default function ChatPanel({
                       disabled={sending || recording !== null}
                       aria-label="Gravar mensagem de vídeo"
                       title="Gravar vídeo (até 2 min)"
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xl transition hover:-translate-y-0.5 disabled:opacity-40"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-lago transition hover:-translate-y-0.5 disabled:opacity-40"
                     >
-                      📹
+                      <VideoRecordIcon className="h-6 w-6" />
                     </button>
                   </div>
                   <div className="relative order-1 flex min-w-0 items-end gap-2 sm:order-2 sm:flex-1">
@@ -7141,7 +7193,7 @@ export default function ChatPanel({
           >
             <div className="mb-3 flex items-center justify-between gap-3">
               <p className="min-w-0 truncate font-extrabold">
-                {lightbox.attachment.kind === "photo" ? "📷" : "🎬"}{" "}
+                {lightbox.attachment.kind === "photo" ? <CameraIcon className="inline h-4 w-4 align-[-2px]" /> : <VideoIcon className="inline h-4 w-4 align-[-2px]" />}{" "}
                 {lightbox.attachment.fileName}
               </p>
               <button
@@ -7150,7 +7202,7 @@ export default function ChatPanel({
                 aria-label="Fechar"
                 className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
               >
-                ✕ Fechar
+                <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar
               </button>
             </div>
             {lightbox.attachment.kind === "photo" ? (
@@ -7163,7 +7215,7 @@ export default function ChatPanel({
                 />
               ) : (
                 <p className="flex h-64 items-center justify-center rounded-3xl bg-black/5 text-sm font-bold text-tinta/60">
-                  🔒 Decifrando foto…
+                  <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando foto…
                 </p>
               )
             ) : attachmentSrc(lightbox) ? (
@@ -7176,7 +7228,7 @@ export default function ChatPanel({
               />
             ) : (
               <p className="flex h-64 items-center justify-center rounded-3xl bg-black text-sm font-bold text-white/70">
-                🔒 Decifrando vídeo…
+                <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando vídeo…
               </p>
             )}
             <p className="mt-2 text-xs font-semibold text-tinta/55">
@@ -7213,7 +7265,7 @@ export default function ChatPanel({
                 aria-label="Fechar"
                 className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
               >
-                ✕
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
             {savedLoading ? (
@@ -7241,8 +7293,8 @@ export default function ChatPanel({
                     key={song.id}
                     className="flex min-w-0 items-center gap-3 rounded-3xl border border-[#0E2E3E]/10 bg-creme/70 p-3"
                   >
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lago text-xl text-creme" aria-hidden="true">
-                      🎼
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lago text-creme" aria-hidden="true">
+                      <MusicNoteIcon className="h-5 w-5" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-extrabold">{song.title}</span>
@@ -7289,7 +7341,7 @@ export default function ChatPanel({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-extrabold uppercase tracking-wide text-sol-700">
-                  🎼 Estudo privado
+                  <MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Estudo privado
                 </p>
                 <h3 className="mt-0.5 break-words font-display text-3xl leading-tight text-lago">
                   {arrangementShare.title}
@@ -7311,7 +7363,7 @@ export default function ChatPanel({
                 aria-label="Fechar estudo"
                 className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
               >
-                ✕ Fechar
+                <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar
               </button>
             </div>
 
@@ -7320,7 +7372,15 @@ export default function ChatPanel({
               onClick={playArrangement}
               className="mt-4 w-full rounded-full bg-sol px-5 py-3 font-extrabold text-white transition hover:-translate-y-0.5 sm:w-auto"
             >
-              {arrangementPlaying ? "■ Parar" : "▶ Ouvir o arranjo"}
+              {arrangementPlaying ? (
+                <>
+                  <StopIcon className="mr-1.5 inline h-4 w-4 align-[-2px]" /> Parar
+                </>
+              ) : (
+                <>
+                  <PlayIcon className="mr-1.5 inline h-4 w-4 align-[-2px]" /> Ouvir o arranjo
+                </>
+              )}
             </button>
 
             <div className="mt-4 space-y-2">
@@ -7444,7 +7504,7 @@ export default function ChatPanel({
                         aria-label="Fechar emojis"
                         className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
                       >
-                        ✕ Fechar
+                        <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar
                       </button>
                     </div>
                     <input
@@ -7567,7 +7627,7 @@ export default function ChatPanel({
                 aria-label="Fechar"
                 className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold disabled:opacity-50"
               >
-                ✕
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
             <div className="mt-4 flex items-center gap-3">
@@ -7581,8 +7641,8 @@ export default function ChatPanel({
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={groupPhoto} alt="Foto do grupo" className="h-14 w-14 rounded-full object-cover" />
                 ) : (
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-lago text-2xl text-creme" aria-hidden="true">
-                    👥
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-lago text-creme" aria-hidden="true">
+                    <GroupIcon className="h-7 w-7" />
                   </span>
                 )}
               </button>
@@ -7666,7 +7726,7 @@ export default function ChatPanel({
                           }`}
                           aria-hidden="true"
                         >
-                          {picked ? "✓" : ""}
+                          {picked ? <CheckIcon className="h-3.5 w-3.5" /> : null}
                         </span>
                         <Avatar person={person} className="h-9 w-9" />
                         <span className="min-w-0 flex-1">
@@ -7727,7 +7787,7 @@ export default function ChatPanel({
                 aria-label="Fechar"
                 className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
               >
-                ✕
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
             {activeGroup.canManage && (
@@ -7765,7 +7825,7 @@ export default function ChatPanel({
                     disabled={groupBusy === "photo"}
                     className="rounded-full border border-[#0E2E3E]/20 px-4 py-2 text-sm font-extrabold disabled:opacity-50"
                   >
-                    🖼️ Trocar foto
+                    <CameraIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Trocar foto
                   </button>
                   {activeGroup.photoData && (
                     <button
@@ -7944,7 +8004,7 @@ export default function ChatPanel({
                   aria-label="Fechar mídia"
                   className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
                 >
-                  ✕
+                  <CloseIcon className="h-4 w-4" />
                 </button>
               </div>
               {/* Busca por texto dentro da conversa: fica aqui, dentro da
@@ -7985,7 +8045,7 @@ export default function ChatPanel({
                   aria-label="Ocorrência anterior"
                   className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
                 >
-                  ↑
+                  <ChevronUpIcon className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
@@ -7994,7 +8054,7 @@ export default function ChatPanel({
                   aria-label="Próxima ocorrência"
                   className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
                 >
-                  ↓
+                  <ChevronDownIcon className="h-4 w-4" />
                 </button>
                 {threadSearch.trim() !== "" && (
                   <button
@@ -8003,7 +8063,7 @@ export default function ChatPanel({
                     aria-label="Limpar busca"
                     className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
                   >
-                    ✕
+                    <CloseIcon className="h-4 w-4" />
                   </button>
                 )}
               </div>
@@ -8076,12 +8136,12 @@ export default function ChatPanel({
                               <img src={src} alt={item.label} className="aspect-square w-full object-cover" loading="lazy" />
                             ) : (
                               <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
-                                🔒 Decifrando…
+                                <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando…
                               </span>
                             )
                           ) : item.kind === "video" ? (
-                            <span className="flex aspect-square w-full items-center justify-center bg-black text-2xl text-white">
-                              ▶
+                            <span className="flex aspect-square w-full items-center justify-center bg-black text-white">
+                              <PlayIcon className="h-8 w-8" />
                             </span>
                           ) : item.kind === "sticker" && sticker ? (
                             <span className="flex aspect-square w-full items-center justify-center bg-creme/60 p-2">
@@ -8092,11 +8152,11 @@ export default function ChatPanel({
                             <img src={src} alt={item.label} className="aspect-square w-full object-contain bg-creme/60 p-2" loading="lazy" />
                           ) : item.kind === "sticker" ? (
                             <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
-                              🔒 Decifrando…
+                              <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando…
                             </span>
                           ) : (
                             <span className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-sol-100 p-2 text-center">
-                              <span className="text-2xl" aria-hidden="true">🎼</span>
+                              <MusicNoteIcon className="h-8 w-8 text-lago" />
                               <span className="line-clamp-2 text-[0.65rem] font-bold leading-tight text-tinta/70">
                                 {item.label}
                               </span>

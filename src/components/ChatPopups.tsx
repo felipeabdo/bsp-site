@@ -357,8 +357,19 @@ export default function ChatPopups() {
     if (busyRef.current || document.visibilityState === "hidden") return;
     busyRef.current = true;
     try {
-      if (meIdRef.current === null) {
-        const me = await fetchJson<{ id: number }>("/api/me");
+      // Sem sessão o servidor devolve 200 com id null (não é erro, é só
+      // "ninguém logado") — o navegador não registra 401 no console.
+      const me = await fetchJson<{ id: number | null }>("/api/me");
+      if (me.id === null) {
+        // Sessão expirou com janelinhas abertas: fecha tudo.
+        if (meIdRef.current !== null) {
+          meIdRef.current = null;
+          setMeId(null);
+          updatePopups(() => []);
+        }
+        return;
+      }
+      if (meIdRef.current !== me.id) {
         meIdRef.current = me.id;
         setMeId(me.id);
       }
@@ -413,7 +424,7 @@ export default function ChatPopups() {
         }
       }
     } catch {
-      // 401 (deslogado) ou rede fora: fica quieto até o próximo ciclo.
+      // Rede fora: fica quieto até o próximo ciclo.
     } finally {
       busyRef.current = false;
     }

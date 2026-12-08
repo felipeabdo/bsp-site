@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { preload } from "react-dom";
 import { redirect } from "next/navigation";
 import { LogoMark, Spiral, SpiralBackdrop } from "@/components/art";
+import { ArrowRightIcon } from "@/components/BspIcons";
 import HomeHeroImage, { HERO_AVIF_SRCSET, HERO_SIZES } from "@/components/HomeHeroImage";
 import ArtistsMarquee from "@/components/ArtistsMarquee";
 import { SeeAll } from "@/components/Calendar";
@@ -197,7 +198,7 @@ export default async function Home() {
               </span>
               <span className="font-display text-xl text-lago">Oficina BSP</span>
               <span className="mt-1 text-sm leading-relaxed text-tinta/70">Samba-reggae na prática com o Mestre Reinaldo Bráz, do primeiro toque aos quatro naipes.</span>
-              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Conhecer a oficina <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-1">→</span></span>
+              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Conhecer a oficina <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
             </Link>
 
             <Link
@@ -211,7 +212,7 @@ export default async function Home() {
               </span>
               <span className="font-display text-xl text-lago">Sons & Inspirações</span>
               <span className="mt-1 text-sm leading-relaxed text-tinta/70">Escute os timbres dos naipes e conheça as referências musicais por trás da nossa batida.</span>
-              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Explorar os sons <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-1">→</span></span>
+              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Explorar os sons <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
             </Link>
 
             <Link
@@ -227,7 +228,7 @@ export default async function Home() {
               </span>
               <span className="font-display text-xl text-lago">Galeria</span>
               <span className="mt-1 text-sm leading-relaxed text-tinta/70">Registros de Carnaval, shows, cortejos e momentos da Oficina BSP para rever e compartilhar.</span>
-              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Ver fotos e vídeos <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-1">→</span></span>
+              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Ver fotos e vídeos <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
             </Link>
           </div>
         </div>
@@ -242,7 +243,7 @@ export default async function Home() {
               <span className="chip bg-creme text-sol-600">Shows & eventos</span>
               <h2 className="font-display mt-5 text-4xl leading-[1.08] sm:text-5xl lg:text-6xl">Leve a energia do Santo Pecado para o seu evento.</h2>
               <p className="mt-5 max-w-2xl text-lg text-creme/90">Festas, casamentos, eventos corporativos e festivais: a bateria do BSP chega junto para transformar encontro em celebração.</p>
-              <Link href="/contato?assunto=contratar" className="btn btn-lago mt-8">Pedir orçamento <span aria-hidden="true">→</span></Link>
+              <Link href="/contato?assunto=contratar" className="btn btn-lago mt-8">Pedir orçamento <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></Link>
             </div>
           </div>
         </div>

@@ -2,6 +2,15 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BellIcon,
+  CameraIcon,
+  ChatBubbleIcon,
+  MegaphoneIcon,
+  MusicNoteIcon,
+  TridentIcon,
+  VideoIcon,
+} from "@/components/BspIcons";
 
 export type NotificationKind =
   | "aviso"
@@ -45,14 +54,25 @@ export const NOTIFICATION_KIND_LABEL: Record<NotificationKind, string> = {
   figurinha: "Figurinha",
 };
 
-const NOTIFICATION_KIND_ICON: Record<NotificationKind, string> = {
-  aviso: "📣",
-  mensagem: "💬",
-  foto: "📷",
-  video: "🎬",
-  estudo: "🎼",
-  figurinha: "🔱",
-};
+/** Selo do tipo da notificação, no traço do bloco (o sino do
+ *  cabeçalho já era SVG; aqui os emojis viram os mesmos ícones do
+ *  chat: megafone = aviso, balão com onda = mensagem, câmera com
+ *  espiral = foto, moldura com play = vídeo, nota = estudo,
+ *  tridente = figurinha). */
+function NotificationKindIcon({
+  kind,
+  className = "",
+}: {
+  kind: NotificationKind;
+  className?: string;
+}) {
+  if (kind === "aviso") return <MegaphoneIcon className={className} />;
+  if (kind === "mensagem") return <ChatBubbleIcon className={className} />;
+  if (kind === "foto") return <CameraIcon className={className} />;
+  if (kind === "video") return <VideoIcon className={className} />;
+  if (kind === "estudo") return <MusicNoteIcon className={className} />;
+  return <TridentIcon className={className} />;
+}
 
 function kindOf(item: NotificationItem): NotificationKind {
   return item.kind ?? "aviso";
@@ -92,11 +112,11 @@ function NotificationAvatar({ item }: { item: NotificationItem }) {
         ) : author ? (
           <span className="text-sm leading-none">{initialsOf(author.displayName)}</span>
         ) : (
-          <span className="text-lg leading-none">{NOTIFICATION_KIND_ICON[kind]}</span>
+          <NotificationKindIcon kind={kind} className="h-5 w-5" />
         )}
       </span>
-      <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-sol-100 text-[0.65rem] leading-none">
-        {NOTIFICATION_KIND_ICON[kind]}
+      <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-sol-100">
+        <NotificationKindIcon kind={kind} className="h-3.5 w-3.5 text-lago" />
       </span>
     </span>
   );
@@ -219,19 +239,7 @@ export default function NotificationBell() {
         }
         className="relative flex h-11 w-11 items-center justify-center rounded-full border border-[#0E2E3E]/10 bg-white shadow-[0_8px_20px_rgba(14,46,62,0.12)] transition hover:-translate-y-0.5"
       >
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          className="h-5 w-5 text-lago"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" />
-          <path d="M10 20a2.2 2.2 0 0 0 4 0" />
-        </svg>
+        <BellIcon className="h-5 w-5 text-lago" />
         {loaded && unread > 0 && (
           <span className="absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-white bg-sol px-1 text-xs font-extrabold text-white">
             {unread > 99 ? "99+" : unread}

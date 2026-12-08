@@ -17,6 +17,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  CloseIcon,
+  CloudDownloadIcon,
+  CloudUploadIcon,
+  DownloadIcon,
+  LockIcon,
+  RefreshIcon,
+  UnlockIcon,
+  UploadIcon,
+  WarningIcon,
+} from "@/components/BspIcons";
+import {
   buildChatBackupFile,
   parseChatBackupFile,
   restoreChatBackup,
@@ -382,15 +393,25 @@ export default function ChatBackupPanel({
             className="rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
             aria-label="Fechar"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
         <div className="mt-3 rounded-2xl bg-creme/70 p-3 text-sm font-semibold">
           <p>
-            {identityReady
-              ? "🔒 Este aparelho tem identidade criptográfica: as mensagens novas são cifradas aqui e só decifradas no aparelho de quem recebe."
-              : "🔓 A identidade deste aparelho ainda não foi criada. Abra uma conversa para ativar a criptografia."}
+            {identityReady ? (
+              <>
+                <LockIcon className="mr-1 inline h-4 w-4 align-[-2px] text-lago" />
+                Este aparelho tem identidade criptográfica: as mensagens novas
+                são cifradas aqui e só decifradas no aparelho de quem recebe.
+              </>
+            ) : (
+              <>
+                <UnlockIcon className="mr-1 inline h-4 w-4 align-[-2px] text-lago" />
+                A identidade deste aparelho ainda não foi criada. Abra uma
+                conversa para ativar a criptografia.
+              </>
+            )}
           </p>
           <p className="mt-1">
             {totalConversations === 0
@@ -405,7 +426,7 @@ export default function ChatBackupPanel({
         </div>
 
         <div className="mt-3 rounded-2xl border border-dashed border-[#0E2E3E]/25 p-3 text-sm font-semibold">
-          <p className="font-extrabold">⚠️ Trocar de aparelho sem backup perde o histórico</p>
+          <p className="font-extrabold"><WarningIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Trocar de aparelho sem backup perde o histórico</p>
           <p className="mt-1">
             As mensagens ficam cifradas no seu aparelho — o servidor não guarda cópia legível
             para devolver. Ative a sincronização na conta abaixo (ou faça o backup local) e,
@@ -438,7 +459,7 @@ export default function ChatBackupPanel({
             disabled={busy !== null}
             className="rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
           >
-            {busy === "export" ? "Gerando…" : "⬇ Baixar backup"}
+            {busy === "export" ? "Gerando…" : (<><DownloadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Baixar backup</>)}
           </button>
         </div>
 
@@ -473,7 +494,7 @@ export default function ChatBackupPanel({
             disabled={busy !== null}
             className="rounded-full border border-lago px-4 py-2.5 text-sm font-extrabold text-lago disabled:opacity-50"
           >
-            {busy === "import" ? "Restaurando…" : "⬆ Escolher arquivo de backup"}
+            {busy === "import" ? "Restaurando…" : (<><UploadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Escolher arquivo de backup</>)}
           </button>
         </div>
 
@@ -511,7 +532,7 @@ export default function ChatBackupPanel({
               disabled={busy !== null}
               className="rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
             >
-              {busy === "account-enable" ? "Ativando…" : "🔄 Ativar sincronização na conta"}
+              {busy === "account-enable" ? "Ativando…" : (<><RefreshIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Ativar sincronização na conta</>)}
             </button>
           ) : (
             <>
@@ -521,7 +542,7 @@ export default function ChatBackupPanel({
                 disabled={busy !== null}
                 className="rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
               >
-                {busy === "account-upload" ? "Enviando…" : "⬆ Enviar backup agora"}
+                {busy === "account-upload" ? "Enviando…" : (<><UploadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar backup agora</>)}
               </button>
               <button
                 type="button"
@@ -541,7 +562,7 @@ export default function ChatBackupPanel({
                 disabled={busy !== null}
                 className="rounded-full border border-lago px-4 py-2.5 text-sm font-extrabold text-lago disabled:opacity-50"
               >
-                {busy === "account-restore" ? "Restaurando…" : "⬇ Restaurar backup da conta"}
+                {busy === "account-restore" ? "Restaurando…" : (<><DownloadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Restaurar backup da conta</>)}
               </button>
               <button
                 type="button"
@@ -584,7 +605,7 @@ export default function ChatBackupPanel({
                     disabled={busy !== null}
                     className="rounded-full bg-lago px-4 py-2.5 text-sm font-extrabold text-creme disabled:opacity-50"
                   >
-                    {busy === "drive-upload" ? "Enviando…" : "☁ Enviar backup para o Drive"}
+                    {busy === "drive-upload" ? "Enviando…" : (<><CloudUploadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar backup para o Drive</>)}
                   </button>
                   {driveChecked && driveBackup && (
                     <button
@@ -593,7 +614,7 @@ export default function ChatBackupPanel({
                       disabled={busy !== null}
                       className="rounded-full border border-lago px-4 py-2.5 text-sm font-extrabold text-lago disabled:opacity-50"
                     >
-                      {busy === "drive-download" ? "Baixando…" : "☁ Restaurar do Drive"}
+                      {busy === "drive-download" ? "Baixando…" : (<><CloudDownloadIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Restaurar do Drive</>)}
                     </button>
                   )}
                 </>

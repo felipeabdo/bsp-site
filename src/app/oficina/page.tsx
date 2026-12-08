@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LogoMark, Spiral, Waves } from "@/components/art";
+import { ArrowRightIcon } from "@/components/BspIcons";
 import { OficinaForm } from "@/components/Forms";
 import { MemberImage } from "@/components/silhouettes";
 import { getMember } from "@/lib/members";
@@ -53,7 +54,7 @@ export default async function OficinaPage() {
               Aprenda a linguagem do samba-reggae e do axé do zero, na prática, com o Mestre Reinaldo Bráz — o mesmo método que transformou 23 amigos sem experiência em uma big band que já dividiu palco com Saulo, Tomate e Araketu.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <a href="#inscricao" className="btn btn-sol">Garantir minha vaga na próxima turma <span aria-hidden="true">→</span></a>
+              <a href="#inscricao" className="btn btn-sol">Garantir minha vaga na próxima turma <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></a>
               <a href="#nipes" className="btn btn-creme">Conhecer os instrumentos</a>
             </div>
             <p className="mt-4 text-sm font-semibold text-creme/65">Sem experiência prévia. Comece no seu ritmo.</p>
@@ -120,7 +121,7 @@ export default async function OficinaPage() {
             ))}
           </div>
           <div className="mt-8 text-center">
-            <a href="#inscricao" className="btn btn-sol">Quero experimentar um naipe <span aria-hidden="true">→</span></a>
+            <a href="#inscricao" className="btn btn-sol">Quero experimentar um naipe <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></a>
           </div>
         </div>
       </section>

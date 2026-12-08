@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PhotoPlaceholder } from "@/components/silhouettes";
 import Img from "@/components/Img";
+import { CloseIcon } from "@/components/BspIcons";
 import { ALBUMS, GALLERY } from "@/lib/gallery";
 
 export default function GalleryClient() {
@@ -79,7 +80,7 @@ export default function GalleryClient() {
         <div className="fixed inset-0 z-50 flex animate-fade flex-col bg-tinta/95 p-4 text-creme" role="dialog" aria-modal="true">
           <div className="flex items-center justify-between">
             <p className="font-display text-xl sm:text-2xl">{current.title} <span className="text-sol">· {current.album}</span></p>
-            <button onClick={() => setOpen(null)} className="grid h-11 w-11 place-items-center rounded-full bg-creme text-tinta" aria-label="Fechar">✕</button>
+            <button onClick={() => setOpen(null)} className="grid h-11 w-11 place-items-center rounded-full bg-creme text-tinta" aria-label="Fechar"><CloseIcon className="h-5 w-5" /></button>
           </div>
           <div className="relative flex min-h-0 flex-1 items-center justify-center py-4">
             <Img

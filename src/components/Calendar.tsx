@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowRightIcon } from "@/components/BspIcons";
 
 type Ev = {
   id: number;
@@ -117,7 +118,7 @@ export function PastEventList({ events }: { events: Ev[] }) {
 export function SeeAll({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <Link href={href} className="inline-flex items-center gap-2 font-semibold text-lago underline-offset-4 hover:underline">
-      {children} <span aria-hidden>→</span>
+      {children} <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" />
     </Link>
   );
 }

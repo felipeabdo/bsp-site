@@ -1,6 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  BrushIcon,
+  CloseIcon,
+  CursorIcon,
+  EraserIcon,
+  MinusIcon,
+  PencilIcon,
+  PlusIcon,
+} from "@/components/BspIcons";
 import { personalStickerNameFromFile, validateStickerFile } from "@/lib/personal-stickers";
 import {
   maskTo512,
@@ -742,7 +751,7 @@ export default function StickerCreator({
             aria-label="Fechar criador de figurinhas"
             className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -860,7 +869,15 @@ export default function StickerCreator({
                   aria-pressed={selectMode}
                   className={`rounded-full px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${selectMode ? "bg-sol text-white" : "bg-lago text-creme"}`}
                 >
-                  {selectMode ? "✕ Sair da seleção" : "👆 Selecionar elemento"}
+                  {selectMode ? (
+                    <>
+                      <CloseIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Sair da seleção
+                    </>
+                  ) : (
+                    <>
+                      <CursorIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Selecionar elemento
+                    </>
+                  )}
                 </button>
                 {hasSelection && (
                   <>
@@ -876,8 +893,8 @@ export default function StickerCreator({
               {selectMode && hasSelection && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="text-xs font-extrabold uppercase tracking-wide text-tinta/70">Refinar toque:</span>
-                  <button type="button" onClick={() => setRefineMode("add")} aria-pressed={refineMode === "add"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${refineMode === "add" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>＋ Incluir</button>
-                  <button type="button" onClick={() => setRefineMode("subtract")} aria-pressed={refineMode === "subtract"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${refineMode === "subtract" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>－ Excluir</button>
+                  <button type="button" onClick={() => setRefineMode("add")} aria-pressed={refineMode === "add"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${refineMode === "add" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Incluir</button>
+                  <button type="button" onClick={() => setRefineMode("subtract")} aria-pressed={refineMode === "subtract"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${refineMode === "subtract" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}><MinusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Excluir</button>
                   <span className="text-xs font-semibold text-tinta/60">Toque dentro da seleção para incluir ou tirar um pedaço.</span>
                 </div>
               )}
@@ -921,8 +938,8 @@ export default function StickerCreator({
               </div>
               <p className="mt-2 text-xs font-semibold text-tinta/60">Depois de remover ou isolar, corrija as bordas com o pincel:</p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => { setBrushMode(brushMode === "erase" ? null : "erase"); setDrawMode(false); setSelectMode(false); }} aria-pressed={brushMode === "erase"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "erase" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>🧽 Apagar</button>
-                <button type="button" onClick={() => { setBrushMode(brushMode === "restore" ? null : "restore"); setDrawMode(false); setSelectMode(false); }} aria-pressed={brushMode === "restore"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "restore" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>🖌️ Restaurar</button>
+                <button type="button" onClick={() => { setBrushMode(brushMode === "erase" ? null : "erase"); setDrawMode(false); setSelectMode(false); }} aria-pressed={brushMode === "erase"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "erase" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}><EraserIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Apagar</button>
+                <button type="button" onClick={() => { setBrushMode(brushMode === "restore" ? null : "restore"); setDrawMode(false); setSelectMode(false); }} aria-pressed={brushMode === "restore"} className={`rounded-full px-3 py-2 text-sm font-extrabold ${brushMode === "restore" ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}><BrushIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Restaurar</button>
                 <label className="flex min-w-0 flex-1 items-center gap-2 text-sm font-bold">
                   <span className="shrink-0 text-xs">Tamanho</span>
                   <input type="range" min={6} max={80} step={1} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} className="min-w-0 flex-1" aria-label="Tamanho do pincel" />
@@ -969,13 +986,13 @@ export default function StickerCreator({
                       aria-label={`Remover texto ${item.text}`}
                       className={`max-w-full truncate rounded-full border px-2.5 py-1 text-xs font-bold ${selectedTextId === item.id ? "border-sol bg-sol-100" : "border-[#0E2E3E]/15"}`}
                     >
-                      ✕ {item.text}
+                      <CloseIcon className="mr-1 inline h-3 w-3 align-[-1px]" /> {item.text}
                     </button>
                   ))}
                 </div>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#0E2E3E]/10 pt-3">
-                <button type="button" onClick={() => { setDrawMode(!drawMode); setBrushMode(null); setSelectMode(false); }} aria-pressed={drawMode} className={`rounded-full px-3 py-2 text-sm font-extrabold ${drawMode ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}>✏️ Desenhar</button>
+                <button type="button" onClick={() => { setDrawMode(!drawMode); setBrushMode(null); setSelectMode(false); }} aria-pressed={drawMode} className={`rounded-full px-3 py-2 text-sm font-extrabold ${drawMode ? "bg-sol text-white" : "border border-[#0E2E3E]/20"}`}><PencilIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Desenhar</button>
                 {DRAW_COLORS.map((color) => (
                   <button key={color} type="button" onClick={() => setDrawColor(color)} aria-label={`Cor de desenho ${color}`} style={{ backgroundColor: color }} className={`h-8 w-8 shrink-0 rounded-full border-2 ${drawColor === color ? "border-sol" : "border-[#0E2E3E]/20"}`} />
                 ))}

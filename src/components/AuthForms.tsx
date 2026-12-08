@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BodySilhouette } from "@/components/silhouettes";
 import { BackArrow } from "@/components/BackArrow";
+import { ArrowRightIcon } from "@/components/BspIcons";
 import { INSTRUMENT_OPTIONS } from "@/lib/site";
 
 export function LoginForm() {
@@ -247,7 +248,7 @@ export function RegisterForm() {
       <div className="mt-8 flex items-center justify-between gap-3">
         {step > 0 ? <button type="button" className="btn btn-ghost min-h-11 !text-tinta" onClick={() => { setError(""); setStep(step - 1); }}><BackArrow className="h-4 w-auto" /> Voltar</button> : <span />}
         {step < 3 ? (
-          <button type="button" className="btn btn-sol" onClick={next}>Continuar →</button>
+          <button type="button" className="btn btn-sol" onClick={next}>Continuar <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></button>
         ) : (
           <button type="button" className="btn btn-sol" onClick={submit} disabled={loading}>{loading ? "Criando…" : "Criar meu cadastro"}</button>
         )}

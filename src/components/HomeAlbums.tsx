@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Img from "@/components/Img";
+import { ArrowUpRightIcon } from "@/components/BspIcons";
 import { GALLERY, HOME_ALBUMS } from "@/lib/gallery";
 import type { HomeAlbum } from "@/lib/gallery";
 
@@ -45,7 +46,7 @@ export default function HomeAlbums() {
                 <Img src={album.cover} alt={album.coverAlt} frameClassName="relative block h-full w-full" className="home-album-card__image" />
                 <span className="home-album-card__eyebrow">Álbum · {album.album}</span>
                 <span className="home-album-card__open">
-                  Ver álbum <span aria-hidden="true">↗</span>
+                  Ver álbum <ArrowUpRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" />
                 </span>
               </span>
               <span className="home-album-card__body">

@@ -5,10 +5,13 @@ import { getCurrentUser } from "@/lib/auth";
 import { CATEGORIES, json, readBody, str } from "@/lib/api";
 
 /** Quem está logado (só o id): a janelinha de mensagens precisa saber
- *  quem sou eu para mostrar só o que chegou dos outros. */
+ *  quem sou eu para mostrar só o que chegou dos outros.
+ *  Sem sessão devolve 200 com id null em vez de 401: "ninguém logado"
+ *  não é erro, é estado esperado — e assim o navegador não registra
+ *  "Failed to load resource: 401" no console de quem visita deslogado. */
 export async function GET() {
   const me = await getCurrentUser();
-  if (!me) return json({ error: "Faça login para continuar." }, 401);
+  if (!me) return json({ id: null });
   return json({ id: me.id });
 }
 
