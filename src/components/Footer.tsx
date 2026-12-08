@@ -15,24 +15,24 @@ export default function Footer() {
             <LogoMark className="h-24 w-24 text-sol" />
             <Wordmark className="h-28 w-44 text-creme sm:h-36 sm:w-56" />
           </div>
-          <p className="mt-6 max-w-sm text-lg text-creme/85">
+          <p className="mt-6 max-w-sm text-lg text-creme">
             Música de graça para todos desde 2013. Um bloco de amigos de Brasília que leva samba-reggae para as ruas,
             orlas e palcos da cidade.
           </p>
         </div>
 
         <nav aria-label="Rodapé">
-          <h3 className="font-display text-2xl text-sol">Navegue</h3>
+          <h2 className="font-display text-2xl text-creme">Navegue</h2>
           <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 md:grid-cols-1">
             {NAV.map((n) => (
               <li key={n.href}>
-                <Link href={n.href} className="font-medium text-creme/90 hover:text-sol">
+                <Link href={n.href} className="font-medium text-creme hover:text-sol">
                   {n.label}
                 </Link>
               </li>
             ))}
             <li>
-              <Link href="/entrar" className="font-medium text-creme/90 hover:text-sol">
+              <Link href="/entrar" className="font-medium text-creme hover:text-sol">
                 Área do integrante
               </Link>
             </li>
@@ -40,8 +40,8 @@ export default function Footer() {
         </nav>
 
         <div>
-          <h3 className="font-display text-2xl text-sol">Fale com a gente</h3>
-          <ul className="mt-4 space-y-3 text-creme/90">
+          <h2 className="font-display text-2xl text-creme">Fale com a gente</h2>
+          <ul className="mt-4 space-y-3 text-creme">
             <li>
               <a href={SITE.instagramUrl} target="_blank" rel="noreferrer" className="font-medium hover:text-sol">
                 Instagram · @{SITE.instagram}
@@ -57,7 +57,7 @@ export default function Footer() {
                 WhatsApp · {SITE.whatsappLabel}
               </a>
             </li>
-            <li className="text-creme/70">{SITE.city}</li>
+            <li className="text-creme">{SITE.city}</li>
           </ul>
           <Link href="/contato" className="btn btn-sol mt-6">
             Contratar o bloco
@@ -65,7 +65,7 @@ export default function Footer() {
         </div>
       </div>
       <div className="relative border-t border-creme/20">
-        <div className="container-bsp section-pad flex flex-col gap-2 py-6 text-sm text-creme/70 sm:flex-row sm:justify-between">
+        <div className="container-bsp section-pad flex flex-col gap-2 py-6 text-sm text-creme sm:flex-row sm:justify-between">
           <p>© {new Date().getFullYear()} Bloco Santo Pecado · BSB 2013. Todos os direitos reservados.</p>
           <p>Feito em Brasília, com samba-reggae e carinho.</p>
         </div>

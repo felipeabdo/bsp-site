@@ -20,11 +20,11 @@ export default function AuthShell({
         <div className="hidden text-creme lg:block">
           <LogoMark className="h-28 w-28" wing="#F9F9EA" />
           <Wordmark className="mt-4 h-28 w-44" />
-          <p className="mt-6 max-w-sm text-xl font-medium">Cada integrante tem um ID no formato ano-ordem, uma carteirinha e um lugar de destaque na roda.</p>
+          <p className="mt-6 max-w-sm text-xl font-medium text-[#0E2E3E]">Cada integrante tem um ID no formato ano-ordem, uma carteirinha e um lugar de destaque na roda.</p>
         </div>
         <div className="mx-auto w-full max-w-3xl rounded-[2.5rem] bg-creme p-6 shadow-2xl sm:p-10">
           <h1 className="font-display text-4xl text-lago sm:text-5xl">{title}</h1>
-          <p className="mb-8 mt-2 text-tinta/75">{subtitle}</p>
+          <p className="mb-8 mt-2 text-tinta">{subtitle}</p>
           {children}
         </div>
       </div>

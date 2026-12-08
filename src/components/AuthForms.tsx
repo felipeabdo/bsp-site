@@ -41,9 +41,9 @@ export function LoginForm() {
       </div>
       {error && <p className="rounded-2xl bg-sol-100 p-3 text-sm font-semibold text-sol-600" role="alert">{error}</p>}
       <button className="btn btn-sol w-full" disabled={loading}>{loading ? "Entrando…" : "Entrar"}</button>
-      <div className="rounded-3xl bg-sol/10 p-5 text-center">
+      <div className="rounded-3xl bg-white p-5 text-center">
         <p className="font-display text-2xl text-lago">Tem tambor? Tem carteirinha.</p>
-        <p className="mt-1 text-sm text-tinta/70">O cadastro é exclusivo para quem já faz parte do bloco.</p>
+        <p className="mt-1 text-sm text-tinta">O cadastro é exclusivo para quem já faz parte do bloco.</p>
         <Link href="/cadastro" className="mt-3 inline-flex font-bold text-lago underline underline-offset-4">Quero criar meu acesso de integrante</Link>
       </div>
     </form>
@@ -132,8 +132,8 @@ export function RegisterForm() {
       <ol className="mb-8 flex items-center gap-2">
         {STEPS.map((s, i) => (
           <li key={s} className="flex flex-1 items-center gap-2">
-            <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold ${i <= step ? "bg-sol text-creme" : "bg-areia text-tinta/60"}`}>{i + 1}</span>
-            <span className={`hidden text-sm font-semibold sm:block ${i === step ? "text-tinta" : "text-tinta/50"}`}>{s}</span>
+            <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold ${i <= step ? "bg-sol text-[#0E2E3E]" : "bg-areia text-tinta"}`}>{i + 1}</span>
+            <span className="hidden text-sm font-semibold text-tinta sm:block">{s}</span>
             {i < STEPS.length - 1 && <span className={`h-1 flex-1 rounded-full ${i < step ? "bg-sol" : "bg-areia"}`} />}
           </li>
         ))}
@@ -168,7 +168,7 @@ export function RegisterForm() {
               <div className="flex gap-3">
                 {(["m", "f"] as const).map((v) => (
                   <button type="button" key={v} onClick={() => setD((p) => ({ ...p, silhouette: v }))} aria-pressed={d.silhouette === v}
-                    className={`flex flex-1 items-center gap-2 rounded-2xl border-2 p-2 text-sm font-semibold ${d.silhouette === v ? "border-sol bg-sol-100 text-sol-600" : "border-tinta/10 bg-white text-tinta/70"}`}>
+                    className={`flex flex-1 items-center gap-2 rounded-2xl border-2 p-2 text-sm font-semibold ${d.silhouette === v ? "border-sol bg-sol-100 text-sol-600" : "border-tinta/10 bg-white text-tinta"}`}>
                     <BodySilhouette variant={v} className="h-14 w-7" /> {v === "m" ? "Masculina" : "Feminina"}
                   </button>
                 ))}
@@ -211,7 +211,7 @@ export function RegisterForm() {
                   <button type="button" key={v} aria-pressed={d.category === v}
                     onClick={() => setD((p) => ({ ...p, category: v, joinYear: v === "fundador" ? "2013" : p.joinYear }))}
                     className={`rounded-2xl border-2 p-4 text-left ${d.category === v ? "border-sol bg-sol-100" : "border-tinta/10 bg-white"}`}>
-                    <strong className="block">{t}</strong><span className="text-sm text-tinta/70">{s}</span>
+                    <strong className="block">{t}</strong><span className="text-sm text-tinta">{s}</span>
                   </button>
                 ))}
               </div>
@@ -225,7 +225,7 @@ export function RegisterForm() {
               <Field label="Até que ano ficou?" id="ly"><input id="ly" type="number" min={Number(d.joinYear)} max={year} className="input" value={d.leftYear} onChange={set("leftYear")} /></Field>
             ) : (
               <div className="rounded-2xl bg-lago p-4 text-creme">
-                <p className="text-xs font-bold uppercase tracking-widest opacity-80">Seu ID será</p>
+                <p className="text-xs font-bold uppercase tracking-widest">Seu ID será</p>
                 <p className="font-display text-4xl">{previewId || `${d.joinYear}-…`}</p>
               </div>
             )}
@@ -253,7 +253,7 @@ export function RegisterForm() {
           <button type="button" className="btn btn-sol" onClick={submit} disabled={loading}>{loading ? "Criando…" : "Criar meu cadastro"}</button>
         )}
       </div>
-      <p className="mt-6 text-center text-sm text-tinta/70">Já tem conta? <Link href="/entrar" className="font-bold text-lago underline">Entrar</Link></p>
+      <p className="mt-6 text-center text-sm text-tinta">Já tem conta? <Link href="/entrar" className="font-bold text-lago underline">Entrar</Link></p>
     </div>
   );
 }

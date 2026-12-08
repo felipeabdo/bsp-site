@@ -61,7 +61,7 @@ export default function BspLoading({
           {message}
         </p>
         {detail ? (
-          <p className="mt-2 text-sm font-semibold text-tinta/70">{detail}</p>
+          <p className="mt-2 text-sm font-semibold text-tinta">{detail}</p>
         ) : null}
       </div>
       <span className="sr-only">{message}</span>
