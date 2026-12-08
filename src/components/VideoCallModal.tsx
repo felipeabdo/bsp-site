@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CloseIcon, MicIcon, TridentIcon, VideoRecordIcon } from "@/components/BspIcons";
+import { BrandStarburst, LogoMark, Spiral } from "@/components/art";
+import { CloseIcon, MicIcon, VideoRecordIcon } from "@/components/BspIcons";
 import {
   JITSI_DOMAIN,
   JITSI_SCRIPT_URL,
@@ -60,6 +61,30 @@ import {
  *   que o próprio Jitsi já tem sobre a chamada.
  * - Ao sair, o modal devolve o que foi gravado (ou null) para o painel
  *   pós-reunião, onde dá para baixar ou descartar. Nada fica no servidor.
+ *
+ * Visual (revisão de 2026-12-08, a partir dos prints do Felipe): nada do
+ * Jitsi aparece na tela — sem o aviso "You're now a moderator", sem o
+ * rótulo "Abdo (me)". Os nomes aparecem na barra do site, acima do vídeo,
+ * com a fonte e as cores do bloco; o aviso de moderador vira o toast
+ * "Agora você é um moderador", também do site. A barra única acima do
+ * vídeo reúne selo, estado e nomes — nenhuma pílula solta por cima da
+ * imagem. A prévia da câmera liga uma vez só (callback ref, sem efeito a
+ * cada render) para não piscar.
+ *
+ * A marca do servidor ("fairmeeting" + círculo verde "fair use") NÃO some
+ * por configuração: ela vive na tela de conexão do Jitsi e some sozinha
+ * alguns segundos depois de entrar — medido em teste real de navegador
+ * (2026-12-08, celular e computador): o círculo está opaco ao entrar e
+ * já é só um fantasma ~4 s depois (no computador, ~1 s); o logo some mais
+ * devagar e ainda estava visível 30 s depois. Por isso a sala entra
+ * escondida atrás do loading do bloco ("Preparando a chamada…") e só
+ * aparece 6 s depois de entrar, com um fade — ninguém vê a tela de
+ * conexão do servidor. E o logo, que demora mais para sumir, fica coberto
+ * pelo selo do bloco no canto do vídeo (o selo é permanente, como a marca
+ * de canal de TV). O comando `avatarUrl` da API não funciona nesta versão
+ * do Jitsi (provado no mesmo teste: com a câmera desligada, o mosaico
+ * continua mostrando a inicial "A" vermelha, não o emblema do bloco),
+ * então ele não é usado — o disfarce é o loading + o selo, não o avatar.
  */
 
 
@@ -97,6 +122,17 @@ type DominantSpeakerEvent = {
 
 type ParticipantJoinedEvent = {
   id?: string;
+  displayName?: string;
+};
+
+type ParticipantRoleChangedEvent = {
+  id?: string;
+  role?: string;
+};
+
+type VideoConferenceJoinedEvent = {
+  id?: string;
+  roomName?: string;
   displayName?: string;
 };
 
@@ -187,6 +223,17 @@ type MediaDeviceChoice = {
 /** Para todos os trilhos de um stream (a câmera apaga de verdade). */
 function stopStreamTracks(stream: MediaStream | null | undefined) {
   stream?.getTracks().forEach((track) => track.stop());
+}
+
+/** "Você e Jéssica", "Você, Jéssica e Rafael": nomes da barra da chamada. */
+function formatCallNames(list: { name: string; isSelf: boolean }[]): string {
+  const labels = list.map((participant) =>
+    participant.isSelf ? "Você" : participant.name,
+  );
+  if (labels.length === 0) return "";
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]} e ${labels[1]}`;
+  return `${labels.slice(0, -1).join(", ")} e ${labels[labels.length - 1]}`;
 }
 
 /** Mensagem certa para cada jeito de o navegador recusar câmera/microfone. */
@@ -290,6 +337,23 @@ export default function VideoCallModal({
   const [audioMuted, setAudioMuted] = useState(false);
   const [videoMuted, setVideoMuted] = useState(false);
   const [participantCount, setParticipantCount] = useState(1);
+  // Quem está na chamada, para a barra acima do vídeo (nomes com a fonte
+  // e as cores do bloco — o rótulo do Jitsi fica desligado, ver o
+  // `hideDisplayName` na criação da sala).
+  const [callParticipants, setCallParticipants] = useState<
+    { id?: string; name: string; isSelf: boolean }[]
+  >([]);
+  // Toast "Agora você é um moderador", com a cara do bloco (o aviso do
+  // Jitsi fica desligado por configuração).
+  const [moderatorToast, setModeratorToast] = useState(false);
+  // A sala entra escondida: o espaço da reunião só aparece quando a
+  // marca do servidor já sumiu (ver `scheduleMeetingReveal`, abaixo).
+  // `meetingRevealing` é o fade de saída do loading (700 ms) antes de o
+  // espaço aparecer de fato.
+  const [meetingVisible, setMeetingVisible] = useState(false);
+  const [meetingRevealing, setMeetingRevealing] = useState(false);
+  const revealTimerRef = useRef<number | undefined>(undefined);
+  const revealFadeTimerRef = useRef<number | undefined>(undefined);
   // A entrada está demorando (aviso, não desistência) e a sala pediu um
   // moderador (aviso do Jitsi, a chamada continua viva por baixo).
   const [joinSlow, setJoinSlow] = useState(false);
@@ -348,6 +412,12 @@ export default function VideoCallModal({
   // atribuir os nomes na transcrição depois. O nome de quem gravou está
   // incluído (o Jitsi devolve o próprio participante também).
   const participantsRef = useRef<{ id?: string; name: string; joinedAt: number }[]>([]);
+  // Id do participante local no Jitsi (vem do `videoConferenceJoined`),
+  // para marcar "Você" na lista da barra da chamada.
+  const localParticipantIdRef = useRef<string | undefined>(undefined);
+  // O toast "Agora você é um moderador" aparece uma só vez por entrada.
+  const moderatorToastShownRef = useRef(false);
+  const moderatorToastTimerRef = useRef<number | undefined>(undefined);
   // Id do participante no Jitsi → nome, para resolver o falante dominante
   // (o evento só traz o id) na hora de montar a linha do tempo.
   const participantIdToNameRef = useRef(new Map<string, string>());
@@ -468,6 +538,59 @@ export default function VideoCallModal({
       }));
   }
 
+  /**
+   * Toast "Agora você é um moderador", com a cara do bloco: aparece uma
+   * só vez por entrada e some sozinho depois de 6 s (ou no X). O aviso
+   * do Jitsi ("You're now a moderator") fica desligado por configuração.
+   */
+  function showModeratorToast() {
+    if (moderatorToastShownRef.current) return;
+    moderatorToastShownRef.current = true;
+    setModeratorToast(true);
+    window.clearTimeout(moderatorToastTimerRef.current);
+    moderatorToastTimerRef.current = window.setTimeout(() => {
+      setModeratorToast(false);
+    }, 6000);
+  }
+
+  /** Esconde o toast de moderador e libera para aparecer na próxima entrada. */
+  function resetModeratorToast() {
+    window.clearTimeout(moderatorToastTimerRef.current);
+    moderatorToastTimerRef.current = undefined;
+    moderatorToastShownRef.current = false;
+    setModeratorToast(false);
+  }
+
+  /** Limpa os temporizadores da revelação do espaço da reunião. */
+  function clearRevealTimers() {
+    window.clearTimeout(revealTimerRef.current);
+    window.clearTimeout(revealFadeTimerRef.current);
+    revealTimerRef.current = undefined;
+    revealFadeTimerRef.current = undefined;
+  }
+
+  /**
+   * Agenda a revelação do espaço da reunião: 6 s depois de entrar, o
+   * loading do bloco some com um fade e o vídeo aparece. O tempo é o
+   * medido em teste real de navegador (2026-12-08): a marca do servidor
+   * ("fair use") está opaca ao entrar e já é só um fantasma ~4 s depois
+   * no celular (~1 s no computador) — 6 s deixa margem para rede lenta
+   * e câmera real demorando a ligar. O logo do servidor, que some mais
+   * devagar, fica coberto pelo selo do bloco no canto do vídeo.
+   */
+  function scheduleMeetingReveal() {
+    clearRevealTimers();
+    setMeetingRevealing(false);
+    setMeetingVisible(false);
+    revealTimerRef.current = window.setTimeout(() => {
+      setMeetingRevealing(true);
+      revealFadeTimerRef.current = window.setTimeout(() => {
+        setMeetingVisible(true);
+        setMeetingRevealing(false);
+      }, 700);
+    }, 6000);
+  }
+
   function setSelfRecordingState(value: boolean) {
     selfRecordingRef.current = value;
     setSelfRecording(value);
@@ -563,7 +686,9 @@ export default function VideoCallModal({
     setLeaving(true);
     // A prévia apaga junto (a câmera não fica ligada ao sair).
     stopPreview();
+    window.clearTimeout(moderatorToastTimerRef.current);
     window.clearTimeout(joinTimerRef.current);
+    clearRevealTimers();
     joiningRef.current = false;
     void (async () => {
       const startedAt = recordingStartedAtRef.current ?? new Date().toISOString();
@@ -788,7 +913,7 @@ export default function VideoCallModal({
    * câmera, com uma pausa para o sistema liberar o aparelho — se os dois
    * tentassem ao mesmo tempo, no celular a câmera podia continuar ocupada
    * e o Jitsi falhava. A prova está no teste: depois de parar, todo trilho
-   * da prévia está `ended` (em desenvolvimento, `__bspPreviewReleased`).
+   * da prévia está `ended`.
    */
   async function joinCall() {
     if (joiningRef.current || stageRef.current === "ready" || leftRef.current) return;
@@ -797,18 +922,18 @@ export default function VideoCallModal({
     setJoinSlow(false);
     setLobbyNotice(null);
     setJoinWarning(null);
+    resetModeratorToast();
+    // A sala entra escondida atrás do loading do bloco (a marca do
+    // servidor só some alguns segundos depois de entrar).
+    clearRevealTimers();
+    setMeetingRevealing(false);
+    setMeetingVisible(false);
+    localParticipantIdRef.current = undefined;
     setStage("joining");
     const preview = previewStreamRef.current;
     previewStreamRef.current = null;
     stopMeter();
     stopStreamTracks(preview);
-    const released = preview
-      ? preview.getTracks().every((track) => track.readyState === "ended")
-      : true;
-    if (process.env.NODE_ENV !== "production") {
-      (window as unknown as { __bspPreviewReleased?: boolean }).__bspPreviewReleased =
-        released;
-    }
     await new Promise((resolve) => window.setTimeout(resolve, 350));
     if (leftRef.current) {
       joiningRef.current = false;
@@ -866,6 +991,23 @@ export default function VideoCallModal({
           disableProfile: true,
           disableChat: true,
           remoteVideoMenu: { disabled: true },
+          // Sem o rótulo de nome do Jitsi nos vídeos ("Abdo (me)"): o
+          // nome de cada participante aparece na barra do site, acima
+          // do vídeo, com a fonte e as cores do bloco. O "(me)" é do
+          // Jitsi e não some de outro jeito — a chave é a documentada
+          // no `config.js` ("Hides the display name from the
+          // participant thumbnail").
+          hideDisplayName: true,
+          // Sem o selo "M" de moderador do Jitsi ao lado do nome.
+          disableModeratorIndicator: true,
+          // Sem os avisos do Jitsi — "You're now a moderator" e
+          // qualquer outro: o aviso de moderador vira o nosso toast,
+          // em português e com a cara do bloco. A lista vazia é a forma
+          // documentada de não mostrar nenhuma notificação (um valor
+          // falso ligaria todas). Os avisos que importam já têm aviso
+          // próprio no modal (o selo "● Gravando", os erros de entrada).
+          notifications: [],
+          disabledNotifications: ["notify.moderator", "notify.grantedTo"],
         },
         interfaceConfigOverwrite: {
           // Sem marcas d'água: nem o logo do Jitsi nem a marca do
@@ -900,6 +1042,13 @@ export default function VideoCallModal({
         try {
           const info = api.getParticipantsInfo();
           setParticipantCount(Math.max(info.length, 1));
+          // Nomes para a barra acima do vídeo (quem está na chamada,
+          // com a fonte e as cores do bloco). "Você" é quem está
+          // entrando; os outros aparecem com o nome do Jitsi.
+          const seen = new Map<
+            string,
+            { id?: string; name: string; isSelf: boolean }
+          >();
           // Guarda quem entrou, na ordem de entrada, para atribuir os
           // nomes na transcrição depois (quem sai e volta mantém a
           // primeira entrada).
@@ -909,6 +1058,16 @@ export default function VideoCallModal({
             if (participant.participantId) {
               participantIdToNameRef.current.set(participant.participantId, name);
             }
+            const key = participant.participantId ?? `nome:${name}`;
+            if (!seen.has(key)) {
+              seen.set(key, {
+                id: participant.participantId,
+                name,
+                isSelf: localParticipantIdRef.current
+                  ? participant.participantId === localParticipantIdRef.current
+                  : name === displayNameRef.current,
+              });
+            }
             if (!participantsRef.current.some((p) => p.name === name)) {
               participantsRef.current.push({
                 id: participant.participantId,
@@ -917,16 +1076,22 @@ export default function VideoCallModal({
               });
             }
           }
+          setCallParticipants([...seen.values()]);
         } catch {
           // A contagem é só informativa; a chamada segue sem ela.
         }
       };
-      api.addListener("videoConferenceJoined", () => {
+      api.addListener("videoConferenceJoined", (event: VideoConferenceJoinedEvent) => {
+        if (event.id) localParticipantIdRef.current = event.id;
         window.clearTimeout(joinTimerRef.current);
         joiningRef.current = false;
         setJoinSlow(false);
         setLobbyNotice(null);
         setStage("ready");
+        // Entrou: agenda a revelação do espaço da reunião (o loading do
+        // bloco cobre a tela de conexão do servidor até a marca dele
+        // sumir — ver `scheduleMeetingReveal`).
+        scheduleMeetingReveal();
         countParticipants();
         // Aplica os aparelhos escolhidos na prévia (se o `devices` da
         // criação não pegou, este é o plano B — sem erro se falhar).
@@ -952,6 +1117,14 @@ export default function VideoCallModal({
       });
       api.addListener("dominantSpeakerChanged", (event: DominantSpeakerEvent) => {
         noteDominantSpeaker(event.id);
+      });
+      // Virou moderador: o aviso do Jitsi fica desligado por
+      // configuração e vira o nosso toast, em português e com a cara do
+      // bloco. Pela documentação da API, este evento dispara quando o
+      // papel do usuário LOCAL muda (none, moderator, participant) — é
+      // o mesmo momento em que o Jitsi mostraria o aviso em inglês.
+      api.addListener("participantRoleChanged", (event: ParticipantRoleChangedEvent) => {
+        if (event.role === "moderator") showModeratorToast();
       });
       api.addListener("audioMuteStatusChanged", (event: { muted?: boolean }) => {
         setAudioMuted(event.muted === true);
@@ -987,6 +1160,7 @@ export default function VideoCallModal({
         }
         if (event.error?.isFatal) {
           window.clearTimeout(joinTimerRef.current);
+          clearRevealTimers();
           joiningRef.current = false;
           try {
             api.dispose();
@@ -1029,6 +1203,7 @@ export default function VideoCallModal({
   async function retryJoin() {
     joiningRef.current = false;
     window.clearTimeout(joinTimerRef.current);
+    clearRevealTimers();
     try {
       apiRef.current?.dispose();
     } catch {
@@ -1042,6 +1217,9 @@ export default function VideoCallModal({
   async function backToLobby() {
     joiningRef.current = false;
     window.clearTimeout(joinTimerRef.current);
+    clearRevealTimers();
+    setMeetingRevealing(false);
+    setMeetingVisible(false);
     try {
       apiRef.current?.dispose();
     } catch {
@@ -1051,6 +1229,7 @@ export default function VideoCallModal({
     setJoinSlow(false);
     setLobbyNotice(null);
     setJoinWarning(null);
+    resetModeratorToast();
     setError(null);
     setStage("lobby");
     await startPreview(selectedVideoId || undefined, selectedAudioId || undefined);
@@ -1066,7 +1245,9 @@ export default function VideoCallModal({
       window.clearTimeout(timer);
       previewRunRef.current += 1;
       stopPreview();
+      window.clearTimeout(moderatorToastTimerRef.current);
       window.clearTimeout(joinTimerRef.current);
+      clearRevealTimers();
       try {
         apiRef.current?.dispose();
       } catch {
@@ -1078,13 +1259,22 @@ export default function VideoCallModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // O <video> da prévia desmonta quando a câmera desliga e remonta quando
-  // liga: sem este efeito o stream se perdia na remontagem.
-  useEffect(() => {
-    if (previewVideoRef.current && previewStreamRef.current) {
-      previewVideoRef.current.srcObject = previewStreamRef.current;
+  /**
+   * A prévia liga a câmera uma vez e fica estável: o <video> recebe o
+   * stream só quando monta (callback ref, abaixo) e quando o stream é
+   * criado (no `startPreview`). Antes, um efeito sem lista de
+   * dependências reatribuía `srcObject` a cada render do modal — e
+   * qualquer atualização de estado (inclusive do pai) renderiza aqui —
+   * e no celular isso fazia a imagem piscar. O <video> desmonta quando
+   * a câmera desliga e remonta quando liga; a callback ref religa o
+   * stream na remontagem, que era o único caso que o efeito cobria.
+   */
+  const setPreviewVideoElement = useCallback((element: HTMLVideoElement | null) => {
+    previewVideoRef.current = element;
+    if (element && previewStreamRef.current) {
+      element.srcObject = previewStreamRef.current;
     }
-  });
+  }, []);
 
   // Esc sai da chamada (o iframe do Jitsi não rouba o Esc do modal).
   useEffect(() => {
@@ -1413,34 +1603,111 @@ export default function VideoCallModal({
         </p>
       )}
 
-      <div className="relative min-h-0 flex-1">
-        <div ref={containerRef} className="h-full w-full" />
+      {/* Barra única da chamada, acima do vídeo: selo do bloco (tridente
+          oficial), o estado da chamada e os nomes de quem está dentro.
+          Antes eram três pílulas soltas por cima do vídeo (selo,
+          "Entrando…", "Voltar e ajustar…", "Você está na sala…") — nada
+          mais fica solto por cima da imagem. O selo da barra é a
+          identidade da chamada; o canto do vídeo tem o seu próprio selo
+          (abaixo), que cobre a marca do servidor enquanto ela não some. */}
+      <div className="flex min-h-0 flex-1 flex-col">
         {(stage === "joining" || stage === "ready") && (
-          // Selo do bloco por cima do canto do vídeo: a marca d'água do
-          // servidor (o logo "fairmeeting") continua aparecendo mesmo com
-          // SHOW_BRAND_WATERMARK e SHOW_JITSI_WATERMARK desligados, então
-          // o selo cobre aquele canto com a nossa identidade — e de quebra
-          // a chamada passa a ter a cara do bloco. O selo é alto de
-          // propósito (cobre do topo do vídeo até embaixo da marca): no
-          // computador a marca fica mais em cima, no celular ela desce
-          // uns 30 px por causa da fileira de miniaturas no topo. Não
-          // rouba clique (pointer-events-none) nem aparece no lobby ou
-          // no erro.
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute left-2 top-9 z-10 flex h-16 items-center gap-2 rounded-2xl border border-white/10 bg-[#0A1F2D] px-3 shadow-lg"
-          >
-            <TridentIcon className="h-6 w-6 shrink-0 text-[#F9834E]" />
-            <span className="leading-tight">
-              <span className="block text-xs font-extrabold tracking-wide text-[#F2EFE3]">
-                Bloco Santo Pecado
-              </span>
-              <span className="block text-[10px] font-semibold text-white/60">
-                desde 2013
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 bg-[#0F2C3E] px-3 py-2">
+            <span className="flex items-center gap-2">
+              <LogoMark className="h-7 w-9 text-[#F9834E]" />
+              <span className="leading-tight">
+                <span className="block font-display text-sm font-normal tracking-wide text-[#F2EFE3]">
+                  Bloco Santo Pecado
+                </span>
+                <span className="block text-[10px] font-semibold text-white/60">
+                  desde 2013
+                </span>
               </span>
             </span>
+            <span className="min-w-0 flex-1 text-center text-sm font-bold text-[#F2EFE3]">
+              {stage === "joining"
+                ? "Entrando na chamada de vídeo…"
+                : participantCount <= 1
+                  ? "Você está na sala — esperando a outra pessoa entrar…"
+                  : callParticipants.length > 0
+                    ? `Na chamada: ${formatCallNames(callParticipants)}`
+                    : `${participantCount} pessoas na chamada`}
+            </span>
+            {stage === "joining" && (
+              <button
+                type="button"
+                onClick={() => void backToLobby()}
+                className="shrink-0 rounded-full border border-white/25 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3] transition hover:bg-white/10"
+              >
+                Voltar e ajustar câmera e som
+              </button>
+            )}
           </div>
         )}
+        <div className="relative min-h-0 flex-1">
+          <div ref={containerRef} className="h-full w-full" />
+          {/* Selo do bloco no canto do vídeo: cobre a marca do servidor
+              ("fairmeeting"), que fica no canto superior esquerdo do
+              vídeo e demora para sumir — medido em teste real: ainda
+              visível 30 s depois de entrar. É permanente, como a marca de
+              canal de TV: não rouba clique (pointer-events-none) e o vídeo
+              dos participantes passa por baixo. Sem ele, a marca do
+              servidor apareceria no canto mesmo com as marcas d'água
+              desligadas por configuração. */}
+          {(stage === "joining" || stage === "ready") && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2 top-2 z-10 flex h-[4.5rem] items-center gap-2 rounded-2xl border border-white/10 bg-[#0A1F2D] px-3 shadow-lg"
+            >
+              <LogoMark className="h-6 w-8 shrink-0 text-[#F9834E]" />
+              <span className="leading-tight">
+                <span className="block font-display text-sm font-normal tracking-wide text-[#F2EFE3]">
+                  Bloco Santo Pecado
+                </span>
+                <span className="block text-[10px] font-semibold text-white/60">
+                  desde 2013
+                </span>
+              </span>
+            </div>
+          )}
+          {/* A sala entra escondida: enquanto o Jitsi conecta e a marca
+              do servidor ("fair use") ainda está na tela, o espaço da
+              reunião fica atrás deste loading do bloco — a entrada
+              acontece por baixo dos panos e a imagem só é liberada
+              quando a marca já sumiu (6 s depois de entrar, com fade).
+              O botão "Voltar e ajustar câmera e som" fica na barra
+              acima, fora daqui, então dá para voltar no meio do loading.
+              Nada de texto em inglês nem de tela do Jitsi neste meio-tempo. */}
+          {(stage === "joining" || (stage === "ready" && !meetingVisible)) && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label="Preparando a chamada"
+              className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-[#0A1F2D] px-6 py-10 text-center transition-opacity duration-700 ${
+                meetingRevealing ? "pointer-events-none opacity-0" : "opacity-100"
+              }`}
+            >
+              <div
+                className="relative flex items-center justify-center"
+                aria-hidden="true"
+              >
+                <Spiral className="h-28 w-28 animate-bsp-spin text-[#28799F]/40" />
+                <span className="absolute inset-0 flex items-center justify-center">
+                  <LogoMark className="h-14 w-14 animate-bsp-breathe text-[#F9834E]" />
+                </span>
+                <BrandStarburst className="absolute -right-1 -top-1 h-7 w-7 text-[#F9834E]" />
+                <BrandStarburst className="absolute -bottom-1 -left-1 h-5 w-5 text-[#F9834E] opacity-70" />
+              </div>
+              <div>
+                <p className="font-display text-2xl text-[#F2EFE3]">
+                  Preparando a chamada…
+                </p>
+                <p className="mt-2 text-sm font-semibold text-white/60">
+                  Só um instante — ajeitando a imagem e o som.
+                </p>
+              </div>
+            </div>
+          )}
         {stage === "lobby" && (
           <div className="absolute inset-0 overflow-y-auto bg-[#0A1F2D] px-4 py-6">
             <div className="mx-auto flex w-full max-w-lg flex-col gap-4">
@@ -1485,7 +1752,7 @@ export default function VideoCallModal({
                       </div>
                     ) : (
                       <video
-                        ref={previewVideoRef}
+                        ref={setPreviewVideoElement}
                         autoPlay
                         muted
                         playsInline
@@ -1614,27 +1881,8 @@ export default function VideoCallModal({
             </div>
           </div>
         )}
-        {stage === "joining" && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-3 pt-28">
-            <p className="rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
-              Entrando na chamada de vídeo…
-            </p>
-            <button
-              type="button"
-              onClick={() => void backToLobby()}
-              className="pointer-events-auto rounded-full border border-white/25 bg-[#0A1F2D]/85 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3] shadow-lg"
-            >
-              Voltar e ajustar câmera e som
-            </button>
-          </div>
-        )}
-        {stage === "ready" && participantCount === 1 && (
-          <p className="pointer-events-none absolute inset-x-0 top-0 mx-auto mt-28 w-fit max-w-[calc(100%-2rem)] rounded-full bg-[#0A1F2D]/85 px-4 py-2 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
-            Você está na sala — esperando a outra pessoa entrar…
-          </p>
-        )}
         {(joinSlow || lobbyNotice || joinWarning) && stage === "joining" && (
-          <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-3 pb-3">
+          <div className="absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-3 pb-3">
             {lobbyNotice && (
               <p className="w-full max-w-lg rounded-2xl bg-[#0A1F2D]/90 px-4 py-3 text-center text-sm font-bold text-[#F2EFE3] shadow-lg">
                 {lobbyNotice}
@@ -1667,6 +1915,25 @@ export default function VideoCallModal({
                 </a>
               </div>
             )}
+          </div>
+        )}
+        {moderatorToast && stage === "ready" && (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3"
+          >
+            <p className="pointer-events-auto flex items-center gap-2 rounded-full border border-[#F9834E]/40 bg-[#0F2C3E] px-4 py-2 text-sm font-extrabold text-[#F2EFE3] shadow-lg">
+              <LogoMark className="h-4 w-5 text-[#F9834E]" />
+              Agora você é um moderador
+              <button
+                type="button"
+                onClick={() => setModeratorToast(false)}
+                aria-label="Fechar aviso"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-[#F2EFE3]"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </p>
           </div>
         )}
         {stage === "error" && (
@@ -1705,7 +1972,7 @@ export default function VideoCallModal({
         )}
 
         {consentFor && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0A1F2D]/90 px-4">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0A1F2D]/90 px-4">
             <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0A1F2D] p-5 text-center shadow-2xl">
               <p className="text-base font-extrabold">
                 {consentFor === "jitsi" ? "Gravar a reunião inteira?" : "Gravar só você?"}
@@ -1744,6 +2011,7 @@ export default function VideoCallModal({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
