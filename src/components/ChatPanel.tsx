@@ -4171,12 +4171,17 @@ export default function ChatPanel({
           ? activeGroup.name
           : (activePerson?.displayName ?? "Conversa"),
         ended: recording,
-        participantNames: [
-          myDisplayName,
-          activeGroup
-            ? activeGroup.name
-            : (activePerson?.displayName ?? "Participante"),
-        ],
+        // Nomes de quem estava na chamada, na ordem de entrada (vindos do
+        // Jitsi); sem eles, cai no nome da conversa (pessoa ou grupo).
+        participantNames:
+          recording.participants && recording.participants.length > 0
+            ? recording.participants.map((participant) => participant.name)
+            : [
+                myDisplayName,
+                activeGroup
+                  ? activeGroup.name
+                  : (activePerson?.displayName ?? "Participante"),
+              ],
       });
     }
     if (!call || !conversationId) return;

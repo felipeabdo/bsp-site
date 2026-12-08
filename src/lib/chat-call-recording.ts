@@ -4,17 +4,25 @@
  *
  * Regra de privacidade que atravessa tudo aqui: nada de áudio ou vídeo
  * passa pelo servidor do bloco nem fica nele. O vídeo fica no aparelho de
- * quem gravou; o áudio só sai do aparelho para a AssemblyAI quando o
- * usuário pede a transcrição; o texto da transcrição só vai para a Groq
- * quando o usuário pede a avaliação. A transcrição e o resumo ficam
- * guardados só no aparelho (IndexedDB próprio, separado do cofre cifrado
- * do chat) e podem ser baixados como .txt ou apagados.
+ * quem gravou; o áudio só sai do aparelho para a AssemblyAI (ou para a
+ * Groq, quando ela é a reserva) quando o usuário pede a transcrição; o
+ * texto da transcrição só vai para a Groq quando o usuário pede a
+ * avaliação. A transcrição e o resumo ficam guardados só no aparelho
+ * (IndexedDB próprio, separado do cofre cifrado do chat) e podem ser
+ * baixados como .txt ou apagados.
  *
  * Limites reais que o código respeita (e a interface explica):
  * - A rota do site no Vercel aceita no máximo ~4,5 MB por envio, então o
  *   áudio é enviado em pedaços de 4 MB; cada pedaço vira um trabalho
  *   separado na AssemblyAI e os rótulos de quem fala (Participante A, B…)
  *   valem dentro de cada pedaço.
+ * - Os créditos gratuitos da AssemblyAI (US$ 50, uma única vez, sem
+ *   renovação) acabam um dia. Quando acabam — ou a AssemblyAI falha — a
+ *   rota usa sozinha a Groq (Whisper, reserva gratuita com limite diário
+ *   que renova: 8 horas de áudio por dia), sem pedir nada ao usuário, e
+ *   avisa na tela qual serviço foi usado. O Whisper não separa quem
+ *   fala: os nomes vêm da atividade de voz de quem gravou (ver
+ *   `attributeSpeakers`).
  * - A gravação local do Jitsi só existe em navegador Chromium de
  *   computador; no celular, o site grava só a própria pessoa (MediaRecorder).
  */
@@ -34,11 +42,26 @@ export interface CallEndedInfo {
   selfAudioBlob?: Blob;
   /** "self" sem vídeo (só áudio): a câmera não pôde ser usada junto. */
   selfAudioOnly?: boolean;
+  /** Nome de quem gravou (displayName na chamada), para atribuir as falas. */
+  recorderName?: string;
+  /** Quem estava na chamada, na ordem em que entrou (nomes do Jitsi). */
+  participants?: { name: string; joinedAt: number }[];
+  /**
+   * Áudio só do microfone de quem gravou, captado em paralelo à gravação
+   * do Jitsi (Opus a 16 kbps). Nunca sai do aparelho: serve só para
+   * identificar quem falou, comparando quando quem gravou estava falando
+   * com os tempos da transcrição. Sem ele, os nomes são um palpite.
+   */
+  recorderAudioBlob?: Blob;
 }
 
 export interface TranscriptTurn {
   /** Rótulo da diarização, ex. "Participante A" (não é o nome da pessoa). */
   speaker: string;
+  /** Rótulo original da diarização (o `speaker` pode virar um nome). */
+  label?: string;
+  /** Qual serviço transcreveu este turno (a reserva Groq não tem diarização). */
+  provider?: "assemblyai" | "groq";
   /** Início e fim em milissegundos, desde o começo da gravação. */
   start: number;
   end: number;
@@ -52,6 +75,21 @@ export interface CallTranscript {
   turns: TranscriptTurn[];
   speakers: string[];
   createdAt: string;
+  /** Qual serviço transcreveu ("mixed" quando os trechos se dividiram). */
+  provider: "assemblyai" | "groq" | "mixed";
+  /** Se algum trecho teve diarização (quem fala). A Groq não tem. */
+  diarization: boolean;
+  /** Por que a reserva entrou (só quando algum trecho usou a Groq). */
+  providerNote?: string;
+  /** Como os nomes foram atribuídos (null quando ainda não foi tentado). */
+  autoAttribution?: {
+    /** "voz": atividade de voz de quem gravou; "so-voce": só uma voz na
+     * gravação; "palpite": ordem de entrada e primeira fala (pode errar). */
+    method: "voz" | "so-voce" | "palpite";
+    /** true quando o usuário deve conferir (a atribuição pode estar trocada). */
+    needsConfirm: boolean;
+    note: string;
+  } | null;
 }
 
 export interface CallSummary {
@@ -100,6 +138,28 @@ export function speakerDisplayName(
   speakerNames?: Record<string, string>,
 ): string {
   return speakerNames?.[speaker] ?? speaker;
+}
+
+/**
+ * Nome que aparece na tela para um turno: o nome atribuído na mão ao
+ * rótulo original (registros antigos), senão o `speaker` do turno — que
+ * já é o nome da pessoa quando a atribuição automática identificou quem
+ * falou, ou o rótulo ("Participante A") quando não identificou.
+ */
+export function turnDisplayName(
+  turn: TranscriptTurn,
+  speakerNames?: Record<string, string>,
+): string {
+  return speakerNames?.[turn.label ?? turn.speaker] ?? turn.speaker;
+}
+
+/** Quem aparece na transcrição (nomes identificados ou rótulos), sem repetir. */
+export function deriveSpeakers(turns: TranscriptTurn[]): string[] {
+  const speakers: string[] = [];
+  for (const turn of turns) {
+    if (!speakers.includes(turn.speaker)) speakers.push(turn.speaker);
+  }
+  return speakers;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,13 +316,25 @@ export function transcriptToText(
   const lines: string[] = [];
   if (title) lines.push(title, "");
   lines.push(`Transcrição gerada em ${new Date(transcript.createdAt).toLocaleString("pt-BR")}.`);
-  lines.push(
-    "Os rótulos (Participante A, B…) vêm da diarização automática e valem dentro de cada trecho; atribua cada um a uma pessoa na tela da gravação.",
-    "",
-  );
+  const providerName =
+    transcript.provider === "groq"
+      ? "Groq (reserva gratuita)"
+      : transcript.provider === "mixed"
+        ? "AssemblyAI e Groq (reserva gratuita)"
+        : "AssemblyAI";
+  lines.push(`Transcrita com ${providerName}.`);
+  if (transcript.providerNote) lines.push(transcript.providerNote);
+  if (transcript.autoAttribution) {
+    lines.push(`Nomes: ${transcript.autoAttribution.note}`);
+  } else if (transcript.turns.some((turn) => turn.speaker.startsWith("Participante "))) {
+    lines.push(
+      "Os rótulos (Participante A, B…) vêm da diarização automática e valem dentro de cada trecho; atribua cada um a uma pessoa na tela da gravação.",
+    );
+  }
+  lines.push("");
   for (const turn of transcript.turns) {
     lines.push(
-      `[${formatDurationMs(turn.start)}] ${speakerDisplayName(turn.speaker, speakerNames)}: ${turn.text}`,
+      `[${formatDurationMs(turn.start)}] ${turnDisplayName(turn, speakerNames)}: ${turn.text}`,
     );
   }
   return `${lines.join("\n")}\n`;
@@ -384,6 +456,307 @@ export async function audioToWavChunks(
 }
 
 // ---------------------------------------------------------------------------
+// Quem falou: atribuição automática dos nomes (sem cadastro de voz).
+//
+// O site não reconhece voz por nome — não há cadastro de voz nem modelo
+// de identificação. O que ele faz, por baixo dos panos:
+//
+// 1) Atividade de voz (o melhor caso): durante a gravação do Jitsi, o
+//    navegador grava em paralelo só o microfone de quem gravou. Comparando
+//    quando quem gravou estava falando com os tempos de cada fala da
+//    transcrição, dá para dizer com certeza quais falas são dele. Numa
+//    chamada de 2 pessoas, o resto é da outra pessoa (também certo, por
+//    exclusão). Com 3 ou mais, as outras falas ficam sem nome para
+//    atribuir na mão. O áudio paralelo nunca sai do aparelho.
+// 2) Só uma voz na gravação ("self" ou 1 participante): tudo é de quem
+//    gravou, com certeza.
+// 3) Palpite (sem o áudio paralelo): quem fala primeiro costuma ser quem
+//    gravou e abriu a reunião; os outros seguem a ordem de entrada na
+//    chamada. Pode errar — a tela pede para conferir e trocar num toque.
+//
+// Em todos os casos, a atribuição escreve o nome no turno e guarda o
+// rótulo original em `turn.label`, para a correção manual continuar
+// funcionando. Nada aqui é perfeito por voz: a tela sempre mostra como
+// os nomes foram atribuídos e deixa corrigir.
+// ---------------------------------------------------------------------------
+
+export interface SpeechSegment {
+  start: number;
+  end: number;
+}
+
+/** Tamanho máximo do áudio paralelo para a análise de voz (~1h20 de áudio). */
+const MAX_RECORDER_AUDIO_BYTES = 12_000_000;
+
+/** Decodifica o áudio e devolve o PCM mono (canal 0) com a taxa de amostragem. */
+export async function decodeAudioToPcm(
+  audio: Blob,
+): Promise<{ pcm: Float32Array; sampleRate: number }> {
+  if (typeof AudioContext === "undefined") {
+    throw new Error("Este navegador não consegue ler áudio.");
+  }
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(await audio.arrayBuffer());
+    return { pcm: decoded.getChannelData(0), sampleRate: decoded.sampleRate };
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
+/**
+ * Acha os trechos com voz no PCM: janelas de 100 ms com energia (RMS)
+ * acima do limiar, juntando pausas curtas e descartando ruídos. O limiar
+ * é relativo ao volume do próprio áudio (25% do percentil 90 da energia),
+ * com um piso para não confundir ruído de fundo com voz.
+ */
+export function speechSegmentsFromPcm(
+  pcm: Float32Array,
+  sampleRate: number,
+): SpeechSegment[] {
+  const windowSamples = Math.max(1, Math.floor(sampleRate / 10));
+  const windowCount = Math.floor(pcm.length / windowSamples);
+  if (windowCount === 0) return [];
+  const energy: number[] = new Array<number>(windowCount);
+  for (let w = 0; w < windowCount; w += 1) {
+    let sum = 0;
+    const start = w * windowSamples;
+    for (let i = 0; i < windowSamples; i += 1) {
+      const value = pcm[start + i] ?? 0;
+      sum += value * value;
+    }
+    energy[w] = Math.sqrt(sum / windowSamples);
+  }
+  const sorted = [...energy].sort((a, b) => a - b);
+  const p90 = sorted[Math.floor(sorted.length * 0.9)] ?? 0;
+  const threshold = Math.max(0.015, p90 * 0.25);
+  const raw: SpeechSegment[] = [];
+  let segStart = -1;
+  for (let w = 0; w < windowCount; w += 1) {
+    const speaking = (energy[w] ?? 0) > threshold;
+    if (speaking && segStart < 0) segStart = w;
+    if (!speaking && segStart >= 0) {
+      raw.push({
+        start: (segStart * windowSamples) / sampleRate * 1000,
+        end: (w * windowSamples) / sampleRate * 1000,
+      });
+      segStart = -1;
+    }
+  }
+  if (segStart >= 0) {
+    raw.push({
+      start: (segStart * windowSamples) / sampleRate * 1000,
+      end: (pcm.length / sampleRate) * 1000,
+    });
+  }
+  const merged: SpeechSegment[] = [];
+  for (const segment of raw) {
+    const last = merged[merged.length - 1];
+    if (last && segment.start - last.end <= 400) {
+      last.end = segment.end;
+    } else {
+      merged.push({ ...segment });
+    }
+  }
+  return merged.filter((segment) => segment.end - segment.start >= 250);
+}
+
+/** Fração do intervalo [start, end] coberta pelos trechos de voz. */
+export function speechOverlapFraction(
+  start: number,
+  end: number,
+  segments: SpeechSegment[],
+): number {
+  if (end <= start) return 0;
+  let covered = 0;
+  for (const segment of segments) {
+    covered += Math.max(0, Math.min(end, segment.end) - Math.max(start, segment.start));
+  }
+  return Math.min(1, covered / (end - start));
+}
+
+/**
+ * O áudio de quem gravou e o vídeo do Jitsi começam juntos, mas pode
+ * haver até ~2 s de diferença. Testa deslocamentos de -2 s a +2 s e fica
+ * com o que mais alinha as falas da transcrição com a voz de quem gravou.
+ * Entre os deslocamentos quase tão bons quanto o melhor, prefere o mais
+ * perto de zero: as gravações começam juntas, então sem evidência forte
+ * de desalinhamento, o alinhamento nominal vale.
+ */
+export function findBestOffsetMs(
+  turns: TranscriptTurn[],
+  segments: SpeechSegment[],
+): number {
+  const scores: { offset: number; score: number }[] = [];
+  let bestScore = -1;
+  for (let offset = -2000; offset <= 2000; offset += 250) {
+    let score = 0;
+    for (const turn of turns) {
+      score +=
+        speechOverlapFraction(turn.start + offset, turn.end + offset, segments) *
+        Math.max(0, turn.end - turn.start);
+    }
+    scores.push({ offset, score });
+    if (score > bestScore) bestScore = score;
+  }
+  const threshold = Math.max(0, bestScore * 0.95);
+  let bestOffset = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const { offset, score } of scores) {
+    if (score >= threshold && Math.abs(offset) < bestDistance) {
+      bestDistance = Math.abs(offset);
+      bestOffset = offset;
+    }
+  }
+  return bestOffset;
+}
+
+export interface AttributionInput {
+  recorderName: string;
+  /** Nomes de quem estava na chamada, na ordem de entrada. */
+  participants: string[];
+  source: RecordingSource | null;
+  /** Trechos com voz de quem gravou (ms, desde o começo da gravação). */
+  recorderSegments?: SpeechSegment[];
+}
+
+/**
+ * Atribui o nome de quem falou a cada turno da transcrição e devolve a
+ * transcrição com os nomes no lugar dos rótulos, mais o registro de como
+ * isso foi feito (`autoAttribution`) para a tela mostrar e pedir
+ * confirmação quando for palpite.
+ */
+export function attributeSpeakers(
+  transcript: CallTranscript,
+  input: AttributionInput,
+): CallTranscript {
+  const turns = transcript.turns.map((turn) => ({
+    ...turn,
+    label: turn.label ?? turn.speaker,
+  }));
+  if (turns.length === 0) return { ...transcript, turns };
+  const recorderName = input.recorderName.trim() || "Você";
+  const participants = [...new Set(input.participants.map((name) => name.trim()).filter(Boolean))];
+  if (!participants.includes(recorderName)) participants.unshift(recorderName);
+  const others = participants.filter((name) => name !== recorderName);
+
+  // Só uma voz na gravação: tudo é de quem gravou, com certeza.
+  if (input.source === "self" || participants.length <= 1) {
+    const mapped = turns.map((turn) => ({ ...turn, speaker: recorderName }));
+    return {
+      ...transcript,
+      turns: mapped,
+      speakers: [recorderName],
+      autoAttribution: {
+        method: "so-voce",
+        needsConfirm: false,
+        note: `Só ${recorderName} fala nesta gravação.`,
+      },
+    };
+  }
+
+  // Atividade de voz de quem gravou (áudio do microfone captado em paralelo).
+  const segments = input.recorderSegments ?? [];
+  if (segments.length > 0) {
+    const offset = findBestOffsetMs(turns, segments);
+    let alignedMs = 0;
+    for (const turn of turns) {
+      alignedMs +=
+        speechOverlapFraction(turn.start + offset, turn.end + offset, segments) *
+        Math.max(0, turn.end - turn.start);
+    }
+    if (alignedMs >= 500) {
+      let unresolved = 0;
+      const mapped = turns.map((turn) => {
+        const overlap = speechOverlapFraction(
+          turn.start + offset,
+          turn.end + offset,
+          segments,
+        );
+        if (overlap >= 0.4) return { ...turn, speaker: recorderName };
+        if (others.length === 1) return { ...turn, speaker: others[0] };
+        unresolved += 1;
+        return turn;
+      });
+      return {
+        ...transcript,
+        turns: mapped,
+        speakers: deriveSpeakers(mapped),
+        autoAttribution: {
+          method: "voz",
+          needsConfirm: unresolved > 0,
+          note:
+            unresolved > 0
+              ? `Nomes identificados pela voz de quem gravou; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão.`
+              : others.length === 1
+                ? `Nomes identificados pela voz de quem gravou (quem falou quando ${recorderName} estava em silêncio é ${others[0]}).`
+                : "Nomes identificados pela voz de quem gravou.",
+        },
+      };
+    }
+  }
+
+  // Palpite honesto: quem fala primeiro costuma ser quem gravou e abriu
+  // a reunião; os outros seguem a ordem de entrada na chamada. Pode
+  // errar — a tela pede confirmação.
+  const firstSeen: string[] = [];
+  for (const turn of turns) {
+    const label = turn.label ?? turn.speaker;
+    if (!firstSeen.includes(label)) firstSeen.push(label);
+  }
+  const guessByLabel = new Map<string, string>();
+  firstSeen.forEach((label, index) => {
+    if (index === 0) guessByLabel.set(label, recorderName);
+    else if (others[index - 1]) guessByLabel.set(label, others[index - 1]);
+  });
+  const mapped = turns.map((turn) => {
+    const guess = guessByLabel.get(turn.label ?? turn.speaker);
+    return guess ? { ...turn, speaker: guess } : turn;
+  });
+  return {
+    ...transcript,
+    turns: mapped,
+    speakers: deriveSpeakers(mapped),
+    autoAttribution: {
+      method: "palpite",
+      needsConfirm: true,
+      note: "Nomes atribuídos por palpite (quem falou primeiro é quem gravou; os outros seguem a ordem de entrada) — confira antes de guardar.",
+    },
+  };
+}
+
+/**
+ * Atribui os nomes usando o áudio paralelo de quem gravou, quando ele
+ * existe (e cabe na análise). Sem ele, cai no palpite. Nunca falha: se
+ * a leitura do áudio der errado, usa o palpite.
+ */
+export async function attributeSpeakersWithAudio(
+  transcript: CallTranscript,
+  input: {
+    recorderName: string;
+    participants: string[];
+    source: RecordingSource | null;
+    recorderAudioBlob?: Blob;
+  },
+): Promise<CallTranscript> {
+  let segments: SpeechSegment[] | undefined;
+  if (input.recorderAudioBlob && input.recorderAudioBlob.size <= MAX_RECORDER_AUDIO_BYTES) {
+    try {
+      const { pcm, sampleRate } = await decodeAudioToPcm(input.recorderAudioBlob);
+      segments = speechSegmentsFromPcm(pcm, sampleRate);
+    } catch {
+      segments = undefined;
+    }
+  }
+  return attributeSpeakers(transcript, {
+    recorderName: input.recorderName,
+    participants: input.participants,
+    source: input.source,
+    recorderSegments: segments,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Transcrição (AssemblyAI, via a rota do site) e avaliação (Groq).
 // ---------------------------------------------------------------------------
 
@@ -393,9 +766,10 @@ export const KEY_SETUP = {
     url: "https://www.assemblyai.com/",
     env: "ASSEMBLYAI_API_KEY",
     steps: [
-      "Abrir assemblyai.com e criar a conta gratuita (sem cartão: US$ 50 em créditos).",
+      "Abrir assemblyai.com e criar a conta gratuita (sem cartão: US$ 50 em créditos, uma única vez — não renovam).",
       "No painel, copiar a chave de API.",
       "Colocar ASSEMBLYAI_API_KEY=<a chave> no .env.local do PC e nas variáveis de ambiente da Vercel, e reiniciar o servidor.",
+      "Quando os créditos acabarem, o site usa sozinho a Groq (reserva gratuita, limite diário que renova) — não é preciso fazer nada.",
     ],
   },
   groq: {
@@ -410,13 +784,22 @@ export const KEY_SETUP = {
   },
 } as const;
 
+type PostChunkResult =
+  | { kind: "poll"; transcriptId: string }
+  | {
+      kind: "ready";
+      turns: TranscriptTurn[];
+      provider: "groq";
+      fallbackReason?: string;
+    };
+
 async function postAudioChunk(input: {
   conversationId: number;
   callId: number;
   chunkIndex: number;
   chunkCount: number;
   audio: Blob;
-}): Promise<string> {
+}): Promise<PostChunkResult> {
   const form = new FormData();
   form.append("conversationId", String(input.conversationId));
   form.append("callId", String(input.callId));
@@ -426,15 +809,31 @@ async function postAudioChunk(input: {
   const res = await fetch("/api/chat/calls/transcribe", { method: "POST", body: form });
   const data = (await res.json().catch(() => ({}))) as {
     transcriptId?: string;
+    status?: string;
+    turns?: TranscriptTurn[];
+    provider?: "assemblyai" | "groq";
+    fallbackReason?: string;
     error?: string;
     setup?: string[];
   };
-  if (!res.ok || !data.transcriptId) {
+  if (!res.ok) {
     const error = new Error(data.error ?? "Não foi possível enviar o áudio para transcrever.");
     (error as Error & { setup?: string[] }).setup = data.setup;
     throw error;
   }
-  return data.transcriptId;
+  // Reserva da Groq: o Whisper responde na hora, os turnos já vêm prontos.
+  if (data.status === "completed" && Array.isArray(data.turns)) {
+    return {
+      kind: "ready",
+      turns: data.turns,
+      provider: "groq",
+      fallbackReason: data.fallbackReason,
+    };
+  }
+  if (!data.transcriptId) {
+    throw new Error("Não foi possível enviar o áudio para transcrever.");
+  }
+  return { kind: "poll", transcriptId: data.transcriptId };
 }
 
 async function pollTranscript(
@@ -464,9 +863,38 @@ async function pollTranscript(
   }
 }
 
+function buildTranscript(
+  callId: number,
+  turns: TranscriptTurn[],
+  providers: Set<"assemblyai" | "groq">,
+  providerNote?: string,
+): CallTranscript {
+  const provider: CallTranscript["provider"] =
+    providers.size === 0
+      ? "assemblyai"
+      : providers.size === 1
+        ? [...providers][0]!
+        : "mixed";
+  return {
+    callId,
+    turns,
+    speakers: deriveSpeakers(turns),
+    createdAt: new Date().toISOString(),
+    provider,
+    diarization: providers.has("assemblyai") && !providers.has("groq"),
+    providerNote,
+    autoAttribution: null,
+  };
+}
+
 /**
  * Transcreve o áudio com diarização (quem fala). O áudio é enviado em
  * pedaços; os rótulos (Participante A, B…) valem dentro de cada pedaço.
+ * Quando a AssemblyAI acaba os créditos ou falha, a rota usa sozinha a
+ * Groq (reserva gratuita) e a transcrição registra qual serviço foi
+ * usado em cada trecho. Se um trecho falhar depois de outros já terem
+ * sido transcritos, o erro traz a transcrição parcial até ali, para não
+ * perder o trabalho feito.
  */
 export async function transcribeAudio(input: {
   conversationId: number;
@@ -477,41 +905,59 @@ export async function transcribeAudio(input: {
   input.onProgress("Preparando o áudio para enviar…");
   const { chunks, chunkStartMs } = await audioToWavChunks(input.audio);
   const turns: TranscriptTurn[] = [];
+  const providers = new Set<"assemblyai" | "groq">();
+  let providerNote: string | undefined;
   for (let index = 0; index < chunks.length; index += 1) {
     input.onProgress(
       chunks.length > 1
         ? `Enviando o trecho ${index + 1} de ${chunks.length}…`
         : "Enviando o áudio para transcrever…",
     );
-    const transcriptId = await postAudioChunk({
-      conversationId: input.conversationId,
-      callId: input.callId,
-      chunkIndex: index,
-      chunkCount: chunks.length,
-      audio: chunks[index],
-    });
-    const chunkTurns = await pollTranscript(transcriptId, input.onProgress);
-    const offset = chunkStartMs[index] ?? 0;
-    for (const turn of chunkTurns) {
-      turns.push({
-        ...turn,
-        start: turn.start + offset,
-        end: turn.end + offset,
+    try {
+      const posted = await postAudioChunk({
+        conversationId: input.conversationId,
+        callId: input.callId,
         chunkIndex: index,
+        chunkCount: chunks.length,
+        audio: chunks[index],
       });
+      let chunkTurns: TranscriptTurn[];
+      if (posted.kind === "ready") {
+        chunkTurns = posted.turns;
+        providers.add("groq");
+        if (posted.fallbackReason) providerNote = posted.fallbackReason;
+      } else {
+        chunkTurns = await pollTranscript(posted.transcriptId, input.onProgress);
+        providers.add("assemblyai");
+      }
+      const offset = chunkStartMs[index] ?? 0;
+      for (const turn of chunkTurns) {
+        turns.push({
+          ...turn,
+          label: turn.speaker,
+          provider: turn.provider ?? (posted.kind === "ready" ? "groq" : "assemblyai"),
+          start: turn.start + offset,
+          end: turn.end + offset,
+          chunkIndex: index,
+        });
+      }
+    } catch (caught) {
+      if (turns.length > 0) {
+        const error =
+          caught instanceof Error ? caught : new Error("Falha na transcrição.");
+        (error as Error & { partial?: CallTranscript }).partial = buildTranscript(
+          input.callId,
+          turns,
+          providers,
+          providerNote,
+        );
+        throw error;
+      }
+      throw caught;
     }
   }
   turns.sort((a, b) => a.start - b.start);
-  const speakers: string[] = [];
-  for (const turn of turns) {
-    if (!speakers.includes(turn.speaker)) speakers.push(turn.speaker);
-  }
-  return {
-    callId: input.callId,
-    turns,
-    speakers,
-    createdAt: new Date().toISOString(),
-  };
+  return buildTranscript(input.callId, turns, providers, providerNote);
 }
 
 export async function summarizeTranscript(input: {
@@ -549,6 +995,34 @@ export async function checkAiConfigured(
     if (!res.ok) return null;
     const data = (await res.json()) as { configured?: boolean };
     return data.configured ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export interface TranscribeConfigured {
+  configured: boolean;
+  /** Qual serviço vai transcrever (null quando nenhum está configurado). */
+  provider: "assemblyai" | "groq" | null;
+  /** true quando AssemblyAI e Groq estão configuradas (a Groq é a reserva). */
+  fallbackAvailable: boolean;
+}
+
+/** Como a transcrição está configurada: serviço principal e reserva. */
+export async function checkTranscribeConfigured(): Promise<TranscribeConfigured | null> {
+  try {
+    const res = await fetch("/api/chat/calls/transcribe");
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      configured?: boolean;
+      provider?: "assemblyai" | "groq" | null;
+      fallbackAvailable?: boolean;
+    };
+    return {
+      configured: data.configured ?? false,
+      provider: data.provider ?? null,
+      fallbackAvailable: data.fallbackAvailable ?? false,
+    };
   } catch {
     return null;
   }

@@ -34,6 +34,10 @@ import {
  * - No celular (ou fora do Chrome/Edge), o Jitsi não grava: o botão grava
  *   só a própria pessoa com o MediaRecorder do navegador — a interface
  *   deixa isso claro, sem fingir que gravou a reunião inteira.
+ * - Junto com a gravação do Jitsi, o navegador grava em paralelo só o
+ *   microfone de quem gravou (áudio leve, só no aparelho): comparando
+ *   quando quem gravou estava falando com os tempos da transcrição, o
+ *   painel identifica os nomes de quem falou sem cadastro de voz.
  * - Ao sair, o modal devolve o que foi gravado (ou null) para o painel
  *   pós-reunião, onde dá para baixar ou descartar. Nada fica no servidor.
  */
@@ -135,6 +139,10 @@ export default function VideoCallModal({
   useEffect(() => {
     onLeaveRef.current = onLeave;
   }, [onLeave]);
+  const displayNameRef = useRef(displayName);
+  useEffect(() => {
+    displayNameRef.current = displayName;
+  }, [displayName]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -155,6 +163,18 @@ export default function VideoCallModal({
   // cliente, depois de o usuário entrar na chamada — nunca no servidor).
   const [canJitsiRecord] = useState(() => supportsJitsiLocalRecording());
   const [canSelfRecord] = useState(() => supportsSelfRecording());
+  // Quem entrou na chamada, na ordem de entrada (nomes do Jitsi), para
+  // atribuir os nomes na transcrição depois. O nome de quem gravou está
+  // incluído (o Jitsi devolve o próprio participante também).
+  const participantsRef = useRef<{ name: string; joinedAt: number }[]>([]);
+  // Áudio só do microfone de quem gravou, captado em paralelo à gravação
+  // do Jitsi (Opus a 16 kbps). Nunca sai do aparelho: serve só para
+  // identificar quem falou, comparando quando quem gravou estava falando
+  // com os tempos da transcrição.
+  const recorderAudioRecorderRef = useRef<MediaRecorder | null>(null);
+  const recorderAudioStreamRef = useRef<MediaStream | null>(null);
+  const recorderAudioChunksRef = useRef<Blob[]>([]);
+  const recorderAudioBlobRef = useRef<Blob | undefined>(undefined);
   const jitsiRecordingRef = useRef(false);
   const selfRecordingRef = useRef(false);
   const everRecordedRef = useRef<{ jitsi: boolean; self: boolean }>({
@@ -287,6 +307,7 @@ export default function VideoCallModal({
             // Sair não depende do Jitsi responder.
           }
           await new Promise((resolve) => window.setTimeout(resolve, 1200));
+          recorderAudioBlobRef.current = await stopRecorderAudio();
         }
         if (selfRecordingRef.current) {
           await stopSelfRecording();
@@ -311,6 +332,17 @@ export default function VideoCallModal({
               selfVideoBlob: selfBlobsRef.current?.videoBlob,
               selfAudioBlob: selfBlobsRef.current?.audioBlob,
               selfAudioOnly: selfBlobsRef.current?.audioOnly,
+              recorderName: displayNameRef.current,
+              participants:
+                participantsRef.current.length > 0
+                  ? participantsRef.current
+                  : [
+                      {
+                        name: displayNameRef.current,
+                        joinedAt: Date.parse(startedAt),
+                      },
+                    ],
+              recorderAudioBlob: recorderAudioBlobRef.current,
             };
       try {
         apiRef.current?.dispose();
@@ -350,7 +382,18 @@ export default function VideoCallModal({
         apiRef.current = api;
         const countParticipants = () => {
           try {
-            setParticipantCount(Math.max(api.getParticipantsInfo().length, 1));
+            const info = api.getParticipantsInfo();
+            setParticipantCount(Math.max(info.length, 1));
+            // Guarda quem entrou, na ordem de entrada, para atribuir os
+            // nomes na transcrição depois (quem sai e volta mantém a
+            // primeira entrada).
+            for (const participant of info) {
+              const name = participant.displayName?.trim();
+              if (!name) continue;
+              if (!participantsRef.current.some((p) => p.name === name)) {
+                participantsRef.current.push({ name, joinedAt: Date.now() });
+              }
+            }
           } catch {
             // A contagem é só informativa; a chamada segue sem ela.
           }
@@ -453,6 +496,66 @@ export default function VideoCallModal({
     );
   }
 
+  /** Grava só o microfone de quem gravou, em paralelo à gravação do
+   * Jitsi (áudio leve, Opus a 16 kbps). Serve só para identificar quem
+   * falou depois (atividade de voz); nunca sai do aparelho. Se falhar,
+   * os nomes viram palpite — a gravação segue normal. */
+  async function startRecorderAudio() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const audioTrack = stream.getAudioTracks()[0];
+      if (!audioTrack) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      recorderAudioStreamRef.current = stream;
+      recorderAudioChunksRef.current = [];
+      const audioMime = pickMimeType(["audio/webm;codecs=opus", "audio/webm"]);
+      const recorder = new MediaRecorder(new MediaStream([audioTrack]), {
+        ...(audioMime ? { mimeType: audioMime } : {}),
+        audioBitsPerSecond: 16000,
+      });
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recorderAudioChunksRef.current.push(event.data);
+      };
+      recorderAudioRecorderRef.current = recorder;
+      recorder.start(1000);
+    } catch {
+      // Sem o áudio paralelo, os nomes viram palpite — a chamada segue.
+      recorderAudioRecorderRef.current = null;
+      recorderAudioStreamRef.current = null;
+    }
+  }
+
+  async function stopRecorderAudio(): Promise<Blob | undefined> {
+    const recorder = recorderAudioRecorderRef.current;
+    recorderAudioRecorderRef.current = null;
+    const finish = () => {
+      recorderAudioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      recorderAudioStreamRef.current = null;
+      const chunks = recorderAudioChunksRef.current;
+      recorderAudioChunksRef.current = [];
+      return chunks.length > 0
+        ? new Blob(chunks, { type: chunks[0]?.type || "audio/webm" })
+        : undefined;
+    };
+    if (!recorder || recorder.state === "inactive") return finish();
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(resolve, 2000);
+      recorder.onstop = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      try {
+        recorder.stop();
+      } catch {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    });
+    return finish();
+  }
+
   async function startSelfRecording() {
     let stream: MediaStream;
     let audioOnly = false;
@@ -517,6 +620,10 @@ export default function VideoCallModal({
       setRecordingStarting(true);
       try {
         apiRef.current?.executeCommand("startRecording", { mode: "local" });
+        // Áudio paralelo do microfone, para identificar quem falou depois.
+        // Começa do zero a cada gravação, para alinhar com o vídeo do Jitsi.
+        recorderAudioBlobRef.current = undefined;
+        void startRecorderAudio();
         // Se o Jitsi não confirmar com o evento, destrava o botão sozinho.
         window.setTimeout(() => setRecordingStarting(false), 10000);
       } catch {
@@ -550,6 +657,7 @@ export default function VideoCallModal({
         // O evento de status confirma a parada; seguir sem ele também vale.
       }
       setJitsiRecordingState(false);
+      recorderAudioBlobRef.current = await stopRecorderAudio();
     }
     if (selfRecordingRef.current) {
       await stopSelfRecording();
