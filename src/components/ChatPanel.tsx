@@ -1367,6 +1367,9 @@ export default function ChatPanel({
 }) {
   const router = useRouter();
   const [people, setPeople] = useState<Person[]>([]);
+  // A própria pessoa logada (a lista de pessoas exclui quem está logado):
+  // alimenta o avatar de "Você" nos resultados da busca.
+  const [myPerson, setMyPerson] = useState<Person | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loading, setLoading] = useState(true);
   // A lista de conversas não espera mais as pessoas (só o seletor de
@@ -2245,8 +2248,11 @@ export default function ChatPanel({
 
   const refreshPeople = useCallback(async (): Promise<Person[]> => {
     try {
-      const data = await fetchJson<{ people: Person[] }>("/api/chat/people");
+      const data = await fetchJson<{ people: Person[]; me?: Person | null }>(
+        "/api/chat/people",
+      );
       setPeople(data.people);
+      if (data.me) setMyPerson(data.me);
       setPeopleError(null);
       writeListsCache(currentUserId, { people: data.people });
       return data.people;
@@ -5205,7 +5211,7 @@ export default function ChatPanel({
             <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="min-w-0 font-display text-xl text-lago">Suas conversas</h2>
-                <span className="flex shrink-0 flex-wrap items-center gap-2">
+                <span className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setBackupOpen(true)}
@@ -8706,8 +8712,11 @@ export default function ChatPanel({
                 <ul className="divide-y divide-[#0E2E3E]/10">
                   {[...threadMatches].reverse().map((message) => {
                     const mine = message.senderId === currentUserId;
+                    // Mensagem minha: usa a minha própria ficha (com foto) em
+                    // vez do círculo com a inicial de "Você"; sem foto, o
+                    // Avatar cai sozinho para as minhas iniciais.
                     const sender = mine
-                      ? null
+                      ? myPerson
                       : (people.find((person) => person.id === message.senderId) ??
                         activePerson ??
                         null);
