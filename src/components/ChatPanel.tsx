@@ -1530,15 +1530,22 @@ export default function ChatPanel({
   const recordCancelledRef = useRef(false);
   const livePreviewRef = useRef<HTMLVideoElement | null>(null);
 
-  // Prévia ao vivo da câmera enquanto grava vídeo.
+  // Stream ao vivo da câmera enquanto grava vídeo. O estado `recording`
+  // muda de identidade a cada tick do cronômetro (elapsedSec), então ele
+  // não pode ser dependência do efeito: antes, a cada segundo o cleanup
+  // soltava o srcObject e o efeito religava o stream, e a prévia piscava
+  // preta no celular. O stream é estável durante a gravação, então a
+  // prévia é ligada uma só vez e só é solta quando a gravação termina.
+  const liveStream = recording?.mode === "video" ? recording.stream : null;
   useEffect(() => {
     const el = livePreviewRef.current;
-    if (!el || !recording || recording.mode !== "video") return;
-    el.srcObject = recording.stream;
+    if (!el || !liveStream) return;
+    if (el.srcObject !== liveStream) el.srcObject = liveStream;
+    void el.play().catch(() => undefined);
     return () => {
-      el.srcObject = null;
+      if (el.srcObject === liveStream) el.srcObject = null;
     };
-  }, [recording]);
+  }, [liveStream]);
 
   // Ao sair da página no meio de uma gravação, solta microfone/câmera.
   useEffect(() => {
@@ -5601,10 +5608,10 @@ export default function ChatPanel({
                                     </span>
                                   )
                                 ) : mediaSrc ? (
-                                  <span className="relative block bg-black">
+                                  <span className="relative mx-auto block w-fit max-w-full bg-black">
                                     <video
                                       src={mediaSrc}
-                                      className="max-h-72 w-full"
+                                      className="mx-auto max-h-48 w-auto max-w-full"
                                       preload="metadata"
                                       muted
                                       playsInline
@@ -6724,7 +6731,7 @@ export default function ChatPanel({
                         muted
                         playsInline
                         aria-label="Prévia da câmera"
-                        className="mb-2 max-h-56 w-full rounded-2xl bg-black object-cover"
+                        className="mx-auto mb-2 aspect-video w-full max-w-56 rounded-2xl bg-black object-cover"
                       />
                     )}
                     <div className="flex min-w-0 items-center gap-2">
