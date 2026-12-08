@@ -129,6 +129,15 @@ import {
 // bloco só guarda os metadados da chamada (qual conversa, qual sala, quem
 // está dentro). Por isso a chamada não gasta a banda do site.
 import VideoCallModal from "@/components/VideoCallModal";
+import dynamic from "next/dynamic";
+import { type CallEndedInfo } from "@/lib/chat-call-recording";
+
+// Painel pós-reunião (baixar/descartar, transcrever, avaliar): carrega
+// só quando uma chamada com gravação termina — nada dele entra no
+// pacote inicial do chat.
+const CallRecordingPanel = dynamic(() => import("@/components/CallRecordingPanel"), {
+  ssr: false,
+});
 import {
   buildVideoCallInviteBody,
   displayPreviewText,
@@ -1468,6 +1477,14 @@ export default function ChatPanel({
   const videoCallRef = useRef<{ room: string; callId: number } | null>(null);
   const [videoCallBusy, setVideoCallBusy] = useState(false);
   const [videoCallError, setVideoCallError] = useState<string | null>(null);
+  // Chamada que acabou com gravação: mostra o painel pós-reunião.
+  const [endedCall, setEndedCall] = useState<{
+    callId: number;
+    conversationId: number;
+    title: string;
+    ended: CallEndedInfo;
+    participantNames: string[];
+  } | null>(null);
   const [myDisplayName, setMyDisplayName] = useState("Você");
   // Janela maximizada: ocupa o canvas todo (tela cheia); o mesmo botão
   // (ou Esc) volta ao tamanho normal.
@@ -4139,11 +4156,29 @@ export default function ChatPanel({
   }
 
   /** Sai da chamada e volta para a conversa (o modal já fechou). */
-  async function closeVideoCall() {
+  async function closeVideoCall(recording?: CallEndedInfo | null) {
     const call = videoCallRef.current;
     const conversationId = activeConversationId;
     videoCallRef.current = null;
     setVideoCall(null);
+    // Houve gravação: abre o painel pós-reunião (baixar/descartar,
+    // transcrever, avaliar). O vídeo nunca sai do aparelho.
+    if (call && conversationId && recording && recording.source) {
+      setEndedCall({
+        callId: call.callId,
+        conversationId,
+        title: activeGroup
+          ? activeGroup.name
+          : (activePerson?.displayName ?? "Conversa"),
+        ended: recording,
+        participantNames: [
+          myDisplayName,
+          activeGroup
+            ? activeGroup.name
+            : (activePerson?.displayName ?? "Participante"),
+        ],
+      });
+    }
     if (!call || !conversationId) return;
     try {
       await fetchJson("/api/chat/calls", {
@@ -8817,7 +8852,21 @@ export default function ChatPanel({
               : (activePerson?.displayName ?? "Conversa")
           }
           displayName={myDisplayName}
-          onLeave={() => void closeVideoCall()}
+          onLeave={(recording) => void closeVideoCall(recording)}
+        />
+      )}
+
+      {/* Painel pós-chamada: baixar ou descartar a gravação, transcrever
+          com quem fala e pedir a avaliação da IA. Só aparece para quem
+          gravou (o vídeo nunca sai do aparelho de quem gravou). */}
+      {endedCall && !videoCall && (
+        <CallRecordingPanel
+          callId={endedCall.callId}
+          conversationId={endedCall.conversationId}
+          title={endedCall.title}
+          ended={endedCall.ended}
+          participantNames={endedCall.participantNames}
+          onClose={() => setEndedCall(null)}
         />
       )}
 

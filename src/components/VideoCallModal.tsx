@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CloseIcon, MicIcon, VideoRecordIcon } from "@/components/BspIcons";
 import { videoCallRoomUrl } from "@/lib/chat-video-calls";
+import {
+  formatDurationMs,
+  jitsiRecordingBlockReason,
+  supportsJitsiLocalRecording,
+  supportsSelfRecording,
+  type CallEndedInfo,
+} from "@/lib/chat-call-recording";
 
 /**
  * Chamada de vídeo em tela cheia com o Jitsi Meet gratuito (meet.jit.si).
@@ -18,6 +25,17 @@ import { videoCallRoomUrl } from "@/lib/chat-video-calls";
  * do chat. O Jitsi transporta a mídia com TLS, mas o servidor dele faz o
  * papel de central e tecnicamente recebe os fluxos — quem precisa de sigilo
  * total não deve usar a chamada de vídeo para assuntos sensíveis.
+ *
+ * Gravação (botão "Gravar", ao lado de microfone e câmera):
+ * - No computador com Chrome/Edge, a gravação local do Jitsi grava a
+ *   reunião inteira e salva o vídeo (.webm) no computador de quem gravou —
+ *   nada passa por servidor nenhum. O Jitsi avisa todos os participantes
+ *   quando ela começa, e o modal mostra o selo "● Gravando" para todo mundo.
+ * - No celular (ou fora do Chrome/Edge), o Jitsi não grava: o botão grava
+ *   só a própria pessoa com o MediaRecorder do navegador — a interface
+ *   deixa isso claro, sem fingir que gravou a reunião inteira.
+ * - Ao sair, o modal devolve o que foi gravado (ou null) para o painel
+ *   pós-reunião, onde dá para baixar ou descartar. Nada fica no servidor.
  */
 
 const JITSI_DOMAIN = "meet.jit.si";
@@ -38,6 +56,13 @@ type JitsiApi = {
   executeCommand: (command: string, ...args: unknown[]) => void;
   dispose: () => void;
   getParticipantsInfo: () => { displayName?: string; participantId?: string }[];
+};
+
+type RecordingStatusEvent = {
+  on?: boolean;
+  mode?: string;
+  status?: string;
+  error?: string;
 };
 
 declare global {
@@ -73,6 +98,17 @@ function loadJitsiScript(): Promise<void> {
   return jitsiScriptPromise;
 }
 
+function pickMimeType(candidates: string[]): string {
+  for (const candidate of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+    } catch {
+      // Segue para o próximo candidato.
+    }
+  }
+  return "";
+}
+
 export default function VideoCallModal({
   room,
   title,
@@ -85,8 +121,12 @@ export default function VideoCallModal({
   title: string;
   /** Nome de quem está entrando, para o Jitsi mostrar na tela. */
   displayName: string;
-  /** Chamado ao sair da chamada (botão Sair, fim no Jitsi ou Esc). */
-  onLeave: () => void;
+  /**
+   * Chamado ao sair da chamada (botão Sair, fim no Jitsi ou Esc), com o
+   * que foi gravado (null quando ninguém gravou). O painel pós-reunião
+   * usa isso para oferecer baixar ou descartar.
+   */
+  onLeave: (recording?: CallEndedInfo | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<JitsiApi | null>(null);
@@ -102,18 +142,184 @@ export default function VideoCallModal({
   const [videoMuted, setVideoMuted] = useState(false);
   const [participantCount, setParticipantCount] = useState(1);
 
+  // Gravação: o estado "de verdade" vive em refs (para o leave não ler
+  // valor velho); os estados abaixo só desenham a tela.
+  const [jitsiRecording, setJitsiRecording] = useState(false);
+  const [selfRecording, setSelfRecording] = useState(false);
+  const [recordingStarting, setRecordingStarting] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [consentFor, setConsentFor] = useState<"jitsi" | "self" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  // Suporte do navegador, calculado na montagem (o modal só monta no
+  // cliente, depois de o usuário entrar na chamada — nunca no servidor).
+  const [canJitsiRecord] = useState(() => supportsJitsiLocalRecording());
+  const [canSelfRecord] = useState(() => supportsSelfRecording());
+  const jitsiRecordingRef = useRef(false);
+  const selfRecordingRef = useRef(false);
+  const everRecordedRef = useRef<{ jitsi: boolean; self: boolean }>({
+    jitsi: false,
+    self: false,
+  });
+  const recordingStartedAtRef = useRef<string | null>(null);
+  const selfStreamRef = useRef<MediaStream | null>(null);
+  const selfVideoRecorderRef = useRef<MediaRecorder | null>(null);
+  const selfAudioRecorderRef = useRef<MediaRecorder | null>(null);
+  const selfVideoChunksRef = useRef<Blob[]>([]);
+  const selfAudioChunksRef = useRef<Blob[]>([]);
+  const selfBlobsRef = useRef<{
+    videoBlob?: Blob;
+    audioBlob?: Blob;
+    audioOnly: boolean;
+  } | null>(null);
+
+  const isRecording = jitsiRecording || selfRecording;
+
+  function markRecordingStarted() {
+    if (!recordingStartedAtRef.current) {
+      recordingStartedAtRef.current = new Date().toISOString();
+    }
+  }
+
+  // Cronômetro da gravação.
+  useEffect(() => {
+    if (!isRecording || !recordingStartedAtRef.current) return;
+    const startedAt = Date.parse(recordingStartedAtRef.current);
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  const setJitsiRecordingState = useCallback((value: boolean) => {
+    jitsiRecordingRef.current = value;
+    setJitsiRecording(value);
+    if (value) {
+      everRecordedRef.current.jitsi = true;
+      if (!recordingStartedAtRef.current) {
+        recordingStartedAtRef.current = new Date().toISOString();
+      }
+    }
+  }, []);
+
+  function setSelfRecordingState(value: boolean) {
+    selfRecordingRef.current = value;
+    setSelfRecording(value);
+    if (value) {
+      everRecordedRef.current.self = true;
+      markRecordingStarted();
+    }
+  }
+
+  async function stopSelfRecording(): Promise<{
+    videoBlob?: Blob;
+    audioBlob?: Blob;
+    audioOnly: boolean;
+  }> {
+    const videoRecorder = selfVideoRecorderRef.current;
+    const audioRecorder = selfAudioRecorderRef.current;
+    const audioOnly = !videoRecorder && !!audioRecorder;
+    const stopped = new Promise<void>((resolve) => {
+      const timer = window.setTimeout(resolve, 3000);
+      let pending = 0;
+      const done = () => {
+        pending -= 1;
+        if (pending <= 0) {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+      for (const recorder of [videoRecorder, audioRecorder]) {
+        if (recorder && recorder.state !== "inactive") {
+          pending += 1;
+          recorder.onstop = done;
+          try {
+            recorder.stop();
+          } catch {
+            done();
+          }
+        }
+      }
+      if (pending === 0) {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    });
+    await stopped;
+    selfStreamRef.current?.getTracks().forEach((track) => track.stop());
+    selfStreamRef.current = null;
+    selfVideoRecorderRef.current = null;
+    selfAudioRecorderRef.current = null;
+    const videoBlob =
+      selfVideoChunksRef.current.length > 0
+        ? new Blob(selfVideoChunksRef.current, {
+            type: selfVideoChunksRef.current[0]?.type || "video/webm",
+          })
+        : undefined;
+    const audioBlob =
+      selfAudioChunksRef.current.length > 0
+        ? new Blob(selfAudioChunksRef.current, {
+            type: selfAudioChunksRef.current[0]?.type || "audio/webm",
+          })
+        : undefined;
+    selfVideoChunksRef.current = [];
+    selfAudioChunksRef.current = [];
+    const result = { videoBlob, audioBlob, audioOnly };
+    selfBlobsRef.current = result;
+    return result;
+  }
+
   // Só usa refs (estáveis): pode ir nas dependências dos efeitos sem
   // recriar a chamada a cada render.
   const leave = useCallback(() => {
     if (leftRef.current) return;
     leftRef.current = true;
-    try {
-      apiRef.current?.dispose();
-    } catch {
-      // Sair não depende do Jitsi responder.
-    }
-    apiRef.current = null;
-    onLeaveRef.current();
+    setLeaving(true);
+    void (async () => {
+      const startedAt = recordingStartedAtRef.current ?? new Date().toISOString();
+      try {
+        // Para a gravação do Jitsi antes de fechar: é ao parar que o
+        // navegador baixa o vídeo.
+        if (jitsiRecordingRef.current) {
+          try {
+            apiRef.current?.executeCommand("stopRecording", "local");
+          } catch {
+            // Sair não depende do Jitsi responder.
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        }
+        if (selfRecordingRef.current) {
+          await stopSelfRecording();
+        }
+      } catch {
+        // Sair não depende da gravação parar direito.
+      }
+      const endedAt = new Date().toISOString();
+      const source: CallEndedInfo["source"] = everRecordedRef.current.jitsi
+        ? "jitsi"
+        : everRecordedRef.current.self
+          ? "self"
+          : null;
+      const info: CallEndedInfo | null =
+        source === null
+          ? null
+          : {
+              source,
+              startedAt,
+              endedAt,
+              durationMs: Date.parse(endedAt) - Date.parse(startedAt),
+              selfVideoBlob: selfBlobsRef.current?.videoBlob,
+              selfAudioBlob: selfBlobsRef.current?.audioBlob,
+              selfAudioOnly: selfBlobsRef.current?.audioOnly,
+            };
+      try {
+        apiRef.current?.dispose();
+      } catch {
+        // Sair não depende do Jitsi responder.
+      }
+      apiRef.current = null;
+      onLeaveRef.current(info);
+    })();
   }, []);
 
   useEffect(() => {
@@ -162,6 +368,22 @@ export default function VideoCallModal({
         api.addListener("videoMuteStatusChanged", (event: { muted?: boolean }) => {
           setVideoMuted(event.muted === true);
         });
+        // A gravação mudou (começou ou parou) — vale para quem apertou o
+        // botão aqui e para quem gravou pela barra do próprio Jitsi: o
+        // selo "● Gravando" aparece para todos os participantes.
+        api.addListener("recordingStatusChanged", (event: RecordingStatusEvent) => {
+          if (cancelled) return;
+          if (event.error) {
+            setRecordingError(
+              "O Jitsi não conseguiu gravar. Tente de novo ou use a gravação só da sua voz e imagem.",
+            );
+            setRecordingStarting(false);
+            return;
+          }
+          if (event.mode && event.mode !== "local") return;
+          setRecordingStarting(false);
+          setJitsiRecordingState(event.on === true);
+        });
         // Saiu pelo botão de desligar do Jitsi ou a sala fechou.
         api.addListener("videoConferenceLeft", () => leave());
         api.addListener("readyToClose", () => leave());
@@ -184,7 +406,7 @@ export default function VideoCallModal({
       }
       apiRef.current = null;
     };
-  }, [room, retry, leave, displayName]);
+  }, [room, retry, leave, displayName, setJitsiRecordingState]);
 
   // Esc sai da chamada (o iframe do Jitsi não rouba o Esc do modal).
   useEffect(() => {
@@ -211,6 +433,130 @@ export default function VideoCallModal({
     }
   }
 
+  function askToRecord() {
+    setRecordingError(null);
+    if (isRecording) {
+      void stopRecording();
+      return;
+    }
+    if (canJitsiRecord) {
+      setConsentFor("jitsi");
+      return;
+    }
+    if (canSelfRecord) {
+      setConsentFor("self");
+      return;
+    }
+    setRecordingError(
+      jitsiRecordingBlockReason() ??
+        "Este navegador não permite gravar. Tente no Chrome de computador.",
+    );
+  }
+
+  async function startSelfRecording() {
+    let stream: MediaStream;
+    let audioOnly = false;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    } catch {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioOnly = true;
+      } catch {
+        throw new Error(
+          "Não consegui usar a câmera nem o microfone para gravar. Veja se o navegador permitiu o acesso e tente de novo.",
+        );
+      }
+    }
+    selfStreamRef.current = stream;
+    const audioTrack = stream.getAudioTracks()[0];
+    if (!audioTrack) {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error("Não consegui captar o microfone para gravar.");
+    }
+    selfVideoChunksRef.current = [];
+    selfAudioChunksRef.current = [];
+    if (!audioOnly) {
+      const videoMime = pickMimeType([
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9,opus",
+        "video/webm",
+      ]);
+      const videoRecorder = new MediaRecorder(
+        stream,
+        videoMime
+          ? { mimeType: videoMime, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 64000 }
+          : { videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 64000 },
+      );
+      videoRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) selfVideoChunksRef.current.push(event.data);
+      };
+      selfVideoRecorderRef.current = videoRecorder;
+      videoRecorder.start(1000);
+    }
+    // Áudio separado, leve (Opus a 16 kbps), para a transcrição depois:
+    // o vídeo é grande demais para enviar pela rota gratuita do site.
+    const audioMime = pickMimeType(["audio/webm;codecs=opus", "audio/webm"]);
+    const audioRecorder = new MediaRecorder(new MediaStream([audioTrack]), {
+      ...(audioMime ? { mimeType: audioMime } : {}),
+      audioBitsPerSecond: 16000,
+    });
+    audioRecorder.ondataavailable = (event) => {
+      if (event.data.size > 0) selfAudioChunksRef.current.push(event.data);
+    };
+    selfAudioRecorderRef.current = audioRecorder;
+    audioRecorder.start(1000);
+    setSelfRecordingState(true);
+  }
+
+  async function confirmRecord() {
+    const mode = consentFor;
+    setConsentFor(null);
+    setRecordingError(null);
+    if (mode === "jitsi") {
+      setRecordingStarting(true);
+      try {
+        apiRef.current?.executeCommand("startRecording", { mode: "local" });
+        // Se o Jitsi não confirmar com o evento, destrava o botão sozinho.
+        window.setTimeout(() => setRecordingStarting(false), 10000);
+      } catch {
+        setRecordingStarting(false);
+        setRecordingError(
+          "O Jitsi não aceitou começar a gravação. Tente de novo ou use a gravação só da sua voz e imagem.",
+        );
+      }
+      return;
+    }
+    if (mode === "self") {
+      setRecordingStarting(true);
+      try {
+        await startSelfRecording();
+      } catch (caught) {
+        setRecordingError(
+          caught instanceof Error ? caught.message : "Não foi possível gravar.",
+        );
+      } finally {
+        setRecordingStarting(false);
+      }
+    }
+  }
+
+  async function stopRecording() {
+    setRecordingError(null);
+    if (jitsiRecordingRef.current) {
+      try {
+        apiRef.current?.executeCommand("stopRecording", "local");
+      } catch {
+        // O evento de status confirma a parada; seguir sem ele também vale.
+      }
+      setJitsiRecordingState(false);
+    }
+    if (selfRecordingRef.current) {
+      await stopSelfRecording();
+      setSelfRecordingState(false);
+    }
+  }
+
   return (
     <div
       role="dialog"
@@ -232,10 +578,16 @@ export default function VideoCallModal({
                 : "Entrando na chamada…"}
           </span>
         </span>
+        {isRecording && (
+          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#F9834E] px-3 py-1.5 text-xs font-extrabold text-[#0A1F2D]">
+            <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-[#0A1F2D]" />
+            Gravando {formatDurationMs(elapsedMs)}
+          </span>
+        )}
         <button
           type="button"
           onClick={toggleAudio}
-          disabled={status !== "ready"}
+          disabled={status !== "ready" || leaving}
           aria-label={audioMuted ? "Ligar o microfone" : "Desligar o microfone"}
           aria-pressed={audioMuted}
           title={audioMuted ? "Ligar o microfone" : "Desligar o microfone"}
@@ -251,7 +603,7 @@ export default function VideoCallModal({
         <button
           type="button"
           onClick={toggleVideo}
-          disabled={status !== "ready"}
+          disabled={status !== "ready" || leaving}
           aria-label={videoMuted ? "Ligar a câmera" : "Desligar a câmera"}
           aria-pressed={videoMuted}
           title={videoMuted ? "Ligar a câmera" : "Desligar a câmera"}
@@ -266,15 +618,55 @@ export default function VideoCallModal({
         </button>
         <button
           type="button"
+          onClick={askToRecord}
+          disabled={status !== "ready" || leaving || recordingStarting}
+          aria-label={isRecording ? "Parar a gravação" : "Gravar a reunião"}
+          aria-pressed={isRecording}
+          title={
+            isRecording
+              ? "Parar a gravação"
+              : canJitsiRecord
+                ? "Gravar a reunião (o vídeo fica no seu computador)"
+                : "Gravar só a minha voz e imagem (o Jitsi não grava no celular)"
+          }
+          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+            isRecording
+              ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
+              : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`h-3 w-3 rounded-full ${isRecording ? "bg-[#0A1F2D]" : "bg-[#F9834E]"}`}
+          />
+          <span className="hidden sm:inline">
+            {recordingStarting ? "Começando…" : isRecording ? "Parar" : "Gravar"}
+          </span>
+        </button>
+        <button
+          type="button"
           onClick={() => leave()}
+          disabled={leaving}
           aria-label="Sair da chamada de vídeo e voltar para a conversa"
           title="Sair da chamada"
-          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#F9834E] px-4 text-sm font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5"
+          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#F9834E] px-4 text-sm font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5 disabled:opacity-50"
         >
           <CloseIcon className="h-5 w-5" />
-          Sair da chamada
+          {leaving ? "Saindo…" : "Sair da chamada"}
         </button>
       </header>
+
+      {isRecording && (
+        <p className="shrink-0 border-b border-white/10 bg-[#F9834E]/15 px-3 py-2 text-center text-xs font-extrabold text-[#F2EFE3] sm:px-4">
+          ● Esta reunião está sendo gravada — o vídeo fica só no aparelho de
+          quem grava. Ao sair, dá para baixar ou descartar.
+        </p>
+      )}
+      {recordingError && (
+        <p className="shrink-0 border-b border-white/10 bg-[#F9834E]/15 px-3 py-2 text-center text-xs font-extrabold text-[#F2EFE3] sm:px-4">
+          {recordingError}
+        </p>
+      )}
 
       <div className="relative min-h-0 flex-1">
         <div ref={containerRef} className="h-full w-full" />
@@ -318,6 +710,47 @@ export default function VideoCallModal({
               >
                 Voltar para a conversa
               </button>
+            </div>
+          </div>
+        )}
+
+        {consentFor && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0A1F2D]/90 px-4">
+            <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0A1F2D] p-5 text-center shadow-2xl">
+              <p className="text-base font-extrabold">
+                {consentFor === "jitsi" ? "Gravar a reunião inteira?" : "Gravar só você?"}
+              </p>
+              {consentFor === "jitsi" ? (
+                <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
+                  O vídeo de todos é gravado no seu computador pelo Jitsi e
+                  salvo na sua pasta Downloads quando a gravação parar. Todos
+                  na chamada verão o aviso de gravação. Nada vai para o
+                  servidor do bloco.
+                </p>
+              ) : (
+                <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
+                  O Jitsi não grava no celular, então esta gravação tem só
+                  você — sua voz e imagem, neste aparelho. Os outros
+                  participantes não aparecem no vídeo. Ao sair da chamada,
+                  você baixa ou descarta.
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void confirmRecord()}
+                  className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                >
+                  Sim, gravar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConsentFor(null)}
+                  className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
+                >
+                  Cancelar
+                </button>
+              </div>
             </div>
           </div>
         )}
