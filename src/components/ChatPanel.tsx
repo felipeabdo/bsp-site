@@ -319,6 +319,32 @@ function normalizeText(value: string) {
 }
 
 /**
+ * Letras com acento para a busca: "jessica" tem que destacar "Jéssica" e
+ * "opa" tem que destacar "Opaaa". Cada letra vira uma classe com as suas
+ * variantes acentuadas (só vogais, c e n têm variantes em pt-BR).
+ */
+const ACCENT_CLASS: Record<string, string> = {
+  a: "aàáâãäå",
+  e: "eèéêë",
+  i: "iìíîï",
+  o: "oòóôõö",
+  u: "uùúûü",
+  c: "cç",
+  n: "nñ",
+};
+
+/** Padrão de regex que acha o termo sem diferenciar acentos nem maiúsculas. */
+function accentInsensitivePattern(term: string): string {
+  return [...term]
+    .map((char) => {
+      const variants = ACCENT_CLASS[char.toLowerCase()];
+      if (variants) return `[${variants}${variants.toUpperCase()}]`;
+      return char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    })
+    .join("");
+}
+
+/**
  * Texto de explicação do chat: só na primeira vez. Depois da primeira
  * mensagem enviada ou recebida, some para sempre — guardado no aparelho,
  * por pessoa (localStorage). Quem nunca mandou nada continua vendo.
@@ -1422,6 +1448,9 @@ export default function ChatPanel({
   const [threadSearch, setThreadSearch] = useState("");
   const [threadSearchIndex, setThreadSearchIndex] = useState(0);
   const [threadSearchFocusId, setThreadSearchFocusId] = useState<number | null>(null);
+  // Modal "Ver como lista" da busca (estilo Telegram): tela cheia com os
+  // achados. Fecha voltando para a janela de mídia ou para a conversa.
+  const [searchListOpen, setSearchListOpen] = useState(false);
   // Mídia da conversa separada por tipo (fotos, vídeos, figurinhas, arquivos).
   const [mediaOpen, setMediaOpen] = useState(false);
   // Chamada de vídeo (Jitsi Meet gratuito): a chamada ativa da conversa
@@ -3137,17 +3166,41 @@ export default function ChatPanel({
 
   /**
    * Pula para uma ocorrência da busca a partir da janela de mídia:
-   * fecha a janela e pula. A busca continua ativa (destaque e anel na
-   * mensagem) até a pessoa limpar na janela de mídia ou mandar algo.
+   * fecha a janela e pula. A busca continua ativa na conversa (destaque
+   * e anel na mensagem) e a barra aparece no topo, com o termo, o
+   * contador e as setas — é o modo "Ver como Chat".
    */
   function jumpToThreadMatchFromMedia(index: number) {
     setMediaOpen(false);
+    setThreadSearchOpen(true);
     jumpToThreadMatch(index);
+  }
+
+  /**
+   * "Ver como Chat" (padrão, estilo WhatsApp): sai da lista (e da janela
+   * de mídia, se aberta) e volta para a conversa com a barra de busca no
+   * topo — termo, contador, setas e X para fechar.
+   */
+  function openSearchAsChat() {
+    setSearchListOpen(false);
+    setMediaOpen(false);
+    setThreadSearchOpen(true);
+    jumpToThreadMatch(threadSearchIndex);
+  }
+
+  /** Tocar num achado da lista pula para aquela mensagem na conversa. */
+  function jumpToSearchResult(message: ChatMessage) {
+    const index = threadMatches.findIndex((found) => found.id === message.id);
+    setSearchListOpen(false);
+    setMediaOpen(false);
+    setThreadSearchOpen(true);
+    jumpToThreadMatch(index === -1 ? 0 : index);
   }
 
   /** Fecha a janela de mídia e cancela a busca feita dentro dela. */
   function closeMedia() {
     setMediaOpen(false);
+    setSearchListOpen(false);
     setThreadSearch("");
     setThreadSearchOpen(false);
     setThreadSearchIndex(0);
@@ -3186,21 +3239,44 @@ export default function ChatPanel({
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
-  /** Destaca o termo buscado dentro de um texto (sem diferenciar maiúsculas). */
+  /**
+   * Destaca o termo buscado dentro de um texto (sem diferenciar acentos
+   * nem maiúsculas: "jessica" destaca "Jéssica"). O destaque é laranja
+   * com texto escuro — branco sobre laranja não passava em 4,5:1 — e vale
+   * igual no claro e no escuro.
+   */
   function highlightSearch(text: string, term: string): ReactNode {
     const query = term.trim();
     if (!query) return text;
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+    const pattern = new RegExp(`(${accentInsensitivePattern(query)})`, "gi");
+    const parts = text.split(pattern);
     return parts.map((part, index) =>
-      part.toLowerCase() === query.toLowerCase() ? (
-        <mark key={index} className="rounded bg-sol px-0.5 text-white">
+      normalizeText(part) === normalizeText(query) ? (
+        <mark key={index} className="rounded bg-sol px-0.5 font-bold text-[#0A1F2D]">
           {part}
         </mark>
       ) : (
         part
       ),
     );
+  }
+
+  /**
+   * Trecho da mensagem em volta do primeiro achado (estilo Telegram):
+   * ~70 caracteres de cada lado, com reticências quando corta o texto.
+   * O termo fica destacado; sem achado, mostra o começo da mensagem.
+   */
+  function searchSnippet(text: string, term: string): ReactNode {
+    const query = term.trim();
+    if (!query) return text;
+    const match = new RegExp(accentInsensitivePattern(query), "i").exec(text);
+    if (!match || match.index === undefined) {
+      return text.length > 140 ? `${text.slice(0, 140)}…` : text;
+    }
+    const start = Math.max(0, match.index - 70);
+    const end = Math.min(text.length, match.index + match[0].length + 70);
+    const excerpt = `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+    return highlightSearch(excerpt, query);
   }
 
   /**
@@ -4981,6 +5057,7 @@ export default function ChatPanel({
     setThreadSearch("");
     setThreadSearchIndex(0);
     setThreadSearchFocusId(null);
+    setSearchListOpen(false);
     setMediaOpen(false);
     setGroupManageOpen(false);
     if (options?.history === "none") return;
@@ -5609,6 +5686,76 @@ export default function ChatPanel({
                     Fechar
                   </button>
                 </p>
+              )}
+
+              {/* Barra de busca da conversa (modo "Ver como Chat", estilo
+                  WhatsApp): termo editável, "N de M", setas para navegar
+                  entre os achados, "Lista" para ver todos os achados e X
+                  para fechar — ao fechar, a barra some e a conversa volta
+                  à estrutura normal. */}
+              {threadSearchOpen && (
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#0E2E3E]/10 bg-white px-3 py-2 sm:flex-nowrap">
+                  <label className="sr-only" htmlFor="chat-thread-search">
+                    Buscar nesta conversa
+                  </label>
+                  <input
+                    id="chat-thread-search"
+                    type="search"
+                    value={threadSearch}
+                    onChange={(event) => onThreadSearchChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        jumpToThreadMatch(threadSearchIndex + 1);
+                      }
+                    }}
+                    placeholder="Buscar nesta conversa…"
+                    className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
+                  />
+                  <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
+                    {threadSearch.trim()
+                      ? threadMatches.length === 0
+                        ? "Nada encontrado"
+                        : `${threadSearchIndex + 1} de ${threadMatches.length}`
+                      : `${messages.length} mensagens`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => jumpToThreadMatch(threadSearchIndex - 1)}
+                    disabled={threadMatches.length === 0}
+                    aria-label="Ocorrência anterior"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                  >
+                    <ChevronUpIcon className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jumpToThreadMatch(threadSearchIndex + 1)}
+                    disabled={threadMatches.length === 0}
+                    aria-label="Próxima ocorrência"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold disabled:opacity-40"
+                  >
+                    <ChevronDownIcon className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSearchListOpen(true)}
+                    disabled={threadMatches.length === 0}
+                    aria-label="Ver resultados como lista"
+                    title="Ver como lista"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold disabled:opacity-40"
+                  >
+                    Lista
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => clearThreadSearch()}
+                    aria-label="Fechar busca"
+                    className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-2.5 py-1.5 text-sm font-extrabold"
+                  >
+                    <CloseIcon className="h-4 w-4" />
+                  </button>
+                </div>
               )}
 
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
@@ -8370,6 +8517,18 @@ export default function ChatPanel({
                   </button>
                 )}
               </div>
+              {/* Achados em lista (estilo Telegram): abre o modal em
+                  tela cheia com todas as mensagens que contêm o trecho. */}
+              {threadSearch.trim() !== "" && threadMatches.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSearchListOpen(true)}
+                  className="mt-3 w-full rounded-full border border-[#0E2E3E]/20 px-4 py-2 text-sm font-extrabold text-lago transition hover:-translate-y-0.5"
+                >
+                  Ver como lista ({threadMatches.length}{" "}
+                  {threadMatches.length === 1 ? "resultado" : "resultados"})
+                </button>
+              )}
               <div
                 className="mt-4 flex gap-1 rounded-full bg-creme p-1"
                 role="tablist"
@@ -8477,6 +8636,147 @@ export default function ChatPanel({
             <p className="mt-3 text-xs font-semibold text-tinta/55">
               Toque numa mídia para pular para a mensagem na conversa.
             </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resultados da busca "Ver como lista" (estilo Telegram): modal
+          em tela cheia, por cima da janela de mídia (z-110), com a lista
+          das mensagens que contêm o trecho — foto/nome de quem escreveu,
+          data/hora e o trecho com o termo destacado. Tocar num achado pula
+          para a mensagem na conversa; "Ver como Chat" volta para a conversa
+          com a barra de busca no topo. Tudo local, no aparelho. */}
+      {searchListOpen && (
+        <div
+          className="fixed inset-0 z-[110] bg-white"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Resultados da busca"
+        >
+          <div className="flex h-full w-full flex-col">
+            <div className="shrink-0 border-b-2 border-[#0E2E3E]/10 p-3 sm:p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-display text-2xl text-lago">Resultados da busca</h3>
+                  <p className="mt-1 truncate text-sm font-semibold text-tinta/65">
+                    {activeGroup ? `Grupo ${activeGroup.name}` : activePerson?.displayName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSearchListOpen(false)}
+                  aria-label="Fechar resultados"
+                  className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-sm font-extrabold"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-4 flex items-center gap-2">
+                <label className="sr-only" htmlFor="chat-search-list-input">
+                  Buscar nesta conversa
+                </label>
+                <input
+                  id="chat-search-list-input"
+                  type="search"
+                  value={threadSearch}
+                  onChange={(event) => onThreadSearchChange(event.target.value)}
+                  placeholder="Buscar nesta conversa…"
+                  className="min-w-0 flex-1 rounded-full border border-[#0E2E3E]/20 bg-creme px-4 py-2 text-sm font-semibold outline-none focus:border-lago"
+                />
+                <span className="shrink-0 text-xs font-bold text-tinta/60" aria-live="polite">
+                  {threadSearch.trim()
+                    ? threadMatches.length === 0
+                      ? "Nada encontrado"
+                      : `${threadMatches.length} ${threadMatches.length === 1 ? "resultado" : "resultados"}`
+                    : `${messages.length} mensagens`}
+                </span>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">
+              {threadSearch.trim() === "" ? (
+                <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
+                  Digite um trecho para buscar nas mensagens desta conversa.
+                </p>
+              ) : threadMatches.length === 0 ? (
+                <p className="mt-4 rounded-3xl bg-creme p-4 font-semibold text-tinta/70">
+                  Nada encontrado para &ldquo;{threadSearch.trim()}&rdquo; nesta conversa.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#0E2E3E]/10">
+                  {[...threadMatches].reverse().map((message) => {
+                    const mine = message.senderId === currentUserId;
+                    const sender = mine
+                      ? null
+                      : (people.find((person) => person.id === message.senderId) ??
+                        activePerson ??
+                        null);
+                    const senderName = mine ? "Você" : nameOf(message.senderId);
+                    const searchable = searchableText(message);
+                    const kindLabel =
+                      message.kind === "sticker"
+                        ? "Figurinha"
+                        : message.kind === "photo"
+                          ? (message.attachment?.fileName ?? "Foto")
+                          : message.kind === "video"
+                            ? (message.attachment?.fileName ?? "Vídeo")
+                            : message.kind === "audio"
+                              ? "Áudio"
+                              : message.kind === "arrangement"
+                                ? (message.arrangement?.title ?? "Estudo")
+                                : "Mensagem";
+                    return (
+                      <li key={message.id}>
+                        <button
+                          type="button"
+                          onClick={() => jumpToSearchResult(message)}
+                          className="flex w-full items-start gap-3 px-2 py-3 text-left transition hover:bg-creme/60"
+                          title="Tocar para ver na conversa"
+                        >
+                          {sender ? (
+                            <Avatar person={sender} className="h-11 w-11" />
+                          ) : (
+                            <span
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#0E2E3E]/15 bg-lago-100 text-sm font-extrabold text-lago"
+                              aria-hidden="true"
+                            >
+                              {initialsOf(senderName)}
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-baseline justify-between gap-2">
+                              <span className="truncate text-sm font-extrabold">{senderName}</span>
+                              <span className="shrink-0 text-xs font-semibold text-tinta/55">
+                                {formatWhen(message.createdAt)}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block text-sm font-semibold leading-snug text-tinta/75">
+                              {searchable
+                                ? searchSnippet(searchable, threadSearch)
+                                : kindLabel}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t-2 border-[#0E2E3E]/10 px-4 py-3">
+              <p className="text-sm font-extrabold text-tinta/70" aria-live="polite">
+                {threadMatches.length === 1
+                  ? "1 resultado"
+                  : `${threadMatches.length} resultados`}
+              </p>
+              <button
+                type="button"
+                onClick={() => openSearchAsChat()}
+                disabled={threadMatches.length === 0}
+                className="rounded-full bg-lago px-4 py-2 text-sm font-extrabold text-creme transition enabled:hover:-translate-y-0.5 disabled:opacity-40"
+              >
+                Ver como Chat
+              </button>
             </div>
           </div>
         </div>
