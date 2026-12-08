@@ -16,7 +16,7 @@ import { BrandStarburst, LogoMark, Spiral } from "@/components/art";
  * animação é desligada (ver `globals.css`).
  */
 export default function BspLoading({
-  message = "Carregando…",
+  message = "Carregando...",
   detail,
   variant = "full",
 }: {

@@ -50,9 +50,17 @@
 @theme {
   --color-sol: #F9834E;
   --color-sol-600: #F9834E;
+  /* Laranja escuro p/ texto sobre fundos claros (sol-100/creme/branco):
+     #9A3D12 (marrom-laranja já usado no estúdio) sobre sol-100 = 5,86:1,
+     sobre creme = 6,48:1. O laranja cheio #F9834E como texto era 2,13–2,36:1. */
+  --color-sol-700: #9A3D12;
   --color-sol-100: color-mix(in srgb, var(--color-sol) 12%, var(--color-creme));
   --color-lago: #28799F;
   --color-lago-700: #28799F;
+  /* Azul-petróleo profundo p/ texto sobre fundos claros (lago-100/sol-100/branco):
+     #14506E (já usado como bg-tinta no modo escuro) sobre lago-100 = 7,07:1,
+     sobre sol-100 = 7,44:1. O lago cheio #28799F como texto era 3,93–4,13:1. */
+  --color-lago-800: #14506E;
   --color-lago-100: color-mix(in srgb, var(--color-lago) 12%, var(--color-creme));
   --color-creme: #F9F9EA;
   --color-areia: #F9F9EA;
@@ -864,7 +872,8 @@ textarea.input {
 .home-hero__description {
   max-width: 34rem;
   margin: 0;
-  color: rgba(249, 249, 234, 0.94);
+  /* Creme cheio sobre lago #28799F = 4,57:1. O creme a 94% era 4,24:1. */
+  color: #F9F9EA;
   font-size: clamp(1.05rem, 1.55vw, 1.25rem);
   font-weight: 600;
   line-height: 1.65;
@@ -1334,7 +1343,8 @@ textarea.input {
 }
 .home-calendar__month-hint {
   margin-top: 0.45rem;
-  color: rgba(249, 249, 234, 0.72);
+  /* Creme cheio sobre o painel lago #28799F = 4,57:1. A 72% era 3,15:1. */
+  color: #F9F9EA;
   font-size: 0.78rem;
   font-weight: 650;
 }
@@ -1376,7 +1386,9 @@ textarea.input {
 }
 .home-calendar__weekdays {
   margin-top: 1.35rem;
-  color: rgba(249, 249, 234, 0.62);
+  /* Creme cheio sobre o painel lago #28799F = 4,57:1. A 62% era ~2,7:1.
+     (Dias da semana são aria-hidden; mesmo padrão dos dias do mês.) */
+  color: #F9F9EA;
   font-size: 0.7rem;
   font-weight: 900;
 }
@@ -1396,7 +1408,9 @@ textarea.input {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: rgba(249, 249, 234, 0.92);
+  /* Creme cheio sobre o painel lago #28799F = 4,57:1. A 92% era 4,21:1 —
+     por isso todos os dias do mês (1–31) caíam na auditoria. */
+  color: #F9F9EA;
   font-size: clamp(0.78rem, 1.2vw, 0.92rem);
   font-weight: 800;
   cursor: pointer;
@@ -1433,7 +1447,8 @@ textarea.input {
   flex-wrap: wrap;
   gap: 0.65rem 1.15rem;
   margin-top: 1.15rem;
-  color: rgba(249, 249, 234, 0.76);
+  /* Creme cheio sobre o painel lago #28799F = 4,57:1. A 76% era ~3,4:1. */
+  color: #F9F9EA;
   font-size: 0.72rem;
   font-weight: 700;
 }
@@ -1457,7 +1472,9 @@ textarea.input {
   padding: 0.5rem clamp(0.15rem, 1.2vw, 0.85rem);
 }
 .home-calendar__details-overline {
-  color: #E36F3D;
+  /* Laranja escuro sol-700 sobre o fundo da agenda = 6,64:1.
+     O #E36F3D era 3,06:1. No escuro segue #F08A5C (regra .dark abaixo). */
+  color: var(--color-sol-700);
   font-size: 0.7rem;
   font-weight: 950;
   letter-spacing: 0.14em;
@@ -1473,7 +1490,9 @@ textarea.input {
 }
 .home-calendar__details-status {
   margin-top: 0.4rem;
-  color: rgba(14, 46, 62, 0.62);
+  /* Azul-petróleo escuro cheio sobre o fundo da agenda = 13,6:1.
+     A 62% era ~4,2:1. No escuro segue rgba(226,240,246,0.65). */
+  color: #0E2E3E;
   font-size: 0.82rem;
   font-weight: 750;
 }
@@ -1501,7 +1520,10 @@ textarea.input {
   place-items: center;
   border-radius: 0.9rem;
   background: #F9834E;
-  color: #fff;
+  /* Texto escuro sobre laranja, igual ao .btn-sol: 5,67:1.
+     Branco sobre laranja era 2,51:1 (o horário do evento não aparecia na
+     auditoria só porque não havia evento publicado no dia auditado). */
+  color: #0E2E3E;
   font-family: var(--font-display);
   font-size: 1.15rem;
 }
@@ -1511,7 +1533,10 @@ textarea.input {
   align-items: center;
   border-radius: 999px;
   background: rgba(40, 121, 159, 0.11);
-  color: #28799F;
+  /* Lago profundo sobre o selo claro = 7,6:1. O lago cheio era 4,21:1
+     (não aparecia na auditoria só porque não havia evento no dia auditado).
+     No escuro segue #8ACBDF (regra .dark abaixo). */
+  color: var(--color-lago-800);
   padding: 0.28rem 0.62rem;
   font-size: 0.64rem;
   font-weight: 950;
@@ -1521,7 +1546,9 @@ textarea.input {
 }
 .home-calendar-event__badge.is-paid {
   background: rgba(249, 131, 78, 0.15);
-  color: #B84F25;
+  /* Laranja escuro sobre o selo claro = 5,86:1. O #B84F25 era 4,26:1.
+     No escuro segue #F5A06F (regra .dark abaixo). */
+  color: var(--color-sol-700);
 }
 .home-calendar-event__badge.is-rehearsal {
   background: rgba(40, 121, 159, 0.12);
@@ -1533,7 +1560,9 @@ textarea.input {
   gap: 0.45rem;
   align-self: flex-start;
   margin-top: 1rem;
-  color: #E36F3D;
+  /* Laranja escuro sol-700 sobre o fundo da agenda = 6,64:1.
+     O #E36F3D era 3,06:1. No escuro segue #F08A5C (regra .dark abaixo). */
+  color: var(--color-sol-700);
   font-size: 0.82rem;
   font-weight: 950;
   text-decoration: underline;
@@ -1543,13 +1572,15 @@ textarea.input {
 .home-calendar__more:hover span { transform: translateX(3px); }
 
 .home-calendar-event__status {
-  color: #E36F3D;
+  /* Laranja escuro sol-700 = 6,64:1 sobre o fundo da agenda.
+     O #E36F3D era 3,06:1. No escuro segue #F08A5C (regra .dark abaixo). */
+  color: var(--color-sol-700);
   font-size: 0.68rem;
   font-weight: 900;
   letter-spacing: 0.035em;
   text-transform: uppercase;
 }
-.home-calendar-event__status span { padding-inline: 0.2rem; color: rgba(14, 46, 62, 0.35); }
+.home-calendar-event__status span { padding-inline: 0.2rem; /* Lago profundo = 7,6:1 sobre branco. A 35% era ~2,5:1. */ color: var(--color-lago-800); }
 .home-calendar-event h4 {
   margin-top: 0.18rem;
   color: #28799F;
@@ -1564,9 +1595,10 @@ textarea.input {
   font-size: 0.76rem;
   line-height: 1.4;
 }
-.home-calendar-event__description { color: rgba(14, 46, 62, 0.52); }
+.home-calendar-event__description { /* Lago profundo = 8,75:1 sobre branco. A 52% era 3,28:1. No escuro segue rgba(226,240,246,0.65). */ color: var(--color-lago-800); }
 .home-calendar__limit-note {
-  color: rgba(14, 46, 62, 0.52);
+  /* Lago profundo = 8,75:1 sobre branco. A 52% era 3,28:1. */
+  color: var(--color-lago-800);
   font-size: 0.7rem;
   font-weight: 700;
 }
@@ -1588,7 +1620,8 @@ textarea.input {
 .home-calendar__empty-state small { max-width: 22rem; font-size: 0.78rem; line-height: 1.5; }
 .home-calendar__disclaimer {
   margin-top: 1rem;
-  color: rgba(14, 46, 62, 0.45);
+  /* Lago profundo = 8,75:1 sobre branco. A 45% era ~2,9:1. */
+  color: var(--color-lago-800);
   font-size: 0.68rem;
   font-weight: 700;
 }
@@ -1626,7 +1659,9 @@ textarea.input {
   padding: clamp(1rem, 3vw, 1.65rem) clamp(1rem, 3vw, 1.8rem);
 }
 .home-album-modal__eyebrow {
-  color: #E36F3D;
+  /* Laranja escuro sol-700 sobre creme = 6,48:1. O #E36F3D era 3,06:1.
+     (Fora do relatório — o modal não abre na auditoria —, mesmo padrão.) */
+  color: var(--color-sol-700);
   font-size: 0.7rem;
   font-weight: 900;
   letter-spacing: 0.12em;
@@ -1641,7 +1676,8 @@ textarea.input {
 }
 .home-album-modal__subtitle {
   margin-top: 0.35rem;
-  color: rgba(40, 121, 159, 0.72);
+  /* Lago profundo = 8,23:1 sobre creme. A 72% era 2,74:1. */
+  color: var(--color-lago-800);
   font-size: 0.85rem;
   font-weight: 700;
 }
@@ -1698,7 +1734,8 @@ textarea.input {
 }
 .home-album-modal__note {
   margin-top: 1.15rem;
-  color: rgba(40, 121, 159, 0.65);
+  /* Lago profundo = 8,23:1 sobre creme. A 65% era 2,47:1. */
+  color: var(--color-lago-800);
   font-size: 0.75rem;
   font-weight: 700;
 }
@@ -2684,6 +2721,11 @@ textarea.input {
   --color-areia: #0F2C3E;
   --color-tinta: #F2EFE3;
   --color-lago-700: #8ACBDF;
+  /* Textos escuros de contraste no claro viram claros no escuro, na mesma
+     lógica do lago-700: sol-700 #9A3D12 -> #F5A06F (já usado nos selos do
+     escuro); lago-800 #14506E -> #8ACBDF (lago claro do modo escuro). */
+  --color-sol-700: #F5A06F;
+  --color-lago-800: #8ACBDF;
   color-scheme: dark;
 }
 .dark body { transition: background-color 0.25s ease, color 0.25s ease; }
@@ -2760,8 +2802,10 @@ textarea.input {
 }
 .dark .bsp-image-frame__fallback { background: rgba(140, 200, 220, 0.10); color: rgba(180, 220, 235, 0.85); }
 
-/* Botões: texto creme sobre laranja e azul-petróleo, igual ao modo claro em todo o site. */
-.dark .btn-sol,
+/* Botões: texto escuro sobre laranja e creme sobre azul-petróleo, igual ao
+   modo claro em todo o site. O btn-sol com texto creme era 2,36:1 no escuro
+   (os dois botões laranja da home reprovavam no modo escuro). */
+.dark .btn-sol { color: #0E2E3E; }
 .dark .btn-lago { color: #F9F9EA; }
 .dark .btn-creme { background: #14344A; border-color: rgba(140, 200, 220, 0.25); color: #F2EFE3; }
 .dark .field-label { color: #8ACBDF; }

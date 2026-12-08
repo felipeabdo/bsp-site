@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   and,
   asc,
@@ -29,6 +29,8 @@ import {
   chatMessageMentions,
   chatMessageReactions,
   chatMessages,
+  chatVideoCallParticipants,
+  chatVideoCalls,
   musicCompositions,
   notificationRecipients,
   notifications,
@@ -565,6 +567,31 @@ export function ensureCommunicationsSchema(): Promise<void> {
         )`,
         `CREATE INDEX IF NOT EXISTS chat_message_mentions_user_idx
           ON chat_message_mentions (user_id)`,
+        // --- Chamadas de vídeo (2026-12-07): só metadados (conversa, sala,
+        // quem começou, quem está dentro, quando acabou). A mídia vai para
+        // o Jitsi Meet gratuito e nunca passa pelo servidor do bloco. A
+        // chamada acaba quando o último participante sai, ou sozinha após
+        // 2 min sem "estou aqui" (aba fechada, queda de rede).
+        `CREATE TABLE IF NOT EXISTS chat_video_calls (
+          id SERIAL PRIMARY KEY,
+          conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          room TEXT NOT NULL,
+          started_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          started_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          ended_at TIMESTAMP
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS chat_video_calls_room_idx
+          ON chat_video_calls (room)`,
+        `CREATE INDEX IF NOT EXISTS chat_video_calls_conversation_idx
+          ON chat_video_calls (conversation_id, started_at)`,
+        `CREATE TABLE IF NOT EXISTS chat_video_call_participants (
+          call_id INTEGER NOT NULL REFERENCES chat_video_calls(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          last_seen_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (call_id, user_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS chat_video_call_participants_user_idx
+          ON chat_video_call_participants (user_id)`,
       ];
       // Uma só viagem ao banco: antes era uma por instrução (~30 idas e
       // voltas sequenciais) na primeira chamada de chat de cada instância
@@ -1206,6 +1233,197 @@ export async function getConversationForParticipant(
     kind: "direct",
     memberIds: [],
     isGroupAdmin: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Chamadas de vídeo (Jitsi Meet gratuito)
+// ---------------------------------------------------------------------------
+// Só metadados: qual conversa, qual sala, quem começou, quem está dentro,
+// quando acabou. O áudio e o vídeo nunca passam por aqui — vão para a sala
+// do Jitsi, que faz o papel de central. A sala tem um sufixo aleatório de
+// 96 bits sorteado no servidor e só é devolvida a quem participa da
+// conversa; sem ele, o nome da sala não é adivinhável. A chamada acaba
+// quando o último participante sai, ou sozinha quando ninguém responde ao
+// "estou aqui" por 2 minutos (aba fechada, queda de rede).
+
+export type VideoCallView = {
+  id: number;
+  conversationId: number;
+  room: string;
+  startedByUserId: number;
+  startedAt: string;
+  participantUserIds: number[];
+};
+
+type VideoCallResult =
+  | { ok: true; call: VideoCallView | null; created?: boolean; ended?: boolean }
+  | { ok: false; status: number; error: string };
+
+/** Sem "estou aqui" por 2 min, a chamada é dada como encerrada (o prazo
+ *  vive no SQL do pruneStaleVideoCall, em `INTERVAL '120 seconds'`). */
+
+function videoCallRoom(conversationId: number): string {
+  return `bsp-${conversationId}-${randomBytes(12).toString("hex")}`;
+}
+
+function toVideoCallView(
+  call: typeof chatVideoCalls.$inferSelect,
+  participantUserIds: number[],
+): VideoCallView {
+  return {
+    id: call.id,
+    conversationId: call.conversationId,
+    room: call.room,
+    startedByUserId: call.startedByUserId,
+    startedAt: call.startedAt.toISOString(),
+    participantUserIds,
+  };
+}
+
+async function listVideoCallParticipants(callId: number): Promise<number[]> {
+  const rows = await db
+    .select({ userId: chatVideoCallParticipants.userId })
+    .from(chatVideoCallParticipants)
+    .where(eq(chatVideoCallParticipants.callId, callId));
+  return rows.map((row) => row.userId);
+}
+
+/** Fecha a chamada quando ninguém está dentro (ou ninguém responde há 2 min).
+ *  O relógio é o do banco (NOW()): o `timestamp` sem fuso do Postgres é
+ *  lido pelo Node como UTC enquanto o NOW() do banco usa o fuso local —
+ *  misturar os dois fazia uma chamada recém-criada parecer ter 3 h de
+ *  idade e morrer na hora. Tudo aqui usa o relógio do banco, dos dois
+ *  lados da comparação. */
+async function pruneStaleVideoCall(callId: number): Promise<boolean> {
+  const [call] = await db
+    .select()
+    .from(chatVideoCalls)
+    .where(eq(chatVideoCalls.id, callId))
+    .limit(1);
+  if (!call || call.endedAt) return false;
+  const fresh = await db
+    .select({ userId: chatVideoCallParticipants.userId })
+    .from(chatVideoCallParticipants)
+    .where(
+      and(
+        eq(chatVideoCallParticipants.callId, callId),
+        sql`${chatVideoCallParticipants.lastSeenAt} > NOW() - INTERVAL '120 seconds'`,
+      ),
+    );
+  if (fresh.length > 0) return true;
+  await db
+    .update(chatVideoCalls)
+    .set({ endedAt: sql`NOW()` })
+    .where(eq(chatVideoCalls.id, callId));
+  await db
+    .delete(chatVideoCallParticipants)
+    .where(eq(chatVideoCallParticipants.callId, callId));
+  return false;
+}
+
+async function touchVideoCallParticipant(callId: number, userId: number): Promise<void> {
+  // lastSeenAt com o relógio do banco (ver pruneStaleVideoCall): o
+  // DEFAULT NOW() da inserção e o UPDATE usam o mesmo relógio.
+  await db
+    .insert(chatVideoCallParticipants)
+    .values({ callId, userId, lastSeenAt: sql`NOW()` })
+    .onConflictDoUpdate({
+      target: [chatVideoCallParticipants.callId, chatVideoCallParticipants.userId],
+      set: { lastSeenAt: sql`NOW()` },
+    });
+}
+
+/** Chamada ativa da conversa (null = nenhuma), só para participantes. */
+export async function getActiveVideoCall(
+  conversationId: number,
+  userId: number,
+): Promise<VideoCallResult> {
+  await ensureCommunicationsSchema();
+  const access = await getConversationForParticipant(conversationId, userId);
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const [call] = await db
+    .select()
+    .from(chatVideoCalls)
+    .where(
+      and(
+        eq(chatVideoCalls.conversationId, conversationId),
+        isNull(chatVideoCalls.endedAt),
+      ),
+    )
+    .orderBy(desc(chatVideoCalls.startedAt))
+    .limit(1);
+  if (!call) return { ok: true, call: null };
+  const alive = await pruneStaleVideoCall(call.id);
+  if (!alive) return { ok: true, call: null };
+  return { ok: true, call: toVideoCallView(call, await listVideoCallParticipants(call.id)) };
+}
+
+/** Entra na chamada ativa, ou cria uma (sala nova) quando não há nenhuma. */
+export async function startOrJoinVideoCall(
+  conversationId: number,
+  userId: number,
+): Promise<VideoCallResult> {
+  const existing = await getActiveVideoCall(conversationId, userId);
+  if (!existing.ok) return existing;
+  if (existing.call) {
+    await touchVideoCallParticipant(existing.call.id, userId);
+    const participants = await listVideoCallParticipants(existing.call.id);
+    return { ok: true, call: { ...existing.call, participantUserIds: participants }, created: false };
+  }
+  const [call] = await db
+    .insert(chatVideoCalls)
+    .values({
+      conversationId,
+      room: videoCallRoom(conversationId),
+      startedByUserId: userId,
+    })
+    .returning();
+  await touchVideoCallParticipant(call.id, userId);
+  return { ok: true, call: toVideoCallView(call, [userId]), created: true };
+}
+
+/** "Estou aqui": mantém a chamada viva e marca quem está dentro. */
+export async function heartbeatVideoCall(
+  conversationId: number,
+  userId: number,
+): Promise<VideoCallResult> {
+  const existing = await getActiveVideoCall(conversationId, userId);
+  if (!existing.ok) return existing;
+  if (!existing.call) return { ok: true, call: null };
+  await touchVideoCallParticipant(existing.call.id, userId);
+  const participants = await listVideoCallParticipants(existing.call.id);
+  return { ok: true, call: { ...existing.call, participantUserIds: participants } };
+}
+
+/** Sai da chamada; quando o último sai, a chamada acaba. */
+export async function leaveVideoCall(
+  conversationId: number,
+  userId: number,
+): Promise<VideoCallResult> {
+  const existing = await getActiveVideoCall(conversationId, userId);
+  if (!existing.ok) return existing;
+  if (!existing.call) return { ok: true, call: null, ended: true };
+  await db
+    .delete(chatVideoCallParticipants)
+    .where(
+      and(
+        eq(chatVideoCallParticipants.callId, existing.call.id),
+        eq(chatVideoCallParticipants.userId, userId),
+      ),
+    );
+  const remaining = await listVideoCallParticipants(existing.call.id);
+  if (remaining.length === 0) {
+    await db
+      .update(chatVideoCalls)
+      .set({ endedAt: sql`NOW()` })
+      .where(eq(chatVideoCalls.id, existing.call.id));
+    return { ok: true, call: null, ended: true };
+  }
+  return {
+    ok: true,
+    call: { ...existing.call, participantUserIds: remaining },
+    ended: false,
   };
 }
 

@@ -295,6 +295,52 @@ export const chatMessageMentions = pgTable(
   ],
 );
 
+/**
+ * Chamadas de vídeo (Jitsi Meet gratuito): só metadados — em qual conversa,
+ * qual sala e quem começou. O áudio e o vídeo nunca passam pelo servidor do
+ * bloco: vão para a sala do Jitsi, que faz o papel de central. A sala é
+ * `bsp-<conversa>-<24 hex aleatórios>` (sufixo sorteado no servidor, só
+ * devolvido a quem participa da conversa). A chamada acaba quando o último
+ * participante sai (ended_at) ou sozinha após 2 min sem "estou aqui".
+ */
+export const chatVideoCalls = pgTable(
+  "chat_video_calls",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    room: text("room").notNull(),
+    startedByUserId: integer("started_by_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    startedAt: timestamp("started_at").notNull().defaultNow(),
+    endedAt: timestamp("ended_at"),
+  },
+  (t) => [
+    uniqueIndex("chat_video_calls_room_idx").on(t.room),
+    index("chat_video_calls_conversation_idx").on(t.conversationId, t.startedAt),
+  ],
+);
+
+/** Quem está dentro da chamada agora (o "estou aqui" atualiza lastSeenAt). */
+export const chatVideoCallParticipants = pgTable(
+  "chat_video_call_participants",
+  {
+    callId: integer("call_id")
+      .notNull()
+      .references(() => chatVideoCalls.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.callId, t.userId] }),
+    index("chat_video_call_participants_user_idx").on(t.userId),
+  ],
+);
+
 export const chatMessages = pgTable(
   "chat_messages",
   {

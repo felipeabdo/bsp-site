@@ -48,6 +48,9 @@ import {
   putCachedAttachmentBlob,
 } from "@/lib/chat-local-store";
 import { bspStickerById } from "@/lib/stickers";
+// Chamada de vídeo: o convite é um JSON no corpo da mensagem — a janelinha
+// mostra o rótulo ("📹 Chamada de vídeo") no lugar, nunca o JSON cru.
+import { displayPreviewText } from "@/lib/chat-video-calls";
 
 const POLL_MS = 5000;
 /** Quantas janelinhas cabem lado a lado no desktop (o resto vira "+N"). */
@@ -262,11 +265,11 @@ export default function ChatPopups() {
       if (view.deletedAt) return { ...view, text: "Mensagem apagada" };
       if (view.kind === "text") {
         if (!view.encrypted || !isCiphertextPayload(view.body)) {
-          return { ...view, text: view.body };
+          return { ...view, text: displayPreviewText(view.body) };
         }
         if (!key) return { ...view, text: "🔒 Mensagem criptografada" };
         try {
-          return { ...view, text: await decryptText(key, view.body) };
+          return { ...view, text: displayPreviewText(await decryptText(key, view.body)) };
         } catch {
           return { ...view, text: "🔒 Mensagem criptografada" };
         }

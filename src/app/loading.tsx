@@ -11,7 +11,7 @@ import BspLoading from "@/components/BspLoading";
 export default function Loading() {
   return (
     <BspLoading
-      message="Carregando o Bloco Santo Pecado…"
+      message="Carregando o Bloco Santo Pecado..."
       detail="Só um instante, já estamos afinando tudo."
     />
   );

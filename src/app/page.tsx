@@ -58,7 +58,13 @@ export default async function Home() {
         <div className="home-hero__stage relative z-10">
           <div className="container-bsp section-pad home-hero__grid">
             <div className="home-hero__copy">
-              <p className="mb-4 inline-flex rounded-full border border-creme/35 bg-creme/10 px-4 py-2 text-xs font-black uppercase tracking-[0.17em] text-sol sm:text-sm">
+              {/*
+                Contraste: texto creme sobre fundo escuro #0E2E3E = 13,28:1.
+                Antes era texto laranja sobre lago (1,94:1) com véu creme/10
+                (o fundo composto caía para 3,84:1). O fundo escuro sólido
+                também isola a pílula da espiral decorativa do hero.
+              */}
+              <p className="mb-4 inline-flex rounded-full border border-creme/35 bg-[#0E2E3E] px-4 py-2 text-xs font-black uppercase tracking-[0.17em] text-creme sm:text-sm">
                 Eu curto bloco de rua!
               </p>
               <h1 className="home-hero__title">
@@ -111,9 +117,11 @@ export default async function Home() {
         <div className="container-bsp">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <span className="chip bg-sol text-creme">A rua tem hora marcada</span>
+              {/* Texto escuro sobre laranja, igual ao .btn-sol: 5,67:1. Creme sobre laranja era 2,36:1. */}
+              <span className="chip bg-sol text-[#0E2E3E]">A rua tem hora marcada</span>
               <h2 className="font-display mt-4 text-5xl text-lago sm:text-6xl">Agenda & eventos</h2>
-              <p className="mt-3 max-w-2xl text-base font-semibold text-tinta/75 sm:text-lg">
+              {/* Tinta cheia sobre areia/creme = 4,57:1. A 75% era 2,97:1. */}
+              <p className="mt-3 max-w-2xl text-base font-semibold text-tinta sm:text-lg">
                 Cortejos, ensaios abertos e encontros do Santo Pecado. Consulte a programação publicada pela equipe.
               </p>
             </div>
@@ -126,7 +134,8 @@ export default async function Home() {
           </div>
           <div className="mt-5 flex flex-wrap gap-2 text-xs font-extrabold">
             <span className="rounded-full bg-lago px-3 py-1.5 text-creme">Cortejo gratuito</span>
-            <span className="rounded-full bg-sol px-3 py-1.5 text-creme">Ensaio aberto</span>
+            {/* Texto escuro sobre laranja, igual ao .btn-sol: 5,67:1. Creme sobre laranja era 2,36:1. */}
+            <span className="rounded-full bg-sol px-3 py-1.5 text-[#0E2E3E]">Ensaio aberto</span>
             <span className="rounded-full bg-tinta px-3 py-1.5 text-creme">Evento pago</span>
           </div>
         </div>
@@ -138,13 +147,18 @@ export default async function Home() {
         <div className="container-bsp relative">
           <div className="grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
             <div>
-              <span className="chip bg-sol-100 text-sol-600">Nossa caminhada</span>
+              {/* Laranja escuro sol-700 sobre sol-100 = 5,86:1. O sol-600 era 2,13:1. */}
+              <span className="chip bg-sol-100 text-sol-700">Nossa caminhada</span>
               <h2 className="font-display mt-4 text-5xl text-lago sm:text-6xl">
                 Um sonho de amigos
                 <br />
                 <span className="text-sol">que virou rua.</span>
               </h2>
-              <div className="mt-6 space-y-4 text-lg leading-relaxed text-tinta/85">
+              {/* Lago profundo sobre creme = 8,23:1 mesmo com a espiral sol/10
+                  sobre o fundo (7,58:1). A tinta a 85% era 3,52:1 — por isso
+                  o <strong> "15 de janeiro de 2013" reprovava. No escuro
+                  vira lago claro #8ACBDF sobre o fundo escuro. */}
+              <div className="mt-6 space-y-4 text-lg leading-relaxed text-lago-800">
                 <p>
                   O Bloco Santo Pecado nasceu em Brasília em <strong>15 de janeiro de 2013</strong>, idealizado pelos irmãos João Gustavo (Jonny) e Rodolpho Xéu. A maioria dos músicos nunca tinha encostado em um instrumento — e a missão sempre foi levar música de graça para todos.
                 </p>
@@ -157,10 +171,13 @@ export default async function Home() {
 
             <div className="grid grid-cols-2 gap-4 sm:gap-5">
               {[
-                { n: "2013", t: "Ano de fundação", c: "bg-sol text-creme" },
+                /* Texto escuro sobre laranja (5,67:1) e lago profundo sobre
+                   fundos claros (7,07–7,44:1). Creme sobre laranja era 2,36:1;
+                   lago cheio sobre lago-100 era 3,93:1 e sobre sol-100 4,13:1. */
+                { n: "2013", t: "Ano de fundação", c: "bg-sol text-[#0E2E3E]" },
                 { n: "23", t: "amigos no primeiro dia", c: "bg-lago text-creme" },
-                { n: "32", t: "integrantes em 2014", c: "bg-lago-100 text-lago-700" },
-                { n: "Ásia", t: "turnê internacional", c: "bg-sol-100 text-lago-700" },
+                { n: "32", t: "integrantes em 2014", c: "bg-lago-100 text-lago-800" },
+                { n: "Ásia", t: "turnê internacional", c: "bg-sol-100 text-lago-800" },
               ].map((item, index) => (
                 <div key={item.t} className={`${item.c} rounded-[2rem] p-6 sm:p-8 ${index % 2 ? "translate-y-6" : ""}`}>
                   <p className="font-display text-5xl sm:text-6xl">{item.n}</p>
@@ -177,9 +194,11 @@ export default async function Home() {
         <div className="container-bsp">
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-2xl">
-              <span className="chip bg-sol-100 text-sol-600">Mais para conhecer</span>
+              {/* Laranja escuro sol-700 sobre sol-100 = 5,86:1. O sol-600 era 2,13:1. */}
+              <span className="chip bg-sol-100 text-sol-700">Mais para conhecer</span>
               <h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">Entre no universo Santo Pecado</h2>
-              <p className="mt-2 text-sm font-semibold leading-relaxed text-tinta/70 sm:text-base">
+              {/* Tinta cheia sobre areia/creme = 4,57:1. A 70% era 2,73:1. */}
+              <p className="mt-2 text-sm font-semibold leading-relaxed text-tinta sm:text-base">
                 Aprenda com a bateria, descubra os sons que movem o bloco e veja o Santo Pecado na rua — cada experiência no seu espaço.
               </p>
             </div>
@@ -197,8 +216,10 @@ export default async function Home() {
                 </svg>
               </span>
               <span className="font-display text-xl text-lago">Oficina BSP</span>
-              <span className="mt-1 text-sm leading-relaxed text-tinta/70">Samba-reggae na prática com o Mestre Reinaldo Bráz, do primeiro toque aos quatro naipes.</span>
-              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Conhecer a oficina <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
+              {/* Tinta cheia = 4,57:1 sobre creme. A 70% era 2,73:1. */}
+              <span className="mt-1 text-sm leading-relaxed text-tinta">Samba-reggae na prática com o Mestre Reinaldo Bráz, do primeiro toque aos quatro naipes.</span>
+              {/* Laranja escuro sol-700 = 6,48:1 sobre creme. O sol-600 era 2,36:1. */}
+              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-700">Conhecer a oficina <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
             </Link>
 
             <Link
@@ -211,8 +232,10 @@ export default async function Home() {
                 </svg>
               </span>
               <span className="font-display text-xl text-lago">Sons & Inspirações</span>
-              <span className="mt-1 text-sm leading-relaxed text-tinta/70">Escute os timbres dos naipes e conheça as referências musicais por trás da nossa batida.</span>
-              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Explorar os sons <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
+              {/* Tinta cheia = 4,57:1 sobre creme. A 70% era 2,73:1. */}
+              <span className="mt-1 text-sm leading-relaxed text-tinta">Escute os timbres dos naipes e conheça as referências musicais por trás da nossa batida.</span>
+              {/* Laranja escuro sol-700 = 6,48:1 sobre creme. O sol-600 era 2,36:1. */}
+              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-700">Explorar os sons <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
             </Link>
 
             <Link
@@ -227,8 +250,10 @@ export default async function Home() {
                 </svg>
               </span>
               <span className="font-display text-xl text-lago">Galeria</span>
-              <span className="mt-1 text-sm leading-relaxed text-tinta/70">Registros de Carnaval, shows, cortejos e momentos da Oficina BSP para rever e compartilhar.</span>
-              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-600">Ver fotos e vídeos <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
+              {/* Tinta cheia = 4,57:1 sobre creme. A 70% era 2,73:1. */}
+              <span className="mt-1 text-sm leading-relaxed text-tinta">Registros de Carnaval, shows, cortejos e momentos da Oficina BSP para rever e compartilhar.</span>
+              {/* Laranja escuro sol-700 = 6,48:1 sobre creme. O sol-600 era 2,36:1. */}
+              <span className="mt-auto pt-4 text-sm font-extrabold text-sol-700">Ver fotos e vídeos <ArrowRightIcon className="inline-block h-4 w-4 align-[-2px] transition-transform group-hover:translate-x-1" /></span>
             </Link>
           </div>
         </div>
@@ -240,9 +265,16 @@ export default async function Home() {
           <div className="relative isolate overflow-hidden rounded-[2.5rem] bg-sol px-7 py-10 text-creme sm:px-12 sm:py-14">
             <LogoMark className="pointer-events-none absolute -bottom-12 -right-12 -z-10 h-72 w-72 text-creme/15" />
             <div className="max-w-3xl">
-              <span className="chip bg-creme text-sol-600">Shows & eventos</span>
-              <h2 className="font-display mt-5 text-4xl leading-[1.08] sm:text-5xl lg:text-6xl">Leve a energia do Santo Pecado para o seu evento.</h2>
-              <p className="mt-5 max-w-2xl text-lg text-creme/90">Festas, casamentos, eventos corporativos e festivais: a bateria do BSP chega junto para transformar encontro em celebração.</p>
+              {/* Laranja escuro sol-700 sobre o selo creme = 6,48:1. O sol-600 era 2,36:1. */}
+              <span className="chip bg-creme text-sol-700">Shows & eventos</span>
+              {/*
+                Título e parágrafo em azul-petróleo escuro sobre o cartão
+                laranja = 5,67:1. O creme sobre laranja era 2,36:1 (título,
+                mesmo grande) e 2,17:1 (parágrafo) — por isso o título
+                reprovava; o parágrafo segue o mesmo padrão do botão laranja.
+              */}
+              <h2 className="font-display mt-5 text-4xl leading-[1.08] text-[#0E2E3E] sm:text-5xl lg:text-6xl">Leve a energia do Santo Pecado para o seu evento.</h2>
+              <p className="mt-5 max-w-2xl text-lg text-[#0E2E3E]">Festas, casamentos, eventos corporativos e festivais: a bateria do BSP chega junto para transformar encontro em celebração.</p>
               <Link href="/contato?assunto=contratar" className="btn btn-lago mt-8">Pedir orçamento <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></Link>
             </div>
           </div>

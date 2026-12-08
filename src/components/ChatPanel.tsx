@@ -123,6 +123,18 @@ import {
   isMentionQueryLive,
   splitMessageMentions,
 } from "@/lib/chat-mentions";
+// Chamada de vídeo (Jitsi Meet gratuito): o convite é uma mensagem de texto
+// comum (cifrada como as outras); a sala fica no Jitsi, e o servidor do
+// bloco só guarda os metadados da chamada (qual conversa, qual sala, quem
+// está dentro). Por isso a chamada não gasta a banda do site.
+import VideoCallModal from "@/components/VideoCallModal";
+import {
+  buildVideoCallInviteBody,
+  displayPreviewText,
+  parseVideoCallInvite,
+  VIDEO_CALL_HEARTBEAT_MS,
+  type ActiveVideoCall,
+} from "@/lib/chat-video-calls";
 import {
   getAccountBackupStatus,
   scheduleAccountBackupUpload,
@@ -1412,6 +1424,17 @@ export default function ChatPanel({
   const [threadSearchFocusId, setThreadSearchFocusId] = useState<number | null>(null);
   // Mídia da conversa separada por tipo (fotos, vídeos, figurinhas, arquivos).
   const [mediaOpen, setMediaOpen] = useState(false);
+  // Chamada de vídeo (Jitsi Meet gratuito): a chamada ativa da conversa
+  // aberta (para o botão, o aviso e o convite) e o modal com a sala quando
+  // estou dentro dela. O ref espelha o estado para os intervalos e para o
+  // sair da chamada não ler um valor antigo.
+  const [activeCall, setActiveCall] = useState<ActiveVideoCall | null>(null);
+  const activeCallRef = useRef<ActiveVideoCall | null>(null);
+  const [videoCall, setVideoCall] = useState<{ room: string; callId: number } | null>(null);
+  const videoCallRef = useRef<{ room: string; callId: number } | null>(null);
+  const [videoCallBusy, setVideoCallBusy] = useState(false);
+  const [videoCallError, setVideoCallError] = useState<string | null>(null);
+  const [myDisplayName, setMyDisplayName] = useState("Você");
   // Janela maximizada: ocupa o canvas todo (tela cheia); o mesmo botão
   // (ou Esc) volta ao tamanho normal.
   const [maximized, setMaximized] = useState(false);
@@ -2229,6 +2252,20 @@ export default function ChatPanel({
     }
   }, [currentUserId]);
 
+  /** Chamada de vídeo ativa da conversa (null = nenhuma em andamento). */
+  const refreshActiveCall = useCallback(async (conversationId: number) => {
+    try {
+      const data = await fetchJson<{ call: ActiveVideoCall | null }>(
+        `/api/chat/calls?conversationId=${conversationId}`,
+      );
+      activeCallRef.current = data.call;
+      setActiveCall(data.call);
+    } catch {
+      // Silencioso no polling: sem o aviso de "em andamento", o botão de
+      // vídeo continua funcionando (a chamada em si não depende disto).
+    }
+  }, []);
+
   const refreshLists = useCallback(async () => {
     // Carregamentos independentes: antes era Promise.all, então um erro na
     // lista de conversas descartava também as pessoas já carregadas e a
@@ -2617,6 +2654,10 @@ export default function ChatPanel({
       // refreshConversations não lança: guarda o próprio erro e o
       // próximo ciclo tenta de novo sem apagar o que já está na tela.
       await refreshConversations();
+      // Chamada de vídeo em andamento na conversa aberta (para o botão, o
+      // aviso "em andamento" e o convite): o mesmo ciclo de 5 s.
+      const openId = activeIdRef.current;
+      if (openId) void refreshActiveCall(openId);
       const learned = await runKeyCycle();
       const conversationId = activeIdRef.current;
       if (!conversationId) return;
@@ -2695,7 +2736,37 @@ export default function ChatPanel({
       }
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refreshConversations, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread, dismissIntro]);
+  }, [refreshConversations, refreshActiveCall, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread, dismissIntro]);
+
+  // Troquei de conversa (ou fechei): busca a chamada ativa da nova
+  // conversa. Fechar não limpa o estado aqui (o aviso só existe dentro da
+  // conversa aberta); a próxima abertura busca de novo e sobrescreve.
+  // O setTimeout tira a busca do corpo do efeito (a regra de hooks não
+  // aceita setState síncrono nele); o atraso é zero, só muda o momento.
+  useEffect(() => {
+    if (!activeConversationId) {
+      activeCallRef.current = null;
+      return;
+    }
+    const conversationId = activeConversationId;
+    const timer = window.setTimeout(() => void refreshActiveCall(conversationId), 0);
+    return () => window.clearTimeout(timer);
+  }, [activeConversationId, refreshActiveCall]);
+
+  // Enquanto estou na chamada, aviso o servidor a cada 30 s ("estou aqui"):
+  // é o que mantém a chamada "em andamento" para os outros participantes.
+  useEffect(() => {
+    if (!videoCall || !activeConversationId) return;
+    const conversationId = activeConversationId;
+    const timer = window.setInterval(() => {
+      void fetchJson("/api/chat/calls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId, action: "heartbeat" }),
+      }).catch(() => undefined);
+    }, VIDEO_CALL_HEARTBEAT_MS);
+    return () => window.clearInterval(timer);
+  }, [videoCall, activeConversationId]);
 
   // Identidade criptográfica + chaves: uma vez, ao abrir Conversas.
   // Sem identidade, o chat segue sem cifra (legado) e a interface avisa.
@@ -2790,7 +2861,8 @@ export default function ChatPanel({
           previewForRef.current[conversation.id] = last.id;
           setPreviewTexts((previous) => ({
             ...previous,
-            [conversation.id]: decrypted.body,
+            // Convite de chamada de vídeo: o JSON vira o rótulo.
+            [conversation.id]: displayPreviewText(decrypted.body),
           }));
         }
       }
@@ -2903,9 +2975,9 @@ export default function ChatPanel({
       // Texto da última mensagem (claro, ou decifrado no aparelho).
       const last = conversation.lastMessage;
       if (last && !last.deletedAt) {
-        const preview = last.encrypted
-          ? (previewTexts[conversation.id] ?? "")
-          : last.body;
+        const preview = displayPreviewText(
+          last.encrypted ? (previewTexts[conversation.id] ?? "") : last.body,
+        );
         if (preview && normalizeText(preview).includes(term)) return true;
       }
       return false;
@@ -3039,7 +3111,8 @@ export default function ChatPanel({
   function searchableText(message: ChatMessage): string {
     if (message.deletedAt) return "";
     if (message.kind === "arrangement") return message.arrangement?.title ?? message.body;
-    return message.body;
+    // Convite de chamada de vídeo: o JSON vira o rótulo ("Chamada de vídeo").
+    return displayPreviewText(message.body);
   }
 
   /** Mensagens que contêm o termo buscado dentro da conversa aberta. */
@@ -3882,6 +3955,123 @@ export default function ChatPanel({
     } finally {
       pendingTextsRef.current.delete(text);
     }
+  }
+
+  // --- Chamada de vídeo (Jitsi Meet gratuito) -------------------------------
+  // Inicia a chamada (ou entra na que já está em andamento) e avisa os
+  // outros participantes com uma mensagem-convite na conversa — cifrada
+  // como as outras, para só quem participa da conversa saber da sala.
+  // O áudio e o vídeo vão para o Jitsi, nunca para o servidor do bloco.
+  async function startVideoCall() {
+    if (!activeConversationId || videoCallBusy || videoCall) return;
+    setVideoCallBusy(true);
+    setVideoCallError(null);
+    try {
+      const data = await fetchJson<{
+        call: ActiveVideoCall | null;
+        created?: boolean;
+        myDisplayName?: string;
+      }>("/api/chat/calls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: activeConversationId, action: "start" }),
+      });
+      if (!data.call) throw new Error("Não foi possível iniciar a chamada de vídeo.");
+      if (data.myDisplayName) setMyDisplayName(data.myDisplayName);
+      activeCallRef.current = data.call;
+      setActiveCall(data.call);
+      // Só quem criou a chamada manda o convite: quem entra numa chamada
+      // que já existe não duplica o aviso na conversa.
+      if (data.created) await sendVideoCallInvite(data.call);
+      const next = { room: data.call.room, callId: data.call.id };
+      videoCallRef.current = next;
+      setVideoCall(next);
+    } catch (error) {
+      setVideoCallError(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível iniciar a chamada de vídeo.",
+      );
+    } finally {
+      setVideoCallBusy(false);
+    }
+  }
+
+  /** Mensagem-convite da chamada: texto comum, cifrado como os outros. */
+  async function sendVideoCallInvite(call: ActiveVideoCall) {
+    const conversationId = activeConversationId;
+    if (!conversationId) return;
+    const text = buildVideoCallInviteBody(call);
+    const tempId = tempIdRef.current;
+    tempIdRef.current -= 1;
+    const optimistic: ChatMessage = {
+      id: tempId,
+      conversationId,
+      senderId: currentUserId,
+      body: text,
+      kind: "text",
+      attachment: null,
+      arrangement: null,
+      reactions: [],
+      createdAt: new Date().toISOString(),
+      readAt: null,
+      deliveryStatus: "sent",
+      deliveredAt: null,
+      pending: true,
+      clientId: `local-${conversationId}-${tempId}`,
+      encrypted: e2eeByConvRef.current[conversationId] === true,
+    };
+    appendMessage(optimistic);
+    try {
+      const key = await prepareEncryptionFor(conversationId);
+      const payload = key
+        ? {
+            body: await encryptText(key, text),
+            encrypted: true,
+            clientId: optimistic.clientId,
+          }
+        : { body: text, clientId: optimistic.clientId };
+      if (!key) setCryptoNotice(legacyNotice());
+      const data = await fetchJson<{ message: ChatMessage }>(
+        `/api/chat/conversations/${conversationId}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
+      const confirmed = await decryptView(data.message);
+      replaceMessage(tempId, confirmed);
+      dismissIntro();
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
+      refreshLists().catch(() => undefined);
+      scheduleAccountBackupUpload(currentUserId);
+    } catch (error) {
+      markMessageFailed(
+        tempId,
+        error instanceof Error ? error.message : "Não foi possível avisar a chamada.",
+      );
+    }
+  }
+
+  /** Sai da chamada e volta para a conversa (o modal já fechou). */
+  async function closeVideoCall() {
+    const call = videoCallRef.current;
+    const conversationId = activeConversationId;
+    videoCallRef.current = null;
+    setVideoCall(null);
+    if (!call || !conversationId) return;
+    try {
+      await fetchJson("/api/chat/calls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId, action: "leave" }),
+      });
+    } catch {
+      // Sair não depende do servidor responder: sem o "estou aqui", a
+      // chamada acaba sozinha em 2 minutos mesmo assim.
+    }
+    void refreshActiveCall(conversationId);
   }
 
   /** Envia uma figurinha do bloco (sem bolha de texto, grande). */
@@ -5211,10 +5401,12 @@ export default function ChatPanel({
                                       ? `${senderNameIn(conversation, last.senderId)}: `
                                       : ""}
                                   {last.kind === "sticker" ? "🔱 " : ""}
-                                  {last.encrypted
-                                    ? (previewTexts[conversation.id] ??
-                                      "🔒 Mensagem criptografada")
-                                    : last.body}
+                                  {displayPreviewText(
+                                    last.encrypted
+                                      ? (previewTexts[conversation.id] ??
+                                        "🔒 Mensagem criptografada")
+                                      : last.body,
+                                  )}
                                 </>
                               )}
                             </span>
@@ -5316,6 +5508,37 @@ export default function ChatPanel({
                     </div>
                   </>
                 )}
+                {/* Chamada de vídeo (Jitsi Meet gratuito): a câmera de vídeo
+                    com o ponto laranja de REC, no mesmo traço dos outros
+                    ícones do bloco. Quando há uma chamada em andamento na
+                    conversa, o ponto verde pulsa e o botão entra nela (sem
+                    criar outra). Em tela bem estreita (<400px) só o ícone
+                    aparece, para o nome da pessoa continuar cabendo. */}
+                <button
+                  type="button"
+                  onClick={() => void startVideoCall()}
+                  disabled={videoCallBusy || videoCall !== null}
+                  aria-label={
+                    activeCall
+                      ? "Entrar na chamada de vídeo em andamento"
+                      : "Iniciar chamada de vídeo"
+                  }
+                  title={
+                    activeCall
+                      ? "Chamada de vídeo em andamento — entrar"
+                      : "Chamada de vídeo"
+                  }
+                  className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#0E2E3E]/20 px-3 py-2 text-sm font-extrabold disabled:opacity-60"
+                >
+                  <VideoRecordIcon className="h-5 w-5 text-sol" />
+                  <span className="hidden min-[400px]:inline">Vídeo</span>
+                  {activeCall && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -right-0.5 -top-0.5 h-3 w-3 animate-pulse rounded-full bg-[#2E9E5B] ring-2 ring-white"
+                    />
+                  )}
+                </button>
                 {/* Botão de mídias com a identidade do bloco: a espiral/onda
                     oficial do manual (vetor original, não redesenhado) +
                     a palavra "Mídias", para seguir óbvio que aqui ficam as
@@ -5346,6 +5569,47 @@ export default function ChatPanel({
                   {maximized ? <CompressIcon className="h-5 w-5" /> : <ExpandIcon className="h-5 w-5" />}
                 </button>
               </header>
+
+              {/* Chamada de vídeo em andamento nesta conversa: o aviso para
+                  quem abre a conversa depois de a chamada começar (o convite
+                  também chega como mensagem na conversa). Some sozinho quando
+                  a chamada acaba. */}
+              {activeCall && !videoCall && (
+                <div className="flex shrink-0 items-center gap-3 border-b border-[#0E2E3E]/12 bg-sol-100 px-4 py-2.5">
+                  <VideoRecordIcon className="h-6 w-6 shrink-0 text-sol" />
+                  <p className="min-w-0 flex-1 text-sm font-extrabold">
+                    Chamada de vídeo em andamento
+                    <span className="block truncate text-xs font-semibold text-tinta/60">
+                      {nameOf(activeCall.startedByUserId)} iniciou ·{" "}
+                      {activeCall.participantUserIds.length}{" "}
+                      {activeCall.participantUserIds.length === 1
+                        ? "pessoa"
+                        : "pessoas"}{" "}
+                      na sala agora
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void startVideoCall()}
+                    disabled={videoCallBusy}
+                    className="shrink-0 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-60"
+                  >
+                    Entrar
+                  </button>
+                </div>
+              )}
+              {videoCallError && (
+                <p className="shrink-0 border-b border-[#0E2E3E]/12 bg-white px-4 py-2 text-sm font-bold text-sol-600">
+                  {videoCallError}{" "}
+                  <button
+                    type="button"
+                    onClick={() => setVideoCallError(null)}
+                    className="underline"
+                  >
+                    Fechar
+                  </button>
+                </p>
+              )}
 
               <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto bg-creme/60 p-4">
                 {messages.some((message) => message.decryptionFailed) && (
@@ -5393,6 +5657,11 @@ export default function ChatPanel({
                       message.kind === "sticker"
                         ? bspStickerById(message.stickerId ?? "") ?? null
                         : null;
+                    // Convite de chamada de vídeo: o corpo é um JSON (cifrado
+                    // como as outras mensagens) — vira um cartão com o botão
+                    // de entrar, nunca texto cru na bolha.
+                    const callInvite =
+                      message.kind === "text" ? parseVideoCallInvite(message.body) : null;
                     const caption =
                       message.kind === "photo" && message.body !== "📷 Foto"
                         ? message.body
@@ -5672,11 +5941,38 @@ export default function ChatPanel({
                                 </button>
                               </div>
                             )}
+                            {callInvite && (
+                              <div className="px-1 py-1">
+                                <p className="flex items-center gap-2 text-[0.95rem] font-extrabold">
+                                  <VideoRecordIcon className="h-5 w-5 shrink-0 text-sol" />
+                                  Chamada de vídeo
+                                </p>
+                                <p className="mt-1 text-sm font-semibold opacity-80">
+                                  {mine ? "Você iniciou" : `${nameOf(message.senderId)} iniciou`} às{" "}
+                                  {formatWhen(callInvite.startedAt)}
+                                </p>
+                                {activeCall?.id === callInvite.callId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void startVideoCall()}
+                                    disabled={videoCallBusy || videoCall !== null}
+                                    className="mt-2.5 rounded-full bg-sol px-4 py-2 text-sm font-extrabold text-white transition enabled:hover:-translate-y-0.5 disabled:opacity-60"
+                                  >
+                                    Entrar na chamada
+                                  </button>
+                                ) : (
+                                  <p className="mt-2 text-sm font-bold opacity-60">
+                                    Chamada encerrada
+                                  </p>
+                                )}
+                              </div>
+                            )}
                             {message.kind !== "photo" &&
                               message.kind !== "video" &&
                               message.kind !== "audio" &&
                               message.kind !== "arrangement" &&
-                              message.kind !== "sticker" && (
+                              message.kind !== "sticker" &&
+                              !callInvite && (
                                 <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                   {message.decryptionFailed
                                     ? "🔒 Mensagem criptografada — buscando a chave nos seus outros aparelhos; ela aparece sozinha por aqui."
@@ -8184,6 +8480,22 @@ export default function ChatPanel({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Chamada de vídeo em tela cheia (Jitsi Meet gratuito): por cima de
+          tudo (z-90), com a sala da conversa aberta. Ao sair, volta para a
+          conversa — o modal some e a conversa continua onde estava. */}
+      {videoCall && (
+        <VideoCallModal
+          room={videoCall.room}
+          title={
+            activeGroup
+              ? activeGroup.name
+              : (activePerson?.displayName ?? "Conversa")
+          }
+          displayName={myDisplayName}
+          onLeave={() => void closeVideoCall()}
+        />
       )}
 
     </>

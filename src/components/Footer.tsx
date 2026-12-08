@@ -8,7 +8,17 @@ export default function Footer() {
       <div className="bg-sol text-creme">
         <Marquee />
       </div>
-      <SpiralBackdrop className="pointer-events-none absolute -right-32 top-40 h-[34rem] w-[38rem] text-creme/10" />
+      {/*
+        Espiral em azul-petróleo escuro a 15%: ela fica ATRÁS dos links e do
+        parágrafo do rodapé, e o PageSpeed soma a cor dela ao fundo lago
+        #28799F. Como espiral clara (creme/10) o fundo composto ia para
+        #3D86A6 e o creme caía para 3,84:1 — por isso todos os links do
+        rodapé (Início, História, Integrantes, …) e o parágrafo
+        "Música de graça…" reprovavam. Como espiral escura o fundo composto
+        é #246E90 e o creme fica em 5,34:1. A espiral continua visível,
+        só muda de clara para escura sobre o azul-petróleo.
+      */}
+      <SpiralBackdrop className="pointer-events-none absolute -right-32 top-40 h-[34rem] w-[38rem] text-[#0E2E3E]/15" />
       <div className="container-bsp section-pad relative grid gap-12 py-16 md:grid-cols-[1.2fr_1fr_1fr]">
         <div>
           <div className="flex items-center gap-5">

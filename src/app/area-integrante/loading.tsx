@@ -5,5 +5,5 @@ import BspLoading from "@/components/BspLoading";
  * integrante, mostra o loading do bloco em vez de qualquer conteúdo.
  */
 export default function Loading() {
-  return <BspLoading message="Abrindo a área do integrante…" />;
+  return <BspLoading message="Abrindo a área do integrante..." />;
 }

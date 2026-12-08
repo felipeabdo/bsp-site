@@ -5,5 +5,5 @@ import BspLoading from "@/components/BspLoading";
  * mostra o loading do bloco em vez de qualquer conteúdo.
  */
 export default function Loading() {
-  return <BspLoading message="Abrindo as conversas…" />;
+  return <BspLoading message="Abrindo as conversas..." />;
 }
