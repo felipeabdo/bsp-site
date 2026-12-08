@@ -37,13 +37,15 @@ import {
  * Transcrição e resumo ficam guardados só neste aparelho (IndexedDB) e
  * podem ser baixados como .txt.
  *
- * Quem falou: os nomes já vêm atribuídos automaticamente — pela atividade
- * de voz de quem gravou (áudio do microfone captado em paralelo) ou, sem
- * ela, por palpite (quem falou primeiro é quem gravou). Quando for
- * palpite, a tela pede para conferir e trocar num toque. A AssemblyAI
- * dá US$ 50 em créditos uma única vez (não renovam); quando acabam, a
- * rota usa sozinha a Groq (reserva gratuita, limite diário que renova)
- * e a tela avisa qual serviço foi usado.
+ * Quem falou: os nomes já vêm atribuídos automaticamente — pela linha do
+ * tempo da chamada (o Jitsi diz quem estava falando em cada momento),
+ * pela atividade de voz de quem gravou (áudio do microfone captado em
+ * paralelo) ou, sem elas, por palpite (quem falou primeiro é quem gravou).
+ * Quando for palpite, a tela pede para conferir e trocar num toque. A
+ * AssemblyAI dá US$ 50 em créditos uma única vez (não renovam); quando
+ * acabam, a rota usa sozinha a Groq (reserva gratuita, limite diário que
+ * renova) e a tela avisa qual serviço foi usado — e qual método separou
+ * quem fala.
  */
 
 function SetupSteps({ kind }: { kind: "assemblyai" | "groq" }) {
@@ -169,7 +171,7 @@ export default function CallRecordingPanel({
     [callId, conversationId, title, ended.endedAt, ended.source, transcript, summary, speakerNames],
   );
 
-  /** Atribui os nomes de quem falou (voz de quem gravou ou palpite). */
+  /** Atribui os nomes de quem falou (linha do tempo do Jitsi, voz de quem gravou ou palpite). */
   async function attributeTranscript(result: CallTranscript): Promise<CallTranscript> {
     return attributeSpeakersWithAudio(result, {
       recorderName: ended.recorderName ?? participantNames[0] ?? "Você",
@@ -179,6 +181,7 @@ export default function CallRecordingPanel({
           : participantNames,
       source: ended.source,
       recorderAudioBlob: ended.recorderAudioBlob,
+      dominantSpeakerTimeline: ended.dominantSpeakerTimeline,
     });
   }
 
@@ -497,9 +500,11 @@ export default function CallRecordingPanel({
                     dela são US$ 50 uma única vez e não renovam: quando
                     acabarem, o site usa sozinho a Groq (reserva gratuita,
                     com limite diário que renova) e avisa aqui qual serviço
-                    foi usado. Os nomes já vêm atribuídos automaticamente —
-                    pela voz de quem gravou ou por palpite — e dá para
-                    corrigir tocando no nome.
+                    foi usado. Sem a AssemblyAI, quem separa as falas é a
+                    linha do tempo da chamada — o Jitsi registra quem
+                    estava falando em cada momento — combinada com a voz
+                    de quem gravou. Os nomes já vêm atribuídos
+                    automaticamente e dá para corrigir tocando no nome.
                   </p>
                   {transcribeStatus?.configured === false && (
                     <div className="mt-3">
@@ -512,7 +517,9 @@ export default function CallRecordingPanel({
                         A AssemblyAI não está configurada, então a transcrição
                         vai usar a Groq (reserva gratuita, limite diário que
                         renova). A Groq não separa quem fala — os nomes são
-                        identificados pela voz de quem gravou.
+                        identificados pela linha do tempo da chamada (quem
+                        estava falando em cada momento, segundo o Jitsi) e
+                        pela voz de quem gravou.
                       </p>
                     )}
                   {!transcript && (
@@ -537,7 +544,26 @@ export default function CallRecordingPanel({
                             : "Transcrição feita com a Groq (reserva gratuita)."}
                           {transcript.providerNote ? ` ${transcript.providerNote}` : ""}
                           {!transcript.diarization &&
-                            " A Groq não separa quem fala — os nomes acima foram identificados pela voz de quem gravou."}
+                            (transcript.autoAttribution?.method === "linha-do-tempo"
+                              ? " A Groq não separa quem fala — os nomes acima foram identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo o Jitsi)."
+                              : transcript.autoAttribution?.method === "voz"
+                                ? " A Groq não separa quem fala — os nomes acima foram identificados pela voz de quem gravou."
+                                : " A Groq não separa quem fala — confira os nomes acima.")}
+                        </p>
+                      )}
+                      {transcript.autoAttribution && (
+                        <p className="mt-3 text-xs font-semibold text-white/60">
+                          Método de separação de quem fala:{" "}
+                          {transcript.diarization
+                            ? "AssemblyAI (diarização automática)"
+                            : transcript.autoAttribution.method === "linha-do-tempo"
+                              ? "linha do tempo da chamada (Jitsi — gratuito e sem limite de créditos)"
+                              : transcript.autoAttribution.method === "voz"
+                                ? "voz de quem gravou"
+                                : transcript.autoAttribution.method === "so-voce"
+                                  ? "só uma pessoa na gravação"
+                                  : "palpite pela ordem de entrada — confira os nomes"}
+                          .
                         </p>
                       )}
                       {transcript.autoAttribution?.needsConfirm && (

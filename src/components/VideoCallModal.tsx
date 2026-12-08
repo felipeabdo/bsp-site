@@ -9,6 +9,7 @@ import {
   supportsJitsiLocalRecording,
   supportsSelfRecording,
   type CallEndedInfo,
+  type DominantSpeakerInterval,
 } from "@/lib/chat-call-recording";
 
 /**
@@ -38,6 +39,13 @@ import {
  *   microfone de quem gravou (áudio leve, só no aparelho): comparando
  *   quando quem gravou estava falando com os tempos da transcrição, o
  *   painel identifica os nomes de quem falou sem cadastro de voz.
+ * - Junto com isso, o navegador grava a linha do tempo de quem estava
+ *   falando: o Jitsi avisa pelo evento `dominantSpeakerChanged` quem é
+ *   o falante dominante em cada momento, e o modal guarda os intervalos
+ *   de cada participante (só nomes e tempos, nada de áudio). É o que
+ *   separa quem fala quando a transcrição usa a Groq, que não tem
+ *   diarização — gratuito, sem crédito que acaba, porque é informação
+ *   que o próprio Jitsi já tem sobre a chamada.
  * - Ao sair, o modal devolve o que foi gravado (ou null) para o painel
  *   pós-reunião, onde dá para baixar ou descartar. Nada fica no servidor.
  */
@@ -60,6 +68,15 @@ type JitsiApi = {
   executeCommand: (command: string, ...args: unknown[]) => void;
   dispose: () => void;
   getParticipantsInfo: () => { displayName?: string; participantId?: string }[];
+};
+
+type DominantSpeakerEvent = {
+  id?: string;
+};
+
+type ParticipantJoinedEvent = {
+  id?: string;
+  displayName?: string;
 };
 
 type RecordingStatusEvent = {
@@ -166,7 +183,20 @@ export default function VideoCallModal({
   // Quem entrou na chamada, na ordem de entrada (nomes do Jitsi), para
   // atribuir os nomes na transcrição depois. O nome de quem gravou está
   // incluído (o Jitsi devolve o próprio participante também).
-  const participantsRef = useRef<{ name: string; joinedAt: number }[]>([]);
+  const participantsRef = useRef<{ id?: string; name: string; joinedAt: number }[]>([]);
+  // Id do participante no Jitsi → nome, para resolver o falante dominante
+  // (o evento só traz o id) na hora de montar a linha do tempo.
+  const participantIdToNameRef = useRef(new Map<string, string>());
+  // Linha do tempo do falante dominante durante a gravação do Jitsi:
+  // intervalos já em milissegundos desde o começo da gravação. Só é
+  // registrada enquanto a gravação do Jitsi está ligada e recomeça do
+  // zero a cada gravação (se gravar, parar e gravar de novo, vale a última).
+  const dominantTimelineRef = useRef<DominantSpeakerInterval[]>([]);
+  const currentDominantRef = useRef<{
+    id: string;
+    name: string;
+    sinceMs: number;
+  } | null>(null);
   // Áudio só do microfone de quem gravou, captado em paralelo à gravação
   // do Jitsi (Opus a 16 kbps). Nunca sai do aparelho: serve só para
   // identificar quem falou, comparando quando quem gravou estava falando
@@ -219,8 +249,60 @@ export default function VideoCallModal({
       if (!recordingStartedAtRef.current) {
         recordingStartedAtRef.current = new Date().toISOString();
       }
+      // A linha do tempo recomeça do zero a cada gravação, junto com o vídeo.
+      dominantTimelineRef.current = [];
+      currentDominantRef.current = null;
     }
   }, []);
+
+  /**
+   * Registra uma troca de falante dominante do Jitsi, em milissegundos
+   * desde o começo da gravação. Só vale durante a gravação do Jitsi: fora
+   * dela não há áudio para transcrever depois. O evento é da API externa
+   * do Jitsi (`dominantSpeakerChanged`, `{ id }`) e funciona na
+   * instância pública meet.jit.si, que é a usada pelo site.
+   */
+  function noteDominantSpeaker(id: string | undefined) {
+    if (!id || !jitsiRecordingRef.current || !recordingStartedAtRef.current) return;
+    const nowMs = Date.now() - Date.parse(recordingStartedAtRef.current);
+    if (nowMs < 0) return;
+    const current = currentDominantRef.current;
+    if (current && current.id === id) return;
+    const name = participantIdToNameRef.current.get(id) ?? id;
+    if (current) {
+      dominantTimelineRef.current.push({
+        participantId: current.id,
+        name: current.name,
+        start: current.sinceMs,
+        end: nowMs,
+      });
+    }
+    currentDominantRef.current = { id, name, sinceMs: nowMs };
+  }
+
+  /** Fecha o intervalo do falante dominante atual, ao sair da chamada. */
+  function closeDominantTimeline(): DominantSpeakerInterval[] {
+    if (!recordingStartedAtRef.current) return dominantTimelineRef.current;
+    const endMs = Date.now() - Date.parse(recordingStartedAtRef.current);
+    const current = currentDominantRef.current;
+    currentDominantRef.current = null;
+    if (current && endMs > current.sinceMs) {
+      dominantTimelineRef.current.push({
+        participantId: current.id,
+        // O nome pode ter sido resolvido depois (entrou na lista): usa o
+        // mapa atual, que é o mais completo.
+        name: participantIdToNameRef.current.get(current.id) ?? current.name,
+        start: current.sinceMs,
+        end: endMs,
+      });
+    }
+    return dominantTimelineRef.current
+      .filter((interval) => interval.end > interval.start)
+      .map((interval) => ({
+        ...interval,
+        name: participantIdToNameRef.current.get(interval.participantId ?? "") ?? interval.name,
+      }));
+  }
 
   function setSelfRecordingState(value: boolean) {
     selfRecordingRef.current = value;
@@ -321,6 +403,10 @@ export default function VideoCallModal({
         : everRecordedRef.current.self
           ? "self"
           : null;
+      // A linha do tempo só vale para a gravação do Jitsi (a reunião
+      // inteira); na gravação só da própria pessoa, tudo é de quem gravou.
+      const dominantSpeakerTimeline =
+        source === "jitsi" ? closeDominantTimeline() : undefined;
       const info: CallEndedInfo | null =
         source === null
           ? null
@@ -343,6 +429,7 @@ export default function VideoCallModal({
                       },
                     ],
               recorderAudioBlob: recorderAudioBlobRef.current,
+              dominantSpeakerTimeline,
             };
       try {
         apiRef.current?.dispose();
@@ -390,8 +477,15 @@ export default function VideoCallModal({
             for (const participant of info) {
               const name = participant.displayName?.trim();
               if (!name) continue;
+              if (participant.participantId) {
+                participantIdToNameRef.current.set(participant.participantId, name);
+              }
               if (!participantsRef.current.some((p) => p.name === name)) {
-                participantsRef.current.push({ name, joinedAt: Date.now() });
+                participantsRef.current.push({
+                  id: participant.participantId,
+                  name,
+                  joinedAt: Date.now(),
+                });
               }
             }
           } catch {
@@ -405,6 +499,17 @@ export default function VideoCallModal({
         });
         api.addListener("participantJoined", countParticipants);
         api.addListener("participantLeft", countParticipants);
+        // O Jitsi avisa quando o falante dominante muda; o id chega aqui
+        // e o nome vem do mapa id → nome (ou da lista de participantes).
+        api.addListener("participantJoined", (event: ParticipantJoinedEvent) => {
+          if (event.id && event.displayName?.trim()) {
+            participantIdToNameRef.current.set(event.id, event.displayName.trim());
+          }
+        });
+        api.addListener("dominantSpeakerChanged", (event: DominantSpeakerEvent) => {
+          if (cancelled) return;
+          noteDominantSpeaker(event.id);
+        });
         api.addListener("audioMuteStatusChanged", (event: { muted?: boolean }) => {
           setAudioMuted(event.muted === true);
         });

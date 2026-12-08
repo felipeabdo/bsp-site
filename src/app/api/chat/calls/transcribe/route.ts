@@ -40,8 +40,12 @@ export const dynamic = "force-dynamic";
  *
  * Diferença honesta da reserva: o Whisper da Groq não separa quem fala.
  * Os turnos dela vêm todos como "Participante A" e os nomes são
- * identificados no navegador pela atividade de voz de quem gravou (ver
- * `attributeSpeakers` em chat-call-recording.ts).
+ * identificados no navegador pela linha do tempo da chamada (o Jitsi
+ * avisa quem é o falante dominante em cada momento) combinada com a
+ * atividade de voz de quem gravou (ver `attributeSpeakers` em
+ * chat-call-recording.ts). Sem a linha do tempo nem o áudio paralelo,
+ * os nomes são um palpite pela ordem de entrada — e a tela pede para
+ * conferir.
  *
  * Limites: cada envio aceita no máximo 4,5 MB (limite de corpo do Vercel);
  * o navegador corta o áudio em pedaços de 4 MB e transcreve um por vez.

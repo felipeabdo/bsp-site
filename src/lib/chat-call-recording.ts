@@ -21,8 +21,10 @@
  *   rota usa sozinha a Groq (Whisper, reserva gratuita com limite diário
  *   que renova: 8 horas de áudio por dia), sem pedir nada ao usuário, e
  *   avisa na tela qual serviço foi usado. O Whisper não separa quem
- *   fala: os nomes vêm da atividade de voz de quem gravou (ver
- *   `attributeSpeakers`).
+ *   fala: os nomes vêm da linha do tempo da chamada — o Jitsi avisa quem
+ *   é o falante dominante em cada momento (`dominantSpeakerChanged`) e o
+ *   navegador grava esses intervalos durante a gravação — cruzada com a
+ *   atividade de voz de quem gravou (ver `attributeSpeakers`).
  * - A gravação local do Jitsi só existe em navegador Chromium de
  *   computador; no celular, o site grava só a própria pessoa (MediaRecorder).
  */
@@ -53,6 +55,27 @@ export interface CallEndedInfo {
    * com os tempos da transcrição. Sem ele, os nomes são um palpite.
    */
   recorderAudioBlob?: Blob;
+  /**
+   * Linha do tempo de quem estava falando durante a gravação do Jitsi:
+   * intervalos em que cada participante foi o falante dominante, segundo
+   * o próprio Jitsi (evento `dominantSpeakerChanged` da API externa).
+   * Tempos em milissegundos desde o começo da gravação. Gratuito e sem
+   * limite de créditos: é o Jitsi informando quem falava, não uma IA de
+   * diarização. Só existe na gravação do Jitsi (computador); no celular
+   * (só a própria pessoa) não faz falta. Nunca sai do aparelho.
+   */
+  dominantSpeakerTimeline?: DominantSpeakerInterval[];
+}
+
+/** Um intervalo em que um participante foi o falante dominante (Jitsi). */
+export interface DominantSpeakerInterval {
+  /** Id do participante no Jitsi (pode faltar quando o nome já resolveu). */
+  participantId?: string;
+  /** Nome do participante no Jitsi. */
+  name: string;
+  /** Início e fim em milissegundos, desde o começo da gravação. */
+  start: number;
+  end: number;
 }
 
 export interface TranscriptTurn {
@@ -83,9 +106,12 @@ export interface CallTranscript {
   providerNote?: string;
   /** Como os nomes foram atribuídos (null quando ainda não foi tentado). */
   autoAttribution?: {
-    /** "voz": atividade de voz de quem gravou; "so-voce": só uma voz na
-     * gravação; "palpite": ordem de entrada e primeira fala (pode errar). */
-    method: "voz" | "so-voce" | "palpite";
+    /** "voz": atividade de voz de quem gravou; "linha-do-tempo": quem
+     * estava falando em cada momento segundo o Jitsi (falante dominante),
+     * combinado com a voz de quem gravou quando ela existe; "so-voce":
+     * só uma voz na gravação; "palpite": ordem de entrada e primeira
+     * fala (pode errar). */
+    method: "voz" | "linha-do-tempo" | "so-voce" | "palpite";
     /** true quando o usuário deve conferir (a atribuição pode estar trocada). */
     needsConfirm: boolean;
     note: string;
@@ -461,18 +487,49 @@ export async function audioToWavChunks(
 // O site não reconhece voz por nome — não há cadastro de voz nem modelo
 // de identificação. O que ele faz, por baixo dos panos:
 //
-// 1) Atividade de voz (o melhor caso): durante a gravação do Jitsi, o
-//    navegador grava em paralelo só o microfone de quem gravou. Comparando
-//    quando quem gravou estava falando com os tempos de cada fala da
-//    transcrição, dá para dizer com certeza quais falas são dele. Numa
-//    chamada de 2 pessoas, o resto é da outra pessoa (também certo, por
-//    exclusão). Com 3 ou mais, as outras falas ficam sem nome para
-//    atribuir na mão. O áudio paralelo nunca sai do aparelho.
-// 2) Só uma voz na gravação ("self" ou 1 participante): tudo é de quem
+// 1) Linha do tempo da chamada (o melhor caso quando a AssemblyAI não
+//    está no jogo): durante a gravação do Jitsi, o navegador escuta o
+//    evento `dominantSpeakerChanged` da API externa do Jitsi — o próprio
+//    Jitsi diz quem é o falante dominante em cada momento — e grava os
+//    intervalos de cada participante. Cruzando esses intervalos com os
+//    tempos de cada fala da transcrição do Whisper (Groq), cada trecho
+//    vai para quem estava falando naquele momento. É gratuito, sem
+//    crédito que acaba e sem limite diário: não é uma IA de diarização,
+//    é a informação que o Jitsi já tem sobre a chamada. Funciona na
+//    instância pública meet.jit.si, que é a usada pelo site.
+// 2) Atividade de voz de quem gravou: durante a gravação do Jitsi, o
+//    navegador grava em paralelo só o microfone de quem gravou.
+//    Comparando quando quem gravou estava falando com os tempos de cada
+//    fala da transcrição, dá para dizer com certeza quais falas são
+//    dele — e confirmar (ou corrigir) o que a linha do tempo disse. O
+//    áudio paralelo nunca sai do aparelho. Numa chamada de 2 pessoas, o
+//    resto é da outra pessoa (também certo, por exclusão). Com 3 ou
+//    mais, as outras falas ficam sem nome para atribuir na mão.
+// 3) Só uma voz na gravação ("self" ou 1 participante): tudo é de quem
 //    gravou, com certeza.
-// 3) Palpite (sem o áudio paralelo): quem fala primeiro costuma ser quem
-//    gravou e abriu a reunião; os outros seguem a ordem de entrada na
-//    chamada. Pode errar — a tela pede para conferir e trocar num toque.
+// 4) Palpite (sem linha do tempo nem áudio paralelo): quem fala primeiro
+//    costuma ser quem gravou e abriu a reunião; os outros seguem a ordem
+//    de entrada na chamada. Pode errar — a tela pede para conferir e
+//    trocar num toque.
+//
+// Limites honestos da linha do tempo (o Jitsi decide o falante dominante
+// pelo nível de áudio, com um pequeno atraso): quando duas pessoas falam
+// juntas, só uma aparece como dominante e a fala sobreposta vai para
+// ela; quando a fala troca muito rápido (respostas curtas de "sim",
+// "aham"), o Jitsi pode demorar a trocar e o trecho curto pode ir para
+// quem falou antes; e no começo da gravação, antes do primeiro evento,
+// não há falante registrado. Por isso a tela sempre mostra como os nomes
+// foram atribuídos, marca quando é preciso conferir e deixa corrigir.
+//
+// Alternativa avaliada e descartada: diarização por IA no próprio
+// aparelho (por exemplo, o pipeline pyannote exportado para o navegador,
+// `diarization-js` + onnxruntime-web, ~33 MB de modelos na primeira
+// carga). Ela separaria as vozes por impressão vocal, mas pesaria o site
+// (dezenas de MB baixados só para transcrever, contra a meta de manter o
+// PageSpeed em 100), rodaria devagar no celular e ainda erraria nas
+// mesmas falas sobrepostas — sem valer o custo quando o Jitsi já entrega
+// a informação de graça. A linha do tempo é o fallback; a diarização
+// local fica como possibilidade futura, não como dependência.
 //
 // Em todos os casos, a atribuição escreve o nome no turno e guarda o
 // rótulo original em `turn.label`, para a correção manual continuar
@@ -575,6 +632,42 @@ export function speechOverlapFraction(
   return Math.min(1, covered / (end - start));
 }
 
+/** Fração do intervalo [start, end] em que `name` foi o falante dominante. */
+export function dominantSpeakerOverlapFraction(
+  start: number,
+  end: number,
+  timeline: DominantSpeakerInterval[],
+  name: string,
+): number {
+  if (end <= start) return 0;
+  let covered = 0;
+  for (const interval of timeline) {
+    if (interval.name !== name) continue;
+    covered += Math.max(0, Math.min(end, interval.end) - Math.max(start, interval.start));
+  }
+  return Math.min(1, covered / (end - start));
+}
+
+/**
+ * Quem era o falante dominante durante [start, end], segundo a linha do
+ * tempo do Jitsi, e quanto do trecho ele cobre. Null quando ninguém cobre
+ * mais da metade do trecho (sem falante registrado ali, ou empate).
+ */
+export function dominantSpeakerForTurn(
+  start: number,
+  end: number,
+  timeline: DominantSpeakerInterval[],
+): { name: string; coverage: number } | null {
+  const names = [...new Set(timeline.map((interval) => interval.name))];
+  let best: { name: string; coverage: number } | null = null;
+  for (const name of names) {
+    const coverage = dominantSpeakerOverlapFraction(start, end, timeline, name);
+    if (!best || coverage > best.coverage) best = { name, coverage };
+  }
+  if (!best || best.coverage <= 0.5) return null;
+  return best;
+}
+
 /**
  * O áudio de quem gravou e o vídeo do Jitsi começam juntos, mas pode
  * haver até ~2 s de diferença. Testa deslocamentos de -2 s a +2 s e fica
@@ -618,6 +711,8 @@ export interface AttributionInput {
   source: RecordingSource | null;
   /** Trechos com voz de quem gravou (ms, desde o começo da gravação). */
   recorderSegments?: SpeechSegment[];
+  /** Linha do tempo do falante dominante do Jitsi (ms, desde o começo). */
+  dominantSpeakerTimeline?: DominantSpeakerInterval[];
 }
 
 /**
@@ -655,42 +750,75 @@ export function attributeSpeakers(
     };
   }
 
-  // Atividade de voz de quem gravou (áudio do microfone captado em paralelo).
+  // Linha do tempo do Jitsi + atividade de voz de quem gravou (combinadas).
+  // A voz de quem gravou manda quando diz que ele falou (o microfone dele
+  // é prova direta); senão vale quem o Jitsi apontou como dominante no
+  // trecho; com 2 pessoas, o silêncio dele é a outra pessoa por exclusão.
   const segments = input.recorderSegments ?? [];
-  if (segments.length > 0) {
-    const offset = findBestOffsetMs(turns, segments);
-    let alignedMs = 0;
+  const timeline = (input.dominantSpeakerTimeline ?? []).filter(
+    (interval) => interval.end > interval.start && interval.name.trim().length > 0,
+  );
+  if (segments.length > 0 || timeline.length > 0) {
+    const offset = segments.length > 0 ? findBestOffsetMs(turns, segments) : 0;
+    let voiceAlignedMs = 0;
+    let timelineAlignedMs = 0;
     for (const turn of turns) {
-      alignedMs +=
-        speechOverlapFraction(turn.start + offset, turn.end + offset, segments) *
-        Math.max(0, turn.end - turn.start);
+      const duration = Math.max(0, turn.end - turn.start);
+      voiceAlignedMs +=
+        speechOverlapFraction(turn.start + offset, turn.end + offset, segments) * duration;
+      const dominant = dominantSpeakerForTurn(turn.start, turn.end, timeline);
+      if (dominant) timelineAlignedMs += dominant.coverage * duration;
     }
-    if (alignedMs >= 500) {
+    // Só usa a combinação quando ela realmente alinha com a transcrição:
+    // 500 ms de voz alinhada (como antes) ou 500 ms cobertos pela linha
+    // do tempo. Senão, cai no palpite.
+    if (voiceAlignedMs >= 500 || timelineAlignedMs >= 500) {
+      let byVoice = 0;
+      let byTimeline = 0;
       let unresolved = 0;
       const mapped = turns.map((turn) => {
-        const overlap = speechOverlapFraction(
+        const voiceOverlap = speechOverlapFraction(
           turn.start + offset,
           turn.end + offset,
           segments,
         );
-        if (overlap >= 0.4) return { ...turn, speaker: recorderName };
-        if (others.length === 1) return { ...turn, speaker: others[0] };
+        if (voiceOverlap >= 0.4) {
+          byVoice += 1;
+          return { ...turn, speaker: recorderName };
+        }
+        const dominant = dominantSpeakerForTurn(turn.start, turn.end, timeline);
+        if (dominant) {
+          byTimeline += 1;
+          return { ...turn, speaker: dominant.name };
+        }
+        // Exclusão com 2 pessoas: só vale quando há dados de voz de quem
+        // gravou (o silêncio dele é evidência); sem voz nem linha do
+        // tempo, o trecho fica sem nome para atribuir na mão.
+        if (others.length === 1 && segments.length > 0 && voiceOverlap < 0.15) {
+          return { ...turn, speaker: others[0] };
+        }
         unresolved += 1;
         return turn;
       });
+      const usedTimeline = byTimeline > 0;
+      const method: "voz" | "linha-do-tempo" = usedTimeline ? "linha-do-tempo" : "voz";
+      const note = usedTimeline
+        ? byVoice > 0
+          ? `Nomes identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo o Jitsi) e confirmados pela voz de quem gravou${unresolved > 0 ? `; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão` : "."}`
+          : `Nomes identificados pela linha do tempo da chamada (quem estava falando em cada momento, segundo o Jitsi)${unresolved > 0 ? `; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão` : "."}`
+        : unresolved > 0
+          ? `Nomes identificados pela voz de quem gravou; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão.`
+          : others.length === 1
+            ? `Nomes identificados pela voz de quem gravou (quem falou quando ${recorderName} estava em silêncio é ${others[0]}).`
+            : "Nomes identificados pela voz de quem gravou.";
       return {
         ...transcript,
         turns: mapped,
         speakers: deriveSpeakers(mapped),
         autoAttribution: {
-          method: "voz",
+          method,
           needsConfirm: unresolved > 0,
-          note:
-            unresolved > 0
-              ? `Nomes identificados pela voz de quem gravou; ${unresolved} ${unresolved === 1 ? "trecho ficou" : "trechos ficaram"} sem nome — confira e atribua na mão.`
-              : others.length === 1
-                ? `Nomes identificados pela voz de quem gravou (quem falou quando ${recorderName} estava em silêncio é ${others[0]}).`
-                : "Nomes identificados pela voz de quem gravou.",
+          note,
         },
       };
     }
@@ -726,9 +854,9 @@ export function attributeSpeakers(
 }
 
 /**
- * Atribui os nomes usando o áudio paralelo de quem gravou, quando ele
- * existe (e cabe na análise). Sem ele, cai no palpite. Nunca falha: se
- * a leitura do áudio der errado, usa o palpite.
+ * Atribui os nomes usando a linha do tempo do Jitsi e o áudio paralelo de
+ * quem gravou, quando eles existem. Sem eles, cai no palpite. Nunca falha:
+ * se a leitura do áudio der errado, usa a linha do tempo ou o palpite.
  */
 export async function attributeSpeakersWithAudio(
   transcript: CallTranscript,
@@ -737,6 +865,7 @@ export async function attributeSpeakersWithAudio(
     participants: string[];
     source: RecordingSource | null;
     recorderAudioBlob?: Blob;
+    dominantSpeakerTimeline?: DominantSpeakerInterval[];
   },
 ): Promise<CallTranscript> {
   let segments: SpeechSegment[] | undefined;
@@ -753,6 +882,7 @@ export async function attributeSpeakersWithAudio(
     participants: input.participants,
     source: input.source,
     recorderSegments: segments,
+    dominantSpeakerTimeline: input.dominantSpeakerTimeline,
   });
 }
 
