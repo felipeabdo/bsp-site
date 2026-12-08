@@ -10,7 +10,7 @@
  * O convite é uma mensagem de texto comum da conversa (cifrada de ponta a
  * ponta como as outras): o corpo é um JSON `{"kind":"video-call", ...}` que
  * só o aparelho decifra. Ele nunca aparece cru na tela — a lista, a busca,
- * a janelinha e a bolha mostram "📹 Chamada de vídeo" no lugar — e o botão
+ * a janelinha e a bolha mostram "Chamada de vídeo" no lugar — e o botão
  * "Entrar" só fica ativo enquanto o servidor diz que aquela chamada existe
  * (o convite de uma chamada já encerrada mostra "Chamada encerrada").
  *
@@ -21,7 +21,7 @@
  */
 
 /** Rótulo que aparece na lista, na busca e na janelinha no lugar do convite. */
-export const VIDEO_CALL_LABEL = "📹 Chamada de vídeo";
+export const VIDEO_CALL_LABEL = "Chamada de vídeo";
 
 /** A cada quanto tempo quem está na chamada avisa o servidor ("estou aqui"). */
 export const VIDEO_CALL_HEARTBEAT_MS = 30_000;

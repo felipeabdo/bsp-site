@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PhotoPlaceholder } from "@/components/silhouettes";
 import Img from "@/components/Img";
-import { CloseIcon } from "@/components/BspIcons";
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "@/components/BspIcons";
 import { ALBUMS, GALLERY } from "@/lib/gallery";
 
 export default function GalleryClient() {
@@ -89,8 +89,8 @@ export default function GalleryClient() {
               frameClassName="relative grid max-h-full max-w-full place-items-center"
               className="max-h-full max-w-full rounded-3xl object-contain"
             />
-            <button onClick={() => setOpen((open! - 1 + items.length) % items.length)} className="absolute left-0 grid h-12 w-12 place-items-center rounded-full bg-sol text-2xl" aria-label="Anterior">‹</button>
-            <button onClick={() => setOpen((open! + 1) % items.length)} className="absolute right-0 grid h-12 w-12 place-items-center rounded-full bg-sol text-2xl" aria-label="Próxima">›</button>
+            <button onClick={() => setOpen((open! - 1 + items.length) % items.length)} className="absolute left-0 grid h-12 w-12 place-items-center rounded-full bg-sol" aria-label="Anterior"><ChevronLeftIcon className="h-6 w-6" /></button>
+            <button onClick={() => setOpen((open! + 1) % items.length)} className="absolute right-0 grid h-12 w-12 place-items-center rounded-full bg-sol" aria-label="Próxima"><ChevronRightIcon className="h-6 w-6" /></button>
           </div>
           <p className="text-center text-sm text-creme/70">{open! + 1} / {items.length} · imagem temporária</p>
         </div>

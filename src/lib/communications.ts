@@ -41,6 +41,7 @@ import {
 import { INSTRUMENTS, normalizeSongArrangement, type SongArrangement } from "@/lib/music";
 import type { CurrentUser } from "@/lib/auth";
 import { displayName } from "@/lib/member-utils";
+import { parseVideoCallInvite } from "@/lib/chat-video-calls";
 import { isMusicAdmin } from "@/lib/music-admin";
 import {
   bspStickerById,
@@ -1949,7 +1950,10 @@ async function createChatMessageWithNotification(
   // No grupo a notificação diz onde foi ("no grupo X"); na direta, como antes.
   const where = groupName ? ` no grupo “${groupName}”` : " para você";
   const notificationBody =
-    input.encrypted === true
+    parseVideoCallInvite(input.body)
+      ? // Convite de chamada: o corpo é um JSON — a notificação leva o rótulo, nunca o JSON cru.
+        `${senderName} iniciou uma chamada de vídeo${where}.`
+      : input.encrypted === true
       ? // Cifrada: o servidor não sabe o conteúdo — nem a notificação leva.
         `${senderName} enviou uma mensagem${where}.`
       : input.kind === "photo"
@@ -2594,7 +2598,7 @@ export async function completeChatAttachment(
         ? `Figurinha: ${attachment.caption}`
         : "Figurinha"
       : (attachment.caption ??
-        (kind === "photo" ? "📷 Foto" : kind === "video" ? "🎬 Vídeo" : "🎙️ Áudio")));
+        (kind === "photo" ? "Foto" : kind === "video" ? "Vídeo" : "Áudio")));
   const message = await createChatMessageWithNotification(
     attachment.conversationId,
     uploaderId,
@@ -3009,7 +3013,7 @@ async function createArrangementShareMessage(input: {
     })
     .returning({ id: chatArrangementShares.id });
   return createChatMessageWithNotification(input.conversationId, input.senderId, {
-    body: input.note ?? `🎼 Estudo: ${input.title}`,
+    body: input.note ?? `Estudo: ${input.title}`,
     kind: "arrangement",
     arrangementShareId: share.id,
     arrangementTitle: input.title,

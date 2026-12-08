@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Img from "@/components/Img";
-import { ArrowUpRightIcon } from "@/components/BspIcons";
+import { ArrowUpRightIcon, CloseIcon } from "@/components/BspIcons";
 import { GALLERY, HOME_ALBUMS } from "@/lib/gallery";
 import type { HomeAlbum } from "@/lib/gallery";
 
@@ -89,7 +89,7 @@ export default function HomeAlbums() {
                 onClick={() => setSelectedAlbum(null)}
                 aria-label="Fechar álbum"
               >
-                ×
+                <CloseIcon className="h-5 w-5" />
               </button>
             </header>
 

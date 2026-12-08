@@ -1,6 +1,7 @@
 "use client";
 
 import Img from "@/components/Img";
+import { CameraIcon } from "@/components/BspIcons";
 
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -222,7 +223,7 @@ export default function EventQrScanner({ initialEvents }: { initialEvents: Event
           </div>
           <div className="mt-4 overflow-hidden rounded-2xl bg-[#132a31]">
             <video ref={videoRef} className={`${cameraActive ? "block" : "hidden"} aspect-video w-full object-cover`} playsInline muted />
-            {!cameraActive && <div className="flex aspect-video flex-col items-center justify-center gap-3 px-5 text-center text-creme/75"><span className="text-5xl">▦</span><p className="text-sm">A câmera aparecerá aqui quando o leitor for iniciado.</p></div>}
+            {!cameraActive && <div className="flex aspect-video flex-col items-center justify-center gap-3 px-5 text-center text-creme/75"><CameraIcon className="h-12 w-12" /><p className="text-sm">A câmera aparecerá aqui quando o leitor for iniciado.</p></div>}
           </div>
           <div className="mt-4 flex flex-wrap gap-3">
             {!cameraActive ? <button type="button" onClick={() => void startCamera()} disabled={!eventId || busy} className="btn btn-sol">Abrir câmera e ler QR</button> : <button type="button" onClick={stopCamera} className="btn btn-ghost">Desligar câmera</button>}

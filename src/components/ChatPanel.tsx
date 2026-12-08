@@ -7,6 +7,7 @@ import {
   CameraIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   CloseIcon,
   GroupIcon,
@@ -135,6 +136,7 @@ import {
   VIDEO_CALL_HEARTBEAT_MS,
   type ActiveVideoCall,
 } from "@/lib/chat-video-calls";
+import { isMediaLabel, PreviewLabel } from "@/components/ChatPreview";
 import {
   getAccountBackupStatus,
   scheduleAccountBackupUpload,
@@ -2890,7 +2892,7 @@ export default function ChatPanel({
           // ciclo tenta de novo quando o envelope chegar.
           setPreviewTexts((previous) => ({
             ...previous,
-            [conversation.id]: "🔒 Mensagem criptografada",
+            [conversation.id]: "Mensagem criptografada",
           }));
         } else {
           previewForRef.current[conversation.id] = last.id;
@@ -4554,7 +4556,7 @@ export default function ChatPanel({
       }
       setFavorites(setFavoriteKey(key, true).favorites);
       setAttachmentFavKeys((current) => ({ ...current, [message.id]: key }));
-      setPersonalNote("Figurinha favoritada — ela está em ❤️ Favoritas e nas suas figurinhas.");
+      setPersonalNote("Figurinha favoritada — ela está na aba Favoritas e nas suas figurinhas.");
     } catch (error) {
       setSendError(
         error instanceof Error ? error.message : "Não consegui favoritar essa figurinha.",
@@ -5446,14 +5448,19 @@ export default function ChatPanel({
                             )}
                           </span>
                           <span className="block truncate text-xs font-semibold text-tinta/60">
-                            {isGroup
-                              ? `👥 ${conversation.members.length} ${
+                            {isGroup ? (
+                              <>
+                                <GroupIcon className="mr-1 inline h-4 w-4 align-[-2px]" />
+                                {`${conversation.members.length} ${
                                   conversation.members.length === 1 ? "pessoa" : "pessoas"
                                 } · ${conversation.members
                                   .slice(0, 3)
                                   .map((member) => member.displayName.split(" ")[0])
-                                  .join(", ")}${conversation.members.length > 3 ? "…" : ""}`
-                              : person && personSubtitle(person)}
+                                  .join(", ")}${conversation.members.length > 3 ? "…" : ""}`}
+                              </>
+                            ) : (
+                              person && personSubtitle(person)
+                            )}
                           </span>
                           {last ? (
                             <span
@@ -5483,13 +5490,15 @@ export default function ChatPanel({
                                     : isGroup
                                       ? `${senderNameIn(conversation, last.senderId)}: `
                                       : ""}
-                                  {last.kind === "sticker" ? "🔱 " : ""}
-                                  {displayPreviewText(
-                                    last.encrypted
-                                      ? (previewTexts[conversation.id] ??
-                                        "🔒 Mensagem criptografada")
-                                      : last.body,
-                                  )}
+                                  <PreviewLabel
+                                    text={displayPreviewText(
+                                      last.encrypted
+                                        ? (previewTexts[conversation.id] ??
+                                          "Mensagem criptografada")
+                                        : last.body,
+                                    )}
+                                    kind={last.kind}
+                                  />
                                 </>
                               )}
                             </span>
@@ -5569,12 +5578,13 @@ export default function ChatPanel({
                           activeGroup.members.length === 1 ? "pessoa" : "pessoas"
                         }`}
                         {activeConversationId !== null &&
-                          e2eeByConv[activeConversationId] === true &&
-                          " · 🔒 Criptografada"}
+                          e2eeByConv[activeConversationId] === true && (
+                            <> · <LockIcon className="inline h-3.5 w-3.5 align-[-1px]" /> Criptografada</>
+                          )}
                       </span>
                     </span>
-                    <span aria-hidden="true" className="shrink-0 text-lg font-extrabold text-tinta/40">
-                      ›
+                    <span aria-hidden="true" className="shrink-0 text-tinta/40">
+                      <ChevronRightIcon className="h-5 w-5" />
                     </span>
                   </button>
                 ) : (
@@ -5585,8 +5595,9 @@ export default function ChatPanel({
                       <p className="truncate text-xs font-semibold text-tinta/60">
                         {activePerson ? personSubtitle(activePerson) : ""}
                         {activeConversationId !== null &&
-                          e2eeByConv[activeConversationId] === true &&
-                          " · 🔒 Criptografada"}
+                          e2eeByConv[activeConversationId] === true && (
+                            <> · <LockIcon className="inline h-3.5 w-3.5 align-[-1px]" /> Criptografada</>
+                          )}
                       </p>
                     </div>
                   </>
@@ -5815,13 +5826,16 @@ export default function ChatPanel({
                     // de entrar, nunca texto cru na bolha.
                     const callInvite =
                       message.kind === "text" ? parseVideoCallInvite(message.body) : null;
+                    // Legenda: o corpo só vale como legenda quando não é o
+                    // rótulo genérico ("Foto", "Vídeo", "Estudo: …") — vale
+                    // o rótulo antigo com emoji e o novo sem emoji.
                     const caption =
-                      message.kind === "photo" && message.body !== "📷 Foto"
+                      message.kind === "photo" && !isMediaLabel(message.body, "photo")
                         ? message.body
-                        : message.kind === "video" && message.body !== "🎬 Vídeo"
+                        : message.kind === "video" && !isMediaLabel(message.body, "video")
                           ? message.body
                           : message.kind === "arrangement" &&
-                              !message.body.startsWith("🎼 Estudo:")
+                              !isMediaLabel(message.body, "arrangement")
                             ? message.body
                             : null;
                     // URL da mídia: legível vem do servidor; cifrada vem
@@ -6128,7 +6142,7 @@ export default function ChatPanel({
                               !callInvite && (
                                 <p className="whitespace-pre-wrap break-words px-1 text-[0.95rem] leading-snug">
                                   {message.decryptionFailed
-                                    ? "🔒 Mensagem criptografada — buscando a chave nos seus outros aparelhos; ela aparece sozinha por aqui."
+                                    ? (<><LockIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Mensagem criptografada — buscando a chave nos seus outros aparelhos; ela aparece sozinha por aqui.</>)
                                     : threadSearch.trim()
                                       ? highlightSearch(message.body, threadSearch)
                                       : renderMentionedText(message.body, message, mine)}
@@ -6656,14 +6670,14 @@ export default function ChatPanel({
                           </div>
                           <p className="mt-2 text-xs font-semibold text-tinta/55">
                             Tocar numa figurinha envia ela grande na conversa. A
-                            estrela ☆ guarda ela em ❤️ Favoritas, neste aparelho.
+                            estrela guarda ela em Favoritas, neste aparelho.
                           </p>
                         </>
                       )
                     ) : stickerTab === "favoritas" ? (
                       panelFavoriteBsp.length === 0 && panelFavoritePersonal.length === 0 ? (
                         <p className="p-3 text-sm font-semibold text-tinta/65">
-                          Você ainda não favoritou nenhuma figurinha. Toque na ☆
+                          Você ainda não favoritou nenhuma figurinha. Toque na estrela
                           embaixo de uma figurinha recebida na conversa, ou na
                           estrela de uma figurinha do bloco ou das suas, para ela
                           aparecer aqui — só neste aparelho.
@@ -6696,7 +6710,7 @@ export default function ChatPanel({
                                   title="Tirar das favoritas"
                                   className="absolute -left-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold"
                                 >
-                                  <span className="text-sol-600">★</span>
+                                  <StarIcon filled className="h-3.5 w-3.5 text-sol-600" />
                                 </button>
                               </div>
                             ))}
@@ -6718,7 +6732,7 @@ export default function ChatPanel({
                                     draggable={false}
                                   />
                                   <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
-                                    {sticker.animated ? "▶ " : ""}
+                                    {sticker.animated ? <PlayIcon className="mr-0.5 inline h-3 w-3 align-[-1px]" /> : null}
                                     {sticker.name}
                                   </span>
                                 </button>
@@ -6729,13 +6743,13 @@ export default function ChatPanel({
                                   title="Tirar das favoritas"
                                   className="absolute -left-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#0E2E3E]/20 bg-white text-xs font-extrabold"
                                 >
-                                  <span className="text-sol-600">★</span>
+                                  <StarIcon filled className="h-3.5 w-3.5 text-sol-600" />
                                 </button>
                               </div>
                             ))}
                           </div>
                           <p className="mt-2 text-xs font-semibold text-tinta/55">
-                            Tocar envia de novo. A estrela ★ tira daqui, sem apagar
+                            Tocar envia de novo. A estrela tira daqui, sem apagar
                             a figurinha da biblioteca.
                           </p>
                         </>
@@ -6877,7 +6891,7 @@ export default function ChatPanel({
                                   draggable={false}
                                 />
                                 <span className="w-full truncate text-center text-[0.65rem] font-bold leading-tight text-tinta/65">
-                                  {sticker.animated ? "▶ " : ""}
+                                  {sticker.animated ? <PlayIcon className="mr-0.5 inline h-3 w-3 align-[-1px]" /> : null}
                                   {sticker.name}
                                 </span>
                               </button>
@@ -6934,8 +6948,8 @@ export default function ChatPanel({
                           ))}
                         </div>
                         <p className="mt-2 text-xs font-semibold text-tinta/55">
-                          Tocar envia de novo, sem reimportar. A estrela ☆ guarda
-                          em ❤️ Favoritas. Apagar tira só deste aparelho — o que já
+                          Tocar envia de novo, sem reimportar. A estrela guarda
+                          em Favoritas. Apagar tira só deste aparelho — o que já
                           foi enviado continua na conversa.
                         </p>
                       </>

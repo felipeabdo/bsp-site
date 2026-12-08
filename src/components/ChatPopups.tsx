@@ -49,7 +49,9 @@ import {
 } from "@/lib/chat-local-store";
 import { bspStickerById } from "@/lib/stickers";
 // Chamada de vídeo: o convite é um JSON no corpo da mensagem — a janelinha
-// mostra o rótulo ("📹 Chamada de vídeo") no lugar, nunca o JSON cru.
+// mostra o rótulo ("Chamada de vídeo") no lugar, nunca o JSON cru.
+import { ChevronDownIcon, PlayIcon } from "@/components/BspIcons";
+import { previewIconKind, PreviewLabel } from "@/components/ChatPreview";
 import { displayPreviewText } from "@/lib/chat-video-calls";
 
 const POLL_MS = 5000;
@@ -183,17 +185,17 @@ function subtitleOf(conv: PopupConversation): string {
 function labelFor(view: PopupMessage): string {
   switch (view.kind) {
     case "photo":
-      return "📷 Foto";
+      return "Foto";
     case "video":
-      return "🎬 Vídeo";
+      return "Vídeo";
     case "audio":
-      return "🎙️ Mensagem de áudio";
+      return "Mensagem de áudio";
     case "sticker": {
       const sticker = bspStickerById(view.stickerId ?? "");
-      return sticker ? `🔱 ${sticker.name}` : "🔱 Figurinha";
+      return sticker ? sticker.name : "Figurinha";
     }
     case "arrangement":
-      return view.arrangement ? `🎼 ${view.arrangement.title}` : "🎼 Estudo";
+      return view.arrangement ? `Estudo: ${view.arrangement.title}` : "Estudo";
     default:
       return view.body;
   }
@@ -267,14 +269,14 @@ export default function ChatPopups() {
         if (!view.encrypted || !isCiphertextPayload(view.body)) {
           return { ...view, text: displayPreviewText(view.body) };
         }
-        if (!key) return { ...view, text: "🔒 Mensagem criptografada" };
+        if (!key) return { ...view, text: "Mensagem criptografada" };
         try {
           return { ...view, text: displayPreviewText(await decryptText(key, view.body)) };
         } catch {
-          return { ...view, text: "🔒 Mensagem criptografada" };
+          return { ...view, text: "Mensagem criptografada" };
         }
       }
-      // Mídia: o corpo é o rótulo ("📷 Foto") ou a legenda cifrada.
+      // Mídia: o corpo é o rótulo ("Foto") ou a legenda cifrada.
       if (view.encrypted && isCiphertextPayload(view.body) && key) {
         try {
           const caption = await decryptText(key, view.body);
@@ -738,9 +740,9 @@ export default function ChatPopups() {
                     type="button"
                     onClick={() => toggleMinimized(conv.id)}
                     aria-label={`Minimizar conversa com ${name}`}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-lg font-extrabold leading-none text-creme/90 transition hover:bg-creme/15"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-creme/90 transition hover:bg-creme/15"
                   >
-                    ▾
+                    <ChevronDownIcon className="h-5 w-5" />
                   </button>
                   <button
                     type="button"
@@ -809,14 +811,18 @@ export default function ChatPopups() {
                                   playsInline
                                 />
                                 <span className="absolute inset-0 flex items-center justify-center">
-                                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-sm text-white">
-                                    ▶
+                                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white">
+                                    <PlayIcon className="h-4 w-4" />
                                   </span>
                                 </span>
                               </span>
                             ) : null}
                             <p className="whitespace-pre-wrap break-words text-[0.9rem] font-semibold leading-snug">
-                              {renderPopupText(message, conv, mine)}
+                              {previewIconKind(message.text, message.kind) ? (
+                                <PreviewLabel text={message.text} kind={message.kind} />
+                              ) : (
+                                renderPopupText(message, conv, mine)
+                              )}
                             </p>
                             <p
                               className={`mt-0.5 text-right text-[0.65rem] font-semibold ${

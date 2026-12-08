@@ -2388,14 +2388,18 @@ textarea.input {
   .step-pad-count { font-size: 0.85rem; }
   .step-pad-subdivision { font-size: 0.65rem; }
   /* Reco-reco: arrasto que cruza a linha (passos 4/8/12 → 5/9/13)
-     continua óbvio com seta de quebra nos dois pads. */
+     continua óbvio com a seta de quebra no pad do arrasto e a palavra
+     "continua" no pad seguinte. */
   .step-pad-drag-wrap::after {
-    content: "⤵";
+    content: "";
     position: absolute; right: 0.3rem; bottom: 0.15rem;
-    font-size: 0.95rem; font-weight: 900; line-height: 1;
+    width: 0.95rem; height: 0.95rem;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 4v7a5 5 0 0 1-5 5H6'/%3E%3Cpath d='M10 13 6 17l4 4'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 4v7a5 5 0 0 1-5 5H6'/%3E%3Cpath d='M10 13 6 17l4 4'/%3E%3C/svg%3E") center / contain no-repeat;
   }
   .step-pad-continuation-wrap::before {
-    content: "⤴ continua";
+    content: "continua";
     position: absolute; left: 0.3rem; top: 0.15rem;
     font-size: 0.55rem; font-weight: 900; line-height: 1; letter-spacing: 0.02em;
   }

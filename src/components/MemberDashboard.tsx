@@ -7,6 +7,7 @@ import { IDCardFront } from "@/components/IDCard";
 import PrivateAssignments from "@/components/PrivateAssignments";
 import MemberDirectory from "@/components/MemberDirectory";
 import { displayName, fullName } from "@/lib/member-utils";
+import { ArrowRightIcon } from "@/components/BspIcons";
 import type { PublicMember } from "@/lib/members";
 
 type MemberProfile = PublicMember & {
@@ -348,7 +349,7 @@ export default function MemberDashboard({
             <h2 id="study-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Estudo & repertório</h2>
             <p className="mt-2 max-w-2xl text-sm text-tinta/65">Áudios-guia e exercícios que o Mestre enviou para o seu ID, organizados para você estudar no seu tempo.</p>
           </div>
-          <Link href="/inspiracoes#instrumentos" className="font-extrabold text-sol-600 underline underline-offset-4">Ouvir os naipes e instrumentos →</Link>
+          <Link href="/inspiracoes#instrumentos" className="font-extrabold text-sol-600 underline underline-offset-4">Ouvir os naipes e instrumentos <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></Link>
         </div>
         <PrivateAssignments />
       </section>

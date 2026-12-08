@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRightIcon } from "@/components/BspIcons";
+import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, MusicNoteIcon } from "@/components/BspIcons";
 
 type CalendarEvent = {
   id: number;
@@ -107,8 +107,8 @@ export default function HomeCalendar({ today, events }: HomeCalendarProps) {
             <p className="home-calendar__month-hint">Selecione uma data para consultar a programação publicada</p>
           </div>
           <div className="home-calendar__navigation">
-            <button type="button" onClick={() => changeMonth(-1)} aria-label="Mês anterior">‹</button>
-            <button type="button" onClick={() => changeMonth(1)} aria-label="Próximo mês">›</button>
+            <button type="button" onClick={() => changeMonth(-1)} aria-label="Mês anterior"><ChevronLeftIcon className="h-5 w-5" /></button>
+            <button type="button" onClick={() => changeMonth(1)} aria-label="Próximo mês"><ChevronRightIcon className="h-5 w-5" /></button>
           </div>
         </div>
 
@@ -172,7 +172,7 @@ export default function HomeCalendar({ today, events }: HomeCalendarProps) {
           </div>
         ) : (
           <div className="home-calendar__empty-state">
-            <span aria-hidden="true">♫</span>
+            <span aria-hidden="true"><MusicNoteIcon className="h-8 w-8" /></span>
             <p>{events.length ? "Nenhum compromisso publicado para esta data." : "A próxima programação será anunciada por aqui. A agenda é atualizada pela equipe do bloco."}</p>
           </div>
         )}

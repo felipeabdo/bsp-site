@@ -170,6 +170,23 @@ export function ChevronDownIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Setas de navegação (mês anterior/próximo, galeria, abrir grupo). */
+export function ChevronLeftIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className} strokeWidth={2.6}>
+      <path d="M14.5 6l-6 6 6 6" />
+    </Base>
+  );
+}
+
+export function ChevronRightIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className} strokeWidth={2.6}>
+      <path d="M9.5 6l6 6-6 6" />
+    </Base>
+  );
+}
+
 /** Seta para a direita, no mesmo desenho da seta de voltar (BackArrow)
  *  espelhada: ponta larga em losango, corpo reto. Usada nos botões e
  *  links "Conhecer… →", "Continuar →" etc. */
@@ -362,6 +379,17 @@ export function RefreshIcon({ className = "" }: IconProps) {
 }
 
 /** Nota musical (estudo / arranjo): colcheia com a cabeça laranja. */
+/** Ligadura: o arco que liga duas notas, no mesmo traço da pauta.
+ *  Sem detalhe laranja de propósito: em 16 px o arco sozinho já se
+ *  lê, como no desenho de grupo. */
+export function TieIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M3.5 15.5C7 8.5 17 8.5 20.5 15.5" />
+    </Base>
+  );
+}
+
 export function MusicNoteIcon({ className = "" }: IconProps) {
   return (
     <Base className={className}>

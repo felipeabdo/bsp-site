@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import PageHero from "@/components/PageHero";
-import { ArrowRightIcon } from "@/components/BspIcons";
+import { ArrowRightIcon, PlayIcon } from "@/components/BspIcons";
 import GalleryClient from "@/components/GalleryClient";
 import { EventList, MiniCalendar, PastEventList } from "@/components/Calendar";
 import Img from "@/components/Img";
@@ -52,7 +52,7 @@ export default async function GaleriaPage() {
                 <div className="relative aspect-video overflow-hidden">
                   <Img src={v.poster} alt={v.title} frameClassName="relative block h-full w-full overflow-hidden" className="h-full w-full object-cover transition duration-700 group-hover:scale-110" />
                   <span className="absolute inset-0 grid place-items-center bg-tinta/30">
-                    <span className="grid h-16 w-16 place-items-center rounded-full bg-sol pl-1 text-2xl text-creme shadow-xl transition group-hover:scale-110 animate-pulse-ring">▶</span>
+                    <span className="grid h-16 w-16 place-items-center rounded-full bg-sol text-creme shadow-xl transition group-hover:scale-110 animate-pulse-ring"><PlayIcon className="h-7 w-7" /></span>
                   </span>
                 </div>
                 <div className="p-6">

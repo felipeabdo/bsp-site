@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore, type MouseEvent } from "react";
 import type { InstrumentComposition, NoteTechnique } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
+import { CloseIcon, TieIcon } from "@/components/BspIcons";
 
 type Clef = "treble" | "bass";
 type Props = {
@@ -228,10 +229,10 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     <div className="step-grid-16 mt-2">
       {notes.map((note, index) => <div key={index} className={`min-w-0 rounded-lg p-1.5 text-center ${selectedStep === index ? "bg-lago/10 ring-1 ring-lago/40" : "bg-areia"} ${currentStep === index ? "ring-2 ring-sol" : ""}`}>
         <span className="block text-[10px] font-bold text-tinta/45">{index + 1}</span>
-        {note && <button type="button" aria-label={`Apagar nota do passo ${index + 1}`} title="Apagar nota" onClick={() => onNote(index, "")} className="float-right -mt-4 px-1 text-xs font-bold text-sol-700 underline sm:hidden">×</button>}
+        {note && <button type="button" aria-label={`Apagar nota do passo ${index + 1}`} title="Apagar nota" onClick={() => onNote(index, "")} className="float-right -mt-4 px-1 text-xs font-bold text-sol-700 sm:hidden"><CloseIcon className="h-4 w-4" /></button>}
         <button type="button" onClick={() => onSelectStep?.(index)} aria-label={`Selecionar passo ${index + 1}${note ? `, nota ${note}` : ", sem nota"}`} aria-pressed={selectedStep === index} className="block min-h-10 w-full truncate text-sm font-bold text-lago sm:min-h-5 sm:text-xs">{note || "—"}</button>
         <div className="mt-1 hidden items-center justify-center gap-1 sm:flex">
-          {note && <button type="button" aria-label={`Apagar nota do passo ${index + 1}`} title="Apagar nota" onClick={() => onNote(index, "")} className="text-[10px] font-bold text-sol-700 underline">×</button>}
+          {note && <button type="button" aria-label={`Apagar nota do passo ${index + 1}`} title="Apagar nota" onClick={() => onNote(index, "")} className="text-[10px] font-bold text-sol-700"><CloseIcon className="h-3.5 w-3.5" /></button>}
           {note && <select aria-label={`Técnica da nota ${index + 1}`} title={techniqueOptions.find((option) => option.value === techniques[index])?.hint} className="max-w-full rounded-full border border-tinta/15 bg-white px-1 py-0.5 text-[9px]" value={techniques[index] ?? "none"} onChange={(event) => onTechnique(index, event.target.value as InstrumentComposition["techniques"][number])}>{techniqueOptions.map((option) => <option key={option.value} value={option.value}>{option.symbol ? `${option.symbol} ` : ""}{option.label}</option>)}</select>}
         </div>
       </div>)}
@@ -282,7 +283,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
             {techniqueOptions.map((option) => <option key={option.value} value={option.value}>{option.symbol ? `${option.symbol} ` : ""}{option.label}</option>)}
           </select>
         </label>
-        <button type="button" aria-pressed={Boolean(composition[tieKey][step])} onClick={() => onChange(tieKey, step, !composition[tieKey][step])} className={`btn !px-3 !py-1.5 text-xs ${composition[tieKey][step] ? "btn-sol" : "btn-creme"}`} title="Liga esta nota à mesma nota no passo seguinte, sem novo ataque">⌒ Ligadura</button>
+        <button type="button" aria-pressed={Boolean(composition[tieKey][step])} onClick={() => onChange(tieKey, step, !composition[tieKey][step])} className={`btn !px-3 !py-1.5 text-xs ${composition[tieKey][step] ? "btn-sol" : "btn-creme"}`} title="Liga esta nota à mesma nota no passo seguinte, sem novo ataque"><TieIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Ligadura</button>
         <span className="text-[11px] text-tinta/55">Sem nota no passo, ele é uma pausa.<span className="hidden sm:inline"> A técnica fica no seletor sob cada nota.</span></span>
       </div>
     </div>

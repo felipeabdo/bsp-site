@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { InstrumentComposition, Voice } from "@/lib/music";
 import { playRealNotesPreview } from "@/lib/music-preview";
+import { PlayIcon } from "@/components/BspIcons";
 import {
   KEY_SIGNATURES,
   buildChordSymbol,
@@ -407,7 +408,7 @@ export default function ChordBuilder({
           </p>
           <p className="text-[11px] text-tinta/50">{VOICINGS.find((item) => item.value === voicingStyle)?.hint}</p>
           <div className="mt-3 grid gap-2">
-            <button type="button" className="btn btn-creme" onClick={previewChord} disabled={!symbolValid} aria-label={`Ouvir o acorde ${symbol}`}>▶ Ouvir acorde</button>
+            <button type="button" className="btn btn-creme" onClick={previewChord} disabled={!symbolValid} aria-label={`Ouvir o acorde ${symbol}`}><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Ouvir acorde</button>
             <button
               type="button"
               className="btn btn-sol"

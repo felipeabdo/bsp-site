@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
-import { RefreshIcon } from "@/components/BspIcons";
+import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
 import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, guiraSampleOnsetSeconds, guiraSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
@@ -549,7 +549,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
           <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div><span className="chip bg-sol text-creme">Sons & Inspirações</span><h3 className="font-display mt-3 text-3xl sm:text-4xl">Sinta a pressão da bateria</h3><p className="mt-2 max-w-xl text-sm text-creme/80">Uma demonstração interativa dos naipes que dão o pulso e o brilho do Santo Pecado.</p></div>
             <div className="flex shrink-0 flex-wrap gap-2">
-              <button type="button" onClick={all} className="btn btn-sol">{running ? "▶ Tocar novamente" : "▶ Ouvir a bateria"}</button>
+              <button type="button" onClick={all} className="btn btn-sol">{running ? (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Tocar novamente</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Ouvir a bateria</>)}</button>
               <button type="button" onClick={stop} className="btn btn-creme" disabled={!running}>Parar</button>
             </div>
           </div>
@@ -560,7 +560,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
           <Spiral className={`absolute -right-24 -top-24 h-80 w-80 text-sol-600 ${running ? "animate-spin-slow" : ""}`} stroke={7} />
           <div className="relative grid items-center gap-8 lg:grid-cols-[1.2fr_1fr]">
             <div><span className="chip bg-sol text-creme">Estúdio BSP · simulação em samba-reggae</span><h3 className="font-display mt-4 text-4xl sm:text-5xl">Monte a bateria e aperte o play</h3><p className="mt-3 max-w-xl text-creme/85">Cada instrumento pode combinar vários tipos de som, gravações reais e timbres sintéticos. Guitarra, baixo e metais também podem receber linhas melódicas e acordes: quando há uma gravação real publicada para o naipe, ela é transposta nota a nota; sem gravação, a melodia usa o timbre sintético. A voz não tem sample real — é só ao vivo.</p></div>
-            <div className="space-y-5 rounded-3xl bg-creme/10 p-5"><div className="flex flex-wrap gap-3"><button onClick={all} className="btn btn-sol">▶ Banda completa</button><button onClick={stop} className="btn btn-creme" disabled={!running}>■ Parar</button></div><label className="block"><span className="flex justify-between text-sm font-semibold"><span>Andamento</span><span>{bpm} BPM</span></span><input type="range" min={40} max={220} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} className="mt-2 w-full accent-[#F9834E]" /></label><div className="flex gap-1.5" aria-hidden="true">{Array.from({ length: 16 }).map((_, index) => <span key={index} className={`h-3 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[2] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />)}</div></div>
+            <div className="space-y-5 rounded-3xl bg-creme/10 p-5"><div className="flex flex-wrap gap-3"><button onClick={all} className="btn btn-sol"><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Banda completa</button><button onClick={stop} className="btn btn-creme" disabled={!running}><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</button></div><label className="block"><span className="flex justify-between text-sm font-semibold"><span>Andamento</span><span>{bpm} BPM</span></span><input type="range" min={40} max={220} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} className="mt-2 w-full accent-[#F9834E]" /></label><div className="flex gap-1.5" aria-hidden="true">{Array.from({ length: 16 }).map((_, index) => <span key={index} className={`h-3 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[2] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />)}</div></div>
           </div>
         </div>
       )}
@@ -610,22 +610,23 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                   <div className="public-pattern-grid w-full min-w-0">{slot.pattern.map((value, index) => <span key={index} className={`h-2.5 rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10"}`} />)}</div>
                 </div>
               ))}
-              {config?.composition.notes.some(Boolean) && <p className="pt-1 text-xs font-semibold opacity-90">♫ Melodia: {config.composition.notes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.notes.filter(Boolean).length > 4 ? " …" : ""}</p>}
-              {config?.composition.bassNotes.some(Boolean) && <p className="text-xs font-semibold opacity-90">♫ Linha grave: {config.composition.bassNotes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.bassNotes.filter(Boolean).length > 4 ? " …" : ""}</p>}
+              {config?.composition.notes.some(Boolean) && <p className="pt-1 text-xs font-semibold opacity-90"><MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Melodia: {config.composition.notes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.notes.filter(Boolean).length > 4 ? " …" : ""}</p>}
+              {config?.composition.bassNotes.some(Boolean) && <p className="text-xs font-semibold opacity-90"><MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Linha grave: {config.composition.bassNotes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.bassNotes.filter(Boolean).length > 4 ? " …" : ""}</p>}
               {config?.composition.chords.some(Boolean) && <p className="text-xs font-semibold opacity-90">Acordes: {config.composition.chords.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.chords.filter(Boolean).length > 4 ? " …" : ""}</p>}
-              {config?.composition.guitarBase.some((step) => step > 0) && <p className="text-xs font-semibold opacity-90">↗ Batida base de acompanhamento publicada</p>}
+              {config?.composition.guitarBase.some((step) => step > 0) && <p className="text-xs font-semibold opacity-90"><ArrowUpRightIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Batida base de acompanhamento publicada</p>}
               {(inst.id === "baixo" || inst.id === "guitarra" || inst.id === "metais") && (
                 <p className="pt-1 text-xs font-semibold opacity-90">
+                  <MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
                   {(config?.soundSlots ?? []).some((slot) => slot.source === "sample" && typeof slot.sampleRootMidi === "number")
-                    ? "♫ Melodia e acordes com gravação real, transposta por nota"
-                    : "♫ Melodia e acordes em timbre sintético (sem gravação real publicada)"}
+                    ? "Melodia e acordes com gravação real, transposta por nota"
+                    : "Melodia e acordes em timbre sintético (sem gravação real publicada)"}
                 </p>
               )}
               {inst.id === "voz" && <p className="pt-1 text-xs font-semibold opacity-90">Voz sem sample real: só ao vivo (a pauta, se houver, é referência sintética)</p>}
             </div>
           )}
           <button onClick={onToggle} className={`btn relative mt-4 ${on ? "btn-creme" : dark ? "btn-creme" : "btn-sol"}`} aria-pressed={on}>
-            {on ? "■ Parar" : compact ? "▶ Ouvir este naipe" : "▶ Ouvir no samba-reggae"}
+            {on ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : compact ? (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Ouvir este naipe</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Ouvir no samba-reggae</>)}
           </button>
         </>
       ) : (
