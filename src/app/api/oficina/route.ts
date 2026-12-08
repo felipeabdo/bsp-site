@@ -1,8 +1,12 @@
 import { db } from "@/db";
 import { oficinaSignups } from "@/db/schema";
 import { isEmail, json, readBody, str } from "@/lib/api";
+import { clientIp, rateLimitResponse, takeRateLimitSlot } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
+  // Inscrições em massa: 10 envios por IP a cada hora.
+  const retryAfter = takeRateLimitSlot(`oficina:${clientIp(req)}`, 10, 60 * 60_000);
+  if (retryAfter !== null) return rateLimitResponse(retryAfter);
   const b = await readBody(req);
   const name = str(b.name, 120);
   const email = str(b.email, 160)?.toLowerCase();

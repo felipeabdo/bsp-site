@@ -1,3 +1,40 @@
+/** Larguras do srcset responsivo das fotos do Pexels. */
+export const GALLERY_SRCSET_WIDTHS = [400, 800, 1200, 1600];
+
+/**
+ * srcset responsivo para uma foto do Pexels: o `w=` sozinho escala
+ * proporcionalmente (sem cortar), então a altura fixa original é
+ * descartada. Fora do Pexels, devolve undefined (o `src` vale sozinho).
+ */
+export function pexelsSrcSet(src: string, widths: number[] = GALLERY_SRCSET_WIDTHS): string | undefined {
+  try {
+    const url = new URL(src);
+    if (!url.hostname.endsWith("pexels.com")) return undefined;
+    url.searchParams.delete("h");
+    return widths
+      .map((w) => {
+        url.searchParams.set("w", String(w));
+        return `${url.toString()} ${w}w`;
+      })
+      .join(", ");
+  } catch {
+    return undefined;
+  }
+}
+
+/** URL da foto do Pexels numa largura menor (padrão 1200 px, em vez dos 1800 fixos). */
+export function pexelsSrc(src: string, width = 1200): string {
+  try {
+    const url = new URL(src);
+    if (!url.hostname.endsWith("pexels.com")) return src;
+    url.searchParams.delete("h");
+    url.searchParams.set("w", String(width));
+    return url.toString();
+  } catch {
+    return src;
+  }
+}
+
 export type GalleryItem = {
   src: string;
   title: string;

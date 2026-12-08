@@ -8,5 +8,7 @@ coverage/
 .DS_Store
 .backups/
 .patch-backups/
+.backup-*/
+backup-*/
 src-backup-*/
 tsconfig.tsbuildinfo

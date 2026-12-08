@@ -6,9 +6,44 @@ const nextConfig: NextConfig = {
   // conteudo estavel por versao ganham 1 ano imutavel; imagens de marca
   // e figurinhas, 1 dia + revalidacao em segundo plano.
   async headers() {
+    // Segurança (todo o site): sem estes, o publicado não enviava nenhum
+    // header de segurança. O CSP é permissivo onde o site precisa
+    // (scripts inline do tema/Next, Jitsi no fairmeeting.net, Google
+    // Identity Services, Pexels/Giphy/Freesound) e restritivo no resto;
+    // a Permissions-Policy libera câmera/microfone só para o próprio site
+    // e para o Jitsi — sem isso a chamada de vídeo não teria mídia.
+    const security = [
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "X-Frame-Options", value: "SAMEORIGIN" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      {
+        key: "Permissions-Policy",
+        value:
+          'camera=(self "https://fairmeeting.net"), microphone=(self "https://fairmeeting.net"), geolocation=(), payment=()',
+      },
+      {
+        key: "Content-Security-Policy",
+        value: [
+          "default-src 'self'",
+          "script-src 'self' 'unsafe-inline' https://fairmeeting.net https://accounts.google.com",
+          "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' data: blob: https://images.pexels.com https://*.giphy.com https://cdn.freesound.org",
+          "media-src 'self' blob: data: https://cdn.freesound.org",
+          "font-src 'self'",
+          "connect-src 'self' https://api.giphy.com https://www.googleapis.com https://accounts.google.com https://fairmeeting.net wss://fairmeeting.net https://cdn.freesound.org https://storage.googleapis.com https://api.groq.com https://api.assemblyai.com",
+          "frame-src 'self' https://fairmeeting.net",
+          "worker-src 'self' blob:",
+          "object-src 'none'",
+          "base-uri 'self'",
+          "form-action 'self'",
+          "frame-ancestors 'self'",
+        ].join("; "),
+      },
+    ];
     const immutable = [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }];
     const brand = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }];
     return [
+      { source: "/:path*", headers: security },
       { source: "/mediapipe-wasm/:path*", headers: immutable },
       { source: "/models/:path*", headers: immutable },
       { source: "/audio/:path*", headers: immutable },

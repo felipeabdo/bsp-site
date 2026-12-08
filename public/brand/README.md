@@ -12,7 +12,7 @@ Paleta oficial:
 
 Elementos vetoriais incluídos: símbolo do tridente com halo e asas, asas isoladas, assinaturas vertical e horizontal, monograma BSP, espiral unitária, espiral ampla de fundo e faixa de espirais, lema “Eu curto bloco de rua!”, selo em escudo, emblema circular, selo em estrela e assinatura oval.
 
-Os arquivos `photos/` e `products/` contêm imagens incorporadas ao PDF, extraídas sem redesenho ou tratamento. A máscara alfa separada da caixa de guerra está em `products/caixa-de-guerra-alpha.png`.
+Os arquivos `photos/` contêm imagens incorporadas ao PDF, extraídas sem redesenho ou tratamento. A pasta `products/` (imagens de produtos extraídas do mesmo PDF, sem uso no site) foi removida na auditoria de 2026-12-08; cópia em `.backup-auditoria-20261208/`.
 
 ## Tipografia
 

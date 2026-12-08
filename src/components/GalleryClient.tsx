@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PhotoPlaceholder } from "@/components/silhouettes";
 import Img from "@/components/Img";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "@/components/BspIcons";
-import { ALBUMS, GALLERY } from "@/lib/gallery";
+import { ALBUMS, GALLERY, pexelsSrc, pexelsSrcSet } from "@/lib/gallery";
 
 export default function GalleryClient() {
   const [album, setAlbum] = useState<(typeof ALBUMS)[number]>("Todos");
@@ -62,7 +62,9 @@ export default function GalleryClient() {
               className="group relative mb-4 block w-full break-inside-avoid overflow-hidden rounded-3xl bg-lago text-left"
             >
               <Img
-                src={g.src}
+                src={pexelsSrc(g.src)}
+                srcSet={pexelsSrcSet(g.src)}
+                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                 alt={g.alt}
                 frameClassName={`relative block w-full overflow-hidden ${g.ratio === "tall" ? "aspect-[3/4]" : "aspect-[4/3]"}`}
                 className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
@@ -84,7 +86,9 @@ export default function GalleryClient() {
           </div>
           <div className="relative flex min-h-0 flex-1 items-center justify-center py-4">
             <Img
-              src={current.src}
+              src={pexelsSrc(current.src, 1600)}
+              srcSet={pexelsSrcSet(current.src)}
+              sizes="100vw"
               alt={current.alt}
               frameClassName="relative grid max-h-full max-w-full place-items-center"
               className="max-h-full max-w-full rounded-3xl object-contain"

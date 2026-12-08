@@ -4,7 +4,11 @@ import Sampler from "@/components/Sampler";
 import { Spiral } from "@/components/art";
 import { INSPIRATIONS } from "@/lib/music";
 
-export const metadata: Metadata = { title: "Sons & Inspirações" };
+export const metadata: Metadata = {
+  title: "Sons & Inspirações",
+  description: "Sons e inspirações do Bloco Santo Pecado: os ritmos, os artistas e as referências do samba-reggae e do axé.",
+  alternates: { canonical: "/inspiracoes" },
+};
 
 export default function InspiracoesPage() {
   return (

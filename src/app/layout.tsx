@@ -8,12 +8,38 @@ import ChatPopups from "@/components/ChatPopups";
 import VideoCallHost from "@/components/VideoCallHost";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://bsp-site-delta.vercel.app"),
   title: {
     default: "Bloco Santo Pecado · Eu curto bloco de rua!",
     template: "%s · Bloco Santo Pecado",
   },
   description:
     "Bloco Santo Pecado de Brasília: samba-reggae nas ruas desde 2013. Conheça a história, os integrantes, a Oficina BSP e os próximos eventos.",
+  alternates: { canonical: "/" },
+  openGraph: {
+    type: "website",
+    locale: "pt_BR",
+    url: "https://bsp-site-delta.vercel.app",
+    siteName: "Bloco Santo Pecado",
+    title: "Bloco Santo Pecado · Eu curto bloco de rua!",
+    description:
+      "Bloco Santo Pecado de Brasília: samba-reggae nas ruas desde 2013. Conheça a história, os integrantes, a Oficina BSP e os próximos eventos.",
+    images: [
+      {
+        url: "/brand/photos/carnival-crowd.jpg",
+        width: 940,
+        height: 788,
+        alt: "Multidão no carnaval de rua em Brasília",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Bloco Santo Pecado · Eu curto bloco de rua!",
+    description:
+      "Bloco Santo Pecado de Brasília: samba-reggae nas ruas desde 2013. Conheça a história, os integrantes, a Oficina BSP e os próximos eventos.",
+    images: ["/brand/photos/carnival-crowd.jpg"],
+  },
 };
 
 export const viewport: Viewport = {
@@ -55,6 +81,23 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           type="font/woff2"
           crossOrigin="anonymous"
         />
+        {/* Dados estruturados: a organização por trás do site. */}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@type": "Organization",
+              name: "Bloco Santo Pecado",
+              alternateName: "BSP",
+              url: "https://bsp-site-delta.vercel.app",
+              description: "Bloco de samba-reggae de Brasília, nas ruas desde 2013.",
+              foundingDate: "2013-01-15",
+              location: { "@type": "Place", name: "Brasília, DF, Brasil" },
+              sameAs: ["https://www.instagram.com/blocosantopecado/"],
+            }),
+          }}
+        />
         {/* Tema antes da primeira pintura: sem escolha salva, segue o sistema;
             sem isso a página piscaria o tema errado ao recarregar. */}
         <script
@@ -64,8 +107,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
       </head>
       <body>
+        <a href="#conteudo" className="skip-link">
+          Pular para o conteúdo
+        </a>
         <Suspense fallback={<HeaderSkeleton />}><HeaderSlot /></Suspense>
-        <main>{children}</main>
+        <main id="conteudo">{children}</main>
         <Suspense fallback={null}><FooterSlot /></Suspense>
         <ChatPopups />
         <VideoCallHost />

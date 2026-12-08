@@ -4,7 +4,11 @@ import AuthShell from "@/components/AuthShell";
 import { LoginForm } from "@/components/AuthForms";
 import { getCurrentUser } from "@/lib/auth";
 
-export const metadata: Metadata = { title: "Entrar" };
+export const metadata: Metadata = {
+  title: "Entrar",
+  description: "Entrar na área do integrante do Bloco Santo Pecado: acesse sua carteirinha, suas conversas e suas configurações.",
+  alternates: { canonical: "/entrar" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function EntrarPage() {

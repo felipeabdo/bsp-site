@@ -5,7 +5,11 @@ import { ContactForm } from "@/components/Forms";
 import { Spiral } from "@/components/art";
 import { SITE } from "@/lib/site";
 
-export const metadata: Metadata = { title: "Contato" };
+export const metadata: Metadata = {
+  title: "Contato",
+  description: "Fale com o Bloco Santo Pecado: contrate o bloco para eventos, tire dúvidas ou envie fotos e registros.",
+  alternates: { canonical: "/contato" },
+};
 
 export default async function ContatoPage({ searchParams }: { searchParams: Promise<{ assunto?: string }> }) {
   const params = await searchParams;

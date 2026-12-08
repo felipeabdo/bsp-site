@@ -32,7 +32,7 @@ export default function Footer() {
         </div>
 
         <nav aria-label="Rodapé">
-          <h2 className="font-display text-2xl text-creme">Navegue</h2>
+          <p className="font-display text-2xl text-creme">Navegue</p>
           <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 md:grid-cols-1">
             {NAV.map((n) => (
               <li key={n.href}>
@@ -50,7 +50,7 @@ export default function Footer() {
         </nav>
 
         <div>
-          <h2 className="font-display text-2xl text-creme">Fale com a gente</h2>
+          <p className="font-display text-2xl text-creme">Fale com a gente</p>
           <ul className="mt-4 space-y-3 text-creme">
             <li>
               <a href={SITE.instagramUrl} target="_blank" rel="noreferrer" className="font-medium hover:text-sol">

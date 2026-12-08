@@ -8,7 +8,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Leitor de carteirinhas" };
+export const metadata: Metadata = {
+  title: "Leitor de carteirinhas",
+  description: "Leitor de carteirinhas do Bloco Santo Pecado, para a equipe conferir a presença nos eventos.",
+  alternates: { canonical: "/eventos/leitor" },
+};
 
 export default async function EventReaderPage() {
   const user = await getCurrentUser();

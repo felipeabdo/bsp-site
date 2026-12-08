@@ -8,7 +8,19 @@ import { getSiteOrigin } from "@/lib/site-origin";
 import { createMemberQrToken } from "@/lib/member-qr";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Verificar carteirinha" };
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ memberId: string }>;
+}): Promise<Metadata> {
+  const { memberId } = await params;
+  const id = decodeURIComponent(memberId);
+  return {
+    title: "Verificar carteirinha",
+    description: `Confira a carteirinha do integrante ${id} do Bloco Santo Pecado.`,
+    alternates: { canonical: `/verificar/${encodeURIComponent(id)}` },
+  };
+}
 
 export default async function VerificarPage({ params }: { params: Promise<{ memberId: string }> }) {
   const { memberId } = await params;

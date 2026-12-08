@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -5,6 +6,12 @@ import { users } from "@/db/schema";
 import { verifyMemberQrToken } from "@/lib/member-qr";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Carteirinha do Bloco Santo Pecado",
+  description: "Carteirinha do Bloco Santo Pecado: confira a carteirinha do integrante pelo QR.",
+  robots: { index: false, follow: false },
+};
 
 export default async function MemberQrLanding({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;

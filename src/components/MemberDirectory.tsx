@@ -26,11 +26,11 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
     <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8" aria-labelledby="member-directory-title">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-600">Nossa comunidade</p>
+          <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Nossa comunidade</p>
           <h2 id="member-directory-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Diretório de integrantes</h2>
-          <p className="mt-2 text-sm text-tinta/65">Encontre a galera por naipe ou ano de entrada.</p>
+          <p className="mt-2 text-sm text-lago-800">Encontre a galera por naipe ou ano de entrada.</p>
         </div>
-        <p className="font-display text-3xl text-sol">{filtered.length} <span className="font-sans text-sm font-extrabold text-tinta/55">integrantes</span></p>
+        <p className="font-display text-3xl text-sol">{filtered.length} <span className="font-sans text-sm font-extrabold text-lago-800">integrantes</span></p>
       </div>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -58,13 +58,13 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
                 <MemberImage member={member} kind="portrait" className="h-full w-full" />
               </div>
               <h3 className="mt-3 truncate font-extrabold text-lago" title={displayName(member)}>{displayName(member)}</h3>
-              <p className="truncate text-xs font-bold text-sol-600">{member.instrument ?? "Naipe não informado"}</p>
-              <p className="mt-1 text-[11px] font-semibold text-tinta/50">Desde {member.joinYear} · {member.memberId}</p>
+              <p className="truncate text-xs font-bold text-sol-700">{member.instrument ?? "Naipe não informado"}</p>
+              <p className="mt-1 text-[11px] font-semibold text-lago-800">Desde {member.joinYear} · {member.memberId}</p>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-6 rounded-2xl bg-areia p-5 text-sm font-semibold text-tinta/65">Nenhum integrante corresponde a esses filtros.</p>
+        <p className="mt-6 rounded-2xl bg-areia p-5 text-sm font-semibold text-lago-800">Nenhum integrante corresponde a esses filtros.</p>
       )}
     </section>
   );

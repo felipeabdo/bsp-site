@@ -17,6 +17,8 @@ export default function Img({
   priority = false,
   width,
   height,
+  srcSet,
+  sizes,
 }: {
   src: string;
   alt: string;
@@ -27,6 +29,8 @@ export default function Img({
   priority?: boolean;
   width?: number;
   height?: number;
+  srcSet?: string;
+  sizes?: string;
 }) {
   const imageRef = useRef<HTMLImageElement>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
@@ -74,6 +78,8 @@ export default function Img({
         style={style}
         width={width}
         height={height}
+        srcSet={srcSet}
+        sizes={sizes}
         loading={priority ? "eager" : "lazy"}
         fetchPriority={priority ? "high" : "auto"}
         decoding="async"

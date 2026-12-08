@@ -5,7 +5,11 @@ import { NotificationList } from "@/components/NotificationBell";
 import { getCurrentUser } from "@/lib/auth";
 import { isAdmin } from "@/lib/communications";
 
-export const metadata: Metadata = { title: "Notificações" };
+export const metadata: Metadata = {
+  title: "Notificações",
+  description: "Notificações do Bloco Santo Pecado: avisos de conversas, eventos e novidades da área do integrante.",
+  alternates: { canonical: "/notificacoes" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function NotificacoesPage() {

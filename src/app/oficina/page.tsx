@@ -10,6 +10,7 @@ import { OFICINA } from "@/lib/site";
 export const metadata: Metadata = {
   title: "Oficina BSP · Aprenda samba-reggae",
   description: "Aprenda samba-reggae e axé do zero com o Mestre Reinaldo Bráz, na Oficina do Bloco Santo Pecado em Brasília.",
+  alternates: { canonical: "/oficina" },
 };
 export const dynamic = "force-dynamic";
 

@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { LogoMark, PageHeroEmblem } from "@/components/art";
 
 const TONES = {
-  lago: { bg: "bg-lago text-creme", spiral: "text-creme/15", chip: "bg-creme text-lago-700", accent: "text-sol", wave: "text-creme/30" },
-  sol: { bg: "bg-sol text-creme", spiral: "text-creme/15", chip: "bg-creme text-sol-600", accent: "text-lago", wave: "text-creme/30" },
+  lago: { bg: "bg-lago text-creme", spiral: "text-creme/15", chip: "bg-creme text-lago-800", accent: "text-sol", wave: "text-creme/30" },
+  sol: { bg: "bg-sol text-creme", spiral: "text-creme/15", chip: "bg-creme text-sol-700", accent: "text-lago", wave: "text-creme/30" },
   creme: { bg: "bg-areia text-tinta", spiral: "text-sol/40", chip: "bg-sol text-creme", accent: "text-sol", wave: "text-lago/10" },
 } as const;
 

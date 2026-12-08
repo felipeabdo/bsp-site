@@ -10,7 +10,11 @@ import { isMusicAdmin } from "@/lib/music-admin";
 import { createMemberQrToken } from "@/lib/member-qr";
 import { getSiteOrigin } from "@/lib/site-origin";
 
-export const metadata: Metadata = { title: "Área do Integrante" };
+export const metadata: Metadata = {
+  title: "Área do Integrante",
+  description: "Área do integrante do Bloco Santo Pecado: carteirinha, dados, conversas e novidades do bloco.",
+  alternates: { canonical: "/area-integrante" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function AreaIntegrantePage() {

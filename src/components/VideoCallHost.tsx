@@ -23,8 +23,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import VideoCallModal from "@/components/VideoCallModal";
-import CallRecordingPanel from "@/components/CallRecordingPanel";
+import dynamic from "next/dynamic";
+// Carregamento tardio: o modal de chamada (~28 KB gzip) só é baixado
+// quando alguém entra numa chamada — o visitante deslogado nunca baixa
+// esse JS. `ssr: false` porque o modal só existe após interação.
+const VideoCallModal = dynamic(() => import("@/components/VideoCallModal"), { ssr: false });
+const CallRecordingPanel = dynamic(() => import("@/components/CallRecordingPanel"), { ssr: false });
 import {
   VIDEO_CALL_HEARTBEAT_MS,
   type ActiveVideoCall,

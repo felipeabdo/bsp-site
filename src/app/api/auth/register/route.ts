@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { createSession, hashPassword } from "@/lib/auth";
 import { CATEGORIES, isEmail, json, readBody, str } from "@/lib/api";
+import { clientIp, rateLimitResponse, takeRateLimitSlot } from "@/lib/rate-limit";
 import { ensureSeed, formatMemberId, nextSequence } from "@/lib/members";
 
 export async function POST(req: Request) {
@@ -17,6 +18,9 @@ export async function POST(req: Request) {
   const category = str(b.category, 20) ?? "atual";
   const currentYear = new Date().getFullYear();
 
+  // Criação de contas em massa: 5 cadastros por IP a cada hora.
+  const retryAfter = takeRateLimitSlot(`register:${clientIp(req)}`, 5, 60 * 60_000);
+  if (retryAfter !== null) return rateLimitResponse(retryAfter);
   if (!isEmail(email)) return json({ error: "Informe um e-mail válido." }, 400);
   if (password.length < 8) return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
   if (!firstName || !lastName) return json({ error: "Informe nome e sobrenome." }, 400);

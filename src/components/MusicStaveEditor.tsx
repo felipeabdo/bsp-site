@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import type { InstrumentComposition, NoteTechnique } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 import { CloseIcon, TieIcon } from "@/components/BspIcons";
@@ -126,6 +126,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
 }) {
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   const [hovered, setHovered] = useState<{ index: number; position: number } | null>(null);
+  // Altura do cursor de teclado (posição na pauta), quando a pauta é
+  // operada sem mouse. null = segue a nota do passo selecionado.
+  const [kbPosition, setKbPosition] = useState<number | null>(null);
   const keyEntry = KEY_SIGNATURES.find((item) => item.value === keySignature);
   const keyAccidentals = keyEntry?.accidentals ?? [];
   // Janelas de passos: desktop = um sistema de 16; celular = 4 sistemas
@@ -156,9 +159,44 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     onNote(cell.index, notes[cell.index] === next ? "" : next);
   }
 
+  // Teclado na pauta focada: ←/→ muda o passo, ↑/↓ muda a altura
+  // (o fantasma mostra onde a nota vai cair), Enter insere ou remove a
+  // nota no passo selecionado, Delete apaga.
+  function handleStaffKeyDown(event: ReactKeyboardEvent<SVGSVGElement>, startStep: number) {
+    const step =
+      selectedStep >= startStep && selectedStep < startStep + stepCount ? selectedStep : startStep;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const next = Math.max(0, Math.min(15, step + (event.key === "ArrowRight" ? 1 : -1)));
+      setKbPosition(null);
+      onSelectStep?.(next);
+      return;
+    }
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const base = kbPosition ?? positionForNote(clef, notes[step]) ?? 4;
+      const next = Math.max(-6, Math.min(16, base + (event.key === "ArrowUp" ? 1 : -1)));
+      setKbPosition(next);
+      setHovered({ index: step, position: next });
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      const position = kbPosition ?? positionForNote(clef, notes[step]) ?? 4;
+      const next = noteForPosition(clef, position, accidental);
+      onSelectStep?.(step);
+      onNote(step, notes[step] === next ? "" : next);
+      return;
+    }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      if (notes[step]) onNote(step, "");
+    }
+  }
+
   return <div className="mt-4 rounded-2xl border border-tinta/10 bg-white p-3 sm:p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0"><p className="text-sm font-bold text-lago">{label}</p><p className="text-xs text-tinta/55">Clique na altura desejada para inserir; clique de novo na mesma nota para remover.</p></div>
+      <div className="min-w-0"><p className="text-sm font-bold text-lago">{label}</p><p className="text-xs text-tinta/55">Clique na altura desejada para inserir; clique de novo na mesma nota para remover. Pelo teclado, com a pauta focada: ←/→ muda o passo, ↑/↓ muda a altura, Enter insere ou remove, Delete apaga.</p></div>
       <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-tinta/65">Acidente
         <select aria-label={`Acidente para ${label}`} className="input !w-auto max-w-full !py-1.5 !px-2 text-xs" value={accidental} onChange={(event) => setAccidental(event.target.value)}>
           {Object.entries(NATURAL_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
@@ -166,7 +204,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
       </label>
     </div>
     {windows.map((startStep) => <div key={startStep} className="studio-stave-scroll mt-3 overflow-x-auto pb-2">
-      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role="img" aria-label={`Pauta em clave de ${clef === "treble" ? "sol" : "fá"}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}; clique para inserir notas`} onClick={(event) => handleStaffClick(event, startStep)} onMouseMove={(event) => setHovered(pointerCell(event, startStep))} onMouseLeave={() => setHovered(null)} className="studio-stave-svg block max-w-none select-none touch-manipulation">
+      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role="group" tabIndex={0} aria-label={`Pauta em clave de ${clef === "treble" ? "sol" : "fá"}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para inserir notas; pelo teclado, setas mudam o passo e a altura, Enter insere ou remove, Delete apaga.`} onClick={(event) => handleStaffClick(event, startStep)} onKeyDown={(event) => handleStaffKeyDown(event, startStep)} onMouseMove={(event) => setHovered(pointerCell(event, startStep))} onMouseLeave={() => setHovered(null)} className="studio-stave-svg block max-w-none select-none touch-manipulation">
         <rect x={left} y="42" width={STEP_WIDTH * stepCount} height="78" rx="8" fill="#F9F9EA" />
         {currentStep >= startStep && currentStep < startStep + stepCount && <rect x={left + (currentStep - startStep) * STEP_WIDTH + 1} y="36" width={STEP_WIDTH - 2} height="90" rx="6" fill="#F9834E" fillOpacity="0.16" pointerEvents="none" />}
         {selectedStep >= startStep && selectedStep < startStep + stepCount && <rect x={left + (selectedStep - startStep) * STEP_WIDTH + 1} y="42" width={STEP_WIDTH - 2} height="78" fill="none" stroke="#28799F" strokeOpacity="0.55" strokeWidth="1.6" strokeDasharray="4 3" pointerEvents="none" />}

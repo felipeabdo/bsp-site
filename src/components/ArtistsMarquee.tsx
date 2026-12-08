@@ -42,7 +42,7 @@ export default function ArtistsMarquee() {
                     src={artist.src}
                     alt={copy === 0 ? artist.name : ""}
                     sizes={artist.sizes}
-                    loading={copy === 0 ? "eager" : "lazy"}
+                    loading="lazy"
                   />
                 </div>
               ))}

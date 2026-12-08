@@ -3,7 +3,11 @@ import { redirect } from "next/navigation";
 import ChatPanel from "@/components/ChatPanel";
 import { getCurrentUser } from "@/lib/auth";
 
-export const metadata: Metadata = { title: "Conversas" };
+export const metadata: Metadata = {
+  title: "Conversas",
+  description: "Conversas dos integrantes do Bloco Santo Pecado: mensagens privadas e em grupo, com criptografia de ponta a ponta.",
+  alternates: { canonical: "/conversas" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function ConversasPage({

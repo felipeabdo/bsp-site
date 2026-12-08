@@ -2330,8 +2330,29 @@ textarea.input {
 
 /* ---------- Polimento visual: foco acessível e controles coerentes ---------- */
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
-  outline: 3px solid rgba(249, 131, 78, 0.65);
+  /* Laranja opaco + anel azul-petróleo por fora: o contorno não some
+     sobre fundos laranja/claros nem sobre fundos escuros. */
+  outline: 3px solid #F9834E;
   outline-offset: 2px;
+  box-shadow: 0 0 0 6px #14506E;
+}
+
+/* Link "Pular para o conteúdo": fora da tela até receber o foco. */
+.skip-link {
+  position: fixed;
+  left: 1rem;
+  top: -5rem;
+  z-index: 100;
+  padding: 0.75rem 1.25rem;
+  border-radius: 999px;
+  background: #14506E;
+  color: #F9F9EA;
+  font-weight: 800;
+  text-decoration: none;
+  transition: top 150ms ease;
+}
+.skip-link:focus-visible {
+  top: 1rem;
 }
 :where(button, a) {
   -webkit-tap-highlight-color: transparent;

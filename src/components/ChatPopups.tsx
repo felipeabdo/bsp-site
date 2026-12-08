@@ -589,9 +589,21 @@ export default function ChatPopups() {
     }
   }, [fetchPopupMessages, updatePopups]);
 
+  // Primeira conferência ao montar (descobre se há sessão). O polling de
+  // 5 s só existe enquanto alguém está logado: sem sessão o intervalo nem
+  // é criado — antes ele rodava em toda página, para todo visitante,
+  // batendo em /api/me a cada 5 s para sempre.
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (meId === null) return;
     const timer = window.setInterval(() => void refresh(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [meId, refresh]);
+
+  useEffect(() => {
     const onChanged = () => void refresh();
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
@@ -615,7 +627,6 @@ export default function ChatPopups() {
     window.addEventListener("bsp:video-call-failed", onCallFailed);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener("bsp:chat-changed", onChanged);
       window.removeEventListener("bsp:video-call-failed", onCallFailed);
       document.removeEventListener("visibilitychange", onVisible);

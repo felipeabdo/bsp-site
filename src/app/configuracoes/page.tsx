@@ -18,7 +18,11 @@ import { displayName } from "@/lib/member-utils";
 import { createMemberQrToken } from "@/lib/member-qr";
 import { getSiteOrigin } from "@/lib/site-origin";
 
-export const metadata: Metadata = { title: "Configurações" };
+export const metadata: Metadata = {
+  title: "Configurações",
+  description: "Configurações da conta do integrante do Bloco Santo Pecado: perfil, notificações e privacidade.",
+  alternates: { canonical: "/configuracoes" },
+};
 export const dynamic = "force-dynamic";
 
 const TABS = [

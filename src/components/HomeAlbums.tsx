@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Img from "@/components/Img";
 import { ArrowUpRightIcon, CloseIcon } from "@/components/BspIcons";
-import { GALLERY, HOME_ALBUMS } from "@/lib/gallery";
+import { GALLERY, HOME_ALBUMS, pexelsSrc, pexelsSrcSet } from "@/lib/gallery";
 import type { HomeAlbum } from "@/lib/gallery";
 
 export default function HomeAlbums() {
@@ -43,7 +43,7 @@ export default function HomeAlbums() {
               aria-label={`Abrir o álbum ${album.title}, com ${count} fotos`}
             >
               <span className="home-album-card__media">
-                <Img src={album.cover} alt={album.coverAlt} frameClassName="relative block h-full w-full" className="home-album-card__image" />
+                <Img src={pexelsSrc(album.cover, 800)} srcSet={pexelsSrcSet(album.cover, [400, 800, 1200])} sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 400px" alt={album.coverAlt} frameClassName="relative block h-full w-full" className="home-album-card__image" />
                 <span className="home-album-card__eyebrow">Álbum · {album.album}</span>
                 <span className="home-album-card__open">
                   Ver álbum <ArrowUpRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" />
@@ -97,7 +97,7 @@ export default function HomeAlbums() {
               <div className="home-album-modal__grid">
                 {photos.map((photo, index) => (
                   <figure className="home-album-modal__photo" key={`${photo.src}-${index}`}>
-                    <Img src={photo.src} alt={photo.alt} frameClassName="relative block aspect-[4/3] w-full overflow-hidden rounded-2xl" className="home-album-modal__image h-full" />
+                    <Img src={pexelsSrc(photo.src)} srcSet={pexelsSrcSet(photo.src)} sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw" alt={photo.alt} frameClassName="relative block aspect-[4/3] w-full overflow-hidden rounded-2xl" className="home-album-modal__image h-full" />
                     <figcaption>{photo.title}</figcaption>
                   </figure>
                 ))}

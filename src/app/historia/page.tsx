@@ -4,7 +4,11 @@ import PageHero from "@/components/PageHero";
 import { LogoMark, Spiral } from "@/components/art";
 import Img from "@/components/Img";
 
-export const metadata: Metadata = { title: "História · Dossiê do bloco" };
+export const metadata: Metadata = {
+  title: "História · Dossiê do bloco",
+  description: "A história do Bloco Santo Pecado: do primeiro encontro em 2013 ao samba-reggae nas ruas de Brasília — e o dossiê da turnê no Japão.",
+  alternates: { canonical: "/historia" },
+};
 
 type Entry = {
   year: string;

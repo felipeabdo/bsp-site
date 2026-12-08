@@ -8,13 +8,39 @@ import { GALLERY_FALLBACK_NOTE, SITE } from "@/lib/site";
 import { VIDEOS } from "@/lib/gallery";
 import { pastEvents, publishedUpcomingEvents } from "@/lib/members";
 
-export const metadata: Metadata = { title: "Galeria · Fotos, vídeos e agenda" };
+export const metadata: Metadata = {
+  title: "Galeria · Fotos, vídeos e agenda",
+  description: "Galeria do Bloco Santo Pecado: fotos, vídeos e a agenda de eventos e ensaios em Brasília.",
+  alternates: { canonical: "/galeria" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function GaleriaPage() {
   const [next, past] = await Promise.all([publishedUpcomingEvents(10), pastEvents(8)]);
+  // Dados estruturados dos próximos eventos (reaproveita a agenda que a
+  // página já busca — nenhuma consulta nova ao banco).
+  const eventJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": next.slice(0, 5).map((event) => ({
+      "@type": "Event",
+      name: event.title,
+      startDate: event.startsAt.toISOString(),
+      location: event.location
+        ? {
+            "@type": "Place",
+            name: event.location,
+            address: { "@type": "PostalAddress", addressLocality: "Brasília", addressRegion: "DF", addressCountry: "BR" },
+          }
+        : { "@type": "Place", name: "Brasília, DF" },
+      description: event.description ?? undefined,
+      organizer: { "@type": "Organization", name: "Bloco Santo Pecado", url: "https://bsp-site-delta.vercel.app" },
+      eventStatus: "https://schema.org/EventScheduled",
+      isAccessibleForFree: event.free === true,
+    })),
+  };
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd) }} />
       <PageHero
         tone="sol"
         eyebrow="Fotos, vídeos e agenda"
@@ -32,7 +58,7 @@ export default async function GaleriaPage() {
       <section id="fotos" className="section-pad scroll-mt-24 py-16 sm:py-24">
         <div className="container-bsp">
           <h2 className="font-display text-5xl text-lago sm:text-6xl">Fotos dos eventos</h2>
-          <p className="mt-3 text-tinta/70">{GALLERY_FALLBACK_NOTE}</p>
+          <p className="mt-3 text-lago-800">{GALLERY_FALLBACK_NOTE}</p>
           <div className="mt-8">
             <GalleryClient />
           </div>
@@ -57,8 +83,8 @@ export default async function GaleriaPage() {
                 </div>
                 <div className="p-6">
                   <h3 className="font-display text-2xl text-lago">{v.title}</h3>
-                  <p className="mt-1 text-sm text-tinta/75">{v.description}</p>
-                  <p className="mt-3 text-sm font-bold text-sol-600">Assistir no Instagram <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></p>
+                  <p className="mt-1 text-sm text-lago-800">{v.description}</p>
+                  <p className="mt-3 text-sm font-bold text-sol-700">Assistir no Instagram <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></p>
                 </div>
               </a>
             ))}
@@ -69,7 +95,7 @@ export default async function GaleriaPage() {
       <section id="agenda" className="section-pad scroll-mt-24 py-16 sm:py-24">
         <div className="container-bsp grid gap-10 lg:grid-cols-[1fr_1.3fr]">
           <div>
-            <span className="chip bg-sol-100 text-sol-600">Calendário</span>
+            <span className="chip bg-sol-100 text-sol-700">Calendário</span>
             <h2 className="font-display mt-4 text-5xl text-lago sm:text-6xl">Próximos eventos</h2>
             <div className="mt-8"><MiniCalendar events={next} /></div>
             <h3 className="font-display mt-10 text-3xl text-lago">Já passou por aqui</h3>
@@ -77,7 +103,7 @@ export default async function GaleriaPage() {
           </div>
           <div>
             <EventList events={next} />
-            <p className="mt-6 text-sm text-tinta/60">A agenda reúne somente compromissos confirmados e publicados pela equipe do bloco.</p>
+            <p className="mt-6 text-sm text-lago-800">A agenda reúne somente compromissos confirmados e publicados pela equipe do bloco.</p>
           </div>
         </div>
       </section>

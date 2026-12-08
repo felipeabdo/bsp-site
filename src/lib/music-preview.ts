@@ -65,6 +65,34 @@ function makePreviewHandle(
 
 let sharedContext: AudioContext | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
+/** Teto dos caches de buffers: sem evicção, cada sample/multisample
+ *  carregado ficava em memória até fechar a aba (154 multisamples).
+ *  Evictar é seguro: quem já está tocando guarda a própria referência
+ *  ao AudioBuffer; um buffer evictado só é baixado de novo se for
+ *  pedido outra vez. */
+const AUDIO_BUFFER_CACHE_MAX_ENTRIES = 64;
+function cacheAudioBuffer(
+  cache: Map<string, Promise<AudioBuffer | null>>,
+  key: string,
+  pending: Promise<AudioBuffer | null>,
+): void {
+  cache.set(key, pending);
+  // O Map mantém a ordem de inserção: o mais antigo sai primeiro.
+  while (cache.size > AUDIO_BUFFER_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+function touchAudioBuffer(
+  cache: Map<string, Promise<AudioBuffer | null>>,
+  key: string,
+  entry: Promise<AudioBuffer | null>,
+): void {
+  // Reuso marca como recente (LRU de verdade).
+  cache.delete(key);
+  cache.set(key, entry);
+}
 const sampleBufferCache = new Map<string, Promise<AudioBuffer | null>>();
 
 function getAudioContext(): AudioContext {
@@ -100,7 +128,10 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
 async function loadPreviewSample(ctx: AudioContext, voice: Voice, slotId: string): Promise<AudioBuffer | null> {
   const key = `${voice}:${slotId}`;
   const existing = sampleBufferCache.get(key);
-  if (existing) return existing;
+  if (existing) {
+    touchAudioBuffer(sampleBufferCache, key, existing);
+    return existing;
+  }
   const pending = (async () => {
     try {
       const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
@@ -111,7 +142,7 @@ async function loadPreviewSample(ctx: AudioContext, voice: Voice, slotId: string
       return null;
     }
   })();
-  sampleBufferCache.set(key, pending);
+  cacheAudioBuffer(sampleBufferCache, key, pending);
   const buffer = await pending;
   if (!buffer && sampleBufferCache.get(key) === pending) sampleBufferCache.delete(key);
   return buffer;
@@ -304,7 +335,10 @@ const multisampleBufferCache = new Map<string, Promise<AudioBuffer | null>>();
 
 async function loadMultisample(ctx: AudioContext, entry: MultisampleEntry): Promise<AudioBuffer | null> {
   const existing = multisampleBufferCache.get(entry.file);
-  if (existing) return existing;
+  if (existing) {
+    touchAudioBuffer(multisampleBufferCache, entry.file, existing);
+    return existing;
+  }
   const pending = (async () => {
     try {
       const response = await fetch(entry.file, { cache: "force-cache" });
@@ -312,7 +346,7 @@ async function loadMultisample(ctx: AudioContext, entry: MultisampleEntry): Prom
       return await ctx.decodeAudioData((await response.arrayBuffer()).slice(0));
     } catch { return null; }
   })();
-  multisampleBufferCache.set(entry.file, pending);
+  cacheAudioBuffer(multisampleBufferCache, entry.file, pending);
   const buffer = await pending;
   if (!buffer && multisampleBufferCache.get(entry.file) === pending) multisampleBufferCache.delete(entry.file);
   return buffer;
