@@ -65,6 +65,15 @@ export interface CallEndedInfo {
    * (só a própria pessoa) não faz falta. Nunca sai do aparelho.
    */
   dominantSpeakerTimeline?: DominantSpeakerInterval[];
+  /**
+   * Linha do tempo de quem compartilhou a tela durante a gravação do
+   * Jitsi: intervalos com nome e tempos em milissegundos desde o começo
+   * da gravação. Vira marcador na transcrição ("Fulano começou a
+   * compartilhar a tela") para situar quem for ver depois do que a
+   * conversa se tratava. Só existe na gravação do Jitsi (computador);
+   * sem gravação não há transcrição para marcar. Nunca sai do aparelho.
+   */
+  screenShareTimeline?: ScreenShareInterval[];
 }
 
 /** Um intervalo em que um participante foi o falante dominante (Jitsi). */
@@ -72,6 +81,17 @@ export interface DominantSpeakerInterval {
   /** Id do participante no Jitsi (pode faltar quando o nome já resolveu). */
   participantId?: string;
   /** Nome do participante no Jitsi. */
+  name: string;
+  /** Início e fim em milissegundos, desde o começo da gravação. */
+  start: number;
+  end: number;
+}
+
+/** Um intervalo em que alguém compartilhou a tela (Jitsi). */
+export interface ScreenShareInterval {
+  /** Id do participante no Jitsi (pode faltar quando o nome já resolveu). */
+  participantId?: string;
+  /** Nome de quem compartilhou a tela. */
   name: string;
   /** Início e fim em milissegundos, desde o começo da gravação. */
   start: number;
@@ -104,6 +124,11 @@ export interface CallTranscript {
   diarization: boolean;
   /** Por que a reserva entrou (só quando algum trecho usou a Groq). */
   providerNote?: string;
+  /**
+   * Linha do tempo de quem compartilhou a tela (ver `CallEndedInfo`):
+   * vira marcador na transcrição, no mesmo relógio [min:seg] das falas.
+   */
+  screenShareTimeline?: ScreenShareInterval[];
   /** Como os nomes foram atribuídos (null quando ainda não foi tentado). */
   autoAttribution?: {
     /** "voz": atividade de voz de quem gravou; "linha-do-tempo": quem
@@ -358,11 +383,30 @@ export function transcriptToText(
     );
   }
   lines.push("");
-  for (const turn of transcript.turns) {
-    lines.push(
-      `[${formatDurationMs(turn.start)}] ${turnDisplayName(turn, speakerNames)}: ${turn.text}`,
-    );
+  // Marcadores de tela compartilhada, no mesmo relógio [min:seg] das
+  // falas e em ordem cronológica com os turnos: quem for ler depois vê
+  // quando alguém apresentou algo e o que foi falado durante. O resumo
+  // da IA recebe este mesmo texto e menciona o que estava sendo
+  // apresentado.
+  const rows: { at: number; text: string }[] = transcript.turns.map(
+    (turn) => ({
+      at: turn.start,
+      text: `[${formatDurationMs(turn.start)}] ${turnDisplayName(turn, speakerNames)}: ${turn.text}`,
+    }),
+  );
+  for (const share of transcript.screenShareTimeline ?? []) {
+    if (share.end <= share.start) continue;
+    rows.push({
+      at: share.start,
+      text: `[${formatDurationMs(share.start)}] ${share.name} começou a compartilhar a tela`,
+    });
+    rows.push({
+      at: share.end,
+      text: `[${formatDurationMs(share.end)}] ${share.name} parou de compartilhar a tela`,
+    });
   }
+  rows.sort((a, b) => a.at - b.at);
+  for (const row of rows) lines.push(row.text);
   return `${lines.join("\n")}\n`;
 }
 

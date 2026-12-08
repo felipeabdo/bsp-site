@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrandStarburst, LogoMark, Spiral } from "@/components/art";
-import { CloseIcon, MicIcon, VideoRecordIcon } from "@/components/BspIcons";
+import {
+  CloseIcon,
+  GroupIcon,
+  HandIcon,
+  MicIcon,
+  ScreenShareIcon,
+  VideoRecordIcon,
+} from "@/components/BspIcons";
 import {
   JITSI_DOMAIN,
   JITSI_SCRIPT_URL,
@@ -15,6 +22,7 @@ import {
   supportsSelfRecording,
   type CallEndedInfo,
   type DominantSpeakerInterval,
+  type ScreenShareInterval,
 } from "@/lib/chat-call-recording";
 
 /**
@@ -72,20 +80,54 @@ import {
  * cada render) para não piscar.
  *
  * A marca do servidor ("fairmeeting" + círculo verde "fair use") NÃO some
- * por configuração: ela vive na tela de conexão do Jitsi e some sozinha
- * alguns segundos depois de entrar — medido em teste real de navegador
- * (2026-12-08, celular e computador): o círculo está opaco ao entrar e
- * já é só um fantasma ~4 s depois (no computador, ~1 s); o logo some mais
- * devagar e ainda estava visível 30 s depois. Por isso a sala entra
- * escondida atrás do loading do bloco ("Preparando a chamada…") e só
- * aparece 6 s depois de entrar, com um fade — ninguém vê a tela de
- * conexão do servidor. E o logo, que demora mais para sumir, fica coberto
- * por uma tampa opaca discreta no canto do vídeo, na cor de fundo do
- * site, sem texto nem logo (o selo aparece uma única vez, só na barra
- * acima da chamada). O comando `avatarUrl` da API não funciona nesta versão
- * do Jitsi (provado no mesmo teste: com a câmera desligada, o mosaico
- * continua mostrando a inicial "A" vermelha, não o emblema do bloco),
- * então ele não é usado — o disfarce é o loading + a tampa, não o avatar.
+ * por configuração: ela vive na tela de conexão do Jitsi. O círculo é um
+ * fantasma poucos segundos depois de entrar, mas NÃO some de verdade —
+ * medido em teste real de navegador (2026-12-08, celular e computador):
+ * continua igual aos 15 s e aos 35 s — e o logo ainda estava visível 30 s
+ * depois. Por isso a sala entra escondida atrás do loading do bloco
+ * ("Preparando a chamada…") e só aparece 6 s depois de entrar, com um
+ * fade — ninguém vê a tela de conexão do servidor. E as duas marcas ficam
+ * cobertas por tampas opacas sem texto nem logo, na cor de fundo da área
+ * do vídeo (#2F2F2F, medida no print do Felipe): o logo, no canto superior
+ * esquerdo, e o círculo "fair use", no canto superior direito, ao lado da
+ * miniatura da própria pessoa. A tampa do círculo usa pixels fixos medidos
+ * de verdade dentro do iframe do Jitsi (botão `.fm-fairuse`, 96×96 px no
+ * computador e 72×72 px no celular, borda direita a 156 px da borda
+ * direita da área com 1–2 pessoas; com 3+ o Jitsi vira tile view e o
+ * botão vai para o canto, borda direita a 16 px — a tampa acompanha os
+ * dois lugares; a miniatura fica a 132 px, então a tampa passa a 8 px
+ * dela sem cobrir). A tampa antiga usava fração da altura e deixava uma
+ * fresta do círculo aparecendo na borda — corrigido em 2026-12-08. O selo
+ * do bloco aparece uma única vez, só na barra acima da chamada. O comando
+ * `avatarUrl` da API não funciona nesta versão do Jitsi (provado no mesmo
+ * teste: com a câmera desligada, o mosaico continua mostrando a inicial
+ * "A" vermelha, não o emblema do bloco), então ele não é usado — o
+ * disfarce é o loading + as tampas, não o avatar.
+ *
+ * Quando alguém está sem câmera, o outro lado vê só o avatar dele (inicial
+ * colorida) — e não é bug: é o Jitsi mostrando quem entrou sem vídeo.
+ * Por isso o lobby avisa com destaque quando a câmera não ligou e o botão
+ * de entrar vira "Entrar só com áudio", e durante a chamada aparece a
+ * pílula "Fulano está sem câmera — você vê só o avatar dele" (o estado vem
+ * do `getRoomsInfo` ao entrar, do evento `participantMuted` depois — o
+ * servidor manda o id no campo `id`, não `participantId` — e de uma foto
+ * nova a cada 5 s, porque a foto da entrada pode pegar o remoto antes das
+ * trilhas dele chegarem).
+ * Bug de 2026-12-08: o Felipe testou com o Johnny e cada um só via a
+ * própria câmera — o Johnny tinha entrado com a câmera desligada (a prévia
+ * dele caiu para só-áudio sem ele perceber) e o retângulo preto no celular
+ * dele era o tile da própria câmera desligada na tira lateral do Jitsi,
+ * não a nossa tampa. A correção é essa: deixar impossível entrar sem vídeo
+ * sem perceber, e explicar na tela quando o outro está sem câmera.
+ *
+ * Moderação e fala (só com 3+ pessoas; com 2, ninguém é moderador):
+ * quem criou a chamada é o moderador Master (@); ele promove moderadores
+ * (+) e passa o Master; se sair, o primeiro promovido vira Master. O
+ * moderador libera o microfone de quem está na vez da fila de mãos
+ * levantadas e liga/desliga câmera e microfone de qualquer participante;
+ * o Master pode encerrar a chamada para todos. Tudo pelo canal de texto
+ * do Jitsi (gratuito, fora do servidor do bloco) e pelos comandos do
+ * próprio Jitsi — sem serviço pago.
  */
 
 
@@ -115,6 +157,19 @@ type JitsiApi = {
   setAudioInputDevice: (deviceLabel: string, deviceId?: string) => void;
   setVideoInputDevice: (deviceLabel: string, deviceId?: string) => void;
   setAudioOutputDevice: (deviceLabel: string, deviceId?: string) => void;
+  /** Estado real do microfone/câmera local (para sincronizar depois de entrar). */
+  isAudioMuted?: () => boolean;
+  isVideoMuted?: () => boolean;
+  /** Quem está compartilhando a tela agora (ids dos participantes). */
+  getContentSharingParticipants?: () => { sharingParticipantIds?: string[] };
+  /** Salas e participantes com papel e mudo (para o painel do moderador). */
+  getRoomsInfo?: () => unknown;
+  /** Mensagem direta para um participante (o canal dos controles do site). */
+  sendEndpointTextMessage?: (participantId: string, text: string) => void;
+  /** Silencia o microfone ou a câmera de outro participante (só moderador do Jitsi). */
+  muteRemoteParticipant?: (participantId: string, mediaType: "audio" | "video") => void;
+  /** Dá o papel de moderador do Jitsi a um participante (não há como tirar). */
+  grantModerator?: (participantId: string) => void;
 };
 
 type DominantSpeakerEvent = {
@@ -143,6 +198,53 @@ type RecordingStatusEvent = {
   status?: string;
   error?: string;
 };
+
+/**
+ * Papéis do site na chamada (só existem com 3+ pessoas; com 2, ninguém
+ * é moderador e cada um controla só a própria câmera e o próprio áudio).
+ * O Master é quem criou a chamada; o moderador normal é promovido por
+ * ele. O Jitsi tem o seu próprio papel de moderador (que dá o
+ * `muteRemoteParticipant`); o site promove o Jitsi junto quando promove
+ * alguém, mas não há comando para tirar o papel do Jitsi — rebaixar tira
+ * os poderes no site, que é por onde os controles passam.
+ */
+type SiteRole = "master" | "moderator" | "participant";
+
+/** Mapa de papéis do site: quem é Master e quem foi promovido, em ordem. */
+type SiteRoles = {
+  masterId: string | null;
+  masterName: string;
+  moderators: { id: string; name: string }[];
+};
+
+/**
+ * Mensagens do site entre os participantes, pelo canal de texto do Jitsi
+ * (`sendEndpointTextMessage` / `endpointTextMessageReceived`): é por aqui
+ * que viajam os papéis, a fila de mãos levantadas, o pedido para abrir o
+ * microfone de alguém e o "encerrar para todos". O Jitsi só transporta o
+ * texto; nada passa pelo servidor do bloco e nada é pago. Dois detalhes
+ * desta versão do Jitsi do fairmeeting, provados em sonda crua: o método
+ * direto `api.sendEndpointTextMessage(...)` não existe — vai por
+ * `executeCommand('sendEndpointTextMessage', id, texto)` — e o evento
+ * recebido chega embrulhado em `data` (`{"data":{"senderInfo":...,
+ * "eventData":{"text":...}}}`), então o handler desembrulha primeiro.
+ */
+type BspMessage =
+  | {
+      type: "bsp-roles";
+      masterId: string | null;
+      masterName: string;
+      moderators: { id: string; name: string }[];
+    }
+  | {
+      type: "bsp-state";
+      hands: { id: string; name: string; raisedAt: number }[];
+      shares: { id: string; name: string; since: number }[];
+    }
+  | { type: "bsp-liberar-audio" }
+  | { type: "bsp-mute-media"; mediaType: "audio" | "video" }
+  | { type: "bsp-enable-media"; mediaType: "audio" | "video" }
+  | { type: "bsp-end-call" };
 
 declare global {
   interface Window {
@@ -300,6 +402,7 @@ export default function VideoCallModal({
   room,
   title,
   displayName,
+  creatorDisplayName,
   onLeave,
 }: {
   /** Nome da sala (veio do servidor; só participantes da conversa o conhecem). */
@@ -308,6 +411,11 @@ export default function VideoCallModal({
   title: string;
   /** Nome de quem está entrando, para o Jitsi mostrar na tela. */
   displayName: string;
+  /**
+   * Nome de quem criou a chamada (vem do servidor): é o moderador Master
+   * dela. Sem ele (página de teste), o Master é quem está entrando.
+   */
+  creatorDisplayName?: string;
   /**
    * Chamado ao sair da chamada (botão Sair, fim no Jitsi ou Esc), com o
    * que foi gravado (null quando ninguém gravou). O painel pós-reunião
@@ -419,6 +527,86 @@ export default function VideoCallModal({
   // O toast "Agora você é um moderador" aparece uma só vez por entrada.
   const moderatorToastShownRef = useRef(false);
   const moderatorToastTimerRef = useRef<number | undefined>(undefined);
+  // Quem criou a chamada (nome do servidor; sem ele, quem está entrando).
+  const creatorName = (creatorDisplayName?.trim() || displayName).trim();
+  const creatorNameRef = useRef(creatorName);
+  useEffect(() => {
+    creatorNameRef.current = creatorName;
+  }, [creatorName]);
+  // Id local no Jitsi também em estado (para o papel do site redesenhar).
+  const [localId, setLocalId] = useState<string | undefined>(undefined);
+  // Largura da área do vídeo (para a tampa do "fair use": o botão de
+  // doação do servidor tem tamanho fixo — 96 px no computador, 72 px no
+  // celular — então a tampa usa pixels fixos, não fração da altura; a
+  // largura só decide qual dos dois tamanhos usar, ver o ResizeObserver).
+  const [containerWidth, setContainerWidth] = useState(0);
+  // Compartilhar a tela: quem está compartilhando agora (local + remotos).
+  const [screenSharers, setScreenSharers] = useState<
+    { id?: string; name: string; isSelf: boolean }[]
+  >([]);
+  const [isSharingLocal, setIsSharingLocal] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  // Espelho do compartilhamento local e o timer que explica o paywall:
+  // o fairmeeting cobra €10/30 dias para compartilhar a tela e não avisa
+  // o site quando bloqueia — se o compartilhamento não começar em 12 s,
+  // o botão mostra o motivo em vez de falhar em silêncio.
+  const isSharingLocalRef = useRef(false);
+  const shareStartTimerRef = useRef<number | undefined>(undefined);
+  function clearShareStartTimer() {
+    window.clearTimeout(shareStartTimerRef.current);
+    shareStartTimerRef.current = undefined;
+  }
+  // Intervalos de tela compartilhada abertos (relógio do aparelho; vira
+  // milissegundos desde o começo da gravação ao sair).
+  const openSharesRef = useRef<
+    { participantId?: string; name: string; sinceWall: number }[]
+  >([]);
+  const screenSharesRef = useRef<
+    { participantId?: string; name: string; startWall: number; endWall: number }[]
+  >([]);
+  // Mão levantada e fila para falar (ordem de quem levantou primeiro).
+  const [raisedHands, setRaisedHands] = useState<
+    { id: string; name: string; raisedAt: number }[]
+  >([]);
+  const [handRaised, setHandRaised] = useState(false);
+  // Papéis do site (Master @, moderador +, participante): o estado
+  // desenha a tela e o ref serve aos ouvintes do Jitsi (que não se
+  // recriam a cada render). `applyRoles` mantém os dois juntos.
+  const [siteRoles, setSiteRoles] = useState<SiteRoles>({
+    masterId: null,
+    masterName: creatorName,
+    moderators: [],
+  });
+  const siteRolesRef = useRef<SiteRoles>(siteRoles);
+  function applyRoles(next: SiteRoles) {
+    siteRolesRef.current = next;
+    setSiteRoles(next);
+  }
+  // Sou moderador no servidor da chamada (Jitsi)? Só ele pode silenciar
+  // alguém direto pelo Jitsi; o resto vai por mensagem do site.
+  const [isJitsiModerator, setIsJitsiModerator] = useState(false);
+  // Microfone e câmera de cada participante (para o painel do moderador).
+  const [remoteMedia, setRemoteMedia] = useState<
+    Record<string, { audioMuted: boolean; videoMuted: boolean }>
+  >({});
+  // Lista de participantes (fila, papéis e controles do moderador).
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  // Confirmar o "encerrar para todos" (dois toques, para não encerrar sem querer).
+  const [confirmEndCall, setConfirmEndCall] = useState(false);
+  // Câmera ou microfone falhou lá dentro do Jitsi: aviso que fica na
+  // tela durante a chamada (não some ao entrar, como o aviso de entrada).
+  const [cameraFailed, setCameraFailed] = useState(false);
+  const [micFailed, setMicFailed] = useState(false);
+  // Aviso curto no rodapé (ex.: "O moderador desligou seu microfone").
+  const [infoToast, setInfoToast] = useState<string | null>(null);
+  const infoToastTimerRef = useRef<number | undefined>(undefined);
+  // O moderador encerrou a chamada para todos (aviso antes de sair).
+  const [endCallNotice, setEndCallNotice] = useState<string | null>(null);
+  // De onde veio o último toque no microfone/câmera: o próprio botão
+  // (não avisa nada) ou de fora — moderador ou Jitsi (avisa no rodapé).
+  const userToggleAudioRef = useRef(false);
+  const userToggleVideoRef = useRef(false);
+  const masterHeartbeatRef = useRef<number | undefined>(undefined);
   // Id do participante no Jitsi → nome, para resolver o falante dominante
   // (o evento só traz o id) na hora de montar a linha do tempo.
   const participantIdToNameRef = useRef(new Map<string, string>());
@@ -459,6 +647,29 @@ export default function VideoCallModal({
   } | null>(null);
 
   const isRecording = jitsiRecording || selfRecording;
+
+  // Moderação só existe com 3+ pessoas na chamada; com 2, ninguém é
+  // moderador e cada um controla só a própria câmera e o próprio áudio.
+  const moderationActive = participantCount >= 3;
+  // Meu papel no site (dorme com 2 pessoas). Sem Master definido ainda,
+  // quem criou a chamada já é o Master.
+  const mySiteRole: SiteRole = !moderationActive
+    ? "participant"
+    : (localId && siteRoles.masterId === localId) ||
+        (!siteRoles.masterId && creatorName === displayName)
+      ? "master"
+      : localId && siteRoles.moderators.some((m) => m.id === localId)
+        ? "moderator"
+        : "participant";
+
+  /** Aviso curto no rodapé, que some sozinho depois de 6 s. */
+  function showInfoToast(text: string) {
+    setInfoToast(text);
+    window.clearTimeout(infoToastTimerRef.current);
+    infoToastTimerRef.current = window.setTimeout(() => {
+      setInfoToast(null);
+    }, 6000);
+  }
 
   function markRecordingStarted() {
     if (!recordingStartedAtRef.current) {
@@ -560,6 +771,491 @@ export default function VideoCallModal({
     moderatorToastTimerRef.current = undefined;
     moderatorToastShownRef.current = false;
     setModeratorToast(false);
+  }
+
+  // Espelhos em ref da fila e da mão local (para os ouvintes do Jitsi).
+  const raisedHandsRef = useRef(raisedHands);
+  useEffect(() => {
+    raisedHandsRef.current = raisedHands;
+  }, [raisedHands]);
+  const handRaisedRef = useRef(false);
+  // Quem o servidor fez moderador (só para a sucessão do Master).
+  const jitsiModeratorIdRef = useRef<string | undefined>(undefined);
+
+  /** Nome de um participante pelo id do Jitsi (ou o id, sem nome). */
+  function nameOfParticipant(id: string | undefined): string {
+    if (!id) return "Alguém";
+    if (id === localParticipantIdRef.current) return displayNameRef.current;
+    return participantIdToNameRef.current.get(id) ?? id;
+  }
+
+  /** Manda uma mensagem do site para um participante (canal do Jitsi). */
+  function sendBsp(participantId: string, message: BspMessage) {
+    // O canal do site viaja pelo Jitsi: o método direto
+    // `api.sendEndpointTextMessage(...)` NÃO existe na versão do Jitsi do
+    // fairmeeting (provado em sonda crua: `is not a function`) — o certo é
+    // o comando `executeCommand('sendEndpointTextMessage', id, texto)`,
+    // provado que chega no outro lado. Sem isso, papéis, Master, liberação
+    // de áudio e "encerrar para todos" não chegavam a ninguém, em silêncio.
+    const api = apiRef.current;
+    if (!api) return;
+    const text = JSON.stringify(message);
+    try {
+      if (typeof api.sendEndpointTextMessage === "function") {
+        api.sendEndpointTextMessage(participantId, text);
+      } else {
+        api.executeCommand("sendEndpointTextMessage", participantId, text);
+      }
+    } catch {
+      // Sem o canal, o controle não chega — a chamada segue normal.
+    }
+  }
+
+  /** Manda uma mensagem do site para todos os outros participantes. */
+  function broadcastBsp(message: BspMessage) {
+    const api = apiRef.current;
+    if (!api) return;
+    let ids: string[] = [];
+    try {
+      ids = api
+        .getParticipantsInfo()
+        .map((p) => p.participantId)
+        .filter(
+          (id): id is string => !!id && id !== localParticipantIdRef.current,
+        );
+    } catch {
+      return;
+    }
+    for (const id of ids) sendBsp(id, message);
+  }
+
+  /** Espalha os papéis do site (Master e moderadores) para todos. */
+  function broadcastRoles() {
+    const roles = siteRolesRef.current;
+    broadcastBsp({
+      type: "bsp-roles",
+      masterId: roles.masterId,
+      masterName: roles.masterName,
+      moderators: roles.moderators,
+    });
+  }
+
+  /** Manda a fila e as telas abertas para quem acabou de entrar (só ele). */
+  function broadcastStateTo(participantId: string) {
+    sendBsp(participantId, {
+      type: "bsp-state",
+      hands: raisedHandsRef.current,
+      shares: openSharesRef.current.map((s) => ({
+        id: s.participantId ?? "",
+        name: s.name,
+        since: s.sinceWall,
+      })),
+    });
+  }
+
+  /** Abre um intervalo de tela compartilhada (o instante vem de quem chama). */
+  function noteShareStart(participantId: string, name: string, sinceWall: number) {
+    if (openSharesRef.current.some((s) => s.participantId === participantId)) return;
+    openSharesRef.current.push({ participantId, name, sinceWall });
+  }
+
+  /** Fecha o intervalo de tela compartilhada de alguém (se estava aberto). */
+  function noteShareEnd(participantId: string, endWall: number) {
+    const open = openSharesRef.current.find(
+      (s) => s.participantId === participantId,
+    );
+    if (!open) return;
+    openSharesRef.current = openSharesRef.current.filter(
+      (s) => s.participantId !== participantId,
+    );
+    screenSharesRef.current.push({
+      participantId: open.participantId,
+      name: open.name,
+      startWall: open.sinceWall,
+      endWall,
+    });
+  }
+
+  /**
+   * Linha do tempo de telas compartilhadas para a transcrição: intervalos
+   * em milissegundos desde o começo da gravação (só vale na gravação do
+   * Jitsi). Quem começou a compartilhar antes de a gravação começar entra
+   * no 0:00; quem parou antes dela começar não aparece.
+   */
+  function closeScreenShareTimeline(nowWall: number): ScreenShareInterval[] {
+    const recStart = recordingStartedAtRef.current
+      ? Date.parse(recordingStartedAtRef.current)
+      : null;
+    if (recStart === null) return [];
+    const now = nowWall;
+    const closed = screenSharesRef.current.map((s) => ({ ...s }));
+    for (const open of openSharesRef.current) {
+      closed.push({
+        participantId: open.participantId,
+        name: open.name,
+        startWall: open.sinceWall,
+        endWall: now,
+      });
+    }
+    openSharesRef.current = [];
+    return closed
+      .filter((s) => s.endWall > recStart)
+      .map((s) => ({
+        participantId: s.participantId,
+        name:
+          participantIdToNameRef.current.get(s.participantId ?? "") ?? s.name,
+        start: Math.max(0, s.startWall - recStart),
+        end: s.endWall - recStart,
+      }))
+      .filter((s) => s.end > s.start)
+      .sort((a, b) => a.start - b.start);
+  }
+
+  /** Lê quem é moderador no Jitsi e o mudo de cada um (foto do momento). */
+  async function refreshRoomsInfo() {
+    const api = apiRef.current;
+    if (!api?.getRoomsInfo) return;
+    try {
+      const raw = api.getRoomsInfo() as unknown;
+      const info =
+        raw && typeof (raw as { then?: unknown }).then === "function"
+          ? await (raw as Promise<unknown>)
+          : raw;
+      const rooms = Array.isArray(info)
+        ? info
+        : ((info as { rooms?: unknown[] } | null)?.rooms ?? []);
+      const next: Record<string, { audioMuted: boolean; videoMuted: boolean }> = {};
+      let jitsiModeratorId: string | undefined;
+      for (const room of rooms as { participants?: unknown[] }[]) {
+        for (const p of room.participants ?? []) {
+          const part = p as {
+            participantId?: string;
+            id?: string;
+            displayName?: string;
+            role?: string;
+            audioMuted?: boolean;
+            videoMuted?: boolean;
+          };
+          const id = part.participantId ?? part.id;
+          if (!id) continue;
+          if (part.displayName?.trim()) {
+            participantIdToNameRef.current.set(id, part.displayName.trim());
+          }
+          next[id] = {
+            audioMuted: part.audioMuted === true,
+            videoMuted: part.videoMuted === true,
+          };
+          if (part.role === "moderator") {
+            if (!jitsiModeratorId) jitsiModeratorId = id;
+            if (id === localParticipantIdRef.current) setIsJitsiModerator(true);
+          }
+        }
+      }
+      setRemoteMedia(next);
+      if (jitsiModeratorId) jitsiModeratorIdRef.current = jitsiModeratorId;
+    } catch {
+      // Sem a foto, os estados chegam pelos eventos — a chamada segue.
+    }
+  }
+
+  /**
+   * Define quem é o Master (só quando não há um, ou quando ele saiu):
+   * primeiro quem o Master promoveu, senão quem criou a chamada, senão
+   * quem o servidor fez moderador, senão quem entrou primeiro. Quando
+   * sou eu o novo Master, espalho os papéis e aviso.
+   */
+  function refreshRoles() {
+    const api = apiRef.current;
+    if (!api || leftRef.current) return;
+    let info: { displayName?: string; participantId?: string }[] = [];
+    try {
+      info = api.getParticipantsInfo();
+    } catch {
+      return;
+    }
+    const present = info
+      .filter((p) => p.participantId)
+      .map((p) => ({
+        id: p.participantId as string,
+        name: (p.displayName ?? "").trim(),
+      }));
+    if (present.length === 0) return;
+    const roles = siteRolesRef.current;
+    const masterPresent = roles.masterId
+      ? present.some((p) => p.id === roles.masterId)
+      : false;
+    if (roles.masterId && masterPresent) return;
+    const firstModerator = roles.moderators.find((m) =>
+      present.some((p) => p.id === m.id),
+    );
+    const creator = present.find((p) => p.name === creatorNameRef.current);
+    const jitsiMod = jitsiModeratorIdRef.current
+      ? present.find((p) => p.id === jitsiModeratorIdRef.current)
+      : undefined;
+    const earliest = [...present].sort((a, b) => {
+      const ja =
+        participantsRef.current.find((p) => p.id === a.id)?.joinedAt ?? 0;
+      const jb =
+        participantsRef.current.find((p) => p.id === b.id)?.joinedAt ?? 0;
+      return ja - jb;
+    })[0];
+    const nextMaster = firstModerator ?? creator ?? jitsiMod ?? earliest;
+    if (!nextMaster) return;
+    const hadMaster = !!roles.masterId;
+    const wasMaster = roles.masterId === localParticipantIdRef.current;
+    applyRoles({
+      masterId: nextMaster.id,
+      masterName: nextMaster.name,
+      moderators: roles.moderators.filter((m) => m.id !== nextMaster.id),
+    });
+    // Sucessão de verdade (o Master anterior saiu): o novo Master avisa
+    // e espalha os papéis. Na definição inicial não há o que avisar.
+    if (hadMaster && nextMaster.id === localParticipantIdRef.current && !wasMaster) {
+      showInfoToast("Você agora é o moderador Master da chamada.");
+      broadcastRoles();
+    }
+  }
+
+  /** Aplica uma mensagem do site que chegou de outro participante. */
+  function handleEndpointTextMessage(senderId: string | undefined, text: string) {
+    if (!senderId || senderId === localParticipantIdRef.current) return;
+    let msg: BspMessage | null = null;
+    try {
+      const parsed = JSON.parse(text) as BspMessage;
+      if (parsed && typeof parsed === "object" && typeof parsed.type === "string") {
+        msg = parsed;
+      }
+    } catch {
+      return;
+    }
+    if (!msg) return;
+    const roles = siteRolesRef.current;
+    const senderIsModerator =
+      roles.masterId === senderId ||
+      roles.moderators.some((m) => m.id === senderId);
+    switch (msg.type) {
+      case "bsp-roles": {
+        // Só o Master escreve os papéis; aceita também de quem o servidor
+        // fez moderador, caso o Master ainda não tenha espalhado.
+        const fromMaster = roles.masterId === senderId;
+        const fromJitsiMod = jitsiModeratorIdRef.current === senderId;
+        if (!fromMaster && !fromJitsiMod && roles.masterId) return;
+        const wasMaster = roles.masterId === localParticipantIdRef.current;
+        applyRoles({
+          masterId: msg.masterId,
+          masterName: msg.masterName,
+          moderators: msg.moderators,
+        });
+        if (msg.masterId === localParticipantIdRef.current && !wasMaster) {
+          showInfoToast("Você agora é o moderador Master da chamada.");
+        }
+        return;
+      }
+      case "bsp-state": {
+        // Quem entrou tarde recebe a fila e as telas que já estavam abertas.
+        setRaisedHands((prev) => {
+          const merged = [...prev];
+          for (const hand of msg.hands) {
+            if (!merged.some((h) => h.id === hand.id)) {
+              merged.push({
+                ...hand,
+                name:
+                  participantIdToNameRef.current.get(hand.id) ?? hand.name,
+              });
+            }
+          }
+          merged.sort((a, b) => a.raisedAt - b.raisedAt);
+          return merged;
+        });
+        for (const share of msg.shares) {
+          if (!share.id) continue;
+          if (
+            !openSharesRef.current.some((s) => s.participantId === share.id)
+          ) {
+            openSharesRef.current.push({
+              participantId: share.id,
+              name:
+                participantIdToNameRef.current.get(share.id) ?? share.name,
+              sinceWall: share.since,
+            });
+          }
+          setScreenSharers((prev) =>
+            prev.some((s) => s.id === share.id)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: share.id,
+                    name:
+                      participantIdToNameRef.current.get(share.id) ??
+                      share.name,
+                    isSelf: false,
+                  },
+                ],
+          );
+        }
+        return;
+      }
+      case "bsp-liberar-audio": {
+        if (!senderIsModerator) return;
+        showInfoToast("O moderador liberou seu microfone — pode falar.");
+        try {
+          if (apiRef.current?.isAudioMuted?.() === true) toggleAudio();
+        } catch {
+          // O botão Microfone continua valendo.
+        }
+        if (handRaisedRef.current) {
+          try {
+            apiRef.current?.executeCommand("toggleRaiseHand");
+          } catch {
+            // A fila atualiza pelo evento do Jitsi.
+          }
+        }
+        return;
+      }
+      case "bsp-mute-media":
+      case "bsp-enable-media": {
+        if (!senderIsModerator) return;
+        const enable = msg.type === "bsp-enable-media";
+        const mediaType = msg.mediaType;
+        let isMuted = false;
+        try {
+          isMuted =
+            mediaType === "audio"
+              ? apiRef.current?.isAudioMuted?.() === true
+              : apiRef.current?.isVideoMuted?.() === true;
+        } catch {
+          isMuted = false;
+        }
+        if (enable && isMuted) {
+          if (mediaType === "audio") toggleAudio();
+          else toggleVideo();
+          showInfoToast(
+            mediaType === "audio"
+              ? "O moderador ligou seu microfone."
+              : "O moderador ligou sua câmera.",
+          );
+        } else if (!enable && !isMuted) {
+          if (mediaType === "audio") toggleAudio();
+          else toggleVideo();
+          showInfoToast(
+            mediaType === "audio"
+              ? "O moderador desligou seu microfone."
+              : "O moderador desligou sua câmera.",
+          );
+        }
+        return;
+      }
+      case "bsp-end-call": {
+        if (leftRef.current) return;
+        setEndCallNotice("O moderador encerrou a chamada para todos.");
+        window.setTimeout(() => leave(), 1800);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  /** Abre o microfone de quem está na vez da fila (só moderador, 3+ pessoas). */
+  function liberateAudio(participantId: string) {
+    if (!moderationActive || mySiteRole === "participant") return;
+    sendBsp(participantId, { type: "bsp-liberar-audio" });
+  }
+
+  /**
+   * Liga ou desliga o microfone/câmera de alguém (só moderador, 3+ pessoas).
+   * Desligar usa o silêncio do Jitsi quando sou moderador lá (vale na hora,
+   * mesmo se o outro aparelho demorar); ligar — e desligar sem ser moderador
+   * do Jitsi — vai por mensagem do site e o aparelho da pessoa aplica
+   * (o Jitsi não tem comando para ligar o microfone de outra pessoa).
+   */
+  function setParticipantMedia(
+    participantId: string,
+    mediaType: "audio" | "video",
+    enable: boolean,
+  ) {
+    if (!moderationActive || mySiteRole === "participant") return;
+    if (!enable && isJitsiModerator) {
+      const api = apiRef.current;
+      try {
+        if (typeof api?.muteRemoteParticipant === "function") {
+          api.muteRemoteParticipant(participantId, mediaType);
+          return;
+        }
+      } catch {
+        // Cai para a mensagem do site.
+      }
+    }
+    sendBsp(participantId, {
+      type: enable ? "bsp-enable-media" : "bsp-mute-media",
+      mediaType,
+    });
+  }
+
+  /** Promove alguém a moderador (só o Master, 3+ pessoas). */
+  function promoteModerator(participantId: string) {
+    if (!moderationActive || mySiteRole !== "master") return;
+    const name = nameOfParticipant(participantId);
+    try {
+      const api = apiRef.current;
+      if (typeof api?.grantModerator === "function") {
+        api.grantModerator(participantId);
+      } else {
+        api?.executeCommand("grantModerator", participantId);
+      }
+    } catch {
+      // O papel no site já vale; o do Jitsi é reforço.
+    }
+    const roles = siteRolesRef.current;
+    if (roles.moderators.some((m) => m.id === participantId)) return;
+    applyRoles({
+      ...roles,
+      moderators: [...roles.moderators, { id: participantId, name }],
+    });
+    broadcastRoles();
+  }
+
+  /** Rebaixa um moderador (só o Master). No Jitsi não há como tirar o
+   *  papel — mas os controles passam pelo site, então ele perde os poderes. */
+  function demoteModerator(participantId: string) {
+    if (!moderationActive || mySiteRole !== "master") return;
+    const roles = siteRolesRef.current;
+    applyRoles({
+      ...roles,
+      moderators: roles.moderators.filter((m) => m.id !== participantId),
+    });
+    broadcastRoles();
+  }
+
+  /**
+   * Passa o Master para um moderador (só o Master): quem passa vira
+   * moderador normal (no fim da fila) e perde o cargo na hora.
+   */
+  function passMaster(participantId: string) {
+    if (!moderationActive || mySiteRole !== "master") return;
+    const roles = siteRolesRef.current;
+    const target = roles.moderators.find((m) => m.id === participantId);
+    if (!target) return;
+    const myId = localParticipantIdRef.current;
+    const myName = displayNameRef.current;
+    applyRoles({
+      masterId: target.id,
+      masterName: target.name,
+      moderators: [
+        ...roles.moderators.filter((m) => m.id !== participantId),
+        ...(myId ? [{ id: myId, name: myName }] : []),
+      ],
+    });
+    broadcastRoles();
+    showInfoToast(`${target.name} agora é o moderador Master da chamada.`);
+  }
+
+  /** Encerra a chamada para todos (só o Master): avisa e sai junto. */
+  function endCallForEveryone() {
+    if (!moderationActive || mySiteRole !== "master") return;
+    broadcastBsp({ type: "bsp-end-call" });
+    leave();
   }
 
   /** Limpa os temporizadores da revelação do espaço da reunião. */
@@ -688,6 +1384,10 @@ export default function VideoCallModal({
     // A prévia apaga junto (a câmera não fica ligada ao sair).
     stopPreview();
     window.clearTimeout(moderatorToastTimerRef.current);
+    window.clearTimeout(infoToastTimerRef.current);
+    window.clearInterval(masterHeartbeatRef.current);
+    masterHeartbeatRef.current = undefined;
+    clearShareStartTimer();
     window.clearTimeout(joinTimerRef.current);
     clearRevealTimers();
     joiningRef.current = false;
@@ -721,6 +1421,10 @@ export default function VideoCallModal({
       // inteira); na gravação só da própria pessoa, tudo é de quem gravou.
       const dominantSpeakerTimeline =
         source === "jitsi" ? closeDominantTimeline() : undefined;
+      // Telas compartilhadas, no mesmo relógio da gravação (vira marcador
+      // na transcrição). Relativo à primeira gravação da chamada.
+      const screenShareTimeline =
+        source === "jitsi" ? closeScreenShareTimeline(Date.now()) : undefined;
       const info: CallEndedInfo | null =
         source === null
           ? null
@@ -744,6 +1448,7 @@ export default function VideoCallModal({
                     ],
               recorderAudioBlob: recorderAudioBlobRef.current,
               dominantSpeakerTimeline,
+              screenShareTimeline,
             };
       try {
         apiRef.current?.dispose();
@@ -930,6 +1635,29 @@ export default function VideoCallModal({
     setMeetingRevealing(false);
     setMeetingVisible(false);
     localParticipantIdRef.current = undefined;
+    setLocalId(undefined);
+    // Zera o estado da chamada anterior (fila, telas, papéis e avisos).
+    openSharesRef.current = [];
+    screenSharesRef.current = [];
+    setScreenSharers([]);
+    setIsSharingLocal(false);
+    setShareError(null);
+    setRaisedHands([]);
+    handRaisedRef.current = false;
+    setHandRaised(false);
+    applyRoles({
+      masterId: null,
+      masterName: creatorNameRef.current,
+      moderators: [],
+    });
+    setIsJitsiModerator(false);
+    jitsiModeratorIdRef.current = undefined;
+    setRemoteMedia({});
+    setDrawerOpen(false);
+    setCameraFailed(false);
+    setMicFailed(false);
+    setInfoToast(null);
+    setEndCallNotice(null);
     setStage("joining");
     const preview = previewStreamRef.current;
     previewStreamRef.current = null;
@@ -1078,12 +1806,18 @@ export default function VideoCallModal({
             }
           }
           setCallParticipants([...seen.values()]);
+          // O Master é definido (ou sucedido) a cada mudança de quem está
+          // dentro — ver `refreshRoles`.
+          refreshRoles();
         } catch {
           // A contagem é só informativa; a chamada segue sem ela.
         }
       };
       api.addListener("videoConferenceJoined", (event: VideoConferenceJoinedEvent) => {
-        if (event.id) localParticipantIdRef.current = event.id;
+        if (event.id) {
+          localParticipantIdRef.current = event.id;
+          setLocalId(event.id);
+        }
         window.clearTimeout(joinTimerRef.current);
         joiningRef.current = false;
         setJoinSlow(false);
@@ -1094,6 +1828,36 @@ export default function VideoCallModal({
         // sumir — ver `scheduleMeetingReveal`).
         scheduleMeetingReveal();
         countParticipants();
+        // Sincroniza o estado real do microfone e da câmera (se o Jitsi
+        // entrou com um deles desligado, o botão mostra o estado certo —
+        // antes, o botão podia dizer "Câmera" com ela desligada lá dentro).
+        try {
+          const audioMutedNow = api.isAudioMuted?.();
+          const videoMutedNow = api.isVideoMuted?.();
+          if (typeof audioMutedNow === "boolean") setAudioMuted(audioMutedNow);
+          if (typeof videoMutedNow === "boolean") setVideoMuted(videoMutedNow);
+        } catch {
+          // O estado inicial da prévia continua valendo.
+        }
+        // Foto do momento (papéis e mudos) e quem é o Master da chamada.
+        void refreshRoomsInfo();
+        refreshRoles();
+        // Se alguém já está compartilhando quando entro, mostro o aviso.
+        try {
+          const sharing =
+            api.getContentSharingParticipants?.().sharingParticipantIds ?? [];
+          for (const id of sharing) {
+            if (!id || id === localParticipantIdRef.current) continue;
+            noteShareStart(id, nameOfParticipant(id), Date.now());
+            setScreenSharers((prev) =>
+              prev.some((s) => s.id === id)
+                ? prev
+                : [...prev, { id, name: nameOfParticipant(id), isSelf: false }],
+            );
+          }
+        } catch {
+          // O evento de partilha avisa quando mudar.
+        }
         // Aplica os aparelhos escolhidos na prévia (se o `devices` da
         // criação não pegou, este é o plano B — sem erro se falhar).
         try {
@@ -1116,6 +1880,35 @@ export default function VideoCallModal({
           participantIdToNameRef.current.set(event.id, event.displayName.trim());
         }
       });
+      // Quem entra tarde recebe a fila, as telas abertas e os papéis.
+      api.addListener("participantJoined", (event: ParticipantJoinedEvent) => {
+        if (!event.id) return;
+        broadcastStateTo(event.id);
+        const roles = siteRolesRef.current;
+        if (roles.masterId === localParticipantIdRef.current) {
+          sendBsp(event.id, {
+            type: "bsp-roles",
+            masterId: roles.masterId,
+            masterName: roles.masterName,
+            moderators: roles.moderators,
+          });
+        }
+        void refreshRoomsInfo();
+      });
+      // Quem sai leva a mão e a tela junto; se era o Master, a sucessão
+      // acontece no `countParticipants` (que roda antes, pelo ouvinte acima).
+      api.addListener("participantLeft", (event: { id?: string }) => {
+        const id = event.id;
+        if (!id) return;
+        noteShareEnd(id, Date.now());
+        setScreenSharers((prev) => prev.filter((s) => s.id !== id));
+        setRaisedHands((prev) => prev.filter((h) => h.id !== id));
+        setRemoteMedia((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      });
       api.addListener("dominantSpeakerChanged", (event: DominantSpeakerEvent) => {
         noteDominantSpeaker(event.id);
       });
@@ -1126,12 +1919,40 @@ export default function VideoCallModal({
       // o mesmo momento em que o Jitsi mostraria o aviso em inglês.
       api.addListener("participantRoleChanged", (event: ParticipantRoleChangedEvent) => {
         if (event.role === "moderator") showModeratorToast();
+        // Virei moderador no servidor: posso silenciar alguém direto.
+        if (
+          event.role === "moderator" &&
+          (!event.id || event.id === localParticipantIdRef.current)
+        ) {
+          setIsJitsiModerator(true);
+          if (event.id) jitsiModeratorIdRef.current = event.id;
+        }
       });
       api.addListener("audioMuteStatusChanged", (event: { muted?: boolean }) => {
         setAudioMuted(event.muted === true);
+        if (event.muted === true) {
+          if (userToggleAudioRef.current) {
+            userToggleAudioRef.current = false;
+          } else {
+            showInfoToast("Seu microfone foi desligado.");
+          }
+        } else {
+          userToggleAudioRef.current = false;
+          setMicFailed(false);
+        }
       });
       api.addListener("videoMuteStatusChanged", (event: { muted?: boolean }) => {
         setVideoMuted(event.muted === true);
+        if (event.muted === true) {
+          if (userToggleVideoRef.current) {
+            userToggleVideoRef.current = false;
+          } else {
+            showInfoToast("Sua câmera foi desligada.");
+          }
+        } else {
+          userToggleVideoRef.current = false;
+          setCameraFailed(false);
+        }
       });
       // A gravação mudou (começou ou parou) — vale para quem apertou o
       // botão aqui e para quem gravou pela barra do próprio Jitsi: o
@@ -1147,6 +1968,7 @@ export default function VideoCallModal({
         if (event.mode && event.mode !== "local") return;
         setRecordingStarting(false);
         setJitsiRecordingState(event.on === true);
+        if (event.on === true) setRecordingError(null);
       });
       // Erros que o Jitsi reporta de verdade (antes o modal era surdo a
       // eles e só sabia desistir aos 30 s). A sala pedindo um moderador
@@ -1174,17 +1996,159 @@ export default function VideoCallModal({
         }
       });
       // Câmera ou microfone falhou lá dentro do Jitsi: a chamada continua,
-      // sem vídeo ou sem áudio — vira aviso, não tela de erro.
+      // sem vídeo ou sem áudio — vira aviso, não tela de erro. O aviso
+      // fica na tela durante a chamada (não some ao entrar) com o botão
+      // para tentar ligar a câmera de novo.
       api.addListener("cameraError", () => {
+        setCameraFailed(true);
         setJoinWarning(
           "A chamada não conseguiu usar a câmera neste aparelho — você continua na chamada sem vídeo. Dá para tentar ligar a câmera pelo botão Câmera acima.",
         );
       });
       api.addListener("micError", () => {
+        setMicFailed(true);
         setJoinWarning(
           "A chamada não conseguiu usar o microfone neste aparelho — os outros não vão te ouvir. Veja se o navegador permitiu o microfone.",
         );
       });
+      // Alguém silenciou ou voltou o microfone/câmera de outra pessoa.
+      // O servidor manda o id no campo `id` (a documentação do Jitsi diz
+      // `participantId`, mas o fairmeeting manda `id` — aceitar os dois,
+      // senão o evento é ignorado e o estado do remoto fica preso na foto
+      // da entrada, que pode dizer "desligado" antes das trilhas chegarem).
+      api.addListener(
+        "participantMuted",
+        (event: {
+          id?: string;
+          participantId?: string;
+          isMuted?: boolean;
+          mediaType?: string;
+        }) => {
+          const id = event.id ?? event.participantId;
+          if (!id) return;
+          const key =
+            event.mediaType === "video" ? "videoMuted" : "audioMuted";
+          setRemoteMedia((prev) => ({
+            ...prev,
+            [id]: {
+              ...(prev[id] ?? { audioMuted: false, videoMuted: false }),
+              [key]: event.isMuted === true,
+            },
+          }));
+        },
+      );
+      // Mão levantada (ou abaixada): o valor é 0 ao abaixar e o instante
+      // em que levantou ao levantar — é o que ordena a fila, igual para
+      // todos. Sem ele, cada um veria uma ordem diferente.
+      api.addListener(
+        "raiseHandUpdated",
+        (event: { id?: string; handRaised?: number }) => {
+          const id = event.id;
+          if (!id) return;
+          const raisedAt = event.handRaised ?? 0;
+          if (id === localParticipantIdRef.current) {
+            const raised = raisedAt !== 0;
+            handRaisedRef.current = raised;
+            setHandRaised(raised);
+          }
+          setRaisedHands((prev) => {
+            if (raisedAt === 0) return prev.filter((h) => h.id !== id);
+            const at =
+              raisedAt > 1_000_000_000_000 ? raisedAt : Date.now();
+            const next = prev.filter((h) => h.id !== id);
+            next.push({ id, name: nameOfParticipant(id), raisedAt: at });
+            next.sort((a, b) => a.raisedAt - b.raisedAt);
+            return next;
+          });
+        },
+      );
+      // Eu comecei ou parei de compartilhar a tela (só o local).
+      api.addListener(
+        "screenSharingStatusChanged",
+        (event: { on?: boolean }) => {
+          const on = event.on === true;
+          setIsSharingLocal(on);
+          isSharingLocalRef.current = on;
+          clearShareStartTimer();
+          if (on) setShareError(null);
+          const myId = localParticipantIdRef.current ?? "";
+          const myName = displayNameRef.current;
+          if (on) {
+            if (myId) noteShareStart(myId, myName, Date.now());
+            setScreenSharers((prev) =>
+              prev.some((s) => s.isSelf)
+                ? prev
+                : [...prev, { id: myId || undefined, name: myName, isSelf: true }],
+            );
+          } else {
+            if (myId) noteShareEnd(myId, Date.now());
+            setScreenSharers((prev) => prev.filter((s) => !s.isSelf));
+          }
+        },
+      );
+      // Alguém (remoto) começou ou parou de compartilhar a tela.
+      api.addListener(
+        "contentSharingParticipantsChanged",
+        (event: { data?: string[]; sharingParticipantIds?: string[] }) => {
+          const myId = localParticipantIdRef.current;
+          const remoteIds = (event.data ?? event.sharingParticipantIds ?? []).filter(
+            (id): id is string => !!id && id !== myId,
+          );
+          const wasSharingRemote = new Set(
+            openSharesRef.current
+              .map((s) => s.participantId)
+              .filter((id): id is string => !!id && id !== myId),
+          );
+          for (const id of remoteIds) {
+            if (!wasSharingRemote.has(id))
+              noteShareStart(id, nameOfParticipant(id), Date.now());
+          }
+          for (const id of wasSharingRemote) {
+            if (!remoteIds.includes(id)) noteShareEnd(id, Date.now());
+          }
+          setScreenSharers((prev) => {
+            const next = prev.filter(
+              (s) => s.isSelf || remoteIds.includes(s.id ?? ""),
+            );
+            for (const id of remoteIds) {
+              if (!next.some((s) => s.id === id)) {
+                next.push({ id, name: nameOfParticipant(id), isSelf: false });
+              }
+            }
+            return next;
+          });
+        },
+      );
+      // Mensagem do site de outro participante (papéis, fila, controles).
+      // O evento chega embrulhado — `{"data":{"senderInfo":{...},
+      // "eventData":{"text":"..."}}}` (provado em sonda crua em
+      // 2026-12-08) — por isso desembrulha `event.data` primeiro; sem
+      // isso, `senderId` ficava vazio e a mensagem era descartada em
+      // silêncio, então nada do canal do site chegava (papéis, Master,
+      // fila, controles). Aceita os dois formatos por segurança.
+      api.addListener(
+        "endpointTextMessageReceived",
+        (event: {
+          data?: {
+            senderInfo?: { id?: string; jid?: string };
+            eventData?: { name?: string; text?: string };
+            senderId?: string;
+            text?: string;
+          };
+          senderInfo?: { id?: string; jid?: string };
+          eventData?: { name?: string; text?: string };
+          senderId?: string;
+          text?: string;
+        }) => {
+          const payload = event.data ?? event;
+          const senderId =
+            payload.senderInfo?.id ??
+            payload.senderInfo?.jid ??
+            payload.senderId;
+          const text = payload.eventData?.text ?? payload.text ?? "";
+          if (senderId && text) handleEndpointTextMessage(senderId, text);
+        },
+      );
       // Saiu pelo botão de desligar do Jitsi ou a sala fechou.
       api.addListener("videoConferenceLeft", () => leave());
       api.addListener("readyToClose", () => leave());
@@ -1204,6 +2168,12 @@ export default function VideoCallModal({
   async function retryJoin() {
     joiningRef.current = false;
     window.clearTimeout(joinTimerRef.current);
+    window.clearInterval(masterHeartbeatRef.current);
+    masterHeartbeatRef.current = undefined;
+    window.clearTimeout(infoToastTimerRef.current);
+    setInfoToast(null);
+    setDrawerOpen(false);
+    clearShareStartTimer();
     clearRevealTimers();
     try {
       apiRef.current?.dispose();
@@ -1218,6 +2188,12 @@ export default function VideoCallModal({
   async function backToLobby() {
     joiningRef.current = false;
     window.clearTimeout(joinTimerRef.current);
+    window.clearInterval(masterHeartbeatRef.current);
+    masterHeartbeatRef.current = undefined;
+    window.clearTimeout(infoToastTimerRef.current);
+    setInfoToast(null);
+    setDrawerOpen(false);
+    clearShareStartTimer();
     clearRevealTimers();
     setMeetingRevealing(false);
     setMeetingVisible(false);
@@ -1247,6 +2223,10 @@ export default function VideoCallModal({
       previewRunRef.current += 1;
       stopPreview();
       window.clearTimeout(moderatorToastTimerRef.current);
+      window.clearTimeout(infoToastTimerRef.current);
+      window.clearInterval(masterHeartbeatRef.current);
+      masterHeartbeatRef.current = undefined;
+      clearShareStartTimer();
       window.clearTimeout(joinTimerRef.current);
       clearRevealTimers();
       try {
@@ -1259,6 +2239,58 @@ export default function VideoCallModal({
     // A prévia só monta uma vez; trocar de aparelho chama startPreview direto.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Mede a largura da área do vídeo (para a tampa do "fair use" usar o
+  // tamanho certo do botão de doação do servidor: 72 px no celular,
+  // 96 px no computador — ver o comentário da tampa, abaixo).
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const update = () => setContainerWidth(element.offsetWidth || 0);
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // O Master espalha os papéis a cada 30 s (quem entrou tarde ou perdeu
+  // uma mensagem aprende os papéis sem precisar pedir).
+  useEffect(() => {
+    window.clearInterval(masterHeartbeatRef.current);
+    masterHeartbeatRef.current = undefined;
+    if (stage !== "ready" || mySiteRole !== "master" || leftRef.current) return;
+    broadcastRoles();
+    masterHeartbeatRef.current = window.setInterval(() => {
+      broadcastRoles();
+    }, 30_000);
+    return () => {
+      window.clearInterval(masterHeartbeatRef.current);
+      masterHeartbeatRef.current = undefined;
+    };
+    // broadcastRoles só usa refs e o apiRef: não precisa estar nas deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, mySiteRole]);
+
+  // Reconcilia o mudo de cada participante com o servidor a cada 5 s
+  // enquanto a chamada está ativa. Sem isso, o estado do remoto fica preso
+  // na foto do `getRoomsInfo` tirada na entrada, que pode pegar o remoto
+  // antes das trilhas dele chegarem (microfone e câmera "desligados" mesmo
+  // com tudo ligado — bug visto em 2026-12-08: a lista dizia "câmera
+  // desligada" e a pílula "está sem câmera" com o vídeo dele na tela). O
+  // evento `participantMuted` nem sempre chega nesta versão do Jitsi do
+  // servidor, então a foto periódica é o plano B. É só uma leitura local
+  // no iframe, sem rede e sem custo para o servidor do bloco.
+  useEffect(() => {
+    if (stage !== "ready" || leftRef.current) return;
+    const timer = window.setInterval(() => {
+      void refreshRoomsInfo();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [stage]);
 
   /**
    * A prévia liga a câmera uma vez e fica estável: o <video> recebe o
@@ -1278,15 +2310,23 @@ export default function VideoCallModal({
   }, []);
 
   // Esc sai da chamada (o iframe do Jitsi não rouba o Esc do modal).
+  // Com a lista de participantes aberta, o Esc fecha só a lista.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") leave();
+      if (event.key !== "Escape") return;
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return;
+      }
+      leave();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [leave]);
+  }, [leave, drawerOpen]);
 
   function toggleAudio() {
+    // Marca que fui eu (o ouvinte de mudo só avisa quando o mudo veio de fora).
+    userToggleAudioRef.current = true;
     try {
       apiRef.current?.executeCommand("toggleAudio");
     } catch {
@@ -1295,11 +2335,67 @@ export default function VideoCallModal({
   }
 
   function toggleVideo() {
+    userToggleVideoRef.current = true;
     try {
       apiRef.current?.executeCommand("toggleVideo");
     } catch {
       // O botão do próprio Jitsi continua valendo.
     }
+  }
+
+  /** Levanta ou abaixa a mão (pedir para falar): a fila atualiza pelo evento do Jitsi. */
+  function toggleHand() {
+    try {
+      apiRef.current?.executeCommand("toggleRaiseHand");
+    } catch {
+      // O botão do próprio Jitsi continua valendo.
+    }
+  }
+
+  /**
+   * Compartilha ou para de compartilhar a tela (Jitsi). No celular, o
+   * navegador quase nunca permite — aí o botão avisa em vez de falhar
+   * em silêncio. A gravação (computador) continua durante o
+   * compartilhamento: ela grava a aba, que já tem a tela.
+   */
+  function toggleShareScreen() {
+    setShareError(null);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getDisplayMedia
+    ) {
+      setShareError(
+        "Este navegador não permite compartilhar a tela — no celular, a maioria não permite. Dá para compartilhar do computador.",
+      );
+      return;
+    }
+    // Parando: o Jitsi desliga sozinho; não há o que esperar.
+    if (isSharingLocalRef.current) {
+      clearShareStartTimer();
+      try {
+        apiRef.current?.executeCommand("toggleShareScreen");
+      } catch {
+        setShareError("Não consegui parar o compartilhamento. Tente de novo.");
+      }
+      return;
+    }
+    try {
+      apiRef.current?.executeCommand("toggleShareScreen");
+    } catch {
+      setShareError("Não consegui compartilhar a tela. Tente de novo.");
+      return;
+    }
+    // Começando: o fairmeeting não avisa o site quando bloqueia o
+    // compartilhamento atrás do paywall (€10/30 dias). Se nada começar
+    // em 12 s, o botão explica o motivo em vez de falhar em silêncio.
+    clearShareStartTimer();
+    shareStartTimerRef.current = window.setTimeout(() => {
+      if (!isSharingLocalRef.current) {
+        setShareError(
+          "O compartilhamento não começou. O fairmeeting cobra €10 por 30 dias para compartilhar a tela — sem a atualização, o botão só abre o aviso dele. Toque em “Não compartilho nada” no aviso para voltar à chamada.",
+        );
+      }
+    }, 12000);
   }
 
   function askToRecord() {
@@ -1450,8 +2546,17 @@ export default function VideoCallModal({
         // Começa do zero a cada gravação, para alinhar com o vídeo do Jitsi.
         recorderAudioBlobRef.current = undefined;
         void startRecorderAudio();
-        // Se o Jitsi não confirmar com o evento, destrava o botão sozinho.
-        window.setTimeout(() => setRecordingStarting(false), 10000);
+        // Se o Jitsi não confirmar com o evento, destrava o botão sozinho
+        // e avisa: sem isso a gravação falhava em silêncio (o botão só
+        // voltava para "Gravar").
+        window.setTimeout(() => {
+          setRecordingStarting(false);
+          if (!jitsiRecordingRef.current) {
+            setRecordingError(
+              "A gravação do Jitsi não começou. Tente de novo ou use a gravação só da sua voz e imagem.",
+            );
+          }
+        }, 10000);
       } catch {
         setRecordingStarting(false);
         setRecordingError(
@@ -1554,6 +2659,54 @@ export default function VideoCallModal({
         </button>
         <button
           type="button"
+          onClick={toggleShareScreen}
+          disabled={stage !== "ready" || leaving}
+          aria-label={
+            isSharingLocal
+              ? "Parar de compartilhar a tela"
+              : "Compartilhar a tela com todos na chamada"
+          }
+          aria-pressed={isSharingLocal}
+          title={
+            isSharingLocal
+              ? "Parar de compartilhar a tela"
+              : "Compartilhar a tela (a tela aparece para todos; no celular, o navegador quase nunca permite)"
+          }
+          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+            isSharingLocal
+              ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
+              : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
+          }`}
+        >
+          <ScreenShareIcon className="h-5 w-5" />
+          <span className="hidden sm:inline">
+            {isSharingLocal ? "Compartilhando" : "Compartilhar tela"}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={toggleHand}
+          disabled={stage !== "ready" || leaving}
+          aria-label={handRaised ? "Abaixar a mão" : "Levantar a mão para pedir para falar"}
+          aria-pressed={handRaised}
+          title={
+            handRaised
+              ? "Abaixar a mão"
+              : "Levantar a mão para pedir para falar (todos veem, na ordem da fila)"
+          }
+          className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+            handRaised
+              ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
+              : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
+          }`}
+        >
+          <HandIcon className="h-5 w-5" />
+          <span className="hidden sm:inline">
+            {handRaised ? "Mão levantada" : "Levantar a mão"}
+          </span>
+        </button>
+        <button
+          type="button"
           onClick={askToRecord}
           disabled={stage !== "ready" || leaving || recordingStarting}
           aria-label={isRecording ? "Parar a gravação" : "Gravar a reunião"}
@@ -1581,6 +2734,30 @@ export default function VideoCallModal({
         </button>
         <button
           type="button"
+          onClick={() => setDrawerOpen((open) => !open)}
+          disabled={stage !== "ready" || leaving}
+          aria-label={`Participantes e fila para falar (${participantCount} ${participantCount === 1 ? "pessoa" : "pessoas"})`}
+          aria-pressed={drawerOpen}
+          title="Participantes, fila para falar e controles do moderador"
+          className={`relative flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-extrabold transition disabled:opacity-50 ${
+            drawerOpen
+              ? "border-[#F9834E] bg-[#F9834E] text-[#0A1F2D]"
+              : "border-white/25 text-[#F2EFE3] hover:bg-white/10"
+          }`}
+        >
+          <GroupIcon className="h-5 w-5" />
+          <span className="hidden sm:inline">Participantes</span>
+          <span
+            aria-hidden="true"
+            className={`absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-extrabold ${
+              drawerOpen ? "bg-[#0A1F2D] text-[#F2EFE3]" : "bg-[#F9834E] text-[#0A1F2D]"
+            }`}
+          >
+            {participantCount}
+          </span>
+        </button>
+        <button
+          type="button"
           onClick={() => leave()}
           disabled={leaving}
           aria-label="Sair da chamada de vídeo e voltar para a conversa"
@@ -1601,6 +2778,11 @@ export default function VideoCallModal({
       {recordingError && (
         <p className="shrink-0 border-b border-white/10 bg-[#F9834E]/15 px-3 py-2 text-center text-xs font-extrabold text-[#F2EFE3] sm:px-4">
           {recordingError}
+        </p>
+      )}
+      {shareError && (
+        <p className="shrink-0 border-b border-white/10 bg-[#F9834E]/15 px-3 py-2 text-center text-xs font-extrabold text-[#F2EFE3] sm:px-4">
+          {shareError}
         </p>
       )}
 
@@ -1646,24 +2828,151 @@ export default function VideoCallModal({
             )}
           </div>
         )}
+        {/* Quem está compartilhando a tela, a fila de quem levantou a mão
+            (ordem de quem levantou primeiro, igual para todos) e quem está
+            sem câmera. A fila só aparece quando alguém levanta a mão; o
+            botão "Liberar" é do moderador e abre o microfone de quem está
+            na vez. A pílula "sem câmera" existe porque, sem ela, ver só o
+            avatar do outro lado parece bug — o estado vem do `getRoomsInfo`
+            ao entrar, do evento `participantMuted` depois (o servidor manda
+            o id no campo `id`) e de uma foto nova a cada 5 s. */}
+        {stage === "ready" &&
+          (screenSharers.length > 0 ||
+            raisedHands.length > 0 ||
+            callParticipants.some(
+              (participant) =>
+                !participant.isSelf &&
+                participant.id &&
+                remoteMedia[participant.id]?.videoMuted,
+            )) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#0F2C3E] px-3 py-2">
+            {callParticipants
+              .filter(
+                (participant) =>
+                  !participant.isSelf &&
+                  participant.id &&
+                  remoteMedia[participant.id]?.videoMuted,
+              )
+              .map((participant) => (
+                <span
+                  key={participant.id}
+                  className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-extrabold text-[#F2EFE3]"
+                >
+                  <VideoRecordIcon className="h-4 w-4" />
+                  {participant.name} está sem câmera — você vê só o avatar
+                  dele
+                </span>
+              ))}
+            {screenSharers.map((sharer) => (
+              <span
+                key={sharer.isSelf ? "self" : (sharer.id ?? sharer.name)}
+                className="flex items-center gap-1.5 rounded-full bg-[#8ACBDF]/15 px-3 py-1 text-xs font-extrabold text-[#8ACBDF]"
+              >
+                <ScreenShareIcon className="h-4 w-4" />
+                {sharer.isSelf
+                  ? "Você está compartilhando a tela"
+                  : `${sharer.name} está compartilhando a tela`}
+              </span>
+            ))}
+            {raisedHands.length > 0 && (
+              <span className="flex flex-wrap items-center gap-1.5 rounded-full bg-[#F9834E]/15 px-3 py-1 text-xs font-extrabold text-[#F2EFE3]">
+                <HandIcon className="h-4 w-4 text-[#F9834E]" />
+                Fila para falar:
+                {raisedHands.map((hand, index) => (
+                  <span key={hand.id} className="font-extrabold">
+                    {index + 1}. {hand.id === localId ? "Você" : hand.name}
+                    {index < raisedHands.length - 1 ? " ·" : ""}
+                  </span>
+                ))}
+                {moderationActive &&
+                  mySiteRole !== "participant" &&
+                  raisedHands[0] &&
+                  raisedHands[0].id !== localId && (
+                    <button
+                      type="button"
+                      onClick={() => liberateAudio(raisedHands[0].id)}
+                      className="ml-1 rounded-full bg-[#F9834E] px-3 py-1 text-xs font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5"
+                    >
+                      Liberar microfone
+                    </button>
+                  )}
+              </span>
+            )}
+          </div>
+        )}
+        {/* A câmera ou o microfone falhou lá dentro do Jitsi: o aviso fica
+            na tela durante a chamada (não some ao entrar) com o botão para
+            tentar ligar a câmera de novo. */}
+        {stage === "ready" && (cameraFailed || micFailed) && (
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[#F9834E]/15 px-3 py-2 text-center">
+            <p className="text-xs font-extrabold text-[#F2EFE3]">
+              {cameraFailed
+                ? "A chamada não conseguiu usar a câmera neste aparelho — você continua na chamada sem vídeo."
+                : "A chamada não conseguiu usar o microfone neste aparelho — os outros não vão te ouvir."}
+            </p>
+            {cameraFailed && (
+              <button
+                type="button"
+                onClick={toggleVideo}
+                className="rounded-full bg-[#F9834E] px-3 py-1.5 text-xs font-extrabold text-[#0A1F2D]"
+              >
+                Tentar ligar a câmera
+              </button>
+            )}
+          </div>
+        )}
         <div className="relative min-h-0 flex-1">
           <div ref={containerRef} className="h-full w-full" />
-          {/* Tampa opaca discreta no canto do vídeo: cobre a marca do
-              servidor ("fairmeeting"), que fica no canto superior
-              esquerdo do vídeo e demora para sumir — medido em teste
-              real: ainda visível 30 s depois de entrar. É só um retângulo
-              na cor de fundo do site, sem texto e sem logo, permanente:
-              antes havia aqui um segundo selo "Bloco Santo Pecado desde
-              2013" e a marca aparecia 2x na tela (na barra acima e no
-              canto do vídeo). O selo aparece uma única vez, só na barra
-              acima. A tampa não rouba clique (pointer-events-none) e o
-              vídeo dos participantes passa por baixo. Sem ela, a marca do
-              servidor apareceria no canto mesmo com as marcas d'água
-              desligadas por configuração. */}
+          {/* Tampa opaca no canto do vídeo: cobre a marca do servidor
+              ("fairmeeting"), que fica no canto superior esquerdo do vídeo
+              e demora para sumir — medido em teste real: ainda visível 30 s
+              depois de entrar. É só um retângulo sem texto e sem logo, na
+              cor de fundo da área do vídeo (#2F2F2F, medida no print do
+              Felipe dentro do círculo verde — o cinza bem escuro do fundo
+              do vídeo, não o azul do site e não preto puro). Antes havia
+              aqui um segundo selo "Bloco Santo Pecado desde 2013" e a marca
+              aparecia 2x na tela (na barra acima e no canto do vídeo). O
+              selo aparece uma única vez, só na barra acima. A tampa não
+              rouba clique (pointer-events-none) e o vídeo dos participantes
+              passa por baixo. Sem ela, a marca do servidor apareceria no
+              canto mesmo com as marcas d'água desligadas por configuração. */}
           {(stage === "joining" || stage === "ready") && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-2 top-2 z-10 h-[4.5rem] w-56 bg-[#0A1F2D]"
+              className="pointer-events-none absolute left-2 top-2 z-10 h-[4.5rem] w-56 bg-[#2F2F2F]"
+            />
+          )}
+          {/* Tampa do círculo "fair use" do servidor (botão de doação do
+              fairmeeting, que não some por código): ele fica no canto
+              superior direito do vídeo, ao lado da miniatura da própria
+              pessoa, e NÃO some sozinho — medido em teste real, continua
+              igual aos 15 s e aos 35 s depois de entrar, então esperar não
+              resolve. A posição dele foi medida de verdade dentro do iframe
+              do Jitsi (botão `.fm-fairuse`): com 1 ou 2 pessoas, 96×96 px
+              no computador (x = largura − 252, y = 16) e 72×72 px no celular
+              (x = largura − 228, y = 8) — a borda direita dele fica a 156 px
+              da borda direita da área. Com 3 ou mais pessoas o Jitsi muda
+              para tile view, a tira lateral some e o botão vai para o canto
+              (x = largura − 112, y = 16, 96×96 px no computador) — por isso
+              a tampa muda de lugar com 3+ pessoas (borda direita a 8 px).
+              Por isso a tampa usa pixels fixos, não fração da altura: a
+              tampa antiga (17% / 25% / 18% da altura) deixava uma fresta do
+              círculo aparecendo na borda esquerda e embaixo — visto no print
+              do Felipe e no teste de 2026-12-08. Com 1–2 pessoas, a
+              miniatura da própria câmera fica a 132 px da borda direita,
+              então a tampa (borda direita a 140 px) passa a 8 px dela sem
+              cobrir. Mesma cor de fundo do vídeo (#2F2F2F), sem texto e
+              sem logo. */}
+          {(stage === "joining" || stage === "ready") && containerWidth > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute z-10 bg-[#2F2F2F]"
+              style={{
+                top: 0,
+                right: participantCount >= 3 ? 8 : 140,
+                width: 120,
+                height: containerWidth < 640 ? 88 : 116,
+              }}
             />
           )}
           {/* A sala entra escondida: enquanto o Jitsi conecta e a marca
@@ -1704,6 +3013,218 @@ export default function VideoCallModal({
               </div>
             </div>
           )}
+          {/* Sozinho na sala com a câmera desligada: lembra como aparecer
+              enquanto espera (a própria imagem é o vídeo grande com 1
+              pessoa — quando a câmera está ligada, ele se vê o tempo todo). */}
+          {stage === "ready" &&
+            participantCount <= 1 &&
+            videoMuted &&
+            !cameraFailed && (
+              <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
+                <p className="rounded-full bg-[#0A1F2D]/90 px-4 py-2 text-center text-xs font-extrabold text-[#F2EFE3] shadow-lg">
+                  Sua câmera está desligada — toque em Câmera acima para
+                  aparecer enquanto espera.
+                </p>
+              </div>
+            )}
+          {/* Lista de participantes: papéis (@ Master, + moderador), fila,
+              estado de microfone e câmera e os controles do moderador. */}
+          {drawerOpen && stage === "ready" && (
+            <>
+              <button
+                type="button"
+                aria-label="Fechar lista de participantes"
+                onClick={() => setDrawerOpen(false)}
+                className="absolute inset-0 z-30 bg-black/50"
+              />
+              <aside className="absolute bottom-0 right-0 top-0 z-30 flex w-80 max-w-[85%] flex-col bg-[#0A1F2D] shadow-2xl">
+                <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-3">
+                  <GroupIcon className="h-5 w-5 shrink-0 text-[#F9834E]" />
+                  <h2 className="flex-1 text-sm font-extrabold">
+                    Participantes ({participantCount})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(false)}
+                    aria-label="Fechar lista de participantes"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-[#F2EFE3]"
+                  >
+                    <CloseIcon className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="shrink-0 border-b border-white/10 px-4 py-2 text-[11px] font-semibold text-white/60">
+                  {moderationActive
+                    ? "Master @, moderador +, participante só o nome."
+                    : "Com 2 pessoas não há moderador — cada um controla só a própria câmera e o próprio áudio."}
+                </p>
+                <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+                  {callParticipants.map((participant) => {
+                    const isSelf = participant.isSelf;
+                    const participantId = participant.id ?? "";
+                    const role: SiteRole = !moderationActive
+                      ? "participant"
+                      : (participantId !== "" &&
+                          siteRoles.masterId === participantId) ||
+                          (!siteRoles.masterId &&
+                            participant.name === creatorName)
+                        ? "master"
+                        : participantId !== "" &&
+                            siteRoles.moderators.some(
+                              (m) => m.id === participantId,
+                            )
+                          ? "moderator"
+                          : "participant";
+                    const prefix =
+                      role === "master" ? "@" : role === "moderator" ? "+" : "";
+                    const media = isSelf
+                      ? { audioMuted, videoMuted }
+                      : (remoteMedia[participantId] ?? {
+                          audioMuted: false,
+                          videoMuted: false,
+                        });
+                    const hand = participantId
+                      ? raisedHands.find((h) => h.id === participantId)
+                      : undefined;
+                    const handPosition = hand
+                      ? raisedHands.indexOf(hand) + 1
+                      : 0;
+                    const canModerate =
+                      moderationActive &&
+                      mySiteRole !== "participant" &&
+                      !isSelf &&
+                      participantId !== "";
+                    const isMaster = mySiteRole === "master";
+                    return (
+                      <li
+                        key={participantId || participant.name}
+                        className="rounded-2xl border border-white/10 bg-white/5 p-3"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm font-extrabold">
+                            {prefix}
+                            {isSelf ? "Você" : participant.name}
+                          </span>
+                          {role !== "participant" && (
+                            <span className="shrink-0 rounded-full bg-[#F9834E]/15 px-2 py-0.5 text-[11px] font-extrabold text-[#F9834E]">
+                              {role === "master" ? "Master" : "Moderador"}
+                            </span>
+                          )}
+                          {hand && (
+                            <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#F9834E] px-2 py-0.5 text-[11px] font-extrabold text-[#0A1F2D]">
+                              <HandIcon className="h-3 w-3" />
+                              {handPosition}º na fila
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs font-semibold text-white/60">
+                          {media.audioMuted
+                            ? "Microfone desligado"
+                            : "Microfone ligado"}
+                          {" · "}
+                          {media.videoMuted
+                            ? "câmera desligada"
+                            : "câmera ligada"}
+                        </p>
+                        {canModerate && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {handPosition === 1 && (
+                              <button
+                                type="button"
+                                onClick={() => liberateAudio(participantId)}
+                                className="rounded-full bg-[#F9834E] px-3 py-1.5 text-xs font-extrabold text-[#0A1F2D]"
+                              >
+                                Liberar microfone
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setParticipantMedia(
+                                  participantId,
+                                  "audio",
+                                  media.audioMuted,
+                                )
+                              }
+                              className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3]"
+                            >
+                              {media.audioMuted
+                                ? "Ligar microfone"
+                                : "Desligar microfone"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setParticipantMedia(
+                                  participantId,
+                                  "video",
+                                  media.videoMuted,
+                                )
+                              }
+                              className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3]"
+                            >
+                              {media.videoMuted
+                                ? "Ligar câmera"
+                                : "Desligar câmera"}
+                            </button>
+                            {isMaster && role === "participant" && (
+                              <button
+                                type="button"
+                                onClick={() => promoteModerator(participantId)}
+                                className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3]"
+                              >
+                                Promover a moderador
+                              </button>
+                            )}
+                            {isMaster && role === "moderator" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => demoteModerator(participantId)}
+                                  className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3]"
+                                >
+                                  Rebaixar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => passMaster(participantId)}
+                                  className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-extrabold text-[#F2EFE3]"
+                                >
+                                  Passar o Master
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {moderationActive && mySiteRole === "master" && (
+                  <div className="shrink-0 border-t border-white/10 p-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirmEndCall) {
+                          endCallForEveryone();
+                          return;
+                        }
+                        setConfirmEndCall(true);
+                        window.setTimeout(
+                          () => setConfirmEndCall(false),
+                          5000,
+                        );
+                      }}
+                      className="w-full rounded-full bg-[#F9834E] px-4 py-2.5 text-sm font-extrabold text-[#0A1F2D]"
+                    >
+                      {confirmEndCall
+                        ? "Confirmar: encerrar para todos?"
+                        : "Encerrar a chamada para todos"}
+                    </button>
+                  </div>
+                )}
+              </aside>
+            </>
+          )}
         {stage === "lobby" && (
           <div className="absolute inset-0 overflow-y-auto bg-[#0A1F2D] px-4 py-6">
             <div className="mx-auto flex w-full max-w-lg flex-col gap-4">
@@ -1731,6 +3252,26 @@ export default function VideoCallModal({
                     className="mt-3 rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
                   >
                     Tentar de novo
+                  </button>
+                </div>
+              )}
+              {previewAudioOnly && !previewError && (
+                <div className="rounded-2xl border-2 border-[#F9834E] bg-[#F9834E]/15 p-4 text-center">
+                  <p className="text-sm font-extrabold text-[#F2EFE3]">
+                    Sua câmera não ligou neste aparelho — você vai entrar só
+                    com áudio e o outro lado vai ver só o seu avatar.
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-white/70">
+                    Se a câmera estiver ocupada por outro aplicativo, feche
+                    ele e tente de novo. Se não ligar, dá para entrar assim
+                    mesmo e ligar a câmera depois, dentro da chamada.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void startPreview()}
+                    className="mt-3 rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                  >
+                    Tentar ligar a câmera
                   </button>
                 </div>
               )}
@@ -1865,7 +3406,9 @@ export default function VideoCallModal({
                     disabled={previewStarting}
                     className="w-full rounded-full bg-[#F9834E] px-4 py-3 text-base font-extrabold text-[#0A1F2D] transition hover:-translate-y-0.5 disabled:opacity-50"
                   >
-                    Entrar na chamada
+                    {previewAudioOnly
+                      ? "Entrar só com áudio"
+                      : "Entrar na chamada"}
                   </button>
                   <p className="text-center text-xs font-semibold text-white/60">
                     Ao entrar, sua câmera e microfone passam para a chamada — a
@@ -1913,23 +3456,41 @@ export default function VideoCallModal({
             )}
           </div>
         )}
-        {moderatorToast && stage === "ready" && (
-          <div
-            role="status"
-            className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3"
-          >
-            <p className="pointer-events-auto flex items-center gap-2 rounded-full border border-[#F9834E]/40 bg-[#0F2C3E] px-4 py-2 text-sm font-extrabold text-[#F2EFE3] shadow-lg">
-              <LogoMark className="h-4 w-5 text-[#F9834E]" />
-              Agora você é um moderador
-              <button
-                type="button"
-                onClick={() => setModeratorToast(false)}
-                aria-label="Fechar aviso"
-                className="flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-[#F2EFE3]"
+        {(moderatorToast || infoToast) && stage === "ready" && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex flex-col items-center gap-2 px-3">
+            {moderatorToast && (
+              <p
+                role="status"
+                className="pointer-events-auto flex items-center gap-2 rounded-full border border-[#F9834E]/40 bg-[#0F2C3E] px-4 py-2 text-sm font-extrabold text-[#F2EFE3] shadow-lg"
               >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </p>
+                <LogoMark className="h-4 w-5 text-[#F9834E]" />
+                Agora você é um moderador
+                <button
+                  type="button"
+                  onClick={() => setModeratorToast(false)}
+                  aria-label="Fechar aviso"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-[#F2EFE3]"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </p>
+            )}
+            {infoToast && (
+              <p
+                role="status"
+                className="pointer-events-auto flex items-center gap-2 rounded-full border border-[#F9834E]/40 bg-[#0F2C3E] px-4 py-2 text-sm font-extrabold text-[#F2EFE3] shadow-lg"
+              >
+                {infoToast}
+                <button
+                  type="button"
+                  onClick={() => setInfoToast(null)}
+                  aria-label="Fechar aviso"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition hover:bg-white/10 hover:text-[#F2EFE3]"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </p>
+            )}
           </div>
         )}
         {stage === "error" && (
@@ -2005,6 +3566,13 @@ export default function VideoCallModal({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+        {endCallNotice && (
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0A1F2D]/90 px-6 text-center">
+            <p className="max-w-md rounded-2xl bg-[#0A1F2D] px-4 py-3 text-sm font-bold text-[#F2EFE3] shadow-lg">
+              {endCallNotice}
+            </p>
           </div>
         )}
         </div>

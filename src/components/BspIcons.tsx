@@ -542,4 +542,31 @@ export function CheckIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Compartilhar a tela: monitor arredondado com uma seta laranja
+ *  subindo para fora dele (a tela vai para os outros participantes). */
+export function ScreenShareIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <rect x="2.5" y="4" width="19" height="12.5" rx="3" />
+      <path d="M12 14.5v-6" stroke="#F9834E" />
+      <path d="M9.5 10.5 12 8l2.5 2.5" stroke="#F9834E" />
+    </Base>
+  );
+}
+
+/** Levantar a mão: palma com os dedos para cima (pedir para falar).
+ *  O ponto laranja é o acento do bloco, como no microfone e na câmera. */
+export function HandIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M8.5 12.5V7a1.5 1.5 0 0 1 3 0v5.5" />
+      <path d="M11.5 11.5V5.5a1.5 1.5 0 0 1 3 0v6" />
+      <path d="M14.5 11.5V7.5a1.5 1.5 0 0 1 3 0v5.5" />
+      <path d="M17.5 13V10a1.5 1.5 0 0 1 3 0v4.5" />
+      <path d="M8.5 12.5v5.5a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-4" />
+      <circle cx="19" cy="4.6" r="1.3" fill="#F9834E" stroke="none" />
+    </Base>
+  );
+}
+
 export default MicIcon;

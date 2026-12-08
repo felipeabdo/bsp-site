@@ -8762,6 +8762,14 @@ export default function ChatPanel({
               : (activePerson?.displayName ?? "Conversa")
           }
           displayName={myDisplayName}
+          // Quem criou a chamada é o moderador Master dela (o modal usa
+          // para o @, a promoção e a sucessão). Sem chamada em andamento,
+          // quem abre é quem cria — então o Master sou eu.
+          creatorDisplayName={
+            activeCall && activeCall.startedByUserId !== currentUserId
+              ? nameOf(activeCall.startedByUserId)
+              : myDisplayName
+          }
           onLeave={(recording) => void closeVideoCall(recording)}
         />
       )}

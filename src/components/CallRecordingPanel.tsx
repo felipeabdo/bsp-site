@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CloseIcon } from "@/components/BspIcons";
+import { CloseIcon, ScreenShareIcon } from "@/components/BspIcons";
 import {
   KEY_SETUP,
   attributeSpeakersWithAudio,
@@ -171,6 +171,45 @@ export default function CallRecordingPanel({
     [callId, conversationId, title, ended.endedAt, ended.source, transcript, summary, speakerNames],
   );
 
+  // Linhas da transcrição com os marcadores de tela compartilhada no
+  // meio, em ordem cronológica (mesmo relógio [min:seg] das falas): quem
+  // for ler depois vê quando alguém apresentou algo e o que foi falado
+  // durante.
+  const transcriptRows = useMemo(() => {
+    if (!transcript) return [];
+    const rows: (
+      | {
+          kind: "turn";
+          key: string;
+          at: number;
+          turn: CallTranscript["turns"][number];
+        }
+      | { kind: "share"; key: string; at: number; text: string }
+    )[] = transcript.turns.map((turn, index) => ({
+      kind: "turn" as const,
+      key: `turn-${turn.start}-${index}`,
+      at: turn.start,
+      turn,
+    }));
+    for (const [index, share] of (transcript.screenShareTimeline ?? []).entries()) {
+      if (share.end <= share.start) continue;
+      rows.push({
+        kind: "share",
+        key: `share-start-${index}`,
+        at: share.start,
+        text: `${share.name} começou a compartilhar a tela`,
+      });
+      rows.push({
+        kind: "share",
+        key: `share-end-${index}`,
+        at: share.end,
+        text: `${share.name} parou de compartilhar a tela`,
+      });
+    }
+    rows.sort((a, b) => a.at - b.at);
+    return rows;
+  }, [transcript]);
+
   /** Atribui os nomes de quem falou (linha do tempo do Jitsi, voz de quem gravou ou palpite). */
   async function attributeTranscript(result: CallTranscript): Promise<CallTranscript> {
     return attributeSpeakersWithAudio(result, {
@@ -214,9 +253,15 @@ export default function CallRecordingPanel({
       });
       setTranscribeProgress("Identificando quem falou…");
       const attributed = await attributeTranscript(result);
-      setTranscript(attributed);
+      // A linha do tempo de telas compartilhadas viaja com a transcrição:
+      // vira marcador no texto (e no .txt) e fica guardada com o registro.
+      const withShares: CallTranscript = {
+        ...attributed,
+        screenShareTimeline: ended.screenShareTimeline,
+      };
+      setTranscript(withShares);
       setTranscribeProgress("");
-      await persist({ transcript: attributed });
+      await persist({ transcript: withShares });
     } catch (caught) {
       const err = caught instanceof Error ? caught : new Error("Falha na transcrição.");
       setError(err.message);
@@ -634,16 +679,38 @@ export default function CallRecordingPanel({
                         </p>
                       )}
                       <ol className="mt-3 space-y-2">
-                        {transcript.turns.map((turn, index) => (
-                          <li key={`${turn.start}-${index}`} className="text-sm leading-relaxed">
-                            <span className="font-extrabold text-[#8ACBDF]">
-                              [{formatDurationMs(turn.start)}]{" "}
-                              {turnDisplayName(turn, speakerNames)}
-                            </span>
-                            <span className="font-semibold text-white/85">: {turn.text}</span>
-                          </li>
-                        ))}
+                        {transcriptRows.map((row) =>
+                          row.kind === "turn" ? (
+                            <li key={row.key} className="text-sm leading-relaxed">
+                              <span className="font-extrabold text-[#8ACBDF]">
+                                [{formatDurationMs(row.turn.start)}]{" "}
+                                {turnDisplayName(row.turn, speakerNames)}
+                              </span>
+                              <span className="font-semibold text-white/85">
+                                : {row.turn.text}
+                              </span>
+                            </li>
+                          ) : (
+                            <li
+                              key={row.key}
+                              className="flex items-center gap-2 rounded-xl border border-[#8ACBDF]/40 bg-[#8ACBDF]/10 px-3 py-2 text-sm font-bold text-[#8ACBDF]"
+                            >
+                              <ScreenShareIcon className="h-4 w-4 shrink-0" />
+                              [{formatDurationMs(row.at)}] {row.text}
+                            </li>
+                          ),
+                        )}
                       </ol>
+                      {(transcript.screenShareTimeline?.length ?? 0) > 0 && (
+                        <p className="mt-2 text-xs font-semibold text-white/60">
+                          Teve tela compartilhada nesta reunião — os
+                          marcadores acima mostram quem compartilhou e
+                          quando. O som do que foi apresentado (por exemplo,
+                          um vídeo tocado na tela) só entra na gravação se
+                          quem compartilhou incluiu o áudio na hora de
+                          compartilhar.
+                        </p>
+                      )}
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
                           type="button"
