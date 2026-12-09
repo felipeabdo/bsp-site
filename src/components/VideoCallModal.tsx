@@ -80,29 +80,31 @@ import {
  * cada render) para não piscar.
  *
  * A marca do servidor ("fairmeeting" + círculo verde "fair use") NÃO some
- * por configuração: ela vive na tela de conexão do Jitsi. O círculo é um
- * fantasma poucos segundos depois de entrar, mas NÃO some de verdade —
- * medido em teste real de navegador (2026-12-08, celular e computador):
- * continua igual aos 15 s e aos 35 s — e o logo ainda estava visível 30 s
- * depois. Por isso a sala entra escondida atrás do loading do bloco
- * ("Preparando a chamada…") e só aparece 6 s depois de entrar, com um
- * fade — ninguém vê a tela de conexão do servidor. E as duas marcas ficam
- * cobertas por tampas opacas sem texto nem logo, na cor de fundo da área
- * do vídeo (#2F2F2F, medida no print do Felipe): o logo, no canto superior
- * esquerdo, e o círculo "fair use", no canto superior direito, ao lado da
- * miniatura da própria pessoa. A tampa do círculo usa pixels fixos medidos
- * de verdade dentro do iframe do Jitsi (botão `.fm-fairuse`, 96×96 px no
- * computador e 72×72 px no celular, borda direita a 156 px da borda
- * direita da área com 1–2 pessoas; com 3+ o Jitsi vira tile view e o
- * botão vai para o canto, borda direita a 16 px — a tampa acompanha os
- * dois lugares; a miniatura fica a 132 px, então a tampa passa a 8 px
- * dela sem cobrir). A tampa antiga usava fração da altura e deixava uma
- * fresta do círculo aparecendo na borda — corrigido em 2026-12-08. O selo
- * do bloco aparece uma única vez, só na barra acima da chamada. O comando
- * `avatarUrl` da API não funciona nesta versão do Jitsi (provado no mesmo
- * teste: com a câmera desligada, o mosaico continua mostrando a inicial
- * "A" vermelha, não o emblema do bloco), então ele não é usado — o
- * disfarce é o loading + as tampas, não o avatar.
+ * por configuração: ela vive na tela de conexão do Jitsi. O círculo vira
+ * um fantasma poucos segundos depois de entrar e o logo some sozinho em
+ * menos de 1 minuto — medido em teste real de navegador (2026-12-08,
+ * celular e computador): aos ~20 s o logo ainda está legível, aos ~60 s
+ * os dois já são só fantasmas bem apagados. Por isso a sala entra
+ * escondida atrás do loading do bloco ("Preparando a chamada…") e só
+ * aparece 6 s depois de entrar, com um fade — ninguém vê a tela de
+ * conexão do servidor.
+ *
+ * NÃO há tampa nenhuma sobre o vídeo — e não pode haver: qualquer
+ * retângulo opaco por cima do vídeo ao vivo aparece como um quadrado
+ * preto sobre a imagem da câmera. Foi o bug de 2026-12-08 (print do
+ * Felipe no A56, sozinho esperando): as duas tampas antigas, na cor de
+ * fundo da área do vídeo (#2F2F2F), se sobrepunham no celular (numa tela
+ * de 390 px, a tampa do logo ia de x=8 a x=232 e a do "fair use" de x=130
+ * a x=250 — 102 px de sobreposição) e formavam um retângulo preto enorme
+ * no topo do vídeo dele. A correção é não tapar nada: o vídeo fica
+ * limpo, sem nada flutuando sobre ele, e as marcas do servidor somem
+ * sozinhas — o preço é o logo "fairmeeting" ficar legível nos primeiros
+ * ~30-45 s de cada chamada, até virar fantasma. O selo do bloco aparece
+ * uma única vez, só na barra acima da chamada. O comando `avatarUrl` da
+ * API não funciona nesta versão do Jitsi (provado no mesmo teste: com a
+ * câmera desligada, o mosaico continua mostrando a inicial "A" vermelha,
+ * não o emblema do bloco), então ele não é usado — o disfarce é só o
+ * loading, não o avatar.
  *
  * Quando alguém está sem câmera, o outro lado vê só o avatar dele (inicial
  * colorida) — e não é bug: é o Jitsi mostrando quem entrou sem vídeo.
@@ -551,11 +553,6 @@ export default function VideoCallModal({
   }, [creatorName]);
   // Id local no Jitsi também em estado (para o papel do site redesenhar).
   const [localId, setLocalId] = useState<string | undefined>(undefined);
-  // Largura da área do vídeo (para a tampa do "fair use": o botão de
-  // doação do servidor tem tamanho fixo — 96 px no computador, 72 px no
-  // celular — então a tampa usa pixels fixos, não fração da altura; a
-  // largura só decide qual dos dois tamanhos usar, ver o ResizeObserver).
-  const [containerWidth, setContainerWidth] = useState(0);
   // Compartilhar a tela: quem está compartilhando agora (local + remotos).
   const [screenSharers, setScreenSharers] = useState<
     { id?: string; name: string; isSelf: boolean }[]
@@ -1295,8 +1292,10 @@ export default function VideoCallModal({
    * medido em teste real de navegador (2026-12-08): a marca do servidor
    * ("fair use") está opaca ao entrar e já é só um fantasma ~4 s depois
    * no celular (~1 s no computador) — 6 s deixa margem para rede lenta
-   * e câmera real demorando a ligar. O logo do servidor, que some mais
-   * devagar, fica coberto pela tampa opaca discreta no canto do vídeo.
+   * e câmera real demorando a ligar. O logo do servidor some mais
+   * devagar, sozinho, em menos de 1 minuto — não há tampa sobre o vídeo
+   * (ver o comentário do cabeçalho: tampa opaca sobre o vídeo ao vivo
+   * vira quadrado preto na imagem da câmera).
    */
   function scheduleMeetingReveal() {
     clearRevealTimers();
@@ -2320,23 +2319,6 @@ export default function VideoCallModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Mede a largura da área do vídeo (para a tampa do "fair use" usar o
-  // tamanho certo do botão de doação do servidor: 72 px no celular,
-  // 96 px no computador — ver o comentário da tampa, abaixo).
-  useEffect(() => {
-    const element = containerRef.current;
-    if (!element) return;
-    const update = () => setContainerWidth(element.offsetWidth || 0);
-    update();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", update);
-      return () => window.removeEventListener("resize", update);
-    }
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
   // O Master espalha os papéis a cada 30 s (quem entrou tarde ou perdeu
   // uma mensagem aprende os papéis sem precisar pedir).
   useEffect(() => {
@@ -2873,9 +2855,10 @@ export default function VideoCallModal({
           Antes eram três pílulas soltas por cima do vídeo (selo,
           "Entrando…", "Voltar e ajustar…", "Você está na sala…") — nada
           mais fica solto por cima da imagem. O selo da barra é a
-          identidade da chamada e aparece uma única vez; o canto do vídeo
-          tem só uma tampa opaca discreta (abaixo), sem texto nem logo,
-          que cobre a marca do servidor enquanto ela não some. */}
+          identidade da chamada e aparece uma única vez; nada fica por cima
+          do vídeo — sem tampa nenhuma (ver o comentário do cabeçalho:
+          tampa opaca sobre o vídeo ao vivo vira quadrado preto na imagem
+          da câmera). */}
       <div className="flex min-h-0 flex-1 flex-col">
         {(stage === "joining" || stage === "ready") && (
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 bg-[#0F2C3E] px-3 py-2">
@@ -3005,58 +2988,14 @@ export default function VideoCallModal({
         )}
         <div className="relative min-h-0 flex-1">
           <div ref={containerRef} className="h-full w-full" />
-          {/* Tampa opaca no canto do vídeo: cobre a marca do servidor
-              ("fairmeeting"), que fica no canto superior esquerdo do vídeo
-              e demora para sumir — medido em teste real: ainda visível 30 s
-              depois de entrar. É só um retângulo sem texto e sem logo, na
-              cor de fundo da área do vídeo (#2F2F2F, medida no print do
-              Felipe dentro do círculo verde — o cinza bem escuro do fundo
-              do vídeo, não o azul do site e não preto puro). Antes havia
-              aqui um segundo selo "Bloco Santo Pecado desde 2013" e a marca
-              aparecia 2x na tela (na barra acima e no canto do vídeo). O
-              selo aparece uma única vez, só na barra acima. A tampa não
-              rouba clique (pointer-events-none) e o vídeo dos participantes
-              passa por baixo. Sem ela, a marca do servidor apareceria no
-              canto mesmo com as marcas d'água desligadas por configuração. */}
-          {(stage === "joining" || stage === "ready") && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2 top-2 z-10 h-[4.5rem] w-56 bg-[#2F2F2F]"
-            />
-          )}
-          {/* Tampa do círculo "fair use" do servidor (botão de doação do
-              fairmeeting, que não some por código): ele fica no canto
-              superior direito do vídeo, ao lado da miniatura da própria
-              pessoa, e NÃO some sozinho — medido em teste real, continua
-              igual aos 15 s e aos 35 s depois de entrar, então esperar não
-              resolve. A posição dele foi medida de verdade dentro do iframe
-              do Jitsi (botão `.fm-fairuse`): com 1 ou 2 pessoas, 96×96 px
-              no computador (x = largura − 252, y = 16) e 72×72 px no celular
-              (x = largura − 228, y = 8) — a borda direita dele fica a 156 px
-              da borda direita da área. Com 3 ou mais pessoas o Jitsi muda
-              para tile view, a tira lateral some e o botão vai para o canto
-              (x = largura − 112, y = 16, 96×96 px no computador) — por isso
-              a tampa muda de lugar com 3+ pessoas (borda direita a 8 px).
-              Por isso a tampa usa pixels fixos, não fração da altura: a
-              tampa antiga (17% / 25% / 18% da altura) deixava uma fresta do
-              círculo aparecendo na borda esquerda e embaixo — visto no print
-              do Felipe e no teste de 2026-12-08. Com 1–2 pessoas, a
-              miniatura da própria câmera fica a 132 px da borda direita,
-              então a tampa (borda direita a 140 px) passa a 8 px dela sem
-              cobrir. Mesma cor de fundo do vídeo (#2F2F2F), sem texto e
-              sem logo. */}
-          {(stage === "joining" || stage === "ready") && containerWidth > 0 && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute z-10 bg-[#2F2F2F]"
-              style={{
-                top: 0,
-                right: participantCount >= 3 ? 8 : 140,
-                width: 120,
-                height: containerWidth < 640 ? 88 : 116,
-              }}
-            />
-          )}
+          {/* Sem tampa nenhuma sobre o vídeo, de propósito: a marca do
+              servidor ("fairmeeting" + círculo "fair use") some sozinha
+              em menos de 1 minuto (ver o comentário do cabeçalho) e
+              qualquer retângulo opaco por cima do vídeo ao vivo aparece
+              como um quadrado preto sobre a imagem da câmera — foi o bug
+              de 2026-12-08 no A56 do Felipe. O vídeo fica limpo, sem
+              nada flutuando sobre ele, em qualquer layout (sozinho, 2 ou
+              3+ pessoas, celular ou computador). */}
           {/* A sala entra escondida: enquanto o Jitsi conecta e a marca
               do servidor ("fair use") ainda está na tela, o espaço da
               reunião fica atrás deste loading do bloco — a entrada
