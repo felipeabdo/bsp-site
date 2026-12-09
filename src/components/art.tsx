@@ -19,7 +19,14 @@ function brandMask(file: string): CSSProperties {
   };
 }
 
-/** Grafismo de espiral original da prancha de identidade (não é redesenhado). */
+/** Grafismo de espiral original da prancha de identidade (não é redesenhado).
+ *
+ * Regra de cor (2026-12-09): no tema claro, todo caracol sobre fundo branco
+ * é laranja (#F9834E, `text-sol`); sobre fundo colorido (laranja, azul-petróleo,
+ * areia, creme, escuro) mantém a cor do uso; no tema escuro nada muda. A cor
+ * vem do `text-*` de quem usa o componente (a máscara usa `currentColor`).
+ * Auditado em 2026-12-09: o único caracol sobre branco (cartão da linha do
+ * tempo em História) já era `text-sol`; nenhum outro precisou mudar. */
 export function Spiral({
   className = "",
   turns: _turns = 3.1,
