@@ -390,12 +390,17 @@ export function TieIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Colcheia: a bolinha é `currentColor` para contrastar sempre com o
+ *  fundo (antes era laranja fixa e sumia sobre a pílula laranja
+ *  selecionada e sobre o quadrado laranja de Meus estudos); o acento
+ *  laranja passou para a bandeirinha, que é detalhe secundário — a
+ *  nota continua legível mesmo quando ele some. */
 export function MusicNoteIcon({ className = "" }: IconProps) {
   return (
     <Base className={className}>
-      <circle cx="7.5" cy="18" r="2.3" fill="#F9834E" stroke="none" />
+      <circle cx="7.5" cy="18" r="2.3" fill="currentColor" stroke="none" />
       <path d="M9.8 18V6.2" />
-      <path d="M9.8 6.2c3 .6 5 2.2 5.4 5" />
+      <path d="M9.8 6.2c3 .6 5 2.2 5.4 5" stroke="#F9834E" />
     </Base>
   );
 }
