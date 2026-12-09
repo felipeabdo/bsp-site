@@ -17,14 +17,45 @@ import {
   type OficinaEnrollmentView,
   type OficinaStudentView,
 } from "@/lib/oficina-financeiro";
+import type { PayerAliasView } from "@/lib/oficina-conciliacao";
 
 type Props = {
   enrollment: OficinaEnrollmentView | null;
   charges: OficinaChargeView[];
   isAdmin: boolean;
   students: OficinaStudentView[];
+  initialAliases: PayerAliasView[];
   members: PublicMember[];
 };
+
+type AnaliseCobranca = {
+  id: number;
+  kind: string;
+  description: string;
+  amountCents: number;
+  dueDate: string;
+};
+
+type AnaliseCandidato = { memberId: string; nome: string; cobrancas: AnaliseCobranca[] };
+
+type AnaliseSugestao = {
+  transacao: {
+    id: string;
+    data: string;
+    descricao: string;
+    valorCentavos: number;
+    pagador: string | null;
+    origem: string;
+  };
+  tipo: "automatico" | "dividir" | "escolher-aluno" | "sem-pagador" | "sem-cobranca";
+  candidatos: AnaliseCandidato[];
+  cobrancaIds: number[];
+  motivo: string;
+};
+
+type AnaliseConciliacao = { sugestoes: AnaliseSugestao[]; ignoradas: number; total: number };
+
+type DecisaoConciliacao = { aplicar: boolean; memberId: string; chargeIds: number[]; lembrar: boolean };
 
 type Feedback = { ok: boolean; message: string };
 
@@ -187,6 +218,7 @@ export default function OficinaFinanceiro({
   charges: initialCharges,
   isAdmin,
   students: initialStudents,
+  initialAliases,
   members,
 }: Props) {
   const router = useRouter();
@@ -207,6 +239,14 @@ export default function OficinaFinanceiro({
   const [payReference, setPayReference] = useState("");
   const [cancelingId, setCancelingId] = useState<number | null>(null);
   const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
+
+  const [aliases, setAliases] = useState(initialAliases);
+  const [analise, setAnalise] = useState<AnaliseConciliacao | null>(null);
+  const [decisoes, setDecisoes] = useState<Record<string, DecisaoConciliacao>>({});
+  const [analisando, setAnalisando] = useState(false);
+  const [aplicando, setAplicando] = useState(false);
+  const [novoAliasPagador, setNovoAliasPagador] = useState("");
+  const [novoAliasAluno, setNovoAliasAluno] = useState("");
 
   const today = todayYMD();
   const myStatus = enrolled ? studentStatus(charges, today) : null;
@@ -245,6 +285,13 @@ export default function OficinaFinanceiro({
       if (data.charges) setCharges(data.charges);
       if (data.enrollment !== undefined) setEnrolled(!!data.enrollment);
       if (data.students) setStudents(data.students);
+      if (isAdmin) {
+        const aliasResponse = await fetch("/api/oficina/conciliacao");
+        if (aliasResponse.ok) {
+          const aliasData = (await aliasResponse.json()) as { aliases?: PayerAliasView[] };
+          if (aliasData.aliases) setAliases(aliasData.aliases);
+        }
+      }
       router.refresh();
     } catch {
       /* mantém os dados da tela */
@@ -297,6 +344,145 @@ export default function OficinaFinanceiro({
     );
     setPayingId(null);
     setPayReference("");
+  }
+
+  async function runConciliacao(payload: Record<string, unknown>, okMessage: string) {
+    setBusy(true);
+    setFeedback(null);
+    const response = await fetch("/api/oficina/conciliacao", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok) {
+      setFeedback({ ok: false, message: data.error ?? "Não foi possível salvar. Tente de novo." });
+    } else {
+      await refresh();
+      setFeedback({ ok: true, message: okMessage });
+    }
+    setBusy(false);
+  }
+
+  async function analisarArquivo(arquivo: File) {
+    setAnalisando(true);
+    setFeedback(null);
+    try {
+      const texto = await arquivo.text();
+      const response = await fetch("/api/oficina/conciliacao", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "analisar", texto }),
+      });
+      const data = (await response.json()) as AnaliseConciliacao & { error?: string };
+      if (!response.ok) {
+        setFeedback({ ok: false, message: data.error ?? "Não consegui ler o extrato." });
+        setAnalise(null);
+        return;
+      }
+      const novas: Record<string, DecisaoConciliacao> = {};
+      for (const sugestao of data.sugestoes) {
+        const automatica = sugestao.tipo === "automatico" || sugestao.tipo === "dividir";
+        novas[sugestao.transacao.id] = {
+          aplicar: automatica,
+          memberId: automatica && sugestao.candidatos.length === 1 ? sugestao.candidatos[0].memberId : "",
+          chargeIds: automatica ? sugestao.cobrancaIds : [],
+          lembrar: !!sugestao.transacao.pagador,
+        };
+      }
+      setDecisoes(novas);
+      setAnalise(data);
+    } catch {
+      setFeedback({ ok: false, message: "Não consegui ler o extrato. Tente de novo." });
+    } finally {
+      setAnalisando(false);
+    }
+  }
+
+  function atualizarDecisao(id: string, patch: Partial<DecisaoConciliacao>) {
+    setDecisoes((atual) => ({ ...atual, [id]: { ...atual[id], ...patch } }));
+  }
+
+  function sugerirCobrancas(cobrancas: AnaliseCobranca[], valorCentavos: number): number[] {
+    const ordenadas = [...cobrancas].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    const ids: number[] = [];
+    let soma = 0;
+    for (const cobranca of ordenadas) {
+      if (soma + cobranca.amountCents > valorCentavos) continue;
+      ids.push(cobranca.id);
+      soma += cobranca.amountCents;
+      if (soma === valorCentavos) break;
+    }
+    return soma === valorCentavos ? ids : [];
+  }
+
+  function escolherAlunoSugestao(sugestao: AnaliseSugestao, memberId: string) {
+    const candidato = sugestao.candidatos.find((c) => c.memberId === memberId);
+    const chargeIds = candidato
+      ? sugerirCobrancas(candidato.cobrancas, sugestao.transacao.valorCentavos)
+      : [];
+    atualizarDecisao(sugestao.transacao.id, { memberId, chargeIds });
+  }
+
+  async function aplicarConciliacao() {
+    if (!analise) return;
+    const paraAplicar = analise.sugestoes
+      .map((sugestao) => ({ sugestao, decisao: decisoes[sugestao.transacao.id] }))
+      .filter(({ decisao }) => decisao?.aplicar && decisao.chargeIds.length > 0)
+      .map(({ sugestao, decisao }) => ({
+        transacao: sugestao.transacao,
+        chargeIds: decisao.chargeIds,
+        lembrarPagador: decisao.lembrar && !!sugestao.transacao.pagador,
+      }));
+    const ignoradas = analise.sugestoes
+      .filter((sugestao) => !decisoes[sugestao.transacao.id]?.aplicar)
+      .map((sugestao) => ({
+        transacao: sugestao.transacao,
+        chargeIds: [],
+        lembrarPagador: false,
+        ignorar: true,
+      }));
+    if (!paraAplicar.length && !ignoradas.length) return;
+    setAplicando(true);
+    setFeedback(null);
+    try {
+      const response = await fetch("/api/oficina/conciliacao", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "aplicar", decisoes: [...paraAplicar, ...ignoradas] }),
+      });
+      const data = (await response.json()) as {
+        error?: string;
+        aplicadas?: number;
+        aliasesCriados?: number;
+        erros?: string[];
+      };
+      if (!response.ok) {
+        setFeedback({ ok: false, message: data.error ?? "Não foi possível aplicar a conciliação." });
+        return;
+      }
+      await refresh();
+      setAnalise(null);
+      setDecisoes({});
+      const partes = [`${data.aplicadas ?? 0} baixa(s) aplicada(s)`];
+      if (data.aliasesCriados) partes.push(`${data.aliasesCriados} pagador(es) lembrado(s)`);
+      if (data.erros?.length) partes.push(`${data.erros.length} erro(s): ${data.erros.join(" ")}`);
+      setFeedback({ ok: !data.erros?.length, message: `${partes.join(" · ")}.` });
+    } catch {
+      setFeedback({ ok: false, message: "Não foi possível aplicar a conciliação. Tente de novo." });
+    } finally {
+      setAplicando(false);
+    }
+  }
+
+  async function adicionarAlias() {
+    if (!novoAliasPagador.trim() || !novoAliasAluno) return;
+    await runConciliacao(
+      { action: "adicionar-alias", payerName: novoAliasPagador.trim(), memberId: novoAliasAluno },
+      "Pagador lembrado.",
+    );
+    setNovoAliasPagador("");
+    setNovoAliasAluno("");
   }
 
   if (!enrolled && !isAdmin) return null;
@@ -530,6 +716,209 @@ export default function OficinaFinanceiro({
             </div>
           </div>
 
+
+          <div className="mt-6 rounded-2xl border border-lago/10 p-4">
+            <h3 className="font-display text-xl text-lago">Conciliar extrato</h3>
+            <p className="mt-2 text-sm text-tinta/65">
+              Suba o extrato do mês em CSV ou OFX (no Inter: Extrato → Exportar). O site lê os
+              recebimentos, casa o valor e o nome de quem pagou com as cobranças em aberto e dá baixa
+              sozinho. O arquivo é lido e descartado: só as baixas e os pagadores lembrados ficam salvos.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <label className="btn btn-creme cursor-pointer">
+                Escolher extrato…
+                <input
+                  type="file"
+                  accept=".csv,.ofx,.txt,text/csv"
+                  className="hidden"
+                  disabled={analisando || aplicando}
+                  onChange={(e) => {
+                    const arquivo = e.target.files?.[0];
+                    if (arquivo) void analisarArquivo(arquivo);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {analisando && <span className="text-sm font-semibold text-tinta/65">Lendo o extrato…</span>}
+              {analise && (
+                <button
+                  type="button"
+                  className="btn btn-creme"
+                  disabled={analisando || aplicando}
+                  onClick={() => {
+                    setAnalise(null);
+                    setDecisoes({});
+                  }}
+                >
+                  Descartar análise
+                </button>
+              )}
+            </div>
+
+            {analise && (
+              <div className="mt-4 space-y-4">
+                <p className="text-sm font-semibold text-tinta/65">
+                  {analise.total} recebimento(s) no extrato ·{" "}
+                  {analise.sugestoes.filter((s) => s.tipo === "automatico" || s.tipo === "dividir").length}{" "}
+                  pronto(s) para baixar ·{" "}
+                  {analise.sugestoes.filter((s) => s.tipo !== "automatico" && s.tipo !== "dividir").length}{" "}
+                  precisando da sua decisão · {analise.ignoradas} linha(s) ignorada(s) (saídas e tarifas).
+                </p>
+                <ul className="space-y-3">
+                  {analise.sugestoes.map((sugestao) => {
+                    const decisao = decisoes[sugestao.transacao.id];
+                    const automatica = sugestao.tipo === "automatico" || sugestao.tipo === "dividir";
+                    const alunoEscolhido = sugestao.candidatos.find(
+                      (c) => c.memberId === decisao?.memberId,
+                    );
+                    const opcoesAlunos = [
+                      ...sugestao.candidatos.map((c) => ({ memberId: c.memberId, nome: c.nome })),
+                      ...sortedStudents
+                        .filter((st) => !sugestao.candidatos.some((c) => c.memberId === st.memberId))
+                        .map((st) => ({ memberId: st.memberId, nome: st.name })),
+                    ];
+                    return (
+                      <li key={sugestao.transacao.id} className="rounded-2xl bg-creme/60 p-4">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="font-extrabold text-lago">
+                              {formatBRL(sugestao.transacao.valorCentavos)} ·{" "}
+                              {sugestao.transacao.pagador ?? "Pagador não identificado"}
+                            </p>
+                            <p className="text-xs text-tinta/60">
+                              {formatDueDate(sugestao.transacao.data)} ·{" "}
+                              {sugestao.transacao.origem === "pix"
+                                ? "Pix"
+                                : sugestao.transacao.origem === "boleto"
+                                  ? "Boleto"
+                                  : "Outro"}{" "}
+                              · {sugestao.transacao.descricao}
+                            </p>
+                            <p className="mt-1 text-sm text-tinta/65">{sugestao.motivo}</p>
+                          </div>
+                          <label className="flex items-center gap-2 text-sm font-bold text-lago">
+                            <input
+                              type="checkbox"
+                              checked={decisao?.aplicar ?? false}
+                              disabled={!automatica && !decisao?.chargeIds.length}
+                              onChange={(e) =>
+                                atualizarDecisao(sugestao.transacao.id, { aplicar: e.target.checked })
+                              }
+                            />
+                            Aplicar
+                          </label>
+                        </div>
+                        {automatica && (
+                          <ul className="mt-2 space-y-1 text-sm">
+                            {sugestao.cobrancaIds.map((id) => {
+                              const cobranca = sugestao.candidatos
+                                .flatMap((c) => c.cobrancas)
+                                .find((c) => c.id === id);
+                              const aluno = sugestao.candidatos.find((c) =>
+                                c.cobrancas.some((cc) => cc.id === id),
+                              );
+                              if (!cobranca || !aluno) return null;
+                              return (
+                                <li key={id} className="text-tinta/75">
+                                  {aluno.nome} ·{" "}
+                                  {CHARGE_KIND_LABELS[cobranca.kind as keyof typeof CHARGE_KIND_LABELS] ??
+                                    cobranca.kind}{" "}
+                                  · vence {formatDueDate(cobranca.dueDate)} ·{" "}
+                                  {formatBRL(cobranca.amountCents)}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                        {!automatica && (
+                          <div className="mt-3 grid gap-2">
+                            <label className="block">
+                              <span className="field-label">De quem é este pagamento?</span>
+                              <select
+                                className="input"
+                                value={decisao?.memberId ?? ""}
+                                onChange={(e) => escolherAlunoSugestao(sugestao, e.target.value)}
+                              >
+                                <option value="">Escolha o aluno…</option>
+                                {opcoesAlunos.map((opcao) => (
+                                  <option key={opcao.memberId} value={opcao.memberId}>
+                                    {opcao.nome} · {opcao.memberId}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            {alunoEscolhido && alunoEscolhido.cobrancas.length > 0 && (
+                              <fieldset>
+                                <legend className="field-label">
+                                  Cobranças para baixar (a soma tem que ser{" "}
+                                  {formatBRL(sugestao.transacao.valorCentavos)})
+                                </legend>
+                                <ul className="space-y-1">
+                                  {alunoEscolhido.cobrancas.map((cobranca) => (
+                                    <li key={cobranca.id}>
+                                      <label className="flex items-center gap-2 text-sm text-tinta/80">
+                                        <input
+                                          type="checkbox"
+                                          checked={decisao?.chargeIds.includes(cobranca.id) ?? false}
+                                          onChange={(e) => {
+                                            const atual = decisao?.chargeIds ?? [];
+                                            atualizarDecisao(sugestao.transacao.id, {
+                                              chargeIds: e.target.checked
+                                                ? [...atual, cobranca.id]
+                                                : atual.filter((id) => id !== cobranca.id),
+                                              aplicar: true,
+                                            });
+                                          }}
+                                        />
+                                        {CHARGE_KIND_LABELS[
+                                          cobranca.kind as keyof typeof CHARGE_KIND_LABELS
+                                        ] ?? cobranca.kind}{" "}
+                                        · vence {formatDueDate(cobranca.dueDate)} ·{" "}
+                                        {formatBRL(cobranca.amountCents)}
+                                      </label>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </fieldset>
+                            )}
+                            {alunoEscolhido && alunoEscolhido.cobrancas.length === 0 && (
+                              <p className="text-sm text-tinta/65">
+                                Esse aluno não tem cobrança em aberto.
+                              </p>
+                            )}
+                            {sugestao.transacao.pagador && (
+                              <label className="flex items-center gap-2 text-sm font-semibold text-tinta/75">
+                                <input
+                                  type="checkbox"
+                                  checked={decisao?.lembrar ?? false}
+                                  onChange={(e) =>
+                                    atualizarDecisao(sugestao.transacao.id, { lembrar: e.target.checked })
+                                  }
+                                />
+                                Lembrar “{sugestao.transacao.pagador}” como pagador deste aluno
+                              </label>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button
+                  type="button"
+                  className="btn btn-sol"
+                  disabled={
+                    aplicando ||
+                    analisando ||
+                    !Object.values(decisoes).some((d) => d.aplicar && d.chargeIds.length > 0)
+                  }
+                  onClick={() => void aplicarConciliacao()}
+                >
+                  {aplicando ? "Aplicando…" : "Aplicar conciliação"}
+                </button>
+              </div>
+            )}
+          </div>
           <h3 className="font-display mt-6 text-2xl text-lago">Alunos matriculados</h3>
           {sortedStudents.length ? (
             <ul className="mt-3 space-y-4">
@@ -626,6 +1015,71 @@ export default function OficinaFinanceiro({
               Nenhum aluno matriculado ainda. Matricule o primeiro acima.
             </p>
           )}
+
+          <h3 className="font-display mt-6 text-2xl text-lago">Pagadores lembrados</h3>
+          <p className="mt-2 text-sm text-tinta/65">
+            Quem paga por cada aluno. Um pagador pode pagar para vários alunos, e um aluno pode ter
+            vários pagadores — cada par é lembrado separadamente.
+          </p>
+          {aliases.length ? (
+            <ul className="mt-3 space-y-2">
+              {aliases.map((alias) => (
+                <li
+                  key={alias.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-lago/10 bg-creme/60 p-3"
+                >
+                  <p className="text-sm font-bold text-lago">
+                    {alias.payerName}{" "}
+                    <span className="font-semibold text-tinta/60">paga para {alias.studentName}</span>
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-creme"
+                    disabled={busy}
+                    onClick={() =>
+                      void runConciliacao({ action: "remover-alias", id: alias.id }, "Pagador esquecido.")
+                    }
+                  >
+                    Esquecer
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3 rounded-2xl bg-areia p-4 text-sm font-semibold text-tinta/65">
+              Nenhum pagador lembrado ainda. Eles aparecem aqui quando você confirma uma conciliação
+              marcando “lembrar”.
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input
+              className="input min-w-0 flex-1"
+              value={novoAliasPagador}
+              onChange={(e) => setNovoAliasPagador(e.target.value)}
+              placeholder="Nome de quem paga (como aparece no extrato)"
+              maxLength={120}
+            />
+            <select
+              className="input min-w-0 flex-1"
+              value={novoAliasAluno}
+              onChange={(e) => setNovoAliasAluno(e.target.value)}
+            >
+              <option value="">Escolha o aluno…</option>
+              {sortedStudents.map((s) => (
+                <option key={s.memberId} value={s.memberId}>
+                  {s.name} · {s.memberId}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-sol"
+              disabled={busy || !novoAliasPagador.trim() || !novoAliasAluno}
+              onClick={() => void adicionarAlias()}
+            >
+              Lembrar pagador
+            </button>
+          </div>
         </section>
       )}
     </div>

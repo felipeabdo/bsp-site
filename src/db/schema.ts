@@ -130,6 +130,24 @@ export const oficinaCharges = pgTable(
   (t) => [index("oficina_charges_member_idx").on(t.memberId)],
 );
 
+// Pagadores lembrados na conciliação por extrato da Oficina BSP:
+// cada linha liga um pagador (nome como aparece no extrato) a um aluno.
+// 1 pagador → N alunos e N pagadores → 1 aluno são várias linhas.
+export const oficinaPayerAliases = pgTable(
+  "oficina_payer_aliases",
+  {
+    id: serial("id").primaryKey(),
+    memberId: text("member_id").notNull().references(() => users.memberId, { onDelete: "cascade" }),
+    payerName: text("payer_name").notNull(),
+    payerKey: text("payer_key").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("oficina_payer_aliases_payer_key_member_idx").on(t.payerKey, t.memberId),
+    index("oficina_payer_aliases_payer_key_idx").on(t.payerKey),
+  ],
+);
 
 // Sequencer patterns and uploaded one-shot audio samples for the public music studio.
 export const musicInstrumentSettings = pgTable("music_instrument_settings", {

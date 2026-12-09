@@ -3,7 +3,14 @@ import { redirect } from "next/navigation";
 import { and, asc, count, desc, eq, inArray, ne } from "drizzle-orm";
 import MemberDashboard from "@/components/MemberDashboard";
 import { db } from "@/db";
-import { announcements, eventRsvps, oficinaCharges, oficinaEnrollments, users } from "@/db/schema";
+import {
+  announcements,
+  eventRsvps,
+  oficinaCharges,
+  oficinaEnrollments,
+  oficinaPayerAliases,
+  users,
+} from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { listMembers, publishedUpcomingEvents } from "@/lib/members";
 import { displayName } from "@/lib/member-utils";
@@ -15,6 +22,7 @@ import {
   type OficinaEnrollmentView,
   type OficinaStudentView,
 } from "@/lib/oficina-financeiro";
+import type { PayerAliasView } from "@/lib/oficina-conciliacao";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { createMemberQrToken } from "@/lib/member-qr";
 import { getSiteOrigin } from "@/lib/site-origin";
@@ -70,6 +78,7 @@ export default async function AreaIntegrantePage() {
   let oficinaEnrollment: OficinaEnrollmentView | null = null;
   let oficinaChargesList: OficinaChargeView[] = [];
   let oficinaStudents: OficinaStudentView[] = [];
+  let oficinaAliases: PayerAliasView[] = [];
   try {
     const today = todayYMD();
     const enrollmentRows = await db
@@ -109,6 +118,16 @@ export default async function AreaIntegrantePage() {
           status: studentStatus(list, today),
         };
       });
+      const aliasRows = await db
+        .select()
+        .from(oficinaPayerAliases)
+        .orderBy(asc(oficinaPayerAliases.payerName));
+      oficinaAliases = aliasRows.map((row) => ({
+        id: row.id,
+        payerName: row.payerName,
+        memberId: row.memberId,
+        studentName: nameById.get(row.memberId) ?? row.memberId,
+      }));
     }
   } catch (error) {
     console.error("Financeiro da oficina indisponível:", error);
@@ -155,6 +174,7 @@ export default async function AreaIntegrantePage() {
           oficinaEnrollment={oficinaEnrollment}
           oficinaCharges={oficinaChargesList}
           oficinaStudents={oficinaStudents}
+          oficinaAliases={oficinaAliases}
         />
       </div>
     </section>

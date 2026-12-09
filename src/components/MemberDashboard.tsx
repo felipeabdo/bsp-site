@@ -15,6 +15,7 @@ import type {
   OficinaEnrollmentView,
   OficinaStudentView,
 } from "@/lib/oficina-financeiro";
+import type { PayerAliasView } from "@/lib/oficina-conciliacao";
 
 type MemberProfile = PublicMember & {
   firstName: string;
@@ -86,6 +87,7 @@ export default function MemberDashboard({
   oficinaEnrollment,
   oficinaCharges,
   oficinaStudents,
+  oficinaAliases,
 }: {
   user: MemberProfile;
   events: EventItem[];
@@ -98,6 +100,7 @@ export default function MemberDashboard({
   oficinaEnrollment: OficinaEnrollmentView | null;
   oficinaCharges: OficinaChargeView[];
   oficinaStudents: OficinaStudentView[];
+  oficinaAliases: PayerAliasView[];
 }) {
   const router = useRouter();
   const [rsvps, setRsvps] = useState<Record<number, RSVP["status"]>>(
@@ -373,6 +376,7 @@ export default function MemberDashboard({
           charges={oficinaCharges}
           isAdmin={isAdmin}
           students={oficinaStudents}
+          initialAliases={oficinaAliases}
           members={members}
         />
       )}
