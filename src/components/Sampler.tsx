@@ -467,9 +467,12 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                   // inteiros, a cauda do seco preenchia o intervalo
                   // e os 2 primeiros ataques pareciam grudados num
                   // passo só. Corto, cada ataque fica nítido e os 3
-                  // soam distribuídos.
+                  // soam distribuídos. Só o último hit ganha a sobra
+                  // do trecho (2/3 de passo): a cauda dele decai até
+                  // o próximo passo, sem o corte seco e robótico.
                   for (let hit = 0; hit < 3; hit++) {
-                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, stepSeconds / 3, guiraSampleOnsetSeconds(slot.id));
+                    const duration = hit === 2 ? stepSeconds * 2 / 3 : stepSeconds / 3;
+                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, duration, guiraSampleOnsetSeconds(slot.id));
                   }
                 } else {
                   playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), guiraSampleOnsetSeconds(slot.id));
