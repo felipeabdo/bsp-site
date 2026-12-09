@@ -73,7 +73,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
               className={`inline-flex shrink-0 items-center gap-2 rounded-full px-5 py-2.5 font-semibold transition ${aba === t.key ? "bg-sol text-creme shadow-[0_10px_24px_rgba(249,131,78,0.28)]" : "bg-white ring-1 ring-tinta/10 hover:bg-sol-100"}`}
               aria-current={aba === t.key ? "page" : undefined}
             >
-              <t.icon className="h-5 w-5 shrink-0" />
+              <t.icon className={`h-5 w-5 shrink-0 ${aba === t.key && t.key === "estudio" ? "text-lago" : ""}`} />
               {t.label}
             </Link>
           ))}

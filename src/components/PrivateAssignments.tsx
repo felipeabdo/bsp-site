@@ -145,7 +145,7 @@ export default function PrivateAssignments() {
       const group = assignments.filter((assignment) => (assignment.audience ?? "profissional") === audience);
       if (!group.length) return null;
       return <section key={audience} className="space-y-4">
-        <div className="flex items-center gap-3"><span className={`grid h-10 w-10 place-items-center rounded-xl ${audience === "oficina" ? "bg-lago text-creme" : "bg-sol text-creme"}`}><MusicNoteIcon className="h-5 w-5" /></span><div><h3 className="font-display text-2xl text-lago">{audience === "oficina" ? "Oficina BSP" : "Profissional"}</h3><p className="text-xs text-tinta/55">{audience === "oficina" ? "Estudos e exercícios de formação" : "Arranjos e orientações da banda"}</p></div></div>
+        <div className="flex items-center gap-3"><span className={`grid h-10 w-10 place-items-center rounded-xl ${audience === "oficina" ? "bg-lago text-creme" : "bg-sol text-creme"}`}><MusicNoteIcon className={`h-5 w-5 ${audience === "oficina" ? "text-sol" : "text-lago"}`} /></span><div><h3 className="font-display text-2xl text-lago">{audience === "oficina" ? "Oficina BSP" : "Profissional"}</h3><p className="text-xs text-tinta/55">{audience === "oficina" ? "Estudos e exercícios de formação" : "Arranjos e orientações da banda"}</p></div></div>
         {group.map((assignment) => {
           const slots = getAssignmentSlots(assignment);
           const composition = normalizeComposition(assignment.composition);
