@@ -85,14 +85,13 @@ import {
  * cada render) para não piscar.
  *
  * A marca do servidor ("fairmeeting" + círculo verde "fair use") NÃO some
- * por configuração: ela vive na tela de conexão do Jitsi. O círculo vira
- * um fantasma poucos segundos depois de entrar e o logo some sozinho em
- * menos de 1 minuto — medido em teste real de navegador (2026-12-08,
- * celular e computador): aos ~20 s o logo ainda está legível, aos ~60 s
- * os dois já são só fantasmas bem apagados. Por isso a sala entra
- * escondida atrás do loading do bloco ("Preparando a chamada…") e só
- * aparece 6 s depois de entrar, com um fade — ninguém vê a tela de
- * conexão do servidor.
+ * por configuração: ela vive na tela de conexão do Jitsi — provado com 5
+ * variantes de watermark em teste real de navegador (2026-12-08), o
+ * fairmeeting ignora todas. O círculo vira um fantasma poucos segundos
+ * depois de entrar e o logo some sozinho em menos de 1 minuto — medido
+ * em teste real (celular e computador): aos ~20 s o logo ainda está
+ * legível, aos ~35 s já é fantasma, aos ~60 s os dois já são só fantasmas
+ * bem apagados.
  *
  * NÃO há tampa nenhuma sobre o vídeo — e não pode haver: qualquer
  * retângulo opaco por cima do vídeo ao vivo aparece como um quadrado
@@ -101,15 +100,21 @@ import {
  * fundo da área do vídeo (#2F2F2F), se sobrepunham no celular (numa tela
  * de 390 px, a tampa do logo ia de x=8 a x=232 e a do "fair use" de x=130
  * a x=250 — 102 px de sobreposição) e formavam um retângulo preto enorme
- * no topo do vídeo dele. A correção é não tapar nada: o vídeo fica
- * limpo, sem nada flutuando sobre ele, e as marcas do servidor somem
- * sozinhas — o preço é o logo "fairmeeting" ficar legível nos primeiros
- * ~30-45 s de cada chamada, até virar fantasma. O selo do bloco aparece
- * uma única vez, só na barra acima da chamada. O comando `avatarUrl` da
- * API não funciona nesta versão do Jitsi (provado no mesmo teste: com a
- * câmera desligada, o mosaico continua mostrando a inicial "A" vermelha,
- * não o emblema do bloco), então ele não é usado — o disfarce é só o
- * loading, não o avatar.
+ * no topo do vídeo dele. A correção (2026-12-08) é a prévia ao vivo
+ * cobrir o palco até o logo sumir sozinho (~45 s): ao entrar, a câmera
+ * da pessoa continua aparecendo em tela cheia — é a própria imagem dela,
+ * não um retângulo — e o palco do Jitsi só é revelado depois, com fade.
+ * A câmera passa para o Jitsi na revelação (a prévia é parada, espera a
+ * liberação do aparelho como no bug A56 e o vídeo é ligado lá dentro).
+ * Sem câmera (só áudio), o loading do bloco fica no lugar da prévia
+ * até os 45 s. Sozinho, a prévia continua mostrando a própria câmera
+ * enquanto espera; com 2+ pessoas e 45 s desde a entrada, o palco é
+ * revelado. Se alguém começar a compartilhar a tela, o palco é revelado
+ * na hora (a tela compartilhada importa mais que o logo). O selo do
+ * bloco aparece uma única vez, só na barra acima da chamada. O comando
+ * `avatarUrl` da API não funciona nesta versão do Jitsi (provado no
+ * mesmo teste: com a câmera desligada, o mosaico continua mostrando a
+ * inicial "A" vermelha, não o emblema do bloco), então ele não é usado.
  *
  * Quando alguém está sem câmera, o outro lado vê só o avatar dele (inicial
  * colorida) — e não é bug: é o Jitsi mostrando quem entrou sem vídeo.
@@ -312,6 +317,10 @@ function loadJitsiScript(): Promise<void> {
  * 30 s e fechar a sala) é o que escondia a causa real e matava a entrada.
  */
 const JOIN_SLOW_NOTICE_MS = 90_000;
+// Tempo para a marca do servidor sumir sozinha depois de entrar (medido
+// em teste real de navegador, 2026-12-08): aos ~20 s o logo ainda está
+// legível, aos ~35 s já é fantasma, aos ~60 s os dois já são só fantasmas.
+const LOGO_FADE_MS = 45_000;
 
 /** Erro que o Jitsi emite pelo evento `errorOccurred` (`{ error: {...} }`). */
 type JitsiErrorOccurredEvent = {
@@ -479,13 +488,25 @@ export default function VideoCallModal({
   // Jitsi fica desligado por configuração).
   const [moderatorToast, setModeratorToast] = useState(false);
   // A sala entra escondida: o espaço da reunião só aparece quando a
-  // marca do servidor já sumiu (ver `scheduleMeetingReveal`, abaixo).
-  // `meetingRevealing` é o fade de saída do loading (700 ms) antes de o
-  // espaço aparecer de fato.
+  // marca do servidor já sumiu (ver `maybeRevealStage`, abaixo).
+  // `meetingRevealing` é o fade de saída da cobertura/loading (700 ms)
+  // antes de o espaço aparecer de fato.
   const [meetingVisible, setMeetingVisible] = useState(false);
   const [meetingRevealing, setMeetingRevealing] = useState(false);
   const revealTimerRef = useRef<number | undefined>(undefined);
   const revealFadeTimerRef = useRef<number | undefined>(undefined);
+  // A prévia ao vivo cobre o palco até a revelação (ver o comentário do
+  // cabeçalho): `coverActive` é o estado que desenha a cobertura, e os
+  // refs abaixo são a verdade para os temporizadores e ouvintes. O
+  // `joinedAtRef` marca a entrada (o logo some ~45 s depois dele) e o
+  // `participantCountRef` espelha a contagem para a regra de revelação.
+  const [coverActive, setCoverActive] = useState(false);
+  const coverActiveRef = useRef(false);
+  const coverPlannedRef = useRef(false);
+  const joinedAtRef = useRef<number | undefined>(undefined);
+  const revealStartedRef = useRef(false);
+  const participantCountRef = useRef(1);
+  const coverVideoRef = useRef<HTMLVideoElement | null>(null);
   // A entrada está demorando (aviso, não desistência) e a sala pediu um
   // moderador (aviso do Jitsi, a chamada continua viva por baixo).
   const [joinSlow, setJoinSlow] = useState(false);
@@ -1319,28 +1340,121 @@ export default function VideoCallModal({
     revealFadeTimerRef.current = undefined;
   }
 
-  /**
-   * Agenda a revelação do espaço da reunião: 6 s depois de entrar, o
-   * loading do bloco some com um fade e o vídeo aparece. O tempo é o
-   * medido em teste real de navegador (2026-12-08): a marca do servidor
-   * ("fair use") está opaca ao entrar e já é só um fantasma ~4 s depois
-   * no celular (~1 s no computador) — 6 s deixa margem para rede lenta
-   * e câmera real demorando a ligar. O logo do servidor some mais
-   * devagar, sozinho, em menos de 1 minuto — não há tampa sobre o vídeo
-   * (ver o comentário do cabeçalho: tampa opaca sobre o vídeo ao vivo
-   * vira quadrado preto na imagem da câmera).
-   */
-  function scheduleMeetingReveal() {
+  /** Zera o estado da cobertura do palco (entrada, saída, erro, retry). */
+  function resetCoverState() {
     clearRevealTimers();
-    setMeetingRevealing(false);
-    setMeetingVisible(false);
-    revealTimerRef.current = window.setTimeout(() => {
-      setMeetingRevealing(true);
-      revealFadeTimerRef.current = window.setTimeout(() => {
-        setMeetingVisible(true);
-        setMeetingRevealing(false);
-      }, 700);
-    }, 6000);
+    setCoverActive(false);
+    coverActiveRef.current = false;
+    coverPlannedRef.current = false;
+    joinedAtRef.current = undefined;
+    revealStartedRef.current = false;
+  }
+
+  /**
+   * Decide se o palco já pode ser revelado. A regra é: 45 s desde a
+   * entrada (o logo do servidor some sozinho até lá) E, quando a
+   * prévia está cobrindo, 2+ pessoas na chamada — sozinho, a prévia
+   * continua mostrando a própria câmera enquanto espera, que é o que
+   * a pessoa quer ver. Sem câmera (só áudio), o loading fica no lugar
+   * da prévia e o palco é revelado aos 45 s de qualquer jeito. Com
+   * `force` (alguém começou a compartilhar a tela), revela na hora:
+   * a tela compartilhada importa mais que o logo.
+   */
+  function maybeRevealStage(force = false) {
+    if (revealStartedRef.current || leftRef.current) return;
+    if (stageRef.current !== "ready") return;
+    const joinedAt = joinedAtRef.current;
+    if (!joinedAt) return;
+    if (!force) {
+      const elapsed = Date.now() - joinedAt;
+      if (elapsed < LOGO_FADE_MS) {
+        // Agenda para quando completar os 45 s (se ainda não agendado).
+        if (revealTimerRef.current === undefined) {
+          revealTimerRef.current = window.setTimeout(
+            () => void maybeRevealStage(),
+            LOGO_FADE_MS - elapsed,
+          );
+        }
+        return;
+      }
+      if (coverActiveRef.current && participantCountRef.current < 2) return;
+    }
+    void revealStage();
+  }
+
+  /**
+   * Revela o palco: devolve a câmera ao Jitsi e tira a cobertura com
+   * fade. A ordem importa: a prévia é parada e o aparelho precisa ser
+   * liberado antes de o Jitsi adquirir a câmera — a mesma pausa do bug
+   * A56 (1500 ms no celular, 350 ms no computador). Só depois o vídeo
+   * é ligado lá dentro e, com ele aparecendo no palco, a cobertura sai
+   * com fade de 700 ms (a prévia congelada no último quadro é o que se
+   * vê nesse meio-tempo — a própria imagem da pessoa, sem retângulo).
+   */
+  async function revealStage() {
+    if (revealStartedRef.current || leftRef.current) return;
+    revealStartedRef.current = true;
+    const api = apiRef.current;
+    // O que a pessoa queria ao entrar (a prévia pode ter mudado isso
+    // com o botão Câmera enquanto cobria o palco).
+    const wantedVideoOn =
+      !chosenDevicesRef.current.videoMuted &&
+      !chosenDevicesRef.current.audioOnly;
+    const preview = previewStreamRef.current;
+    const previewVideoTrack = preview?.getVideoTracks()[0];
+    const hasLivePreviewVideo =
+      !!previewVideoTrack &&
+      previewVideoTrack.readyState === "live" &&
+      !previewVideoOffRef.current;
+    if (hasLivePreviewVideo) {
+      previewVideoTrack.stop();
+      const releaseWaitMs =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(pointer: coarse)").matches
+          ? 1500
+          : 350;
+      await new Promise((resolve) => window.setTimeout(resolve, releaseWaitMs));
+      if (leftRef.current || apiRef.current !== api || !api) return;
+      try {
+        api.executeCommand("toggleVideo");
+      } catch {
+        // O botão Câmera continua valendo.
+      }
+      // Espera o vídeo aparecer no palco antes de revelar.
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      if (leftRef.current || apiRef.current !== api) return;
+    } else if (wantedVideoOn) {
+      // Sem prévia com vídeo (entrou só com áudio, ou a prévia falhou):
+      // o Jitsi adquire a câmera agora, direto.
+      try {
+        api?.executeCommand("toggleVideo");
+      } catch {
+        // O botão Câmera continua valendo.
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      if (leftRef.current || apiRef.current !== api) return;
+    }
+    // Recuperação da câmera (bug A56, 2026-12-08): se entrei com a
+    // câmera ligada mas o Jitsi ficou com ela desligada, tento ligar uma
+    // única vez — antes essa tentativa era 2 s depois de entrar; agora
+    // ela é na revelação, porque o vídeo começa mudo de propósito até lá.
+    if (wantedVideoOn) {
+      try {
+        if (apiRef.current === api && api?.isVideoMuted?.() === true) {
+          api.executeCommand("toggleVideo");
+        }
+      } catch {
+        // O botão Câmera continua valendo.
+      }
+    }
+    // Fade de saída da cobertura/loading e revela o palco.
+    setMeetingRevealing(true);
+    revealFadeTimerRef.current = window.setTimeout(() => {
+      setMeetingVisible(true);
+      setMeetingRevealing(false);
+      setCoverActive(false);
+      coverActiveRef.current = false;
+    }, 700);
   }
 
   function setSelfRecordingState(value: boolean) {
@@ -1447,7 +1561,7 @@ export default function VideoCallModal({
     masterHeartbeatRef.current = undefined;
     clearShareStartTimer();
     window.clearTimeout(joinTimerRef.current);
-    clearRevealTimers();
+    resetCoverState();
     joiningRef.current = false;
     void (async () => {
       const startedAt = recordingStartedAtRef.current ?? new Date().toISOString();
@@ -1700,9 +1814,9 @@ export default function VideoCallModal({
     setLobbyNotice(null);
     setJoinWarning(null);
     resetModeratorToast();
-    // A sala entra escondida atrás do loading do bloco (a marca do
-    // servidor só some alguns segundos depois de entrar).
-    clearRevealTimers();
+    // A sala entra escondida (a marca do servidor só some alguns
+    // segundos depois de entrar — ver o comentário do cabeçalho).
+    resetCoverState();
     setMeetingRevealing(false);
     setMeetingVisible(false);
     localParticipantIdRef.current = undefined;
@@ -1730,21 +1844,22 @@ export default function VideoCallModal({
     setInfoToast(null);
     setEndCallNotice(null);
     setStage("joining");
+    // A prévia NÃO é parada ao entrar: o vídeo dela cobre o palco até o
+    // logo do servidor sumir sozinho (~45 s) — ver o comentário do
+    // cabeçalho. Só o microfone da prévia é parado (o medidor vai junto);
+    // a câmera fica com a prévia e o Jitsi entra com o vídeo mudo de
+    // propósito (`startWithVideoMuted: true`, abaixo), sem adquirir a
+    // câmera — no celular, os dois ao mesmo tempo fariam o Jitsi falhar
+    // (bug A56, 2026-12-08). A câmera passa para o Jitsi na revelação.
     const preview = previewStreamRef.current;
-    previewStreamRef.current = null;
+    preview?.getAudioTracks().forEach((track) => track.stop());
     stopMeter();
-    stopStreamTracks(preview);
-    // No celular a câmera demora mais para liberar depois que a prévia
-    // para (bug A56, 2026-12-08): 350 ms bastam no computador, mas no
-    // Android a câmera ainda pode estar ocupada quando o Jitsi tenta
-    // adquirir — e aí ele entra sem vídeo. Por isso a pausa é maior em
-    // aparelho de toque.
-    const releaseWaitMs =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(pointer: coarse)").matches
-        ? 1500
-        : 350;
-    await new Promise((resolve) => window.setTimeout(resolve, releaseWaitMs));
+    const previewVideoTrack = preview?.getVideoTracks()[0];
+    coverPlannedRef.current =
+      !chosenDevicesRef.current.audioOnly &&
+      !chosenDevicesRef.current.videoMuted &&
+      !!previewVideoTrack &&
+      previewVideoTrack.readyState === "live";
     if (leftRef.current) {
       joiningRef.current = false;
       return;
@@ -1778,7 +1893,12 @@ export default function VideoCallModal({
           // modal cobria essa tela com o overlay opaco e desistia aos 30 s.
           prejoinConfig: { enabled: false },
           startWithAudioMuted: chosen.audioMuted || chosen.audioOnly,
-          startWithVideoMuted: chosen.videoMuted || chosen.audioOnly,
+          // O vídeo começa mudo de propósito: a prévia ao vivo cobre o
+          // palco até o logo do servidor sumir (~45 s) e só na revelação
+          // a câmera passa para o Jitsi (ver `revealStage`). Sem isso, o
+          // Jitsi adquiriria a câmera ao entrar, enquanto a prévia ainda
+          // está com ela — no celular, ele falhava (bug A56).
+          startWithVideoMuted: true,
           // Entrar sempre direto no navegador, sem a tela "Join in app /
           // Join in browser": a chave antiga `disableDeepLinking` está
           // DEPRECADA no Jitsi atual (o próprio código-fonte diz "Use
@@ -1851,7 +1971,8 @@ export default function VideoCallModal({
       const countParticipants = () => {
         try {
           const info = api.getParticipantsInfo();
-          setParticipantCount(Math.max(info.length, 1));
+          participantCountRef.current = Math.max(info.length, 1);
+          setParticipantCount(participantCountRef.current);
           // Nomes para a barra acima do vídeo (quem está na chamada,
           // com a fonte e as cores do bloco). "Você" é quem está
           // entrando; os outros aparecem com o nome do Jitsi.
@@ -1904,43 +2025,37 @@ export default function VideoCallModal({
         setJoinSlow(false);
         setLobbyNotice(null);
         setStage("ready");
-        // Entrou: agenda a revelação do espaço da reunião (o loading do
-        // bloco cobre a tela de conexão do servidor até a marca dele
-        // sumir — ver `scheduleMeetingReveal`).
-        scheduleMeetingReveal();
+        // Entrou: a prévia ao vivo cobre o palco até o logo do servidor
+        // sumir sozinho (~45 s) — ver `maybeRevealStage`. Sem câmera, o
+        // loading do bloco fica no lugar da prévia até lá.
+        joinedAtRef.current = Date.now();
+        revealStartedRef.current = false;
+        setCoverActive(coverPlannedRef.current);
+        coverActiveRef.current = coverPlannedRef.current;
+        clearRevealTimers();
+        revealTimerRef.current = window.setTimeout(
+          () => void maybeRevealStage(),
+          LOGO_FADE_MS,
+        );
         countParticipants();
         // Sincroniza o estado real do microfone e da câmera (se o Jitsi
         // entrou com um deles desligado, o botão mostra o estado certo —
         // antes, o botão podia dizer "Câmera" com ela desligada lá dentro).
+        // Com a prévia cobrindo o palco, o vídeo do Jitsi está mudo de
+        // propósito até a revelação: o botão Câmera mostra o estado da
+        // prévia, não o do Jitsi — e a recuperação da câmera (bug A56)
+        // agora é na revelação, ver `revealStage`.
         try {
           const audioMutedNow = api.isAudioMuted?.();
-          const videoMutedNow = api.isVideoMuted?.();
           if (typeof audioMutedNow === "boolean") setAudioMuted(audioMutedNow);
-          if (typeof videoMutedNow === "boolean") setVideoMuted(videoMutedNow);
+          if (coverActiveRef.current) {
+            setVideoMuted(previewVideoOffRef.current);
+          } else {
+            const videoMutedNow = api.isVideoMuted?.();
+            if (typeof videoMutedNow === "boolean") setVideoMuted(videoMutedNow);
+          }
         } catch {
           // O estado inicial da prévia continua valendo.
-        }
-        // Recuperação da câmera (bug A56, 2026-12-08): se entrei com a
-        // câmera ligada mas o Jitsi ficou com ela desligada (a câmera do
-        // celular ainda estava sendo liberada da prévia quando ele
-        // tentou adquirir), tento ligar uma única vez, 2 s depois —
-        // tempo suficiente para o aparelho liberar a câmera. Se
-        // continuar desligada, o aviso (com atraso) e o banner explicam.
-        if (!chosen.videoMuted && !chosen.audioOnly) {
-          window.clearTimeout(cameraRecoverTimerRef.current);
-          cameraRecoverTimerRef.current = window.setTimeout(() => {
-            try {
-              if (
-                !leftRef.current &&
-                apiRef.current === api &&
-                api.isVideoMuted?.() === true
-              ) {
-                api.executeCommand("toggleVideo");
-              }
-            } catch {
-              // O botão Câmera continua valendo.
-            }
-          }, 2000);
         }
         // Foto do momento (papéis e mudos) e quem é o Master da chamada.
         void refreshRoomsInfo();
@@ -2050,6 +2165,11 @@ export default function VideoCallModal({
         }
       });
       api.addListener("videoMuteStatusChanged", (event: { muted?: boolean }) => {
+        // Enquanto a prévia cobre o palco, o estado da câmera é o da
+        // prévia (o vídeo do Jitsi está mudo de propósito até a
+        // revelação) — o evento do Jitsi não manda aqui, nem o aviso
+        // "Sua câmera foi desligada." (o mudo é intencional, não falha).
+        if (coverActiveRef.current) return;
         setVideoMuted(event.muted === true);
         if (event.muted === true) {
           if (userToggleVideoRef.current) {
@@ -2106,6 +2226,10 @@ export default function VideoCallModal({
         if (event.error?.isFatal) {
           window.clearTimeout(joinTimerRef.current);
           clearRevealTimers();
+          // A câmera não fica ligada sem ninguém vendo: a prévia é
+          // parada junto (o "Tentar de novo" liga o vídeo na revelação).
+          stopPreview();
+          resetCoverState();
           joiningRef.current = false;
           try {
             api.dispose();
@@ -2296,7 +2420,7 @@ export default function VideoCallModal({
     setInfoToast(null);
     setDrawerOpen(false);
     clearShareStartTimer();
-    clearRevealTimers();
+    resetCoverState();
     try {
       apiRef.current?.dispose();
     } catch {
@@ -2316,7 +2440,7 @@ export default function VideoCallModal({
     setInfoToast(null);
     setDrawerOpen(false);
     clearShareStartTimer();
-    clearRevealTimers();
+    resetCoverState();
     setMeetingRevealing(false);
     setMeetingVisible(false);
     try {
@@ -2353,7 +2477,7 @@ export default function VideoCallModal({
       masterHeartbeatRef.current = undefined;
       clearShareStartTimer();
       window.clearTimeout(joinTimerRef.current);
-      clearRevealTimers();
+      resetCoverState();
       try {
         apiRef.current?.dispose();
       } catch {
@@ -2400,6 +2524,21 @@ export default function VideoCallModal({
     return () => window.clearInterval(timer);
   }, [stage]);
 
+  // Reavalia a revelação do palco quando alguém entra ou sai (a regra
+  // é 2+ pessoas e 45 s — ver `maybeRevealStage`).
+  useEffect(() => {
+    if (stage === "ready") maybeRevealStage();
+    // maybeRevealStage só usa refs e estado estável.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [participantCount, stage]);
+
+  // Alguém começou a compartilhar a tela: o palco é revelado na hora,
+  // mesmo antes dos 45 s — a tela compartilhada importa mais que o logo.
+  useEffect(() => {
+    if (stage === "ready" && screenSharers.length > 0) maybeRevealStage(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenSharers, stage]);
+
   /**
    * A prévia liga a câmera uma vez e fica estável: o <video> recebe o
    * stream só quando monta (callback ref, abaixo) e quando o stream é
@@ -2412,6 +2551,19 @@ export default function VideoCallModal({
    */
   const setPreviewVideoElement = useCallback((element: HTMLVideoElement | null) => {
     previewVideoRef.current = element;
+    if (element && previewStreamRef.current) {
+      element.srcObject = previewStreamRef.current;
+    }
+  }, []);
+
+  /**
+   * O vídeo da cobertura do palco: a mesma prévia ao vivo, em tela
+   * cheia, enquanto o logo do servidor não sumiu (ver o comentário do
+   * cabeçalho). O elemento do lobby desmonta ao entrar; este monta no
+   * lugar e religa o mesmo stream — sem reabrir a câmera.
+   */
+  const setCoverVideoElement = useCallback((element: HTMLVideoElement | null) => {
+    coverVideoRef.current = element;
     if (element && previewStreamRef.current) {
       element.srcObject = previewStreamRef.current;
     }
@@ -2444,6 +2596,15 @@ export default function VideoCallModal({
 
   function toggleVideo() {
     userToggleVideoRef.current = true;
+    // Enquanto a prévia cobre o palco, o botão mexe na prévia: o vídeo
+    // do Jitsi está mudo de propósito até a revelação, e é a prévia que
+    // a pessoa está vendo. Depois de revelado, o botão volta a mexer no
+    // Jitsi, como antes.
+    if (coverActiveRef.current && previewStreamRef.current) {
+      togglePreviewVideo();
+      setVideoMuted(previewVideoOffRef.current);
+      return;
+    }
     try {
       apiRef.current?.executeCommand("toggleVideo");
     } catch {
@@ -3070,15 +3231,17 @@ export default function VideoCallModal({
               de 2026-12-08 no A56 do Felipe. O vídeo fica limpo, sem
               nada flutuando sobre ele, em qualquer layout (sozinho, 2 ou
               3+ pessoas, celular ou computador). */}
-          {/* A sala entra escondida: enquanto o Jitsi conecta e a marca
-              do servidor ("fair use") ainda está na tela, o espaço da
-              reunião fica atrás deste loading do bloco — a entrada
-              acontece por baixo dos panos e a imagem só é liberada
-              quando a marca já sumiu (6 s depois de entrar, com fade).
-              O botão "Voltar e ajustar câmera e som" fica na barra
+          {/* A sala entra escondida: enquanto o Jitsi conecta, o espaço
+              da reunião fica atrás deste loading do bloco — a entrada
+              acontece por baixo dos panos. Com câmera, a prévia ao vivo
+              assume no lugar do loading quando entra (ver a cobertura
+              abaixo); sem câmera, o loading fica até os 45 s, quando o
+              logo do servidor já sumiu sozinho e o palco é revelado com
+              fade. O botão "Voltar e ajustar câmera e som" fica na barra
               acima, fora daqui, então dá para voltar no meio do loading.
               Nada de texto em inglês nem de tela do Jitsi neste meio-tempo. */}
-          {(stage === "joining" || (stage === "ready" && !meetingVisible)) && (
+          {(stage === "joining" ||
+            (stage === "ready" && !meetingVisible && !coverActive)) && (
             <div
               role="status"
               aria-live="polite"
@@ -3108,10 +3271,50 @@ export default function VideoCallModal({
               </div>
             </div>
           )}
+          {/* A prévia ao vivo cobre o palco até o logo do servidor sumir
+              sozinho (~45 s): é a própria câmera da pessoa, ao vivo, em
+              tela cheia — sem retângulo, sem corte e sem configuração.
+              A imagem é mostrada inteira (`object-contain`, sem cortar
+              nada dela) sobre o fundo do bloco; nada é tapado, porque o
+              que se vê é a câmera, não o palco do Jitsi. Se a câmera
+              estiver desligada, o painel do bloco aparece no lugar (a
+              mesma mensagem da pílula de "câmera desligada"). */}
+          {stage === "ready" && !meetingVisible && coverActive && (
+            <div
+              aria-label="Sua câmera enquanto a chamada prepara a imagem"
+              className={`pointer-events-none absolute inset-0 z-20 transition-opacity duration-700 ${
+                meetingRevealing ? "opacity-0" : "opacity-100"
+              }`}
+            >
+              {previewVideoOff ? (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#0A1F2D] px-6 text-center">
+                  <VideoRecordIcon className="h-12 w-12 text-white/40" />
+                  <p className="text-sm font-extrabold text-[#F2EFE3]">
+                    Sua câmera está desligada
+                  </p>
+                  <p className="text-xs font-semibold text-white/60">
+                    Toque em Câmera acima para aparecer enquanto espera.
+                  </p>
+                </div>
+              ) : (
+                <video
+                  ref={setCoverVideoElement}
+                  autoPlay
+                  muted
+                  playsInline
+                  aria-label="Sua câmera"
+                  className="h-full w-full -scale-x-100 bg-[#0A1F2D] object-contain"
+                />
+              )}
+            </div>
+          )}
           {/* Sozinho na sala com a câmera desligada: lembra como aparecer
               enquanto espera (a própria imagem é o vídeo grande com 1
-              pessoa — quando a câmera está ligada, ele se vê o tempo todo). */}
+              pessoa — quando a câmera está ligada, ele se vê o tempo todo).
+              Enquanto a prévia cobre o palco, o painel da cobertura já
+              diz isso — a pílula só aparece depois de revelado. */}
           {stage === "ready" &&
+            !coverActive &&
             participantCount <= 1 &&
             videoMuted &&
             !cameraFailed && (
@@ -3506,9 +3709,10 @@ export default function VideoCallModal({
                       : "Entrar na chamada"}
                   </button>
                   <p className="text-center text-xs font-semibold text-white/60">
-                    Ao entrar, sua câmera e microfone passam para a chamada — a
-                    prévia apaga. Enquanto espera a outra pessoa, você se vê na
-                    tela da chamada.
+                    Ao entrar, o microfone passa para a chamada na hora e a
+                    sua câmera continua aparecendo na tela — ela passa para
+                    a chamada quando a outra pessoa entrar e a imagem
+                    aparecer.
                   </p>
                 </>
               )}
