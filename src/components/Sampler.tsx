@@ -450,15 +450,27 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
           const config = configurationsRef.current[voice];
           if (!config) continue;
           if (voice === "guira") {
-            // Só 2 toques, duração fixa: seco = 1 dos 16 passos,
-            // arrasto = 2 dos 16 passos (sem som na continuação).
+            // 3 toques, duração fixa: seco = 1 dos 16 passos,
+            // arrasto = 2 dos 16 passos, tercina = 3 secos em
+            // 2 passos (sem som na continuação).
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
             const event = master?.guiraEvents?.[currentStep * 3] ?? 0;
             if (master && event > 0) {
               const slot = config.soundSlots.find((item) => item.id === (event === 2 ? "sound-2" : "sound-1")) ?? master;
               const stepSeconds = 60 / bpmRef.current / 4;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slot.id}`) : null;
-              if (sample) playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), guiraSampleOnsetSeconds(slot.id));
+              if (sample) {
+                if (event === 3) {
+                  // Tercina: 3 secos no espaço de 2 passos, um a
+                  // cada 2/3 de passo (cada hit é cortado quando o
+                  // próximo começa).
+                  for (let hit = 0; hit < 3; hit++) {
+                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, stepSeconds * 2 / 3, guiraSampleOnsetSeconds(slot.id));
+                  }
+                } else {
+                  playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), guiraSampleOnsetSeconds(slot.id));
+                }
+              }
             }
           } else for (const sound of config.soundSlots) {
             const velocity = sound.pattern[currentStep] ?? 0;

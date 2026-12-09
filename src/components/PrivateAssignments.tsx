@@ -124,16 +124,17 @@ export default function PrivateAssignments() {
     return <div className="step-grid-16 mt-4">{normalizePattern(pattern).map((value, index) => {
       const scrape = scrapeSteps?.[index] ?? 0;
       const active = isPlaying && step === index;
-      return <div key={index} title={scrape > 0 ? "Arrasto de 2 dos 16 tempos" : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${scrape > 0 || value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
+      return <div key={index} title={scrape === 3 ? "Tercina · 3 secos em 2 dos 16 tempos" : scrape > 0 ? "Arrasto de 2 dos 16 tempos" : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${scrape === 3 ? "bg-lago text-creme ring-2 ring-sol" : scrape > 0 || value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
     })}</div>;
   }
 
   function renderGuiraPattern(slot: SoundSlot, isPlaying: boolean) {
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Guira · seco ocupa 1 dos 16 tempos · arrasto ocupa 2 dos 16 tempos</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Guira · seco ocupa 1 dos 16 tempos · arrasto e tercina ocupam 2 dos 16 tempos (a tercina toca 3 secos)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
       const event = slot.guiraEvents?.[index * 3] ?? 0;
-      const isContinuation = index > 0 && (slot.guiraEvents?.[(index - 1) * 3] ?? 0) === 2;
+      const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 3] ?? 0 : 0;
+      const isContinuation = prevEvent === 2 || prevEvent === 3;
       const active = isPlaying && step === index;
-      return <div key={index} title={event === 2 ? "Arrasto de 2 dos 16 tempos" : event === 1 ? "Seco de 1 dos 16 tempos" : isContinuation ? "Continuação do arrasto, sem som próprio" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : isContinuation ? "bg-sol text-creme opacity-60" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
+      return <div key={index} title={event === 2 ? "Arrasto de 2 dos 16 tempos" : event === 3 ? "Tercina · 3 secos em 2 dos 16 tempos" : event === 1 ? "Seco de 1 dos 16 tempos" : isContinuation ? (prevEvent === 3 ? "Continuação da tercina, sem som próprio" : "Continuação do arrasto, sem som próprio") : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : event === 3 ? "bg-lago text-creme ring-2 ring-sol" : isContinuation ? "bg-sol text-creme opacity-60" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
     })}</div></div>;
   }
 

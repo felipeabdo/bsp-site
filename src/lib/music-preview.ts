@@ -755,15 +755,26 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
         // Fixo, sem duração configurável: seco = 1 dos 16 passos
         // (0,25 tempo de compasso), arrasto = 2 dos 16 passos (0,5).
+        // Tercina = 3 secos dentro de 2 passos (0,5): os ataques
+        // caem a cada 2 dos 6 ticks do trecho (ticks 0, 2 e 4).
         // Durações salvas antes são ignoradas; o sample toca na
         // velocidade natural e é cortado no fim do(s) passo(s).
-        const durationSeconds = beatSeconds * (eventType === 2 ? 0.5 : 0.25);
+        const durationSeconds = beatSeconds * (eventType === 2 || eventType === 3 ? 0.5 : 0.25);
         const activeUntil = activeUntilBySlot.get("guira") ?? -1;
         if (when + 1e-9 >= activeUntil) {
           activeUntilBySlot.set("guira", when + durationSeconds);
           const sample = sourceMode === "real" && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
           if (sample) {
-            triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
+            if (eventType === 3) {
+              // 3 secos no espaço de 2 passos: um a cada 2 ticks
+              // (cada hit é cortado quando o próximo começa).
+              const hitSeconds = beatSeconds / 6;
+              for (let hit = 0; hit < 3; hit++) {
+                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, hitSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
+              }
+            } else {
+              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
+            }
           }
         }
       }

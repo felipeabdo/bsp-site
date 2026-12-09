@@ -93,7 +93,7 @@ export const INSTRUMENTS: Instrument[] = [
     family: "Percussão · raspagem",
     role: "A textura e o arrasto",
     detail:
-      "Instrumento raspador com só 2 toques no painel de 16 passos: o seco ocupa 1 passo e o arrasto ocupa 2 passos.",
+      "Instrumento raspador com 3 toques no painel de 16 passos: o seco ocupa 1 passo, o arrasto ocupa 2 passos e a tercina toca 3 secos em 2 passos.",
     icon: "shaker",
     color: "sol",
     pattern: [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2],
@@ -289,8 +289,8 @@ export type SoundSlot = {
   // baixo/guitarra/metais): o playback transpõe o sample a partir
   // desta raiz para a nota escrita na pauta/acorde.
   sampleRootMidi?: number;
-  guiraEvents?: number[]; // 48 ticks por compasso: 0 silêncio, 1 seco, 2 arrastado
-  guiraDurations?: number[]; // fixo: seco 0,25 e arrasto 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
+  guiraEvents?: number[]; // 48 ticks por compasso: 0 silêncio, 1 seco, 2 arrastado, 3 tercina (3 secos em 2 passos)
+  guiraDurations?: number[]; // fixo: seco 0,25, arrasto e tercina 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
   guiraSubdivision?: GuiraSubdivision;
 };
 export type NoteTechnique =
@@ -453,13 +453,13 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
         : {}),
       ...(instrument.id === "guira" ? {
         guiraEvents: Array.isArray(item.guiraEvents)
-          ? Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 ? item.guiraEvents[i] as number : 0)
+          ? Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 || item.guiraEvents?.[i] === 3 ? item.guiraEvents[i] as number : 0)
           : Array(48).fill(0),
         // Duração NÃO é configurável na Guira: seco = 1 dos 16
-        // passos (0,25 tempo de compasso) e arrasto = 2 dos 16 passos
+        // passos (0,25 tempo de compasso) e arrasto/tercina = 2 dos 16 passos
         // (0,5 tempo de compasso). Qualquer duração salva antes
         // (ex.: arrasto de 2 tempos de compasso = 8 passos) é ignorada.
-        guiraDurations: Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 2 ? 0.5 : item.guiraEvents?.[i] === 1 ? 0.25 : 0),
+        guiraDurations: Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 2 || item.guiraEvents?.[i] === 3 ? 0.5 : item.guiraEvents?.[i] === 1 ? 0.25 : 0),
         guiraSubdivision: "straight" as const,
       } : {}),
     }];
@@ -475,7 +475,7 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
   const rawItems = Array.isArray(value) ? value as Partial<SoundSlot>[] : [];
   const rawDry = rawItems.find((slot) => slot?.id === existingDry.id) ?? rawItems[0];
   const hasAdvancedEvents = Array.isArray(rawDry?.guiraEvents) && rawDry.guiraEvents.length === 48;
-  // Modelo único da Guira: painel de 16 passos, só 2 toques.
+  // Modelo único da Guira: painel de 16 passos, 3 toques (seco, arrasto, tercina).
   // 1 = seco (ocupa 1 passo), 2 = arrasto (ocupa o passo e o seguinte).
   const cells = Array(16).fill(0);
   if (hasAdvancedEvents) {

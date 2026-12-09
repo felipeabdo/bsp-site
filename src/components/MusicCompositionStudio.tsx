@@ -65,15 +65,18 @@ type SavedSong = {
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 
-// Guira no estúdio de composição: só 2 toques.
+// Guira no estúdio de composição: 3 toques.
 // Seco = 1 dos 16 tempos (pattern 1, sem arrasto). Arrastado = 2 dos
 // 16 tempos (scrapeSteps 2; pattern 1 ao editar, 2 após
 // normalizar uma composição salva) e ocupa o passo em que começa
-// e o passo seguinte. O passo seguinte é a "continuação" do
-// arrasto: não tem som próprio e não começa outro toque.
+// e o passo seguinte. Tercina = 3 secos no espaço de 2 tempos
+// (scrapeSteps 3), com ataques a cada 2 dos 6 ticks do trecho.
+// O passo seguinte de um arrasto ou de uma tercina é a
+// "continuação": não tem som próprio e não começa outro toque.
 const GUIRA_DRAG_SCRAPE_STEPS = 2;
+const GUIRA_TRIPLET_SCRAPE_STEPS = 3;
 
-type GuiraCellKind = "empty" | "dry" | "drag" | "continuation";
+type GuiraCellKind = "empty" | "dry" | "drag" | "triplet" | "continuation";
 
 function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
   const value = slot.pattern[index] ?? 0;
@@ -81,6 +84,7 @@ function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
   // Após carregar uma composição salva, o arrastado volta com pattern 2
   // (legacyPattern guarda o tipo do evento); o que define o arrasto é
   // scrapeSteps > 0, não o valor do pattern.
+  if (value > 0 && scrape === GUIRA_TRIPLET_SCRAPE_STEPS) return "triplet";
   if (value > 0 && scrape > 0) return "drag";
   if (value > 0) return "dry";
   if (index > 0) {
@@ -92,26 +96,33 @@ function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
 }
 
 // Eventos de reprodução derivados do painel de 16 passos: seco dura
-// 1 passo (0,25 tempo de compasso) e arrastado dura 2 passos (0,5),
+// 1 passo (0,25 tempo de compasso), arrastado e tercina duram
+// 2 passos (0,5) — a tercina toca 3 secos dentro desses 2 passos —,
 // como as raspadas curta e longa do Guira — o próximo ataque pode
 // vir logo depois da continuação, sem sobreposição.
 function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
   const guiraEvents = Array(48).fill(0);
   const guiraDurations = Array(48).fill(0);
-  let previousWasDrag = false;
+  let previousWasLong = false;
   for (let index = 0; index < 16; index++) {
-    if (!pattern[index] || previousWasDrag) { previousWasDrag = false; continue; }
-    const drag = (scrapeSteps[index] ?? 0) > 0 && index < 15;
-    guiraEvents[index * 3] = drag ? 2 : 1;
-    guiraDurations[index * 3] = drag ? 0.5 : 0.25;
-    previousWasDrag = drag;
+    if (!pattern[index] || previousWasLong) { previousWasLong = false; continue; }
+    const scrape = scrapeSteps[index] ?? 0;
+    const triplet = scrape === GUIRA_TRIPLET_SCRAPE_STEPS && index < 15;
+    const drag = !triplet && scrape > 0 && index < 15;
+    guiraEvents[index * 3] = triplet ? 3 : drag ? 2 : 1;
+    guiraDurations[index * 3] = triplet || drag ? 0.5 : 0.25;
+    previousWasLong = triplet || drag;
   }
   return { guiraEvents, guiraDurations };
 }
 
 function syncGuiraSlot(slot: SoundSlot): SoundSlot {
   if (slot.id !== "sound-1") return slot;
-  const scrapeSteps = Array.from({ length: 16 }, (_, index) => (slot.scrapeSteps?.[index] ?? 0) > 0 && index < 15 ? GUIRA_DRAG_SCRAPE_STEPS : 0);
+  const scrapeSteps = Array.from({ length: 16 }, (_, index) => {
+    const scrape = slot.scrapeSteps?.[index] ?? 0;
+    if (scrape <= 0 || index >= 15) return 0;
+    return scrape === GUIRA_TRIPLET_SCRAPE_STEPS ? GUIRA_TRIPLET_SCRAPE_STEPS : GUIRA_DRAG_SCRAPE_STEPS;
+  });
   const pattern = slot.pattern.map((value, index) => index > 0 && scrapeSteps[index - 1] > 0 && slot.pattern[index - 1] ? 0 : value);
   return {
     ...slot,
@@ -145,7 +156,7 @@ function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
     ? instrument.soundSlots.map((slot) => {
         const copied = { ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))], guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined, guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined, synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } };
         // No estúdio de composição o Guira segue o painel de
-        // 16 passos (seco 1 passo, arrastado 2 passos), mesmo que o
+        // 16 passos (seco 1 passo, arrastado e tercina 2 passos), mesmo que o
         // arranjo público traga arrastos longos do editor avançado.
         return instrument.id === "guira" ? syncGuiraSlot(copied) : copied;
       })
@@ -583,17 +594,20 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         next = 1; // seco · 1 tempo
       } else if (kind === "dry") {
         if (index === 15) {
-          // O arrastado ocupa 2 tempos e não cabe no passo 16:
-          // volta para silêncio e explica o motivo.
-          setMessage("O arrastado da Guira ocupa 2 tempos e não cabe no passo 16. O toque voltou para silêncio — para um arrasto, comece no passo 15.");
+          // O arrastado e a tercina ocupam 2 tempos e não cabem
+          // no passo 16: volta para silêncio e explica o motivo.
+          setMessage("O arrastado e a tercina da Guira ocupam 2 tempos e não cabem no passo 16. O toque voltou para silêncio — para um arrasto ou uma tercina, comece no passo 15.");
           setIsError(false);
           next = 0;
         } else {
           next = 1; // arrastado · 2 tempos
           nextScrape = GUIRA_DRAG_SCRAPE_STEPS;
         }
+      } else if (kind === "drag") {
+        next = 1; // tercina · 3 secos em 2 tempos
+        nextScrape = GUIRA_TRIPLET_SCRAPE_STEPS;
       } else {
-        next = 0; // arrastado -> silêncio
+        next = 0; // tercina -> silêncio
       }
       const clearsNext = nextScrape > 0 && index < 15;
       updateTrack((track) => ({
@@ -601,7 +615,13 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
         soundSlots: track.soundSlots.map((slot) => {
           if (slot.id !== gridSlot.id) return slot;
           const pattern = slot.pattern.map((old, cell) => cell === index ? next : clearsNext && cell === index + 1 ? 0 : old);
-          const scrapeSteps = Array.from({ length: 16 }, (_, cell) => cell === index ? nextScrape : clearsNext && cell === index + 1 ? 0 : (slot.scrapeSteps?.[cell] ?? 0) > 0 && cell < 15 ? GUIRA_DRAG_SCRAPE_STEPS : 0);
+          const scrapeSteps = Array.from({ length: 16 }, (_, cell) => {
+            if (cell === index) return nextScrape;
+            if (clearsNext && cell === index + 1) return 0;
+            const scrape = slot.scrapeSteps?.[cell] ?? 0;
+            if (scrape <= 0 || cell >= 15) return 0;
+            return scrape === GUIRA_TRIPLET_SCRAPE_STEPS ? GUIRA_TRIPLET_SCRAPE_STEPS : GUIRA_DRAG_SCRAPE_STEPS;
+          });
           // Mantém os eventos de reprodução em sincronia com o painel:
           // sem isso, normalizar ao salvar/ouvir reusaria os eventos
           // antigos e a edição da grade seria ignorada.
@@ -650,7 +670,7 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
     stopPreview();
     const normalized = normalizeSongArrangement(song.arrangement);
     // Guira carregado segue o painel de 16 passos: eventos
-    // derivados do pattern (seco 1 passo, arrastado 2 passos).
+    // derivados do pattern (seco 1 passo, arrastado e tercina 2 passos).
     const synced: SongArrangement = {
       mixer: normalized.mixer,
       sections: normalized.sections.map((section) => {
@@ -1204,22 +1224,26 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
           {visibleTab === "grade" && <div className="mt-4">
             {currentTrack.soundSlots.length > 0 ? <>
               {selectedVoice === "guira"
-                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Guira · seco (1 tempo) + arrastado (2 tempos)</span></p>
+                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Guira · seco (1 tempo) + arrastado (2 tempos) + tercina (3 secos em 2 tempos)</span></p>
                 : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
               {gridSlot && <>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · 16 passos</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
                 <div className="music-step-grid mt-2 w-full min-w-0" role="group" aria-label="Grade de 16 passos">{gridSlot.pattern.map((value, index) => {
                   const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index) : null;
                   const isDrag = kind === "drag";
+                  const isTriplet = kind === "triplet";
                   const isContinuation = kind === "continuation";
+                  const prevKind = selectedVoice === "guira" && index > 0 ? guiraCellKind(gridSlot, index - 1) : null;
                   const gesture = selectedVoice === "guira"
                     ? isDrag ? "arrastado · 2 tempos (ocupa este passo e o próximo)"
-                    : isContinuation ? "continuação do arrasto — sem som próprio"
+                    : isTriplet ? "tercina · 3 secos em 2 tempos (ocupa este passo e o próximo)"
+                    : isContinuation ? (prevKind === "triplet" ? "continuação da tercina — sem som próprio" : "continuação do arrasto — sem som próprio")
                     : kind === "dry" ? "seco · 1 tempo"
                     : "silêncio"
                     : value === 0 ? "silêncio" : (value === 2 ? "acento" : "toque normal");
                   const cellClass = selectedVoice === "guira"
                     ? isDrag ? `step-pad-accent ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
+                    : isTriplet ? `step-pad-on ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
                     : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}`
                     : kind === "dry" ? "step-pad-on"
                     : "step-pad-off"
@@ -1228,9 +1252,9 @@ export default function MusicCompositionStudio({ instruments }: { instruments: S
                   return <button key={index} type="button" onClick={() => { setSelectedStep(index); updateCell(index); }} disabled={isContinuation} aria-label={`Passo ${index + 1}: ${gesture}`} aria-pressed={value > 0 && !isContinuation} className={`step-pad ${cellClass} ${playing ? "step-pad-playing" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""}`}><span className="step-pad-count">{index + 1}</span><span className="step-pad-subdivision">{STEP_NAMES[index]}</span><span className="step-pad-state" aria-hidden="true" /></button>;
                 })}</div>
                 {selectedVoice === "guira" ? <div className="mt-4 rounded-xl bg-areia p-3">
-                  <p className="text-xs font-extrabold text-lago">Guira · só 2 toques</p>
-                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 dos 16 tempos) → <strong>arrastado</strong> (2 dos 16 tempos) → silêncio. O arrastado ocupa o passo clicado e o próximo — o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque (no celular, o passo seguinte fica marcado como continuação quando ele continua na linha de baixo). No passo 16 só cabe o seco, porque não há um 17º passo.</p>
-                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Seco · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Arrastado · 2 tempos</span></div>
+                  <p className="text-xs font-extrabold text-lago">Guira · 3 toques</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 dos 16 tempos) → <strong>arrastado</strong> (2 dos 16 tempos) → <strong>tercina</strong> (3 secos em 2 tempos) → silêncio. O arrastado e a tercina ocupam o passo clicado e o próximo — o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque (no celular, o passo seguinte fica marcado como continuação quando ele continua na linha de baixo). No passo 16 só cabe o seco, porque não há um 17º passo.</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Seco · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Arrastado · 2 tempos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 secos em 2 tempos</span></div>
                 </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento.</p>}
               </>}
             </> : <p className="rounded-xl bg-areia p-4 text-sm text-tinta/60">Este naipe não tem grade de percussão.</p>}
