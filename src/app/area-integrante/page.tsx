@@ -1,11 +1,20 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { and, count, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, ne } from "drizzle-orm";
 import MemberDashboard from "@/components/MemberDashboard";
 import { db } from "@/db";
-import { announcements, eventRsvps, users } from "@/db/schema";
+import { announcements, eventRsvps, oficinaCharges, oficinaEnrollments, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { listMembers, publishedUpcomingEvents } from "@/lib/members";
+import { displayName } from "@/lib/member-utils";
+import {
+  studentStatus,
+  toChargeView,
+  todayYMD,
+  type OficinaChargeView,
+  type OficinaEnrollmentView,
+  type OficinaStudentView,
+} from "@/lib/oficina-financeiro";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { createMemberQrToken } from "@/lib/member-qr";
 import { getSiteOrigin } from "@/lib/site-origin";
@@ -54,6 +63,49 @@ export default async function AreaIntegrantePage() {
 
   const activeMembers = members.filter((member) => !member.isDemo && member.category !== "ex");
 
+  // Financeiro da Oficina BSP: matrícula e cobranças do usuário logado;
+  // se for admin, todos os alunos matriculados com suas cobranças.
+  const today = todayYMD();
+  const enrollmentRows = await db
+    .select()
+    .from(oficinaEnrollments)
+    .where(eq(oficinaEnrollments.memberId, user.memberId))
+    .limit(1);
+  const myChargeRows = await db
+    .select()
+    .from(oficinaCharges)
+    .where(eq(oficinaCharges.memberId, user.memberId))
+    .orderBy(asc(oficinaCharges.dueDate));
+  const oficinaChargesList = myChargeRows.map(toChargeView);
+  const oficinaEnrollment: OficinaEnrollmentView | null = enrollmentRows[0]
+    ? { memberId: enrollmentRows[0].memberId, startedAt: enrollmentRows[0].startedAt.toISOString() }
+    : null;
+  let oficinaStudents: OficinaStudentView[] = [];
+  if (isAdmin) {
+    const [enrollRows, allChargeRows] = await Promise.all([
+      db.select().from(oficinaEnrollments).orderBy(asc(oficinaEnrollments.createdAt)),
+      db.select().from(oficinaCharges).orderBy(asc(oficinaCharges.dueDate)),
+    ]);
+    const nameById = new Map(members.map((m) => [m.memberId, displayName(m) || m.memberId]));
+    const chargesByMember = new Map<string, OficinaChargeView[]>();
+    for (const row of allChargeRows) {
+      const view = toChargeView(row);
+      const list = chargesByMember.get(row.memberId) ?? [];
+      list.push(view);
+      chargesByMember.set(row.memberId, list);
+    }
+    oficinaStudents = enrollRows.map((row) => {
+      const list = chargesByMember.get(row.memberId) ?? [];
+      return {
+        memberId: row.memberId,
+        name: nameById.get(row.memberId) ?? row.memberId,
+        enrolledAt: row.startedAt.toISOString(),
+        charges: list,
+        status: studentStatus(list, today),
+      };
+    });
+  }
+
   return (
     <section className="section-pad py-8 sm:py-12">
       <div className="container-bsp">
@@ -92,6 +144,9 @@ export default async function AreaIntegrantePage() {
           }))}
           isAdmin={isAdmin}
           memberQrValue={memberQrValue}
+          oficinaEnrollment={oficinaEnrollment}
+          oficinaCharges={oficinaChargesList}
+          oficinaStudents={oficinaStudents}
         />
       </div>
     </section>

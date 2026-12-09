@@ -6,9 +6,15 @@ import Link from "next/link";
 import { IDCardFront } from "@/components/IDCard";
 import PrivateAssignments from "@/components/PrivateAssignments";
 import MemberDirectory from "@/components/MemberDirectory";
+import OficinaFinanceiro from "@/components/OficinaFinanceiro";
 import { displayName, fullName } from "@/lib/member-utils";
 import { ArrowRightIcon } from "@/components/BspIcons";
 import type { PublicMember } from "@/lib/members";
+import type {
+  OficinaChargeView,
+  OficinaEnrollmentView,
+  OficinaStudentView,
+} from "@/lib/oficina-financeiro";
 
 type MemberProfile = PublicMember & {
   firstName: string;
@@ -77,6 +83,9 @@ export default function MemberDashboard({
   rsvpSummary,
   isAdmin,
   memberQrValue,
+  oficinaEnrollment,
+  oficinaCharges,
+  oficinaStudents,
 }: {
   user: MemberProfile;
   events: EventItem[];
@@ -86,6 +95,9 @@ export default function MemberDashboard({
   rsvpSummary: RSVPCount[];
   isAdmin: boolean;
   memberQrValue: string;
+  oficinaEnrollment: OficinaEnrollmentView | null;
+  oficinaCharges: OficinaChargeView[];
+  oficinaStudents: OficinaStudentView[];
 }) {
   const router = useRouter();
   const [rsvps, setRsvps] = useState<Record<number, RSVP["status"]>>(
@@ -353,6 +365,17 @@ export default function MemberDashboard({
         </div>
         <PrivateAssignments />
       </section>
+
+      {/* Oficina BSP — área do aluno e gestão financeira (admin) */}
+      {(oficinaEnrollment || isAdmin) && (
+        <OficinaFinanceiro
+          enrollment={oficinaEnrollment}
+          charges={oficinaCharges}
+          isAdmin={isAdmin}
+          students={oficinaStudents}
+          members={members}
+        />
+      )}
 
       {/* Diretório */}
       <MemberDirectory members={members} />

@@ -99,6 +99,37 @@ export const oficinaSignups = pgTable("oficina_signups", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// Financeiro da Oficina BSP — matrículas e cobranças. O status do aluno
+// (Ativo/Suspenso) é derivado das cobranças em src/lib/oficina-financeiro.ts:
+// Suspenso quando há cobrança vencida (vencimento passado e não paga).
+export const oficinaEnrollments = pgTable("oficina_enrollments", {
+  id: serial("id").primaryKey(),
+  memberId: text("member_id").notNull().unique().references(() => users.memberId, { onDelete: "cascade" }),
+  startedAt: timestamp("started_at").notNull().defaultNow(),
+  createdBy: text("created_by").notNull(), // memberId do admin que matriculou
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const oficinaCharges = pgTable(
+  "oficina_charges",
+  {
+    id: serial("id").primaryKey(),
+    memberId: text("member_id").notNull().references(() => users.memberId, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("mensalidade"), // matricula | mensalidade | outro
+    description: text("description").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    dueDate: text("due_date").notNull(), // YYYY-MM-DD
+    status: text("status").notNull().default("pendente"), // pendente | pago | cancelado
+    paidAt: timestamp("paid_at"),
+    paidMethod: text("paid_method"), // pix | boleto | cartao | dinheiro | outro
+    paidReference: text("paid_reference"), // txid / comprovante
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("oficina_charges_member_idx").on(t.memberId)],
+);
+
 
 // Sequencer patterns and uploaded one-shot audio samples for the public music studio.
 export const musicInstrumentSettings = pgTable("music_instrument_settings", {
