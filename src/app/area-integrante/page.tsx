@@ -65,45 +65,53 @@ export default async function AreaIntegrantePage() {
 
   // Financeiro da Oficina BSP: matrícula e cobranças do usuário logado;
   // se for admin, todos os alunos matriculados com suas cobranças.
-  const today = todayYMD();
-  const enrollmentRows = await db
-    .select()
-    .from(oficinaEnrollments)
-    .where(eq(oficinaEnrollments.memberId, user.memberId))
-    .limit(1);
-  const myChargeRows = await db
-    .select()
-    .from(oficinaCharges)
-    .where(eq(oficinaCharges.memberId, user.memberId))
-    .orderBy(asc(oficinaCharges.dueDate));
-  const oficinaChargesList = myChargeRows.map(toChargeView);
-  const oficinaEnrollment: OficinaEnrollmentView | null = enrollmentRows[0]
-    ? { memberId: enrollmentRows[0].memberId, startedAt: enrollmentRows[0].startedAt.toISOString() }
-    : null;
+  // Se as tabelas ainda não existirem no banco (migração 0009 pendente),
+  // a área do aluno fica oculta em vez de quebrar a página.
+  let oficinaEnrollment: OficinaEnrollmentView | null = null;
+  let oficinaChargesList: OficinaChargeView[] = [];
   let oficinaStudents: OficinaStudentView[] = [];
-  if (isAdmin) {
-    const [enrollRows, allChargeRows] = await Promise.all([
-      db.select().from(oficinaEnrollments).orderBy(asc(oficinaEnrollments.createdAt)),
-      db.select().from(oficinaCharges).orderBy(asc(oficinaCharges.dueDate)),
-    ]);
-    const nameById = new Map(members.map((m) => [m.memberId, displayName(m) || m.memberId]));
-    const chargesByMember = new Map<string, OficinaChargeView[]>();
-    for (const row of allChargeRows) {
-      const view = toChargeView(row);
-      const list = chargesByMember.get(row.memberId) ?? [];
-      list.push(view);
-      chargesByMember.set(row.memberId, list);
+  try {
+    const today = todayYMD();
+    const enrollmentRows = await db
+      .select()
+      .from(oficinaEnrollments)
+      .where(eq(oficinaEnrollments.memberId, user.memberId))
+      .limit(1);
+    const myChargeRows = await db
+      .select()
+      .from(oficinaCharges)
+      .where(eq(oficinaCharges.memberId, user.memberId))
+      .orderBy(asc(oficinaCharges.dueDate));
+    oficinaChargesList = myChargeRows.map(toChargeView);
+    oficinaEnrollment = enrollmentRows[0]
+      ? { memberId: enrollmentRows[0].memberId, startedAt: enrollmentRows[0].startedAt.toISOString() }
+      : null;
+    if (isAdmin) {
+      const [enrollRows, allChargeRows] = await Promise.all([
+        db.select().from(oficinaEnrollments).orderBy(asc(oficinaEnrollments.createdAt)),
+        db.select().from(oficinaCharges).orderBy(asc(oficinaCharges.dueDate)),
+      ]);
+      const nameById = new Map(members.map((m) => [m.memberId, displayName(m) || m.memberId]));
+      const chargesByMember = new Map<string, OficinaChargeView[]>();
+      for (const row of allChargeRows) {
+        const view = toChargeView(row);
+        const list = chargesByMember.get(row.memberId) ?? [];
+        list.push(view);
+        chargesByMember.set(row.memberId, list);
+      }
+      oficinaStudents = enrollRows.map((row) => {
+        const list = chargesByMember.get(row.memberId) ?? [];
+        return {
+          memberId: row.memberId,
+          name: nameById.get(row.memberId) ?? row.memberId,
+          enrolledAt: row.startedAt.toISOString(),
+          charges: list,
+          status: studentStatus(list, today),
+        };
+      });
     }
-    oficinaStudents = enrollRows.map((row) => {
-      const list = chargesByMember.get(row.memberId) ?? [];
-      return {
-        memberId: row.memberId,
-        name: nameById.get(row.memberId) ?? row.memberId,
-        enrolledAt: row.startedAt.toISOString(),
-        charges: list,
-        status: studentStatus(list, today),
-      };
-    });
+  } catch (error) {
+    console.error("Financeiro da oficina indisponível:", error);
   }
 
   return (
