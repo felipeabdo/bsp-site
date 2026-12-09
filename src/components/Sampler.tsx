@@ -462,10 +462,14 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               if (sample) {
                 if (event === 3) {
                   // Tercina: 3 secos no espaço de 2 passos, um a
-                  // cada 2/3 de passo (cada hit é cortado quando o
-                  // próximo começa).
+                  // cada 2/3 de passo. Cada hit é cortado após 1/3
+                  // de passo (1 tick): com o hit ocupando os 2/3
+                  // inteiros, a cauda do seco preenchia o intervalo
+                  // e os 2 primeiros ataques pareciam grudados num
+                  // passo só. Corto, cada ataque fica nítido e os 3
+                  // soam distribuídos.
                   for (let hit = 0; hit < 3; hit++) {
-                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, stepSeconds * 2 / 3, guiraSampleOnsetSeconds(slot.id));
+                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, stepSeconds / 3, guiraSampleOnsetSeconds(slot.id));
                   }
                 } else {
                   playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), guiraSampleOnsetSeconds(slot.id));

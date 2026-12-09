@@ -766,9 +766,14 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           const sample = sourceMode === "real" && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
           if (sample) {
             if (eventType === 3) {
-              // 3 secos no espaço de 2 passos: um a cada 2 ticks
-              // (cada hit é cortado quando o próximo começa).
-              const hitSeconds = beatSeconds / 6;
+              // 3 secos no espaço de 2 passos: ataques a cada 2 ticks
+              // (ticks 0, 2 e 4), mas cada hit é cortado após 1 tick:
+              // o seco tem ataque forte e cauda longa, e com o hit
+              // ocupando os 2 ticks inteiros a cauda preenchia o
+              // intervalo e os 2 primeiros ataques pareciam grudados
+              // num passo só, com o terceiro solto no passo seguinte.
+              // Corto, cada ataque fica nítido e os 3 soam distribuídos.
+              const hitSeconds = beatSeconds / 12;
               for (let hit = 0; hit < 3; hit++) {
                 triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, hitSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
               }
