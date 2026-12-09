@@ -120,6 +120,22 @@ import {
  * não a nossa tampa. A correção é essa: deixar impossível entrar sem vídeo
  * sem perceber, e explicar na tela quando o outro está sem câmera.
  *
+ * Bug de 2026-12-08 (A56 do Felipe): a câmera funcionava no lobby e
+ * desligava ao entrar, com o aviso "Sua câmera foi desligada." — e o
+ * aviso aparecia mesmo quando a câmera voltava sozinha. Reproduzido em
+ * teste com câmera falsa e emulação de celular: ao entrar, o Jitsi
+ * desliga o vídeo por ~1-2 s (troca de trilho na entrada) e liga de
+ * novo — e o aviso disparava nesse desligamento transitório. No A56
+ * de verdade a câmera não voltava: a pausa de 350 ms depois de parar
+ * a prévia é curta demais para o Android liberar a câmera, então o
+ * Jitsi falhava ao adquirir e ficava sem vídeo. A correção é tripla:
+ * pausa maior no celular (1500 ms), aviso só se a câmera continuar
+ * desligada 3 s depois, e uma tentativa única de ligar a câmera 2 s
+ * após entrar. O plano B de trocar o aparelho depois de entrar
+ * (`setVideoInputDevice`/`setAudioInputDevice`) foi removido: o teste
+ * A/B provou que ele não é o culpado nem necessário — a escolha da
+ * prévia já vai no `devices` da criação.
+ *
  * Moderação e fala (só com 3+ pessoas; com 2, ninguém é moderador):
  * quem criou a chamada é o moderador Master (@); ele promove moderadores
  * (+) e passa o Master; se sair, o primeiro promovido vira Master. O
@@ -600,6 +616,13 @@ export default function VideoCallModal({
   // Aviso curto no rodapé (ex.: "O moderador desligou seu microfone").
   const [infoToast, setInfoToast] = useState<string | null>(null);
   const infoToastTimerRef = useRef<number | undefined>(undefined);
+  // Aviso "câmera/microfone desligado" só depois de confirmar que
+  // continuou desligado (o Jitsi desliga por ~1-2 s ao entrar e o
+  // aviso não pode disparar nesse desligamento transitório).
+  const videoMuteToastTimerRef = useRef<number | undefined>(undefined);
+  const audioMuteToastTimerRef = useRef<number | undefined>(undefined);
+  // Tentativa única de religar a câmera se ela ficar desligada ao entrar.
+  const cameraRecoverTimerRef = useRef<number | undefined>(undefined);
   // O moderador encerrou a chamada para todos (aviso antes de sair).
   const [endCallNotice, setEndCallNotice] = useState<string | null>(null);
   // De onde veio o último toque no microfone/câmera: o próprio botão
@@ -1385,6 +1408,9 @@ export default function VideoCallModal({
     stopPreview();
     window.clearTimeout(moderatorToastTimerRef.current);
     window.clearTimeout(infoToastTimerRef.current);
+    window.clearTimeout(videoMuteToastTimerRef.current);
+    window.clearTimeout(audioMuteToastTimerRef.current);
+    window.clearTimeout(cameraRecoverTimerRef.current);
     window.clearInterval(masterHeartbeatRef.current);
     masterHeartbeatRef.current = undefined;
     clearShareStartTimer();
@@ -1663,7 +1689,17 @@ export default function VideoCallModal({
     previewStreamRef.current = null;
     stopMeter();
     stopStreamTracks(preview);
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    // No celular a câmera demora mais para liberar depois que a prévia
+    // para (bug A56, 2026-12-08): 350 ms bastam no computador, mas no
+    // Android a câmera ainda pode estar ocupada quando o Jitsi tenta
+    // adquirir — e aí ele entra sem vídeo. Por isso a pausa é maior em
+    // aparelho de toque.
+    const releaseWaitMs =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(pointer: coarse)").matches
+        ? 1500
+        : 350;
+    await new Promise((resolve) => window.setTimeout(resolve, releaseWaitMs));
     if (leftRef.current) {
       joiningRef.current = false;
       return;
@@ -1839,6 +1875,28 @@ export default function VideoCallModal({
         } catch {
           // O estado inicial da prévia continua valendo.
         }
+        // Recuperação da câmera (bug A56, 2026-12-08): se entrei com a
+        // câmera ligada mas o Jitsi ficou com ela desligada (a câmera do
+        // celular ainda estava sendo liberada da prévia quando ele
+        // tentou adquirir), tento ligar uma única vez, 2 s depois —
+        // tempo suficiente para o aparelho liberar a câmera. Se
+        // continuar desligada, o aviso (com atraso) e o banner explicam.
+        if (!chosen.videoMuted && !chosen.audioOnly) {
+          window.clearTimeout(cameraRecoverTimerRef.current);
+          cameraRecoverTimerRef.current = window.setTimeout(() => {
+            try {
+              if (
+                !leftRef.current &&
+                apiRef.current === api &&
+                api.isVideoMuted?.() === true
+              ) {
+                api.executeCommand("toggleVideo");
+              }
+            } catch {
+              // O botão Câmera continua valendo.
+            }
+          }, 2000);
+        }
         // Foto do momento (papéis e mudos) e quem é o Master da chamada.
         void refreshRoomsInfo();
         refreshRoles();
@@ -1858,18 +1916,11 @@ export default function VideoCallModal({
         } catch {
           // O evento de partilha avisa quando mudar.
         }
-        // Aplica os aparelhos escolhidos na prévia (se o `devices` da
-        // criação não pegou, este é o plano B — sem erro se falhar).
-        try {
-          if (chosen.audioLabel) api.setAudioInputDevice(chosen.audioLabel);
-        } catch {
-          // O Jitsi já usa o aparelho padrão.
-        }
-        try {
-          if (chosen.videoLabel) api.setVideoInputDevice(chosen.videoLabel);
-        } catch {
-          // O Jitsi já usa o aparelho padrão.
-        }
+        // Sem plano B de trocar o aparelho depois de entrar: a escolha
+        // da prévia já vai no `devices` da criação, e trocar aqui
+        // (`setVideoInputDevice`/`setAudioInputDevice`) recria o trilho
+        // no meio da entrada — risco à toa no celular. O teste A/B de
+        // 2026-12-08 provou que a câmera entra normalmente sem ele.
       });
       api.addListener("participantJoined", countParticipants);
       api.addListener("participantLeft", countParticipants);
@@ -1934,9 +1985,21 @@ export default function VideoCallModal({
           if (userToggleAudioRef.current) {
             userToggleAudioRef.current = false;
           } else {
-            showInfoToast("Seu microfone foi desligado.");
+            // Só avisa se continuar desligado 3 s depois: ao entrar, o
+            // Jitsi desliga por ~1-2 s e volta sozinho (bug A56).
+            window.clearTimeout(audioMuteToastTimerRef.current);
+            audioMuteToastTimerRef.current = window.setTimeout(() => {
+              try {
+                if (!leftRef.current && api.isAudioMuted?.() === true) {
+                  showInfoToast("Seu microfone foi desligado.");
+                }
+              } catch {
+                // O botão Microfone continua valendo.
+              }
+            }, 3000);
           }
         } else {
+          window.clearTimeout(audioMuteToastTimerRef.current);
           userToggleAudioRef.current = false;
           setMicFailed(false);
         }
@@ -1947,9 +2010,23 @@ export default function VideoCallModal({
           if (userToggleVideoRef.current) {
             userToggleVideoRef.current = false;
           } else {
-            showInfoToast("Sua câmera foi desligada.");
+            // Só avisa se continuar desligada 3 s depois: ao entrar, o
+            // Jitsi desliga o vídeo por ~1-2 s e liga de novo — e o
+            // aviso disparava nesse desligamento transitório (bug A56,
+            // provado em teste com câmera falsa e celular emulado).
+            window.clearTimeout(videoMuteToastTimerRef.current);
+            videoMuteToastTimerRef.current = window.setTimeout(() => {
+              try {
+                if (!leftRef.current && api.isVideoMuted?.() === true) {
+                  showInfoToast("Sua câmera foi desligada.");
+                }
+              } catch {
+                // O botão Câmera continua valendo.
+              }
+            }, 3000);
           }
         } else {
+          window.clearTimeout(videoMuteToastTimerRef.current);
           userToggleVideoRef.current = false;
           setCameraFailed(false);
         }
@@ -2224,6 +2301,9 @@ export default function VideoCallModal({
       stopPreview();
       window.clearTimeout(moderatorToastTimerRef.current);
       window.clearTimeout(infoToastTimerRef.current);
+      window.clearTimeout(videoMuteToastTimerRef.current);
+      window.clearTimeout(audioMuteToastTimerRef.current);
+      window.clearTimeout(cameraRecoverTimerRef.current);
       window.clearInterval(masterHeartbeatRef.current);
       masterHeartbeatRef.current = undefined;
       clearShareStartTimer();
