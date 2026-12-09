@@ -225,16 +225,22 @@ export default function CallRecordingPanel({
   }
 
   async function handleTranscribe() {
-    // Na gravação do Jitsi, o áudio é o vídeo da reunião inteira que o
-    // navegador baixou; o áudio paralelo do microfone serve só para
-    // identificar quem falou, nunca para transcrever.
+    // Na gravação do Jitsi e na do gravador de tela do aparelho, o áudio
+    // é o vídeo que o usuário escolhe (o que o navegador baixou no
+    // computador, ou o da galeria no celular); o áudio paralelo do
+    // microfone serve só para identificar quem falou, nunca para
+    // transcrever.
     const audio =
-      ended.source === "jitsi" ? pickedFile : (ended.selfAudioBlob ?? pickedFile);
+      ended.source === "jitsi" || ended.source === "native"
+        ? pickedFile
+        : (ended.selfAudioBlob ?? pickedFile);
     if (!audio) {
       setError(
         ended.source === "jitsi"
           ? "Escolha o arquivo de vídeo que o navegador baixou para transcrever."
-          : "Não há áudio para transcrever.",
+          : ended.source === "native"
+            ? "Escolha o vídeo da gravação na galeria para transcrever."
+            : "Não há áudio para transcrever.",
       );
       return;
     }
@@ -408,9 +414,11 @@ export default function CallRecordingPanel({
             {formatDurationMs(ended.durationMs)} ·{" "}
             {ended.source === "jitsi"
               ? "gravada no computador"
-              : ended.source === "self"
-                ? "só a sua voz e imagem"
-                : "sem gravação"}
+              : ended.source === "native"
+                ? "reunião inteira, gravada no aparelho"
+                : ended.source === "self"
+                  ? "só a sua voz e imagem"
+                  : "sem gravação"}
           </span>
         </span>
         <button
@@ -434,6 +442,8 @@ export default function CallRecordingPanel({
                 nenhuma cópia no site.
                 {ended.source === "jitsi" &&
                   " Apague também o arquivo que o navegador baixou (pasta Downloads), pois o site não consegue apagar um arquivo que já está no seu computador."}
+                {ended.source === "native" &&
+                  " Apague também o vídeo na sua galeria, pois o site não consegue apagar um arquivo que está no seu aparelho."}
               </p>
               <button
                 type="button"
@@ -455,12 +465,24 @@ export default function CallRecordingPanel({
                     arquivo .webm). O site não guarda nenhuma cópia dele.
                   </p>
                 )}
+                {ended.source === "native" && (
+                  <p className="mt-1 text-sm font-semibold leading-relaxed text-white/75">
+                    O vídeo da reunião inteira foi gravado pelo gravador de
+                    tela do aparelho e está na sua galeria (Galeria ou
+                    Fotos). O site não guarda nenhuma cópia dele — para
+                    transcrever, escolha o vídeo abaixo. Se descartar,
+                    apague o vídeo na galeria, pois o site não consegue
+                    apagar um arquivo que está no seu aparelho.
+                  </p>
+                )}
                 {ended.source === "self" && (
                   <p className="mt-1 text-sm font-semibold leading-relaxed text-white/75">
                     Esta gravação tem só você (voz e imagem do seu aparelho) —
-                    a gravação da reunião inteira não funciona no celular,
-                    então os outros participantes não aparecem nela. Baixe
-                    agora ou descarte: se fechar sem baixar, o vídeo some.
+                    a gravação direta da reunião inteira não funciona no
+                    celular, então os outros participantes não aparecem
+                    nela. Para gravar todo mundo no celular, use o gravador
+                    de tela do aparelho na próxima. Baixe agora ou descarte:
+                    se fechar sem baixar, o vídeo some.
                   </p>
                 )}
                 {ended.source === null && (
@@ -511,14 +533,20 @@ export default function CallRecordingPanel({
                     </button>
                   )}
                 </div>
-                {ended.source === "jitsi" && (
+                {(ended.source === "jitsi" || ended.source === "native") && (
                   <div className="mt-3">
                     <label className="block text-xs font-extrabold text-white/60">
-                      Para transcrever, escolha o arquivo de vídeo que o navegador baixou:
+                      {ended.source === "native"
+                        ? "Para transcrever, escolha o vídeo da gravação na galeria:"
+                        : "Para transcrever, escolha o arquivo de vídeo que o navegador baixou:"}
                     </label>
                     <input
                       type="file"
-                      accept="video/webm,audio/webm,audio/*,.webm"
+                      accept={
+                        ended.source === "native"
+                          ? "video/*,.mp4,.mov,.webm"
+                          : "video/webm,audio/webm,audio/*,.webm"
+                      }
                       onChange={(event) => {
                         setPickedFile(event.target.files?.[0] ?? null);
                         setError(null);

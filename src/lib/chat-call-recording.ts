@@ -26,14 +26,24 @@
  *   navegador grava esses intervalos durante a gravação — cruzada com a
  *   atividade de voz de quem gravou (ver `attributeSpeakers`).
  * - A gravação local do Jitsi só existe em navegador Chromium de
- *   computador; no celular, o site grava só a própria pessoa (MediaRecorder).
+ *   computador — o próprio Jitsi bloqueia no celular: exige navegador de
+ *   computador, File System Access API e Capture Handle API. No celular,
+ *   a reunião inteira é gravada com o gravador de tela do aparelho
+ *   (fonte "native"): o site guia os passos, marca o tempo e quem falou
+ *   durante a chamada, e ao sair o painel pede o vídeo da galeria para
+ *   transcrever. Ou grava-se só a própria pessoa (MediaRecorder, fonte
+ *   "self"). O navegador do celular não permite capturar a tela por site
+ *   (getDisplayMedia não existe no Chrome de Android nem no Safari de
+ *   iOS), então não há gravação da reunião inteira dentro do navegador
+ *   no celular — só pelo gravador do aparelho.
  */
 
-export type RecordingSource = "jitsi" | "self";
+/** "jitsi": gravação local do Jitsi (computador); "self": só a própria pessoa; "native": reunião inteira com o gravador de tela do aparelho (celular). */
+export type RecordingSource = "jitsi" | "self" | "native";
 
 /** O que o modal da chamada devolve ao sair (o vídeo nunca vem junto). */
 export interface CallEndedInfo {
-  /** "jitsi": o vídeo foi salvo pelo navegador; "self": blobs na memória. */
+  /** "jitsi": o vídeo foi salvo pelo navegador; "self": blobs na memória; "native": o vídeo está na galeria do aparelho e é escolhido no painel para transcrever. */
   source: RecordingSource | null;
   startedAt: string;
   endedAt: string;
@@ -61,17 +71,19 @@ export interface CallEndedInfo {
    * o próprio Jitsi (evento `dominantSpeakerChanged` da API externa).
    * Tempos em milissegundos desde o começo da gravação. Gratuito e sem
    * limite de créditos: é o Jitsi informando quem falava, não uma IA de
-   * diarização. Só existe na gravação do Jitsi (computador); no celular
-   * (só a própria pessoa) não faz falta. Nunca sai do aparelho.
+   * diarização. Existe na gravação do Jitsi (computador) e na gravação
+   * com o gravador de tela do aparelho (celular); no celular (só a
+   * própria pessoa) não faz falta. Nunca sai do aparelho.
    */
   dominantSpeakerTimeline?: DominantSpeakerInterval[];
   /**
-   * Linha do tempo de quem compartilhou a tela durante a gravação do
-   * Jitsi: intervalos com nome e tempos em milissegundos desde o começo
-   * da gravação. Vira marcador na transcrição ("Fulano começou a
+   * Linha do tempo de quem compartilhou a tela durante a gravação:
+   * intervalos com nome e tempos em milissegundos desde o começo da
+   * gravação. Vira marcador na transcrição ("Fulano começou a
    * compartilhar a tela") para situar quem for ver depois do que a
-   * conversa se tratava. Só existe na gravação do Jitsi (computador);
-   * sem gravação não há transcrição para marcar. Nunca sai do aparelho.
+   * conversa se tratava. Existe na gravação do Jitsi (computador) e na
+   * gravação com o gravador de tela do aparelho (celular); sem gravação
+   * não há transcrição para marcar. Nunca sai do aparelho.
    */
   screenShareTimeline?: ScreenShareInterval[];
 }
@@ -236,7 +248,7 @@ export function jitsiRecordingBlockReason(): string | null {
   if (typeof navigator === "undefined") return "Gravação indisponível.";
   const ua = navigator.userAgent || "";
   if (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) {
-    return "A gravação da reunião inteira não funciona no celular: ela só funciona em navegador de computador (Chrome ou Edge).";
+    return "A gravação direta da reunião inteira não funciona no celular (o Jitsi só grava no computador). Para gravar todo mundo no celular, use o gravador de tela do aparelho.";
   }
   if (/Firefox|FxiOS/i.test(ua) || !/Chrome|Chromium|Edg\//i.test(ua)) {
     return "A gravação da reunião inteira só funciona no Chrome ou Edge de computador. Neste navegador, dá para gravar só a sua voz e imagem.";
@@ -254,6 +266,94 @@ export function supportsSelfRecording(): boolean {
     typeof MediaRecorder !== "undefined" &&
     !!navigator.mediaDevices?.getUserMedia
   );
+}
+
+/** É um celular (Android ou iPhone/iPad)? */
+export function isMobileDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+}
+
+/**
+ * Dá para gravar a reunião inteira no celular com o gravador de tela do
+ * aparelho? Sim, em qualquer celular — não depende de API do navegador:
+ * o gravador é do sistema (Android 11+ e iOS têm um embutido) e o vídeo
+ * fica na galeria. O site só guia os passos, marca o tempo e quem falou
+ * durante a chamada, e ao sair pede o vídeo para transcrever. Por isso
+ * não há "não" aqui: no celular, esta é a forma de gravar a reunião
+ * inteira, já que o Jitsi bloqueia a gravação local dele no celular e o
+ * navegador do celular não permite capturar a tela por site
+ * (getDisplayMedia não existe no Chrome de Android nem no Safari de iOS).
+ */
+export function supportsNativeScreenRecording(): boolean {
+  return isMobileDevice();
+}
+
+/** Sistema do aparelho, para o passo a passo do gravador de tela. */
+export type MobileOs = "android" | "ios" | "other";
+
+export function mobileOs(): MobileOs {
+  if (typeof navigator === "undefined") return "other";
+  const ua = navigator.userAgent || "";
+  if (/Android/i.test(ua)) return "android";
+  if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
+  return "other";
+}
+
+export interface NativeRecorderGuide {
+  os: MobileOs;
+  title: string;
+  steps: string[];
+  note: string;
+}
+
+/**
+ * Passo a passo do gravador de tela do aparelho, em linguagem simples.
+ * O site não consegue ligar o gravador sozinho: é o aparelho que grava,
+ * e o vídeo fica na galeria — o site só marca o tempo e quem falou.
+ * O som tem que incluir o aparelho e o microfone: só o som do aparelho
+ * grava os outros participantes mas não quem gravou; só o microfone
+ * grava quem gravou mas não os outros. Toque em "Já comecei a gravar"
+ * logo que a gravação começar: é esse toque que alinha o relógio do
+ * site com o do vídeo, para os nomes da transcrição saírem certos.
+ */
+export function nativeRecorderGuide(): NativeRecorderGuide {
+  const os = mobileOs();
+  if (os === "ios") {
+    return {
+      os,
+      title: "Gravar a reunião inteira com o gravador de tela",
+      steps: [
+        "Abra a Central de Controle (arraste do canto superior direito da tela para baixo).",
+        "Mantenha o dedo no botão de gravação (círculo com um ponto) e ligue o Microfone.",
+        "Toque em “Iniciar gravação”, espere os 3 segundos e volte para a chamada.",
+        "Quando a reunião acabar, toque na barra vermelha no topo da tela e em “Parar”. O vídeo fica no app Fotos.",
+      ],
+      note: "O vídeo fica no seu aparelho, na galeria — o site não guarda nenhuma cópia. Ao sair da chamada, o painel pede o vídeo para transcrever.",
+    };
+  }
+  if (os === "android") {
+    return {
+      os,
+      title: "Gravar a reunião inteira com o gravador de tela",
+      steps: [
+        "Arraste a barra de notificações para baixo duas vezes para abrir os ajustes rápidos.",
+        "Mantenha o dedo no botão “Gravação de tela” e, em “Som”, escolha “Sons de mídia e microfone” — assim entram as vozes de todo mundo, inclusive a sua.",
+        "Toque em “Iniciar gravação” e volte para a chamada.",
+        "Quando a reunião acabar, pare a gravação na barra de notificações. O vídeo fica na sua galeria.",
+      ],
+      note: "O vídeo fica no seu aparelho, na galeria — o site não guarda nenhuma cópia. Ao sair da chamada, o painel pede o vídeo para transcrever.",
+    };
+  }
+  return {
+    os,
+    title: "Gravar a reunião inteira com o gravador de tela",
+    steps: [
+      "Ligue o gravador de tela do aparelho e escolha gravar o som do aparelho junto com o microfone — assim entram as vozes de todo mundo, inclusive a sua.",
+      "Volte para a chamada e, quando a reunião acabar, pare a gravação. O vídeo fica na galeria do aparelho.",
+    ],
+    note: "O vídeo fica no seu aparelho, na galeria — o site não guarda nenhuma cópia. Ao sair da chamada, o painel pede o vídeo para transcrever.",
+  };
 }
 
 // ---------------------------------------------------------------------------

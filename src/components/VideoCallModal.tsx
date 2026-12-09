@@ -18,7 +18,9 @@ import {
 import {
   formatDurationMs,
   jitsiRecordingBlockReason,
+  nativeRecorderGuide,
   supportsJitsiLocalRecording,
+  supportsNativeScreenRecording,
   supportsSelfRecording,
   type CallEndedInfo,
   type DominantSpeakerInterval,
@@ -53,8 +55,11 @@ import {
  *   reunião inteira e salva o vídeo (.webm) no computador de quem gravou —
  *   nada passa por servidor nenhum. O Jitsi avisa todos os participantes
  *   quando ela começa, e o modal mostra o selo "● Gravando" para todo mundo.
- * - No celular (ou fora do Chrome/Edge), o Jitsi não grava: o botão grava
- *   só a própria pessoa com o MediaRecorder do navegador — a interface
+ * - No celular (ou fora do Chrome/Edge), o Jitsi não grava a reunião
+ *   inteira: o botão oferece gravar só a própria pessoa com o
+ *   MediaRecorder do navegador, ou gravar a reunião inteira com o
+ *   gravador de tela do aparelho (o site guia os passos e, ao sair, o
+ *   painel pede o vídeo da galeria para transcrever) — a interface
  *   deixa isso claro, sem fingir que gravou a reunião inteira.
  * - Junto com a gravação do Jitsi, o navegador grava em paralelo só o
  *   microfone de quem gravou (áudio leve, só no aparelho): comparando
@@ -526,15 +531,19 @@ export default function VideoCallModal({
   // valor velho); os estados abaixo só desenham a tela.
   const [jitsiRecording, setJitsiRecording] = useState(false);
   const [selfRecording, setSelfRecording] = useState(false);
+  const [nativeRecording, setNativeRecording] = useState(false);
   const [recordingStarting, setRecordingStarting] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
-  const [consentFor, setConsentFor] = useState<"jitsi" | "self" | null>(null);
+  const [consentFor, setConsentFor] = useState<
+    "jitsi" | "self" | "native" | "choose" | null
+  >(null);
   const [leaving, setLeaving] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   // Suporte do navegador, calculado na montagem (o modal só monta no
   // cliente, depois de o usuário entrar na chamada — nunca no servidor).
   const [canJitsiRecord] = useState(() => supportsJitsiLocalRecording());
   const [canSelfRecord] = useState(() => supportsSelfRecording());
+  const [canNativeRecord] = useState(() => supportsNativeScreenRecording());
   // Quem entrou na chamada, na ordem de entrada (nomes do Jitsi), para
   // atribuir os nomes na transcrição depois. O nome de quem gravou está
   // incluído (o Jitsi devolve o próprio participante também).
@@ -650,9 +659,11 @@ export default function VideoCallModal({
   const recorderAudioBlobRef = useRef<Blob | undefined>(undefined);
   const jitsiRecordingRef = useRef(false);
   const selfRecordingRef = useRef(false);
-  const everRecordedRef = useRef<{ jitsi: boolean; self: boolean }>({
+  const nativeRecordingRef = useRef(false);
+  const everRecordedRef = useRef<{ jitsi: boolean; self: boolean; native: boolean }>({
     jitsi: false,
     self: false,
+    native: false,
   });
   const recordingStartedAtRef = useRef<string | null>(null);
   const selfStreamRef = useRef<MediaStream | null>(null);
@@ -666,7 +677,7 @@ export default function VideoCallModal({
     audioOnly: boolean;
   } | null>(null);
 
-  const isRecording = jitsiRecording || selfRecording;
+  const isRecording = jitsiRecording || selfRecording || nativeRecording;
 
   // Moderação só existe com 3+ pessoas na chamada; com 2, ninguém é
   // moderador e cada um controla só a própria câmera e o próprio áudio.
@@ -722,14 +733,36 @@ export default function VideoCallModal({
   }, []);
 
   /**
+   * Liga/desliga a gravação com o gravador de tela do aparelho (celular):
+   * o vídeo é do aparelho, o site só marca o tempo e quem falou. A linha
+   * do tempo recomeça do zero a cada gravação, junto com o vídeo.
+   */
+  const setNativeRecordingState = useCallback((value: boolean) => {
+    nativeRecordingRef.current = value;
+    setNativeRecording(value);
+    if (value) {
+      everRecordedRef.current.native = true;
+      markRecordingStarted();
+      dominantTimelineRef.current = [];
+      currentDominantRef.current = null;
+    }
+  }, []);
+
+  /**
    * Registra uma troca de falante dominante do Jitsi, em milissegundos
-   * desde o começo da gravação. Só vale durante a gravação do Jitsi: fora
+   * desde o começo da gravação. Só vale durante a gravação da reunião
+   * inteira (Jitsi no computador ou gravador de tela no celular): fora
    * dela não há áudio para transcrever depois. O evento é da API externa
    * do Jitsi (`dominantSpeakerChanged`, `{ id }`) e funciona na
    * instância pública fairmeeting.net, que é a usada pelo site.
    */
   function noteDominantSpeaker(id: string | undefined) {
-    if (!id || !jitsiRecordingRef.current || !recordingStartedAtRef.current) return;
+    if (
+      !id ||
+      (!jitsiRecordingRef.current && !nativeRecordingRef.current) ||
+      !recordingStartedAtRef.current
+    )
+      return;
     const nowMs = Date.now() - Date.parse(recordingStartedAtRef.current);
     if (nowMs < 0) return;
     const current = currentDominantRef.current;
@@ -1430,6 +1463,12 @@ export default function VideoCallModal({
           await new Promise((resolve) => window.setTimeout(resolve, 1200));
           recorderAudioBlobRef.current = await stopRecorderAudio();
         }
+        if (nativeRecordingRef.current) {
+          // O vídeo fica na galeria; só o áudio paralelo do microfone
+          // precisa parar aqui (serve para identificar quem falou).
+          recorderAudioBlobRef.current = await stopRecorderAudio();
+          setNativeRecordingState(false);
+        }
         if (selfRecordingRef.current) {
           await stopSelfRecording();
         }
@@ -1439,17 +1478,24 @@ export default function VideoCallModal({
       const endedAt = new Date().toISOString();
       const source: CallEndedInfo["source"] = everRecordedRef.current.jitsi
         ? "jitsi"
-        : everRecordedRef.current.self
-          ? "self"
-          : null;
-      // A linha do tempo só vale para a gravação do Jitsi (a reunião
-      // inteira); na gravação só da própria pessoa, tudo é de quem gravou.
+        : everRecordedRef.current.native
+          ? "native"
+          : everRecordedRef.current.self
+            ? "self"
+            : null;
+      // A linha do tempo só vale para a gravação da reunião inteira
+      // (Jitsi no computador ou gravador de tela no celular); na gravação
+      // só da própria pessoa, tudo é de quem gravou.
       const dominantSpeakerTimeline =
-        source === "jitsi" ? closeDominantTimeline() : undefined;
+        source === "jitsi" || source === "native"
+          ? closeDominantTimeline()
+          : undefined;
       // Telas compartilhadas, no mesmo relógio da gravação (vira marcador
       // na transcrição). Relativo à primeira gravação da chamada.
       const screenShareTimeline =
-        source === "jitsi" ? closeScreenShareTimeline(Date.now()) : undefined;
+        source === "jitsi" || source === "native"
+          ? closeScreenShareTimeline(Date.now())
+          : undefined;
       const info: CallEndedInfo | null =
         source === null
           ? null
@@ -1483,7 +1529,7 @@ export default function VideoCallModal({
       apiRef.current = null;
       onLeaveRef.current(info);
     })();
-  }, [stopPreview]);
+  }, [stopPreview, setNativeRecordingState]);
 
   /** Liga o medidor do microfone da prévia (barra mexida direto no DOM). */
   function startMeter(stream: MediaStream) {
@@ -2470,6 +2516,12 @@ export default function VideoCallModal({
       setConsentFor("jitsi");
       return;
     }
+    // No celular, a reunião inteira é gravada com o gravador de tela do
+    // aparelho: abre a escolha entre ela e gravar só a própria pessoa.
+    if (canNativeRecord) {
+      setConsentFor("choose");
+      return;
+    }
     if (canSelfRecord) {
       setConsentFor("self");
       return;
@@ -2627,6 +2679,15 @@ export default function VideoCallModal({
       }
       return;
     }
+    if (mode === "native") {
+      // O vídeo é do gravador de tela do aparelho: o site só marca o
+      // tempo e quem falou. O áudio paralelo do microfone identifica
+      // quem falou depois (e confirma a linha do tempo do Jitsi).
+      recorderAudioBlobRef.current = undefined;
+      setNativeRecordingState(true);
+      void startRecorderAudio();
+      return;
+    }
     if (mode === "self") {
       setRecordingStarting(true);
       try {
@@ -2656,7 +2717,17 @@ export default function VideoCallModal({
       await stopSelfRecording();
       setSelfRecordingState(false);
     }
+    if (nativeRecordingRef.current) {
+      recorderAudioBlobRef.current = await stopRecorderAudio();
+      setNativeRecordingState(false);
+      showInfoToast(
+        "Pare a gravação na barra de notificações — o vídeo fica na sua galeria.",
+      );
+    }
   }
+
+  // Passo a passo do gravador de tela do aparelho (só muda com o aparelho).
+  const nativeGuide = nativeRecorderGuide();
 
   return (
     <div
@@ -2686,7 +2757,8 @@ export default function VideoCallModal({
         {isRecording && (
           <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#F9834E] px-3 py-1.5 text-xs font-extrabold text-[#0A1F2D]">
             <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-[#0A1F2D]" />
-            Gravando {formatDurationMs(elapsedMs)}
+            {nativeRecording ? "Gravando no aparelho" : "Gravando"}{" "}
+            {formatDurationMs(elapsedMs)}
           </span>
         )}
         <button
@@ -2780,7 +2852,9 @@ export default function VideoCallModal({
               ? "Parar a gravação"
               : canJitsiRecord
                 ? "Gravar a reunião (o vídeo fica no seu computador)"
-                : "Gravar só a minha voz e imagem (a gravação da reunião inteira não funciona no celular)"
+                : canNativeRecord
+                  ? "Gravar a reunião (inteira, com o gravador de tela do aparelho, ou só a sua voz e imagem)"
+                  : "Gravar só a minha voz e imagem (a gravação da reunião inteira não funciona no celular)"
           }
           className={`flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2 sm:h-11 sm:min-w-11 sm:px-3 text-sm font-extrabold transition disabled:opacity-50 ${
             isRecording
@@ -3552,43 +3626,116 @@ export default function VideoCallModal({
         {consentFor && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0A1F2D]/90 px-4">
             <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0A1F2D] p-5 text-center shadow-2xl">
-              <p className="text-base font-extrabold">
-                {consentFor === "jitsi" ? "Gravar a reunião inteira?" : "Gravar só você?"}
-              </p>
-              {consentFor === "jitsi" ? (
-                <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
-                  O vídeo de todos é gravado no seu computador e
-                  salvo na sua pasta Downloads quando a gravação parar. Todos
-                  na chamada verão o aviso de gravação. Nada vai para o
-                  servidor do bloco.
-                </p>
+              {consentFor === "choose" ? (
+                <>
+                  <p className="text-base font-extrabold">Como quer gravar?</p>
+                  <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
+                    A gravação direta da reunião inteira não funciona no
+                    celular — para gravar todo mundo, use o gravador de tela
+                    do aparelho. Ou grave só a sua voz e imagem.
+                  </p>
+                  <div className="mt-4 flex flex-col items-stretch gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConsentFor("native")}
+                      className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                    >
+                      Reunião inteira (gravador de tela)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConsentFor("self")}
+                      className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
+                    >
+                      Só a minha voz e imagem
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConsentFor(null)}
+                      className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </>
+              ) : consentFor === "native" ? (
+                <>
+                  <p className="text-base font-extrabold">{nativeGuide.title}</p>
+                  <ol className="mt-3 space-y-2 text-left text-sm font-semibold leading-relaxed text-white/75">
+                    {nativeGuide.steps.map((step, index) => (
+                      <li key={index} className="flex gap-2">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F9834E] text-xs font-extrabold text-[#0A1F2D]">
+                          {index + 1}
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-3 text-xs font-semibold leading-relaxed text-white/60">
+                    {nativeGuide.note}
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void confirmRecord()}
+                      className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                    >
+                      Já comecei a gravar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConsentFor("choose")}
+                      className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
+                    >
+                      Voltar
+                    </button>
+                  </div>
+                </>
               ) : (
-                <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
-                  A gravação da reunião inteira não funciona no celular,
-                  então esta gravação tem só você — sua voz e imagem, neste
-                  aparelho. Os outros participantes não aparecem no vídeo.
-                  Ao sair da chamada, você baixa ou descarta.
-                </p>
+                <>
+                  <p className="text-base font-extrabold">
+                    {consentFor === "jitsi"
+                      ? "Gravar a reunião inteira?"
+                      : "Gravar só você?"}
+                  </p>
+                  {consentFor === "jitsi" ? (
+                    <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
+                      O vídeo de todos é gravado no seu computador e salvo na
+                      sua pasta Downloads quando a gravação parar. Todos na
+                      chamada verão o aviso de gravação. Nada vai para o
+                      servidor do bloco.
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-sm font-semibold leading-relaxed text-white/75">
+                      A gravação direta da reunião inteira não funciona no
+                      celular, então esta gravação tem só você — sua voz e
+                      imagem, neste aparelho. Os outros participantes não
+                      aparecem no vídeo. Ao sair da chamada, você baixa ou
+                      descarta.
+                    </p>
+                  )}
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void confirmRecord()}
+                      className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
+                    >
+                      Sim, gravar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConsentFor(null)}
+                      className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </>
               )}
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void confirmRecord()}
-                  className="rounded-full bg-[#F9834E] px-4 py-2 text-sm font-extrabold text-[#0A1F2D]"
-                >
-                  Sim, gravar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConsentFor(null)}
-                  className="rounded-full border border-white/25 px-4 py-2 text-sm font-extrabold text-[#F2EFE3]"
-                >
-                  Cancelar
-                </button>
-              </div>
             </div>
           </div>
         )}
+
         {endCallNotice && (
           <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0A1F2D]/90 px-6 text-center">
             <p className="max-w-md rounded-2xl bg-[#0A1F2D] px-4 py-3 text-sm font-bold text-[#F2EFE3] shadow-lg">
