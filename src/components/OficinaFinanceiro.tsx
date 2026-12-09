@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { PublicMember } from "@/lib/members";
 import {
   CHARGE_KIND_LABELS,
+  COBRANCA_ATIVA,
   PAID_METHOD_LABELS,
   chargeState,
   formatBRL,
@@ -327,6 +328,13 @@ export default function OficinaFinanceiro({
             </p>
           )}
 
+          {!COBRANCA_ATIVA && (
+            <p className="mt-4 rounded-2xl bg-areia p-4 text-sm font-semibold text-tinta/65">
+              A suspensão por atraso está pausada: enquanto o site não tiver cobrança integrada, ninguém fica
+              suspenso.
+            </p>
+          )}
+
           <h3 className="font-display mt-6 text-2xl text-lago">Vencimentos</h3>
           {pending.length ? (
             <ul className="mt-3 space-y-3">
@@ -403,6 +411,12 @@ export default function OficinaFinanceiro({
             Matrículas, mensalidades e baixas. O aluno fica suspenso sozinho quando uma cobrança vence sem
             pagamento, e volta a ativo quando a baixa é confirmada.
           </p>
+          {!COBRANCA_ATIVA && (
+            <p className="mt-3 rounded-2xl bg-areia p-4 text-sm font-semibold text-tinta/65">
+              Suspensão pausada: enquanto não houver cobrança integrada, nenhum aluno fica suspenso, mesmo com
+              cobrança vencida.
+            </p>
+          )}
 
           {feedback && (
             <p

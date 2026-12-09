@@ -70,11 +70,18 @@ export function chargeState(
   return "a vencer";
 }
 
+/** Enquanto não houver uma opção de pagamento integrada ao site,
+ *  ninguém fica suspenso: o status do aluno é sempre "Ativo". Quando o
+ *  provedor de pagamento for integrado, mude para `true` e o suspenso
+ *  automático por inadimplência passa a valer. */
+export const COBRANCA_ATIVA = false;
+
 /** Status do aluno: "Suspenso" se há cobrança vencida; "Ativo" caso contrário. */
 export function studentStatus(
   charges: Pick<OficinaChargeView, "status" | "dueDate">[],
   today: string,
 ): "Ativo" | "Suspenso" {
+  if (!COBRANCA_ATIVA) return "Ativo";
   return charges.some((c) => chargeState(c, today) === "vencido") ? "Suspenso" : "Ativo";
 }
 
