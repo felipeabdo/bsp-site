@@ -569,4 +569,40 @@ export function HandIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Pessoa de frente: cabeça e ombros, sem detalhe laranja para não
+ *  confundir o desenho nesse tamanho. Aba Perfil. */
+export function PersonIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <circle cx="12" cy="8" r="3.6" />
+      <path d="M5 20c.8-3.2 3.4-5 7-5s6.2 1.8 7 5" />
+    </Base>
+  );
+}
+
+/** Carteirinha: cartão com foto e linhas de texto; a primeira linha é
+ *  laranja, o acento do bloco. Aba Carteirinha. */
+export function IdCardIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <rect x="3" y="5" width="18" height="14" rx="2.5" />
+      <circle cx="8.2" cy="11" r="1.8" />
+      <path d="M5.4 16.2c.5-1.6 1.5-2.4 2.8-2.4s2.3.8 2.8 2.4" />
+      <path d="M14.5 10.5h4" stroke="#F9834E" />
+      <path d="M14.5 13.5h4" />
+      <path d="M14.5 16h2.5" />
+    </Base>
+  );
+}
+
+/** Livro aberto: páginas e lombada laranja. Aba Meus estudos. */
+export function BookIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M12 6.5C10 5 7.5 4.5 4 4.5v13.5c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V4.5c-3.5 0-6 .5-8 2Z" />
+      <path d="M12 6.5v13.5" stroke="#F9834E" />
+    </Base>
+  );
+}
+
 export default MicIcon;
