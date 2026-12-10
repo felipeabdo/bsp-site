@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
 import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, TIMBAU_EVENT_DOUBLE_GHOST, TIMBAU_EVENT_GHOST, TIMBAU_EVENT_TRIPLET_GHOST, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
-import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
+import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
 
@@ -442,6 +442,15 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
       composition.notes.forEach((note, i) => { const midi = note ? noteToMidi(note) : null; if (midi !== null) pickRealNote(voice, midi, composition.techniques[i]).forEach((pick) => realFiles.add(pick.entry.file)); });
       composition.bassNotes.forEach((note, i) => { const midi = note ? noteToMidi(note) : null; if (midi !== null) pickRealNote(voice, midi, composition.bassTechniques[i]).forEach((pick) => realFiles.add(pick.entry.file)); });
     }
+    // Grade de voz melódica: a célula não tem altura própria; ela toca
+    // o sample real da raiz mais próxima do pitch do synth do slot.
+    for (const voice of activeRef.current) {
+      const config = configurationsRef.current[voice];
+      if (!config || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
+      for (const slot of config.soundSlots) {
+        pickRealNote(voice, frequencyToMidi(slot.synth.pitch)).forEach((pick) => realFiles.add(pick.entry.file));
+      }
+    }
     await Promise.all([...realFiles].map(async (file) => {
       if (sampleBuffersRef.current.has(file)) return;
       try {
@@ -536,6 +545,20 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
             if (sample) playSample(current, output, sample, at, velocity, sound, undefined, bundledSampleOnsetSeconds(voice, sound.id));
+            else if (MELODIC_SAMPLE_VOICES.has(voice)) {
+              // Grade de voz melódica: sample real da raiz mais próxima
+              // do pitch do synth do slot; sem sample no alcance, cai
+              // para a síntese atual.
+              const gridMidi = frequencyToMidi(sound.synth.pitch);
+              const picks = pickMelodicSamples(melodicSamplesFor(voice, sampleBuffersRef.current), gridMidi);
+              if (picks.length) {
+                picks.forEach((pick) => playMelodicSample(current, output, pick, gridMidi, at, velocity, sound.synth.decay, {
+                  gainScale: picks.length > 1 ? 0.62 : 1,
+                }));
+              } else {
+                playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
+              }
+            }
             else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
           }
           const duration = Math.max(0.09, 60 / bpmRef.current / 4 * 0.9);

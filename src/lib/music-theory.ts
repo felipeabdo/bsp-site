@@ -19,6 +19,11 @@ export function midiToFrequency(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+export function frequencyToMidi(freq: number): number {
+  if (!Number.isFinite(freq) || freq <= 0) return 69;
+  return Math.max(0, Math.min(127, Math.round(69 + 12 * Math.log2(freq / 440))));
+}
+
 /** Returns MIDI note numbers (including slash bass), or null for an invalid/unsupported chord symbol. */
 export function chordToMidiNotes(symbol: string, octave = 3): number[] | null {
   const input = symbol.trim().replaceAll("♯", "#").replaceAll("♭", "b").replaceAll("Δ", "maj").replaceAll("°", "dim").replaceAll("ø", "m7b5");

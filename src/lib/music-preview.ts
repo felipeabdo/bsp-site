@@ -31,7 +31,7 @@ import {
   type MultisampleArticulation,
   type MultisampleEntry,
 } from "./music-multisamples";
-import { chordToMidiNotes, midiToFrequency, noteToMidi } from "./music-theory";
+import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "./music-theory";
 
 export type SourceMode = "synth" | "real" | "experimental";
 
@@ -465,6 +465,25 @@ function collectCompositionRequests(voice: Voice, comp: InstrumentComposition) {
   return requests;
 }
 
+// Grade de voz melódica: a célula não tem altura própria; ela toca o
+// sample real da raiz mais próxima do pitch do synth do slot (o mesmo
+// pitch que a síntese usaria). Sem sample no alcance (ex.:
+// teclado/madeiras/cordas no modo real, cujos placeholders são
+// experimentais), a célula cai para a síntese atual.
+function gridSampleRequests(voice: Voice, slots: SoundSlot[]): { voice: Voice; midi: number; technique: NoteTechnique; dynamic: number }[] {
+  if (!MELODIC_SAMPLE_VOICES.has(voice)) return [];
+  const seen = new Set<number>();
+  const requests: { voice: Voice; midi: number; technique: NoteTechnique; dynamic: number }[] = [];
+  for (const slot of slots) {
+    const midi = frequencyToMidi(slot.synth.pitch);
+    if (seen.has(midi)) continue;
+    seen.add(midi);
+    requests.push({ voice, midi, technique: "none", dynamic: 3 });
+    requests.push({ voice, midi, technique: "none", dynamic: 4 });
+  }
+  return requests;
+}
+
 const DYNAMIC_GAIN = [0, 0.32, 0.5, 0.72, 0.92, 1.05];
 
 function triggerRealNote(
@@ -811,7 +830,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
   }
   const realNotes = useReal
-    ? await loadRealNotes(ctx, collectCompositionRequests(options.voice, comp), allowExperimental)
+    ? await loadRealNotes(ctx, [...collectCompositionRequests(options.voice, comp), ...gridSampleRequests(options.voice, slots)], allowExperimental)
     : new Map<string, LoadedRealNote[]>();
   const routing = createMixerRouting(ctx, normalizeSongMixer(options.mixer), [options.voice]);
   const trackDestination = routing.destinationFor(options.voice);
@@ -907,6 +926,13 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
         if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination);
+        else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+          // Grade de voz melódica no modo real: sample real da raiz
+          // mais próxima do pitch do synth do slot; sem sample no
+          // alcance, cai para a síntese atual.
+          const played = triggerRealNote(ctx, when, realNotes, options.voice, frequencyToMidi(slot.synth.pitch), "none", accentVelocity === 2 ? 4 : 3, slot.synth.decay, activeSources, { destination: trackDestination });
+          if (!played) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+        }
         else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
       });
     }
@@ -1131,8 +1157,13 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     await Promise.all(requests);
   }
   const realRequests = useReal
-    ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) =>
-        track && voiceScheduled(voiceKey as Voice) ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
+    ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) => {
+        if (!track || !voiceScheduled(voiceKey as Voice)) return [];
+        const voice = voiceKey as Voice;
+        const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
+        const slots = track.soundSlots?.length ? track.soundSlots : [createDefaultSoundSlot(instrument)];
+        return [...collectCompositionRequests(voice, normalizeComposition(track.composition)), ...gridSampleRequests(voice, slots)];
+      }))
     : [];
   const realNotes = await loadRealNotes(ctx, realRequests, allowExperimental);
   const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer), options.onlyVoices ?? null);
@@ -1213,6 +1244,13 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
           if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination);
+          else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
+            // Grade de voz melódica no modo real: sample real da raiz
+            // mais próxima do pitch do synth do slot; sem sample no
+            // alcance, cai para a síntese atual.
+            const played = triggerRealNote(ctx, when, realNotes, voice, frequencyToMidi(slot.synth.pitch), "none", accentVelocity === 2 ? 4 : 3, slot.synth.decay, activeSources, { destination: trackDestination });
+            if (!played) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+          }
           else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
         }
       }
