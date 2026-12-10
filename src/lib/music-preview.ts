@@ -432,19 +432,30 @@ async function loadRealNotes(
 function collectCompositionRequests(voice: Voice, comp: InstrumentComposition) {
   const requests: { voice: Voice; midi: number; technique: NoteTechnique; dynamic: number }[] = [];
   if (!MELODIC_SAMPLE_VOICES.has(voice)) return requests;
+  // A pauta tambem toca no inicio de tempo com dinamica +1 (acento,
+  // ate 5) e o dedilhado/acorde com dinamica 4 — sem pedir a variante
+  // acentuada aqui, o `triggerRealNote` procuraria a chave `...:f`,
+  // que nunca foi carregada, e a nota ficaria em silencio no modo real.
+  // O `loadRealNotes` desduplica por chave, entao o pedido extra nao
+  // custa nada quando a chave ja existe.
+  const push = (midi: number, technique: NoteTechnique, dynamic: number) => {
+    requests.push({ voice, midi, technique, dynamic });
+    const accented = Math.min(5, dynamic + 1);
+    if (accented !== dynamic) requests.push({ voice, midi, technique, dynamic: accented });
+  };
   comp.notes.forEach((note, i) => {
     const midi = note?.trim() ? noteToMidi(note.trim()) : null;
-    if (midi !== null) requests.push({ voice, midi, technique: comp.techniques[i] ?? "none", dynamic: comp.dynamics?.[i] ?? 3 });
+    if (midi !== null) push(midi, comp.techniques[i] ?? "none", comp.dynamics?.[i] ?? 3);
   });
   comp.bassNotes.forEach((note, i) => {
     const midi = note?.trim() ? noteToMidi(note.trim()) : null;
-    if (midi !== null) requests.push({ voice, midi, technique: comp.bassTechniques[i] ?? "none", dynamic: comp.bassDynamics?.[i] ?? 3 });
+    if (midi !== null) push(midi, comp.bassTechniques[i] ?? "none", comp.bassDynamics?.[i] ?? 3);
   });
   comp.chords.forEach((chord, i) => {
     const midis = voicingOrChordMidis(comp.chordVoicings?.[i], chord?.trim() ?? "", 3) ?? [];
-    midis.forEach((midi) => requests.push({ voice, midi, technique: "none", dynamic: 3 }));
+    midis.forEach((midi) => push(midi, "none", 3));
     const bassMidis = chord?.trim() ? chordToMidiNotes(chord.trim(), 2) ?? [] : [];
-    bassMidis.slice(0, 1).forEach((midi) => requests.push({ voice, midi, technique: "none", dynamic: 3 }));
+    bassMidis.slice(0, 1).forEach((midi) => push(midi, "none", 3));
   });
   return requests;
 }
