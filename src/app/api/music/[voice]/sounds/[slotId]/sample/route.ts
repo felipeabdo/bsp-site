@@ -25,24 +25,30 @@ async function adminError() {
   const user = await getCurrentUser();
   return isMusicAdmin(user) ? null : json({ error: "Apenas administradores autorizados podem gerenciar gravações." }, user ? 403 : 401);
 }
-const GUIRA_BUNDLED_FILES: Record<string, string> = {
-  "sound-1": "1 tempo curto seco.wav",
-  "sound-2": "2 tempos arrastado.wav",
+// Sons base embarcados no repositório (Guira e surdos): a gravação
+// real do Felipe, com prioridade sobre qualquer sample antigo
+// guardado no banco publicado (era a textura antiga do kit CC0).
+const BUNDLED_BASE_FILES: Partial<Record<Voice, { dir: string; files: Record<string, { file: string; mime: string }> }>> = {
+  guira: { dir: "guira", files: { "sound-1": { file: "1 tempo curto seco.wav", mime: "audio/wav" }, "sound-2": { file: "2 tempos arrastado.wav", mime: "audio/wav" } } },
+  surdo: { dir: "surdo", files: { "sound-1": { file: "surdo-1-grave.mp3", mime: "audio/mpeg" } } },
+  surdo2: { dir: "surdo", files: { "sound-1": { file: "surdo-2-agudo.mp3", mime: "audio/mpeg" } } },
 };
 
-function isGuiraBaseSlot(target: { voice: Voice; slotId: string }) {
-  return target.voice === "guira" && target.slotId in GUIRA_BUNDLED_FILES;
+function bundledBaseFile(target: { voice: Voice; slotId: string }): { dir: string; file: string; mime: string } | null {
+  const entry = BUNDLED_BASE_FILES[target.voice]?.files[target.slotId];
+  return entry ? { dir: BUNDLED_BASE_FILES[target.voice]!.dir, ...entry } : null;
 }
 
 export async function GET(_req: Request, ctx: Ctx) {
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
-  // Guira: os dois sons reais aprovados são embarcados no repositório
-  // e têm prioridade sobre qualquer sample antigo guardado no banco
+  // Sons base embarcados no repositório (Guira e surdos): têm
+  // prioridade sobre qualquer sample antigo guardado no banco
   // publicado (era a textura antiga do kit CC0 que soava lá).
-  if (isGuiraBaseSlot(target)) {
-    const bytes = await readFile(join(process.cwd(), "public", "audio", "guira", GUIRA_BUNDLED_FILES[target.slotId]));
-    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "audio/wav", "Content-Length": String(bytes.byteLength), "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400", "X-Content-Type-Options": "nosniff" } });
+  const bundled = bundledBaseFile(target);
+  if (bundled) {
+    const bytes = await readFile(join(process.cwd(), "public", "audio", bundled.dir, bundled.file));
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": bundled.mime, "Content-Length": String(bytes.byteLength), "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400", "X-Content-Type-Options": "nosniff" } });
   }
   const [row] = await db.select({ data: musicSoundSamples.sampleData, mime: musicSoundSamples.sampleMime, name: musicSoundSamples.sampleName })
     .from(musicSoundSamples).where(and(eq(musicSoundSamples.voice, target.voice), eq(musicSoundSamples.slotId, target.slotId))).limit(1);
@@ -66,7 +72,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (denied) return denied;
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
-  if (isGuiraBaseSlot(target)) return json({ error: "Os sons seco e arrastado da Guira são fixos e embarcados no site; não podem ser trocados pelo editor." }, 409);
+  if (bundledBaseFile(target)) return json({ error: "Este som é fixo e embarcado no site; não pode ser trocado pelo editor." }, 409);
   let form: FormData;
   try { form = await req.formData(); } catch { return json({ error: "Envie um arquivo de áudio válido." }, 400); }
   const file = form.get("file");
@@ -86,7 +92,7 @@ export async function DELETE(_req: Request, ctx: Ctx) {
   if (denied) return denied;
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
-  if (isGuiraBaseSlot(target)) return json({ error: "Os sons seco e arrastado da Guira são fixos e embarcados no site; não podem ser removidos pelo editor." }, 409);
+  if (bundledBaseFile(target)) return json({ error: "Este som é fixo e embarcado no site; não pode ser removido pelo editor." }, 409);
   await db.delete(musicSoundSamples).where(and(eq(musicSoundSamples.voice, target.voice), eq(musicSoundSamples.slotId, target.slotId)));
   if (target.slotId === "sound-1") await db.update(musicInstrumentSettings)
     .set({ sampleData: null, sampleMime: null, sampleName: null, updatedAt: new Date() })

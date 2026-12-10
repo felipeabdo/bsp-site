@@ -1,11 +1,14 @@
 import type { Voice } from "./music";
 
 /**
- * Multisamples reais (gravações nota a nota) de baixo, guitarra e metais,
- * mais os placeholders experimentais (piano, teclado, madeiras, cordas,
- * trompa e tuba). Sax tenor não foi renderizado: o VSCO-2-CE não tem
- * saxofone. Lacunas dos placeholders: trompa sem raízes 66/69, tuba só
- * até 63, flauta e oboé só a partir de 60. Fontes CC0 e CC BY — ver docs/creditos-samples.md.
+ * Multisamples reais (gravações nota a nota) de baixo, guitarra, metais
+ * e piano, mais os placeholders experimentais (teclado, madeiras, cordas,
+ * trompa e tuba). Piano: gravação do próprio Felipe (dez/2026), escala
+ * cromática nota a nota; as raízes 36 (C2) e 84 (C6) foram geradas por
+ * pitch shift (rubberband) a partir de D2 (-2 semitons) e B5 (+1 semitom).
+ * Sax tenor não foi renderizado: o VSCO-2-CE não tem saxofone. Lacunas
+ * dos placeholders: trompa sem raízes 66/69, tuba só até 63, flauta e
+ * oboé só a partir de 60. Fontes CC0 e CC BY — ver docs/creditos-samples.md.
  * Cada entrada é uma gravação
  * real; o playback escolhe a raiz mais próxima e transpõe no máximo
  * ±3 semitons. Arquivos em public/audio/instrumentos, carregados sob
@@ -181,23 +184,23 @@ export const MULTISAMPLES: MultisampleEntry[] = [
   { voice: "metais", instrument: "trompete", articulation: "normal", rootMidi: 81, velocity: "p", file: "/audio/instrumentos/trompete/normal-81-p.mp3" },
   { voice: "metais", instrument: "trompete", articulation: "normal", rootMidi: 84, velocity: "f", file: "/audio/instrumentos/trompete/normal-84-f.mp3" },
   { voice: "metais", instrument: "trompete", articulation: "normal", rootMidi: 84, velocity: "p", file: "/audio/instrumentos/trompete/normal-84-p.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 36, velocity: "f", file: "/audio/instrumentos/piano/normal-36-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 39, velocity: "f", file: "/audio/instrumentos/piano/normal-39-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 42, velocity: "f", file: "/audio/instrumentos/piano/normal-42-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 45, velocity: "f", file: "/audio/instrumentos/piano/normal-45-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 48, velocity: "f", file: "/audio/instrumentos/piano/normal-48-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 51, velocity: "f", file: "/audio/instrumentos/piano/normal-51-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 54, velocity: "f", file: "/audio/instrumentos/piano/normal-54-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 57, velocity: "f", file: "/audio/instrumentos/piano/normal-57-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 60, velocity: "f", file: "/audio/instrumentos/piano/normal-60-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 63, velocity: "f", file: "/audio/instrumentos/piano/normal-63-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 66, velocity: "f", file: "/audio/instrumentos/piano/normal-66-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 69, velocity: "f", file: "/audio/instrumentos/piano/normal-69-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 72, velocity: "f", file: "/audio/instrumentos/piano/normal-72-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 75, velocity: "f", file: "/audio/instrumentos/piano/normal-75-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 78, velocity: "f", file: "/audio/instrumentos/piano/normal-78-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 81, velocity: "f", file: "/audio/instrumentos/piano/normal-81-f.mp3" },
-  { voice: "piano", instrument: "piano", fonte: "experimental", articulation: "normal", rootMidi: 84, velocity: "f", file: "/audio/instrumentos/piano/normal-84-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 36, velocity: "f", file: "/audio/instrumentos/piano/normal-36-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 39, velocity: "f", file: "/audio/instrumentos/piano/normal-39-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 42, velocity: "f", file: "/audio/instrumentos/piano/normal-42-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 45, velocity: "f", file: "/audio/instrumentos/piano/normal-45-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 48, velocity: "f", file: "/audio/instrumentos/piano/normal-48-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 51, velocity: "f", file: "/audio/instrumentos/piano/normal-51-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 54, velocity: "f", file: "/audio/instrumentos/piano/normal-54-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 57, velocity: "f", file: "/audio/instrumentos/piano/normal-57-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 60, velocity: "f", file: "/audio/instrumentos/piano/normal-60-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 63, velocity: "f", file: "/audio/instrumentos/piano/normal-63-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 66, velocity: "f", file: "/audio/instrumentos/piano/normal-66-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 69, velocity: "f", file: "/audio/instrumentos/piano/normal-69-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 72, velocity: "f", file: "/audio/instrumentos/piano/normal-72-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 75, velocity: "f", file: "/audio/instrumentos/piano/normal-75-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 78, velocity: "f", file: "/audio/instrumentos/piano/normal-78-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 81, velocity: "f", file: "/audio/instrumentos/piano/normal-81-f.mp3" },
+  { voice: "piano", instrument: "piano", articulation: "normal", rootMidi: 84, velocity: "f", file: "/audio/instrumentos/piano/normal-84-f.mp3" },
   { voice: "teclado", instrument: "teclado", fonte: "experimental", articulation: "normal", rootMidi: 36, velocity: "f", file: "/audio/instrumentos/teclado/normal-36-f.mp3" },
   { voice: "teclado", instrument: "teclado", fonte: "experimental", articulation: "normal", rootMidi: 39, velocity: "f", file: "/audio/instrumentos/teclado/normal-39-f.mp3" },
   { voice: "teclado", instrument: "teclado", fonte: "experimental", articulation: "normal", rootMidi: 42, velocity: "f", file: "/audio/instrumentos/teclado/normal-42-f.mp3" },

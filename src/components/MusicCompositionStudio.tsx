@@ -1032,7 +1032,7 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
       }
       return { ...section, tracks };
     });
-    setMessage("Base pronta: surdo, caixa, Guira, baixo, guitarra e metais nesta parte. Aperte o botão Arranjo completo e ajuste o que quiser.");
+    setMessage("Base pronta: Surdo 1, caixa, Guira, baixo, guitarra e metais nesta parte. Aperte o botão Arranjo completo e ajuste o que quiser.");
     setIsError(false);
   }
   useEffect(() => {

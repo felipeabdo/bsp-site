@@ -12,8 +12,8 @@ import {
   beatStartsFor,
   stepsPerBarFor,
   normalizeComposition,
-  guiraSampleOnsetSeconds,
-  guiraSampleUrl,
+  bundledSampleOnsetSeconds,
+  bundledSampleUrl,
   type SongArrangement,
   type SongSection,
 } from "./music";
@@ -142,7 +142,7 @@ async function loadPreviewSample(ctx: AudioContext, voice: Voice, slotId: string
   }
   const pending = (async () => {
     try {
-      const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
+      const response = await fetch(bundledSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
       if (!response.ok) return null;
       const bytes = await response.arrayBuffer();
       return await ctx.decodeAudioData(bytes.slice(0));
@@ -796,10 +796,10 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
               const hitSeconds = beatSeconds / 12;
               for (let hit = 0; hit < 3; hit++) {
                 const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
-                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, duration, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
+                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination);
               }
             } else {
-              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
+              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination);
             }
           }
         }
@@ -819,7 +819,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, isGuira ? guiraSampleOnsetSeconds(sampleSlotId) : 0, trackDestination);
+        if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination);
         else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
       });
     }
@@ -1088,7 +1088,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           if (when + 1e-9 >= activeUntil) {
             activeUntilBySlot.set("guira", when + durationSeconds);
             const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
-            if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
+            if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
           }
         }
       } else {
@@ -1104,7 +1104,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
           if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
-          if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, isGuira ? guiraSampleOnsetSeconds(isScrape ? "sound-2" : slot.id) : 0, trackDestination);
+          if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination);
           else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
         }
       }

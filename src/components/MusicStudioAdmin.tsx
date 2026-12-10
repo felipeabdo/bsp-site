@@ -7,6 +7,7 @@ import {
   EMPTY_COMPOSITION,
   INSTRUMENTS,
   createDefaultSoundSlot,
+  isBundledBaseSlot,
   normalizeComposition,
   normalizeSoundSlots,
   type InstrumentComposition,
@@ -616,6 +617,11 @@ export default function MusicStudioAdmin() {
       setError(false);
       return;
     }
+    if (isBundledBaseSlot(selected, currentSlot.id)) {
+      setMessage("A gravação deste surdo é o som-base embarcado no site e não pode ser removida pelo editor.");
+      setError(false);
+      return;
+    }
     setUploading(true); setMessage("");
     try {
       const response = await fetch(`/api/music/${selected}/sounds/${currentSlot.id}/sample`, { method: "DELETE" });
@@ -874,7 +880,7 @@ export default function MusicStudioAdmin() {
               <label className="field-label" htmlFor="sound-name">Nome deste som</label>
               <input id="sound-name" className="input" value={currentSlot.name} maxLength={36} onChange={(event) => updateSlot((slot) => ({ ...slot, name: event.target.value }))} placeholder="Ex.: Slap, Open, Tapa" />
               <label className="field-label" htmlFor="sound-source">Fonte do som</label>
-              <select id="sound-source" className="input" disabled={selected === "guira"} value={currentSlot.source} onChange={(event) => updateSlot((slot) => ({ ...slot, source: event.target.value as "synth" | "sample" }))}>
+              <select id="sound-source" className="input" disabled={isBundledBaseSlot(selected, currentSlot.id)} value={currentSlot.source} onChange={(event) => updateSlot((slot) => ({ ...slot, source: event.target.value as "synth" | "sample" }))}>
                 <option value="synth">Sintético · timbre configurável</option><option value="sample">Gravação real · arquivo enviado</option>
               </select>
               {currentSlot.source === "sample" ? <div className="rounded-xl bg-areia p-3">
@@ -885,7 +891,7 @@ export default function MusicStudioAdmin() {
                     <input className="mt-2 w-full accent-[#28799F]" type="range" min="-24" max="24" step="1" value={currentSlot.samplePlayback.pitchSemitones} onChange={(event) => updateSlot((slot) => ({ ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: Number(event.target.value) } }))} />
                     <span className="mt-1 block font-normal text-tinta/50">−2 oitavas a +2 oitavas, pela velocidade de reprodução.</span>
                   </label>
-                  {selected !== "guira" && <label className="text-xs font-bold text-tinta/75">Duração {currentSlot.samplePlayback.durationSeconds === 0 ? "· original" : `· ${currentSlot.samplePlayback.durationSeconds.toFixed(2)} s`}
+                  {!isBundledBaseSlot(selected, currentSlot.id) && <label className="text-xs font-bold text-tinta/75">Duração {currentSlot.samplePlayback.durationSeconds === 0 ? "· original" : `· ${currentSlot.samplePlayback.durationSeconds.toFixed(2)} s`}
                     <input className="mt-2 w-full accent-[#28799F]" type="range" min="0" max="4" step="0.05" value={currentSlot.samplePlayback.durationSeconds} onChange={(event) => updateSlot((slot) => ({ ...slot, samplePlayback: { ...slot.samplePlayback, durationSeconds: Number(event.target.value) } }))} />
                     <span className="mt-1 block font-normal text-tinta/50">0 = tocar a gravação até o fim</span>
                   </label>}

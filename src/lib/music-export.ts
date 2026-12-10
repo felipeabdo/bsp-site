@@ -245,7 +245,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
 // ── MIDI (SMF formato 1, 480 ppq) ─────────────────────────────
 
 const GM_DRUMS: Partial<Record<Voice, number>> = {
-  surdo: 36, dobra: 36, martelo: 38, repinique: 50, timbal: 48,
+  surdo: 36, surdo2: 41, dobra: 36, martelo: 38, repinique: 50, timbal: 48,
   caixa: 38, guira: 70, agogo: 56,
 };
 

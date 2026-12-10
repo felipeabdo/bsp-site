@@ -21,10 +21,26 @@ de cortesia e para rastreabilidade.
 - Trompete e trombone tenor: VSCO 2 Community Edition,
   Versilian Studios — CC0 1.0.
   https://github.com/sgossner/VSCO-2-CE
+- Piano: gravação do próprio Felipe (dezembro de 2026), escala
+  cromática gravada nota a nota no piano dele; raízes a cada 3 semitons
+  (MIDI 36–84). As raízes 36 (C2) e 84 (C6) foram geradas por pitch
+  shift (rubberband) a partir das notas gravadas mais próximas (D2,
+  −2 semitons, e B5, +1 semitom), dentro do limite de ±3 semitons.
 
 Os arquivos foram recortados (silêncio inicial e cauda), convertidos
 para MP3 mono e nivelados; nenhuma nota foi sintetizada nem esticada
 além de ±3 semitons a partir da gravação mais próxima.
+
+## Gravações reais do bloco (Felipe)
+
+- Surdo 1 (grave, ~86 Hz) e Surdo 2 (agudo, ~106 Hz): gravações
+  reais do próprio Felipe, separadas de um único áudio e embarcadas
+  em `public/audio/surdo/` (`surdo-1-grave.mp3` e
+  `surdo-2-agudo.mp3`). O Surdo 1 substitui o ataque CC0 do kit
+  (gilblack1234) que soava antes; o segundo tipo de som do Surdo 1,
+  “Tan-tan · surdo de colo”, continua disponível. A Guira também é
+  gravação real do Felipe (`public/audio/guira/`), aprovada de ouvido
+  por ele.
 
 Slap/pop de baixo e harmônicos ainda não têm gravação real licenciada
 confirmada neste pacote; por isso não são oferecidos como som real.
@@ -36,9 +52,6 @@ selo “Som experimental — provisório”. São placeholders legítimos para o
 Felipe trocar depois pelos sons próprios dele; nenhum deles é síntese
 disfarçada de gravação.
 
-- Piano: “Salamander Grand Piano V3”, Alexander Holm (Yamaha C5, 16
-  camadas de dinâmica) — **CC BY 3.0, atribuição obrigatória**.
-  https://github.com/sfzinstruments/SalamanderGrandPiano
 - Teclado (piano elétrico Rhodes): “GeneralUser GS v2.0.3”,
   S. Christian Collins, preset “Tine Electric Piano” (bank 0,
   programa 4) — licença própria v2.0 permissiva (uso privado e

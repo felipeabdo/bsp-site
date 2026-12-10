@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, guiraSampleOnsetSeconds, guiraSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -133,8 +133,8 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     source.start(when); source.stop(when + seconds + 0.02);
   };
 
-  if (voice === "surdo" || voice === "dobra" || voice === "martelo") {
-    const fall = voice === "surdo" ? 0.43 : voice === "dobra" ? 0.58 : 0.72;
+  if (voice === "surdo" || voice === "surdo2" || voice === "dobra" || voice === "martelo") {
+    const fall = voice === "surdo" ? 0.43 : voice === "surdo2" ? 0.5 : voice === "dobra" ? 0.58 : 0.72;
     hit(pitch, 0.42, decay, "sine", pitch * fall, Math.min(filterHz, 1400));
     hit(pitch * 1.48, 0.06, Math.min(decay * 0.48, 0.18), "triangle", pitch * 1.05, 2400);
     noiseHit(voice === "martelo" ? 0.11 : 0.035, 0.026, "bandpass", 1700);
@@ -403,7 +403,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     const pending = samplePromisesRef.current.get(key); if (pending) return pending;
     const task = (async () => {
       try {
-        const response = await fetch(guiraSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
+        const response = await fetch(bundledSampleUrl(voice, slotId) ?? `/api/music/${voice}/sounds/${slotId}/sample`, { cache: "force-cache" });
         if (!response.ok) return null;
         const bytes = await response.arrayBuffer();
         const decoded = await ctx.decodeAudioData(bytes.slice(0));
@@ -482,10 +482,10 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                   // o próximo passo, sem o corte seco e robótico.
                   for (let hit = 0; hit < 3; hit++) {
                     const duration = hit === 2 ? stepSeconds * 2 / 3 : stepSeconds / 3;
-                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, duration, guiraSampleOnsetSeconds(slot.id));
+                    playSample(current, output, sample, at + hit * stepSeconds * 2 / 3, 1, slot, duration, bundledSampleOnsetSeconds(voice, slot.id));
                   }
                 } else {
-                  playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), guiraSampleOnsetSeconds(slot.id));
+                  playSample(current, output, sample, at, 1, slot, stepSeconds * (event === 2 ? 2 : 1), bundledSampleOnsetSeconds(voice, slot.id));
                 }
               }
             }
@@ -493,7 +493,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             const velocity = sound.pattern[currentStep] ?? 0;
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
-            if (sample) playSample(current, output, sample, at, velocity, sound);
+            if (sample) playSample(current, output, sample, at, velocity, sound, undefined, bundledSampleOnsetSeconds(voice, sound.id));
             else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
           }
           const duration = Math.max(0.09, 60 / bpmRef.current / 4 * 0.9);

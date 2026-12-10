@@ -29,6 +29,8 @@ export async function GET() {
   // o nome exibido é o deles, não o de um sample antigo do banco.
   samples.set("guira:sound-1", "Guira · 1 tempo curto seco");
   samples.set("guira:sound-2", "Guira · 2 tempos arrastado");
+  samples.set("surdo:sound-1", "Surdo 1 · grave — gravação real do bloco");
+  samples.set("surdo2:sound-1", "Surdo 2 · agudo — gravação real do bloco");
   const instruments: Record<string, { soundSlots: SoundSlot[]; composition: ReturnType<typeof normalizeComposition> }> = {};
   const patterns: Partial<Record<Voice, number[]>> = {};
   const legacySamples: { voice: string; name: string }[] = [];

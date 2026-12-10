@@ -1,4 +1,4 @@
-export type Voice = "surdo" | "dobra" | "martelo" | "repinique" | "timbal" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
+export type Voice = "surdo" | "surdo2" | "dobra" | "martelo" | "repinique" | "timbal" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
 
 export type Instrument = {
   id: Voice;
@@ -17,14 +17,26 @@ export const BPM_DEFAULT = 92;
 export const INSTRUMENTS: Instrument[] = [
   {
     id: "surdo",
-    name: "Surdo",
+    name: "Surdo 1",
     family: "Percussão · grave",
     role: "O coração do bloco",
     detail:
-      "Marca o pulso grave e dá o chão sobre o qual todo o resto dança. É o primeiro instrumento que o corpo da plateia reconhece — o “dum” que faz o peito vibrar.",
+      "Marca o pulso grave e dá o chão sobre o qual todo o resto dança. É o primeiro instrumento que o corpo da plateia reconhece — o “dum” que faz o peito vibrar. É o mais grave dos dois surdos do bloco.",
     icon: "drum-tall",
     color: "sol",
     pattern: [2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0],
+    sample: true,
+  },
+  {
+    id: "surdo2",
+    name: "Surdo 2",
+    family: "Percussão · médio-grave",
+    role: "A resposta do grave",
+    detail:
+      "O segundo surdo, mais agudo que o primeiro, responde à marcação grave e preenche o meio do grave do bloco. Junto com o Surdo 1, dá o balanço de dois andares que empurra o samba-reggae.",
+    icon: "drum-tall",
+    color: "lago",
+    pattern: [0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0],
     sample: true,
   },
   {
@@ -288,32 +300,42 @@ export const INSPIRATIONS = [
 export type SynthWaveform = "sine" | "triangle" | "sawtooth" | "square";
 export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
 
-// Sons reais da Guira, embarcados no repositório para o site
-// publicado tocar exatamente os mesmos wavs aprovados localmente.
+// Sons reais de percussão embarcados no repositório, para o site
+// publicado tocar exatamente as gravações aprovadas localmente.
 // Antes eles existiam só no banco local; no banco publicado os slots
 // guardavam a textura antiga do kit CC0, e era ela que soava.
-export const GUIRA_SAMPLE_URLS: Record<string, string> = {
-  "sound-1": "/audio/guira/1%20tempo%20curto%20seco.wav",
-  "sound-2": "/audio/guira/2%20tempos%20arrastado.wav",
+// A Guira veio primeiro (wavs aprovados do Felipe); os surdos 1 e 2
+// são as gravações reais dele (grave ~86 Hz, agudo ~106 Hz).
+export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { file: string; onsetSeconds: number; name?: string }>>> = {
+  guira: {
+    "sound-1": { file: "/audio/guira/1%20tempo%20curto%20seco.wav", onsetSeconds: 0.057, name: "Seco · 1 tempo" },
+    "sound-2": { file: "/audio/guira/2%20tempos%20arrastado.wav", onsetSeconds: 0.002, name: "Arrastado · 2 tempos" },
+  },
+  surdo: {
+    "sound-1": { file: "/audio/surdo/surdo-1-grave.mp3", onsetSeconds: 0.023, name: "Surdo 1 · grave" },
+  },
+  surdo2: {
+    "sound-1": { file: "/audio/surdo/surdo-2-agudo.mp3", onsetSeconds: 0.023, name: "Surdo 2 · agudo" },
+  },
 };
 
-export function guiraSampleUrl(voice: Voice, slotId: string): string | null {
-  return voice === "guira" ? GUIRA_SAMPLE_URLS[slotId] ?? null : null;
+export function bundledSampleUrl(voice: Voice, slotId: string): string | null {
+  return BUNDLED_PERCUSSION_SAMPLES[voice]?.[slotId]?.file ?? null;
 }
 
-// Onset real dentro de cada wav da Guira (medido nos arquivos de
-// 04-Musicas/souncraft): o seco tem ~57 ms de silêncio antes do
-// transiente, enquanto o arrasto já começa a raspar em ~2 ms.
-// Sem pular esse silêncio, o seco soa ~55 ms atrasado e o arrasto
-// seguinte parece entrar adiantado (ex.: intervalo 4->5 encurta).
-// A reprodução pula esse trecho inicial para o ataque cair no passo.
-export const GUIRA_SAMPLE_ONSET_SECONDS: Record<string, number> = {
-  "sound-1": 0.057, // "1 tempo curto seco.wav"
-  "sound-2": 0.002, // "2 tempos arrastado.wav"
-};
+// Onset real dentro de cada arquivo embarcado (medido nos arquivos):
+// a Guira seca tem ~57 ms de silêncio antes do transiente, o arrasto
+// já começa a raspar em ~2 ms e os surdos têm ~23 ms. Sem pular esse
+// trecho inicial, o ataque cai atrasado no passo (o seco da Guira
+// soava ~55 ms atrasado e o arrasto seguinte parecia adiantado).
+// A reprodução pula esse trecho para o ataque cair no passo.
+export function bundledSampleOnsetSeconds(voice: Voice, slotId: string): number {
+  return BUNDLED_PERCUSSION_SAMPLES[voice]?.[slotId]?.onsetSeconds ?? 0;
+}
 
-export function guiraSampleOnsetSeconds(slotId: string): number {
-  return GUIRA_SAMPLE_ONSET_SECONDS[slotId] ?? 0;
+/** Slot base embarcado (a gravação real do repositório; não pode ser trocado nem removido pelo editor). */
+export function isBundledBaseSlot(voice: Voice, slotId: string): boolean {
+  return slotId in (BUNDLED_PERCUSSION_SAMPLES[voice] ?? {});
 }
 
 export type SoundSlot = {
@@ -381,7 +403,7 @@ export function beatStartsFor(timeSignature: string): number[] {
 
 /** Vozes de percussão: o ritmo da grade pode virar notação na pauta. */
 export const PERCUSSION_VOICES: ReadonlySet<Voice> = new Set([
-  "surdo", "dobra", "martelo", "repinique", "timbal", "caixa", "guira", "agogo",
+  "surdo", "surdo2", "dobra", "martelo", "repinique", "timbal", "caixa", "guira", "agogo",
 ]);
 
 export type InstrumentComposition = {
@@ -429,7 +451,8 @@ export const EMPTY_COMPOSITION: InstrumentComposition = {
 };
 
 const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
-  surdo: { waveform: "sine", pitch: 82, decay: 0.62, filterHz: 220, noise: 0 },
+  surdo: { waveform: "sine", pitch: 86, decay: 0.62, filterHz: 220, noise: 0 },
+  surdo2: { waveform: "sine", pitch: 106, decay: 0.5, filterHz: 260, noise: 0 },
   dobra: { waveform: "sine", pitch: 125, decay: 0.4, filterHz: 340, noise: 0 },
   martelo: { waveform: "triangle", pitch: 165, decay: 0.24, filterHz: 1800, noise: 22 },
   repinique: { waveform: "triangle", pitch: 380, decay: 0.18, filterHz: 3400, noise: 32 },
@@ -566,8 +589,23 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
   });
 
   if (instrument.id !== "guira") {
-    if (!Array.isArray(value) && instrument.id !== "voz") return [createDefaultSoundSlot(instrument)];
-    return normalized;
+    // Slot base embarcado (surdos): a gravação real do repositório
+    // é a fonte, com duração original — qualquer slot antigo salvo
+    // no banco (textura CC0, duração cortada) é substituído aqui,
+    // sem precisar mexer no banco publicado. O segundo tipo de som
+    // (ex.: tan-tan do Surdo 1) não é tocado.
+    const forceBundled = (slot: SoundSlot): SoundSlot => {
+      const bundled = BUNDLED_PERCUSSION_SAMPLES[instrument.id]?.[slot.id];
+      if (!bundled) return slot;
+      return {
+        ...slot,
+        source: "sample",
+        ...(bundled.name ? { name: bundled.name } : {}),
+        samplePlayback: { ...slot.samplePlayback, durationSeconds: 0 },
+      };
+    };
+    if (!Array.isArray(value) && instrument.id !== "voz") return [forceBundled(createDefaultSoundSlot(instrument))];
+    return normalized.map(forceBundled);
   }
 
   const existingDry = normalized.find((slot) => slot.id === "sound-1") ?? normalized[0] ?? createDefaultSoundSlot(instrument, 0);
