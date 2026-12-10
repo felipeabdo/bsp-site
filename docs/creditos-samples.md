@@ -28,3 +28,31 @@ além de ±3 semitons a partir da gravação mais próxima.
 
 Slap/pop de baixo e harmônicos ainda não têm gravação real licenciada
 confirmada neste pacote; por isso não são oferecidos como som real.
+
+## Sons experimentais (placeholders, provisórios)
+
+Estes sons só tocam no modo “Experimentais” do estúdio e aparecem com o
+selo “Som experimental — provisório”. São placeholders legítimos para o
+Felipe trocar depois pelos sons próprios dele; nenhum deles é síntese
+disfarçada de gravação.
+
+- Piano: “Salamander Grand Piano V3”, Alexander Holm (Yamaha C5, 16
+  camadas de dinâmica) — **CC BY 3.0, atribuição obrigatória**.
+  https://github.com/sfzinstruments/SalamanderGrandPiano
+- Teclado (piano elétrico Rhodes): “GeneralUser GS v2.0.3”,
+  S. Christian Collins, preset “Tine Electric Piano” (bank 0,
+  programa 4) — licença própria v2.0 permissiva (uso privado e
+  comercial, redistribuição e modificação liberados). Cópia da licença
+  em `docs/licencas/GeneralUser-GS-LICENSE.txt`.
+  https://schristiancollins.com/generaluser
+- Madeiras (flauta, oboé, clarinete, fagote), metais novos (trompa,
+  tuba) e cordas (violino, viola, cello): VSCO 2 Community Edition
+  1.1.0, Versilian Studios — CC0 1.0.
+  https://github.com/sgossner/VSCO-2-CE
+
+Lacunas dos placeholders (o som do bloco não é afetado): trompa sem
+raízes 66/69 e tuba só até a nota 63, então algumas notas agudas desses
+dois naipes ficam fora do alcance; flauta e oboé começam na nota 60.
+Sax tenor não foi renderizado — o VSCO-2-CE não tem saxofone. Órgão
+(GeneralUser GS) não virou instrumento separado: o teclado é só o
+Rhodes; órgão exigiria voz própria.

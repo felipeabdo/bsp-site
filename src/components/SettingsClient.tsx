@@ -43,7 +43,7 @@ const v = (x: string | null | undefined) => x ?? "";
 function Msg({ ok, text }: { ok: boolean; text: string }) {
   if (!text) return null;
   return (
-    <p role={ok ? "status" : "alert"} className={`rounded-2xl p-3 text-sm font-semibold ${ok ? "bg-lago-100 text-lago-700" : "bg-sol-100 text-sol-600"}`}>
+    <p role={ok ? "status" : "alert"} className={`rounded-2xl p-3 text-sm font-semibold ${ok ? "bg-lago-100 text-lago-700" : "bg-sol-100 text-sol-700"}`}>
       {text}
     </p>
   );
@@ -86,7 +86,7 @@ export function ProfileForm({ user }: { user: U }) {
 
   return (
     <form onSubmit={save} className="space-y-10">
-      <Section title="Dados pessoais">
+      <Section title="Dados pessoais" defaultOpen>
         <F label="Nome" id="p-fn"><input id="p-fn" className="input" value={d.firstName} onChange={set("firstName")} required /></F>
         <F label="Sobrenome" id="p-ln"><input id="p-ln" className="input" value={d.lastName} onChange={set("lastName")} required /></F>
         <F label="Nome artístico / apelido" id="p-sn"><input id="p-sn" className="input" value={d.stageName} onChange={set("stageName")} /></F>
@@ -158,12 +158,16 @@ export function ProfileForm({ user }: { user: U }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/**
+ * Bloco recolhível do perfil: um bloco aberto por vez (o primeiro
+ * começa aberto); os demais abrem com um clique, sem rolagem longa.
+ */
+function Section({ title, children, defaultOpen = false }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
   return (
-    <fieldset>
-      <legend className="font-display mb-4 text-2xl text-lago">{title}</legend>
-      <div className="grid gap-4 sm:grid-cols-2">{children}</div>
-    </fieldset>
+    <details open={defaultOpen} className="rounded-2xl border border-tinta/10 bg-white/60 p-4">
+      <summary className="font-display cursor-pointer list-none text-2xl text-lago [&::-webkit-details-marker]:hidden">{title} <span className="text-base text-tinta/45" aria-hidden="true">▾</span></summary>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">{children}</div>
+    </details>
   );
 }
 
@@ -347,7 +351,7 @@ function Photos({ user }: { user: U }) {
           <div className="mt-5 grid grid-cols-3 gap-2">
             {[["full", "Corpo inteiro"], ["half", "Meio corpo"], ["cutout", "Recorte PNG"]].map(([k, l]) => (
               <button key={k} type="button" onClick={() => { setBodyType(k); setBodyData(null); }} aria-pressed={bodyType === k}
-                className={`rounded-2xl border-2 px-2 py-2 text-sm font-semibold ${bodyType === k ? "border-sol bg-sol-100 text-sol-600" : "border-tinta/10"}`}>{l}</button>
+                className={`rounded-2xl border-2 px-2 py-2 text-sm font-semibold ${bodyType === k ? "border-sol bg-sol-100 text-sol-700" : "border-tinta/10"}`}>{l}</button>
             ))}
           </div>
           {cutout && <p className="mt-3 rounded-2xl bg-areia p-3 text-sm text-tinta/75">O site aceita o recorte transparente, mas ainda não remove o fundo automaticamente. Envie um PNG com transparência real (não uma imagem JPG salva como PNG). O arquivo é validado antes de ser salvo.</p>}
@@ -374,7 +378,7 @@ function Photos({ user }: { user: U }) {
             </label>
             {bodyData && <button className="btn btn-sol" disabled={busy === "body"} onClick={() => post("body", bodyData)}>{busy === "body" ? "Salvando…" : cutout ? "Salvar recorte" : "Salvar foto"}</button>}
             {!bodyData && user.hasBody && (
-              <button className="btn btn-ghost !text-sol-600" disabled={busy === "body"} onClick={() => remove("body")}>Remover</button>
+              <button className="btn btn-ghost !text-sol-700" disabled={busy === "body"} onClick={() => remove("body")}>Remover</button>
             )}
           </div>
           {!user.hasBody && !bodyData && <p className="mt-4 text-sm text-tinta/60">Sem foto enviada, mostramos a silhueta padrão.</p>}
@@ -406,7 +410,7 @@ function Photos({ user }: { user: U }) {
               <input type="file" accept="image/*" className="sr-only" onChange={(e) => pickPortrait(e.target.files?.[0])} />
             </label>
             {img && <button className="btn btn-sol" disabled={busy === "portrait"} onClick={() => post("portrait", canvas.current!.toDataURL("image/jpeg", 0.88))}>{busy === "portrait" ? "Salvando…" : "Salvar foto"}</button>}
-            {!img && user.hasPortrait && <button className="btn btn-ghost !text-sol-600" disabled={busy === "portrait"} onClick={() => remove("portrait")}>Remover</button>}
+            {!img && user.hasPortrait && <button className="btn btn-ghost !text-sol-700" disabled={busy === "portrait"} onClick={() => remove("portrait")}>Remover</button>}
           </div>
           {!user.hasPortrait && !img && <p className="mt-4 text-sm text-tinta/60">Sem foto enviada, mostramos o busto padrão.</p>}
         </div>

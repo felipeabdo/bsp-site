@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { IDCardFront } from "@/components/IDCard";
@@ -103,6 +103,33 @@ export default function MemberDashboard({
   oficinaAliases: PayerAliasView[];
 }) {
   const router = useRouter();
+  // Navegacao por secao: um painel por vez, sem rolagem longa.
+  // A secao vive na #hash da URL para link direto e voltar do navegador.
+  const showOficina = Boolean(oficinaEnrollment) || isAdmin;
+  const tabs = [
+    { key: "visao", label: "Visão geral" },
+    { key: "mural", label: "Mural" },
+    { key: "compromissos", label: "Compromissos" },
+    { key: "estudos", label: "Estudos" },
+    ...(showOficina ? [{ key: "oficina", label: "Oficina" }] : []),
+    { key: "diretorio", label: "Diretório" },
+  ] as const;
+  const [secao, setSecao] = useState("visao");
+  useEffect(() => {
+    const readHash = () => {
+      const key = window.location.hash.replace("#", "");
+      const valid = tabs.some((tab) => tab.key === key);
+      if (valid) setSecao(key);
+    };
+    readHash();
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  function goSecao(key: string) {
+    setSecao(key);
+    window.history.replaceState(null, "", `#${key}`);
+  }
   const [rsvps, setRsvps] = useState<Record<number, RSVP["status"]>>(
     Object.fromEntries(initialRsvps.map((rsvp) => [rsvp.eventId, rsvp.status])),
   );
@@ -195,6 +222,10 @@ export default function MemberDashboard({
   }
 
   const currentStatus = user.category === "ex" ? "Ex-integrante" : "Ativo";
+  const nextEvent = events[0] ?? null;
+  const pinnedNotices = notices.filter((notice) => notice.pinned);
+  const nextCharge = oficinaCharges.find((charge) => charge.status === "pendente") ?? null;
+  const nextChargeDue = nextCharge ? nextCharge.dueDate.split("-").reverse().join("/") : "";
 
   return (
     <div className="space-y-10">
@@ -226,14 +257,88 @@ export default function MemberDashboard({
         </div>
       </section>
 
+      {/* Navegação por seção: um painel por vez, sem rolagem longa. */}
+      <nav className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 py-1" aria-label="Seções da minha área">
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={secao === tab.key}
+            onClick={() => goSecao(tab.key)}
+            className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition ${secao === tab.key ? "bg-sol text-creme shadow-[0_10px_24px_rgba(249,131,78,0.28)]" : "bg-white ring-1 ring-tinta/10 hover:bg-sol-100"}`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {secao === "visao" && (
+        <section className="grid gap-4 md:grid-cols-2" aria-label="Visão geral">
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Próximo compromisso</p>
+            {nextEvent ? (
+              <>
+                <h3 className="font-display mt-2 text-2xl text-lago">{nextEvent.title}</h3>
+                <p className="mt-1 text-sm font-bold text-tinta">{formatDate(nextEvent.startsAt)} · {formatTime(nextEvent)}</p>
+                <p className="mt-1 text-sm text-tinta/65">{nextEvent.location || "Local a confirmar"}</p>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-tinta/65">Nenhum compromisso publicado no momento.</p>
+            )}
+            <button type="button" onClick={() => goSecao("compromissos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver compromissos</button>
+          </article>
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Mural</p>
+            {pinnedNotices.length ? (
+              <>
+                <h3 className="font-display mt-2 text-2xl text-lago">{pinnedNotices.length} aviso{pinnedNotices.length > 1 ? "s" : ""} fixado{pinnedNotices.length > 1 ? "s" : ""}</h3>
+                <p className="mt-1 text-sm text-tinta/65">{pinnedNotices[0].title}</p>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-tinta/65">Nenhum aviso fixado no momento.</p>
+            )}
+            <button type="button" onClick={() => goSecao("mural")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ler o mural</button>
+          </article>
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Oficina BSP</p>
+            {oficinaEnrollment ? (
+              nextCharge ? (
+                <>
+                  <h3 className="font-display mt-2 text-2xl text-lago">Cobrança a vencer</h3>
+                  <p className="mt-1 text-sm text-tinta/65">{nextCharge.description} — {(nextCharge.amountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} · vence {nextChargeDue}</p>
+                </>
+              ) : (
+                <p className="mt-2 text-sm text-tinta/65">Você está em dia — nenhuma cobrança pendente.</p>
+              )
+            ) : isAdmin ? (
+              <p className="mt-2 text-sm text-tinta/65">{oficinaStudents.length} aluno{oficinaStudents.length === 1 ? "" : "s"} matriculado{oficinaStudents.length === 1 ? "" : "s"} na oficina.</p>
+            ) : (
+              <p className="mt-2 text-sm text-tinta/65">Você não está matriculado na oficina.</p>
+            )}
+            {showOficina && <button type="button" onClick={() => goSecao("oficina")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver financeiro</button>}
+          </article>
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Atalhos</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Link href="/conversas" className="btn btn-lago !px-4 !py-2 text-sm">Conversas</Link>
+              <Link href="/estudio" className="btn btn-sol !px-4 !py-2 text-sm">Estúdio musical</Link>
+              <Link href="/configuracoes?aba=perfil" className="btn btn-creme !px-4 !py-2 text-sm">Configurações</Link>
+            </div>
+            <button type="button" onClick={() => goSecao("estudos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver meus estudos</button>
+          </article>
+        </section>
+      )}
+
       {/* Mural */}
+      {secao === "mural" && (
       <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8" aria-labelledby="notice-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-600">Fique ligado</p>
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Fique ligado</p>
             <h2 id="notice-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Mural do Mestre & Diretoria</h2>
           </div>
-          <span className="rounded-full bg-sol/10 px-3 py-1.5 text-xs font-extrabold text-sol-600">Comunicados oficiais</span>
+          <span className="rounded-full bg-sol/10 px-3 py-1.5 text-xs font-extrabold text-sol-700">Comunicados oficiais</span>
         </div>
         {notices.length ? (
           <div className="mt-5 grid gap-3 md:grid-cols-2">
@@ -260,18 +365,20 @@ export default function MemberDashboard({
               <label className="block"><span className="field-label">Título do aviso</span><input name="title" required minLength={4} maxLength={120} className="input" placeholder="Ex.: Mudança no horário do ensaio" /></label>
               <label className="block"><span className="field-label">Mensagem</span><textarea name="body" required minLength={8} maxLength={2500} rows={4} className="input" placeholder="Escreva as orientações para os integrantes." /></label>
               <label className="flex items-center gap-2 text-sm font-bold text-tinta"><input type="checkbox" name="pinned" className="h-4 w-4 accent-[#F9834E]" /> Fixar no topo do mural</label>
-              {noticeError && <p role="alert" className="rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-600">{noticeError}</p>}
+              {noticeError && <p role="alert" className="rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700">{noticeError}</p>}
               {noticeState && <p role="status" className="rounded-xl bg-lago/10 p-3 text-sm font-bold text-lago">{noticeState}</p>}
               <button className="btn btn-sol justify-self-start" disabled={savingNotice}>{savingNotice ? "Publicando…" : "Publicar aviso"}</button>
             </div>
           </form>
         )}
       </section>
+      )}
 
       {/* Compromissos e RSVP */}
+      {secao === "compromissos" && (
       <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8" aria-labelledby="commitments-title">
         <div>
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-600">Organize sua presença</p>
+          <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Organize sua presença</p>
           <h2 id="commitments-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Próximos compromissos</h2>
           <p className="mt-2 max-w-2xl text-sm text-tinta/65">Confirme sua presença para ajudar Mestre e Diretoria a organizar cada naipe.</p>
         </div>
@@ -288,14 +395,14 @@ export default function MemberDashboard({
               <label className="block"><span className="field-label">Horário de concentração</span><input name="concentrationAt" maxLength={100} className="input" placeholder="Ex.: 14h30" /></label>
               <label className="block"><span className="field-label">Figurino / uniforme</span><input name="dressCode" maxLength={180} className="input" placeholder="Ex.: camiseta do bloco e tênis" /></label>
               <label className="block sm:col-span-2"><span className="field-label">Orientações adicionais</span><textarea name="description" rows={3} maxLength={1600} className="input" placeholder="Informações para os integrantes e para o público." /></label>
-              {eventCreateError && <p role="alert" className="rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-600 sm:col-span-2">{eventCreateError}</p>}
+              {eventCreateError && <p role="alert" className="rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700 sm:col-span-2">{eventCreateError}</p>}
               {eventCreateState && <p role="status" className="rounded-xl bg-lago/10 p-3 text-sm font-bold text-lago sm:col-span-2">{eventCreateState}</p>}
               <button className="btn btn-sol justify-self-start sm:col-span-2" disabled={savingNewEvent}>{savingNewEvent ? "Publicando…" : "Publicar compromisso"}</button>
             </form>
             <p className="mt-3 text-xs text-tinta/55">Compromissos cadastrados aqui entram na agenda pública e no painel dos integrantes.</p>
           </details>
         )}
-        {rsvpError && <p role="alert" className="mt-4 rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-600">{rsvpError}</p>}
+        {rsvpError && <p role="alert" className="mt-4 rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700">{rsvpError}</p>}
         {events.length ? (
           <div className="mt-6 grid gap-4 lg:grid-cols-2">
             {events.map((event) => {
@@ -305,15 +412,15 @@ export default function MemberDashboard({
                 <article key={event.id} className="rounded-2xl border border-lago/10 bg-areia/60 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="rounded-full bg-lago px-3 py-1 text-xs font-extrabold text-creme">{eventType(event)}</span>
-                    <time className="text-xs font-extrabold text-sol-600">{formatDate(event.startsAt)}</time>
+                    <time className="text-xs font-extrabold text-sol-700">{formatDate(event.startsAt)}</time>
                   </div>
                   <h3 className="font-display mt-3 text-2xl text-lago">{event.title}</h3>
                   <p className="mt-1 text-sm font-extrabold text-tinta">{formatTime(event)}</p>
                   {event.description && <p className="mt-2 text-sm leading-relaxed text-tinta/70">{event.description}</p>}
                   <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
-                    <div className="rounded-xl bg-white p-3"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-600">Local exato</dt><dd className="mt-1 font-bold text-tinta">{event.location || "A confirmar pela Diretoria"}</dd></div>
-                    <div className="rounded-xl bg-white p-3"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-600">Concentração</dt><dd className="mt-1 font-bold text-tinta">{event.concentrationAt || "Horário a confirmar"}</dd></div>
-                    <div className="rounded-xl bg-white p-3 sm:col-span-2"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-600">Figurino / uniforme</dt><dd className="mt-1 font-bold text-tinta">{event.dressCode || "Orientação a confirmar com Mestre ou Diretoria"}</dd></div>
+                    <div className="rounded-xl bg-white p-3"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-700">Local exato</dt><dd className="mt-1 font-bold text-tinta">{event.location || "A confirmar pela Diretoria"}</dd></div>
+                    <div className="rounded-xl bg-white p-3"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-700">Concentração</dt><dd className="mt-1 font-bold text-tinta">{event.concentrationAt || "Horário a confirmar"}</dd></div>
+                    <div className="rounded-xl bg-white p-3 sm:col-span-2"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-700">Figurino / uniforme</dt><dd className="mt-1 font-bold text-tinta">{event.dressCode || "Orientação a confirmar com Mestre ou Diretoria"}</dd></div>
                   </dl>
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <button type="button" onClick={() => void confirmPresence(event.id, "going")} disabled={busy} aria-pressed={status === "going"} className={`rounded-full px-4 py-2 text-sm font-extrabold transition ${status === "going" ? "bg-lago text-creme" : "bg-white text-lago ring-1 ring-lago/20 hover:bg-lago/10"}`}>
@@ -355,22 +462,25 @@ export default function MemberDashboard({
           <div className="mt-6 rounded-2xl bg-areia p-6 text-sm font-semibold text-tinta/65">Não há compromissos futuros publicados para os integrantes neste momento. Quando a agenda operacional estiver disponível, os horários, locais, figurinos e confirmações aparecerão aqui.</div>
         )}
       </section>
+      )}
 
       {/* Estudo */}
+      {secao === "estudos" && (
       <section className="space-y-5" aria-labelledby="study-title">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-600">Treino de casa</p>
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Treino de casa</p>
             <h2 id="study-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Estudo & repertório</h2>
             <p className="mt-2 max-w-2xl text-sm text-tinta/65">Áudios-guia e exercícios que o Mestre enviou para o seu ID, organizados para você estudar no seu tempo.</p>
           </div>
-          <Link href="/inspiracoes#instrumentos" className="font-extrabold text-sol-600 underline underline-offset-4">Ouvir os naipes e instrumentos <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></Link>
+          <Link href="/inspiracoes#instrumentos" className="font-extrabold text-sol-700 underline underline-offset-4">Ouvir os naipes e instrumentos <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></Link>
         </div>
         <PrivateAssignments />
       </section>
+      )}
 
       {/* Oficina BSP — área do aluno e gestão financeira (admin) */}
-      {(oficinaEnrollment || isAdmin) && (
+      {secao === "oficina" && (oficinaEnrollment || isAdmin) && (
         <OficinaFinanceiro
           enrollment={oficinaEnrollment}
           charges={oficinaCharges}
@@ -382,7 +492,7 @@ export default function MemberDashboard({
       )}
 
       {/* Diretório */}
-      <MemberDirectory members={members} />
+      {secao === "diretorio" && <MemberDirectory members={members} />}
     </div>
   );
 }

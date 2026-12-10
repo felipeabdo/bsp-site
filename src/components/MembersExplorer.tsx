@@ -145,7 +145,7 @@ export default function MembersExplorer({ members }: { members: PublicMember[] }
                   </div>
                   <div className="mt-6 px-1">
                     <h3 className="font-display text-xl leading-tight sm:text-2xl">{displayName(m)}</h3>
-                    <p className="text-sm font-semibold text-sol-600">{m.instrument ?? "Integrante"}</p>
+                    <p className="text-sm font-semibold text-sol-700">{m.instrument ?? "Integrante"}</p>
                   </div>
                 </button>
               </li>

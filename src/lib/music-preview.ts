@@ -9,6 +9,8 @@ import {
   type SoundSlot,
   type Voice,
   createDefaultSoundSlot,
+  beatStartsFor,
+  stepsPerBarFor,
   normalizeComposition,
   guiraSampleOnsetSeconds,
   guiraSampleUrl,
@@ -23,6 +25,12 @@ import {
 } from "./music-multisamples";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "./music-theory";
 
+export type SourceMode = "synth" | "real" | "experimental";
+
+/** "real" = só os sons do bloco; "experimental" = sons do bloco + placeholders. */
+export const usesRealSamples = (mode: SourceMode | undefined) => mode === "real" || mode === "experimental";
+export const allowsExperimental = (mode: SourceMode | undefined) => mode === "experimental";
+
 export type MusicPreviewOptions = {
   voice: Voice;
   soundSlots: SoundSlot[];
@@ -30,7 +38,7 @@ export type MusicPreviewOptions = {
   bpm: number;
   patternOverride?: number[];
   loop?: boolean;
-  sourceMode?: "synth" | "real";
+  sourceMode?: SourceMode;
   playbackLengthSteps?: number;
   onStep?: (step: number) => void;
   mixer?: SongMixer;
@@ -217,7 +225,7 @@ function triggerSampleVoice(
 
 // Vozes que tocam a pauta/acordes com gravação real transposta.
 // A voz (canto) não tem sample real e continua em síntese.
-const MELODIC_SAMPLE_VOICES = new Set<Voice>(["baixo", "guitarra", "metais"]);
+export const MELODIC_SAMPLE_VOICES = new Set<Voice>(["baixo", "guitarra", "metais", "piano", "teclado", "madeiras", "cordas"]);
 // Transposição máxima a partir da raiz gravada; além disso o sample
 // descaracteriza e a nota cai para o fallback de síntese.
 const MELODIC_MAX_TRANSPOSE_SEMITONES = MULTISAMPLE_MAX_TRANSPOSE;
@@ -362,14 +370,16 @@ export function articulationForTechnique(voice: Voice, technique: NoteTechnique)
 
 export type RealNotePick = { entry: MultisampleEntry; transpose: number };
 
-export function pickRealNote(voice: Voice, midi: number, technique: NoteTechnique = "none", dynamic = 3): RealNotePick[] {
+export function pickRealNote(voice: Voice, midi: number, technique: NoteTechnique = "none", dynamic = 3, allowExperimental = false): RealNotePick[] {
   const articulation = articulationForTechnique(voice, technique);
   const wantedVelocity = dynamic >= 4 || technique === "accent" ? "f" : dynamic <= 2 ? "p" : null;
+  // Sem o modo experimental, os placeholders não entram: o som do bloco não muda.
+  const inScope = (entry: MultisampleEntry) => allowExperimental || entry.fonte !== "experimental";
   const candidates = MULTISAMPLES.filter((entry) =>
-    entry.voice === voice && entry.articulation === articulation
+    inScope(entry) && entry.voice === voice && entry.articulation === articulation
     && Math.abs(midi - entry.rootMidi) <= MULTISAMPLE_MAX_TRANSPOSE);
   const pool = candidates.length ? candidates
-    : MULTISAMPLES.filter((entry) => entry.voice === voice && entry.articulation === "normal"
+    : MULTISAMPLES.filter((entry) => inScope(entry) && entry.voice === voice && entry.articulation === "normal"
       && Math.abs(midi - entry.rootMidi) <= MULTISAMPLE_MAX_TRANSPOSE);
   const byInstrument = new Map<string, RealNotePick>();
   for (const entry of pool) {
@@ -384,8 +394,8 @@ export function pickRealNote(voice: Voice, midi: number, technique: NoteTechniqu
   return [...byInstrument.values()];
 }
 
-export function realNoteAvailable(voice: Voice, midi: number, technique: NoteTechnique = "none"): boolean {
-  return pickRealNote(voice, midi, technique).length > 0;
+export function realNoteAvailable(voice: Voice, midi: number, technique: NoteTechnique = "none", allowExperimental = false): boolean {
+  return pickRealNote(voice, midi, technique, 3, allowExperimental).length > 0;
 }
 
 type LoadedRealNote = { pick: RealNotePick; buffer: AudioBuffer };
@@ -395,6 +405,7 @@ const realNoteKey = (voice: Voice, midi: number, technique: NoteTechnique, dynam
 async function loadRealNotes(
   ctx: AudioContext,
   requests: { voice: Voice; midi: number; technique: NoteTechnique; dynamic: number }[],
+  allowExperimental = false,
 ): Promise<Map<string, LoadedRealNote[]>> {
   const loaded = new Map<string, LoadedRealNote[]>();
   const jobs = new Map<string, Promise<void>>();
@@ -402,7 +413,7 @@ async function loadRealNotes(
     const key = realNoteKey(request.voice, request.midi, request.technique, request.dynamic);
     if (jobs.has(key)) continue;
     jobs.set(key, (async () => {
-      const picks = pickRealNote(request.voice, request.midi, request.technique, request.dynamic);
+      const picks = pickRealNote(request.voice, request.midi, request.technique, request.dynamic, allowExperimental);
       const notes: LoadedRealNote[] = [];
       for (const pick of picks) {
         const buffer = await loadMultisample(ctx, pick.entry);
@@ -494,7 +505,7 @@ export async function playRealNotesPreview(
   return played;
 }
 
-export function outOfRangeNotes(arrangement: SongArrangement): string[] {
+export function outOfRangeNotes(arrangement: SongArrangement, allowExperimental = false): string[] {
   const missing = new Set<string>();
   for (const section of arrangement.sections) {
     for (const [voiceKey, track] of Object.entries(section.tracks)) {
@@ -502,7 +513,7 @@ export function outOfRangeNotes(arrangement: SongArrangement): string[] {
       if (!track || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
       const comp = normalizeComposition(track.composition);
       for (const request of collectCompositionRequests(voice, comp)) {
-        if (!realNoteAvailable(voice, request.midi, request.technique)) {
+        if (!realNoteAvailable(voice, request.midi, request.technique, allowExperimental)) {
           missing.add(`${voice} MIDI ${request.midi}`);
         }
       }
@@ -722,13 +733,15 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     ? Math.min(768, Math.max(1, requestedLength))
     : Math.min(256, Math.max(16, requestedLength));
   const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
+  const useReal = usesRealSamples(sourceMode);
+  const allowExperimental = allowsExperimental(sourceMode);
   const sampleBuffers = new Map<string, AudioBuffer | null>();
-  if (sourceMode === "real") {
+  if (useReal) {
     const loaded = await Promise.all(slots.map(async (slot) => [slot.id, await loadPreviewSample(ctx, options.voice, slot.id)] as const));
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
   }
-  const realNotes = sourceMode === "real"
-    ? await loadRealNotes(ctx, collectCompositionRequests(options.voice, comp))
+  const realNotes = useReal
+    ? await loadRealNotes(ctx, collectCompositionRequests(options.voice, comp), allowExperimental)
     : new Map<string, LoadedRealNote[]>();
   const routing = createMixerRouting(ctx, normalizeSongMixer(options.mixer), [options.voice]);
   const trackDestination = routing.destinationFor(options.voice);
@@ -748,6 +761,11 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, when: number) {
+    const compositionStep = advancedGuira ? Math.floor(step / 3) : step;
+    // Acento de tempo: o início de cada tempo da fórmula soa um pouco
+    // mais forte. A Guira fica fora — o som aprovado dela não se mexe.
+    const onBeatStart = options.voice !== "guira"
+      && beatStartsFor(comp.timeSignature ?? "4/4").includes(compositionStep % stepsPerBarFor(comp.timeSignature ?? "4/4"));
     if (advancedGuira) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
       const eventType = step % 3 === 0 ? master.guiraEvents?.[step] ?? 0 : 0;
@@ -763,7 +781,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const activeUntil = activeUntilBySlot.get("guira") ?? -1;
         if (when + 1e-9 >= activeUntil) {
           activeUntilBySlot.set("guira", when + durationSeconds);
-          const sample = sourceMode === "real" && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
+          const sample = useReal && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
           if (sample) {
             if (eventType === 3) {
               // 3 secos no espaço de 2 passos: ataques a cada 2 ticks
@@ -790,6 +808,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       slots.forEach((slot, slotIdx) => {
         const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
         const velocity = pattern[step] ?? 0;
+        const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
         const isGuira = options.voice === "guira";
         const isScrape = isGuira && (slot.scrapeSteps?.[step] ?? 0) > 0 && step < 15;
         const activeKey = isGuira ? "guira" : slot.id;
@@ -799,18 +818,17 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
-        const sample = sourceMode === "real" ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, false, undefined, isGuira ? guiraSampleOnsetSeconds(sampleSlotId) : 0, trackDestination);
-        else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+        const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
+        if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, isGuira ? guiraSampleOnsetSeconds(sampleSlotId) : 0, trackDestination);
+        else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
       });
     }
 
-    const compositionStep = advancedGuira ? Math.floor(step / 3) : step;
     if (!advancedGuira || step % 3 === 0) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
     // sem slot compatível, cada nota cai para a síntese atual.
-    const melodicPick = (midi: number) => sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(options.voice)
+    const melodicPick = (midi: number) => useReal && MELODIC_SAMPLE_VOICES.has(options.voice)
       ? pickMelodicSample(slots, (slot) => sampleBuffers.get(slot.id), midi)
       : null;
     const playWrittenNote = (
@@ -823,7 +841,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       techniqueAmount = 1,
     ) => {
       const velocity = dynamic >= 4 ? 2 : 1;
-      if (sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+      if (useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
         triggerRealNote(ctx, when, realNotes, options.voice, midi, tech, dynamic, duration, activeSources, {
           slideFromMidi: tech === "slide" && prevMidi !== null ? prevMidi : undefined,
           techniqueAmount, destination: trackDestination,
@@ -851,7 +869,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       if (midi !== null && !tied) {
         playWrittenNote(midi, baseSynth, comp.techniques[compositionStep], prevMidi,
           Math.max(stepSeconds * (comp.durations[compositionStep] ?? 1), stepSeconds * 1.2),
-          comp.dynamics[compositionStep] ?? 3, comp.techniqueAmounts[compositionStep] ?? 1);
+          Math.min(5, (comp.dynamics[compositionStep] ?? 3) + (onBeatStart ? 1 : 0)), comp.techniqueAmounts[compositionStep] ?? 1);
       }
     }
 
@@ -864,7 +882,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
           comp.bassTechniques[compositionStep], prevMidi,
           Math.max(stepSeconds * (comp.bassDurations[compositionStep] ?? 1), stepSeconds * 1.4),
-          comp.bassDynamics[compositionStep] ?? 3, comp.bassTechniqueAmounts[compositionStep] ?? 1);
+          Math.min(5, (comp.bassDynamics[compositionStep] ?? 3) + (onBeatStart ? 1 : 0)), comp.bassTechniqueAmounts[compositionStep] ?? 1);
       }
     }
 
@@ -877,6 +895,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       activeChordVoicing = writtenVoicing;
     }
     const strumVelocity = comp.guitarBase[compositionStep] ?? 0;
+    const strumAccent = onBeatStart && strumVelocity === 1 ? 2 : strumVelocity;
     if (strumVelocity > 0 && (activeChordSymbol || activeChordVoicing.length)) {
       const chordMidis = voicingOrChordMidis(activeChordVoicing, activeChordSymbol, 3);
       if (chordMidis) {
@@ -884,14 +903,14 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         chordMidis.forEach((midi, idx) => {
           const at = when + idx * 0.03;
           const duration = Math.max(0.2, stepSeconds * 1.6);
-          if (sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(options.voice)) {
-            triggerRealNote(ctx, at, realNotes, options.voice, midi, "strum", strumVelocity === 2 ? 4 : 3,
+          if (useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+            triggerRealNote(ctx, at, realNotes, options.voice, midi, "strum", (strumVelocity === 2 || onBeatStart) ? 4 : 3,
               duration, activeSources, { gainScale, destination: trackDestination });
             return;
           }
           const pick = melodicPick(midi);
-          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumVelocity, duration, activeSources, { gainScale, destination: trackDestination });
-          else triggerSynthVoice(ctx, at, baseSynth, strumVelocity, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumAccent, duration, activeSources, { gainScale, destination: trackDestination });
+          else triggerSynthVoice(ctx, at, baseSynth, strumAccent, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
         });
       }
     }
@@ -948,7 +967,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
 export type SongPreviewOptions = {
   arrangement: SongArrangement;
   bpm: number;
-  sourceMode: "synth" | "real";
+  sourceMode: SourceMode;
   onPosition?: (sectionIndex: number, step: number, bar?: number) => void;
   loopMode?: "none" | "section" | "song";
   startSectionIndex?: number;
@@ -981,6 +1000,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
   const stepSeconds = beatSeconds / 4;
+  const useReal = usesRealSamples(options.sourceMode);
+  const allowExperimental = allowsExperimental(options.sourceMode);
   const tickSeconds = beatSeconds / 12;
   const sections: SongSection[] = options.arrangement.sections.length
     ? options.arrangement.sections
@@ -1003,7 +1024,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const voiceScheduled = (voice: Voice) =>
     scheduleAllVoices || (initialAllowedVoices?.has(voice) ?? false);
   const buffers = new Map<string, AudioBuffer | null>();
-  if (options.sourceMode === "real" || sections.some((section) => Boolean(section.tracks.guira))) {
+  if (useReal || sections.some((section) => Boolean(section.tracks.guira))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
       Object.entries(section.tracks).forEach(([voiceKey, track]) => {
@@ -1018,11 +1039,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     });
     await Promise.all(requests);
   }
-  const realRequests = options.sourceMode === "real"
+  const realRequests = useReal
     ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) =>
         track && voiceScheduled(voiceKey as Voice) ? collectCompositionRequests(voiceKey as Voice, normalizeComposition(track.composition)) : []))
     : [];
-  const realNotes = await loadRealNotes(ctx, realRequests);
+  const realNotes = await loadRealNotes(ctx, realRequests, allowExperimental);
   const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer), options.onlyVoices ?? null);
   const missingGuiraSamples = !voiceScheduled("guira") ? [] : sections.flatMap((section) => {
     const track = section.tracks.guira;
@@ -1052,6 +1073,9 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       if (position.step === 0) { activeChords.set(`${section.id}:${voice}`, ""); activeVoicings.set(`${section.id}:${voice}`, []); }
       const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
       const trackStep = Math.floor(position.step / 3);
+      const trackComp = normalizeComposition(track.composition);
+      const onBeatStart = voice !== "guira"
+        && beatStartsFor(trackComp.timeSignature ?? "4/4").includes(trackStep % stepsPerBarFor(trackComp.timeSignature ?? "4/4"));
       if (advancedGuira) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
         const eventType = position.step % 3 === 0 ? master.guiraEvents?.[position.step] ?? 0 : 0;
@@ -1063,7 +1087,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const activeUntil = activeUntilBySlot.get("guira") ?? -1;
           if (when + 1e-9 >= activeUntil) {
             activeUntilBySlot.set("guira", when + durationSeconds);
-            const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
+            const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
             if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, guiraSampleOnsetSeconds(slot.id), trackDestination);
           }
         }
@@ -1071,6 +1095,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         if (position.step % 3 !== 0) continue;
         for (const slot of slots) {
           const velocity = slot.pattern[trackStep] ?? 0;
+          const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
           const isGuira = voice === "guira";
           const isScrape = isGuira && (slot.scrapeSteps?.[trackStep] ?? 0) > 0 && trackStep < 15;
           const scrapeKey = `${voice}:${isScrape ? "sound-2" : slot.id}`;
@@ -1078,18 +1103,18 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           if (!velocity || when + 1e-9 < activeUntil) continue;
           const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
           if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
-          const sample = (options.sourceMode === "real" || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
-          if (sample) triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources, scrapeDuration, false, undefined, isGuira ? guiraSampleOnsetSeconds(isScrape ? "sound-2" : slot.id) : 0, trackDestination);
-          else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+          const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
+          if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, isGuira ? guiraSampleOnsetSeconds(isScrape ? "sound-2" : slot.id) : 0, trackDestination);
+          else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
         }
       }
 
       if (advancedGuira && position.step % 3 !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
-      const composition = normalizeComposition(track.composition);
+      const composition = trackComp;
       // Sample melódico real (baixo/guitarra/metais) no modo "real";
       // sem slot compatível, cada nota cai para a síntese atual.
-      const melodicPick = (midi: number) => options.sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(voice)
+      const melodicPick = (midi: number) => useReal && MELODIC_SAMPLE_VOICES.has(voice)
         ? pickMelodicSample(slots, (slot) => buffers.get(`${voice}:${slot.id}`), midi)
         : null;
       const playWrittenNote = (
@@ -1101,7 +1126,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         dynamic = 3,
         techniqueAmount = 1,
       ) => {
-        if (options.sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(voice)) {
+        if (useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
           triggerRealNote(ctx, when, realNotes, voice, midi, tech, dynamic, duration, activeSources, {
             slideFromMidi: tech === "slide" && previous !== null ? previous : undefined,
             techniqueAmount, destination: trackDestination,
@@ -1129,7 +1154,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         if (midi !== null && !tied) {
           playWrittenNote(midi, baseSynth, composition.techniques[trackStep], previous,
             Math.max(stepSeconds * (composition.durations[trackStep] ?? 1), stepSeconds * 1.2),
-            composition.dynamics[trackStep] ?? 3, composition.techniqueAmounts[trackStep] ?? 1);
+            Math.min(5, (composition.dynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.techniqueAmounts[trackStep] ?? 1);
         }
       }
       const bassNote = composition.bassNotes[trackStep]?.trim();
@@ -1141,7 +1166,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
             composition.bassTechniques[trackStep], previous,
             Math.max(stepSeconds * (composition.bassDurations[trackStep] ?? 1), stepSeconds * 1.4),
-            composition.bassDynamics[trackStep] ?? 3, composition.bassTechniqueAmounts[trackStep] ?? 1);
+            Math.min(5, (composition.bassDynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.bassTechniqueAmounts[trackStep] ?? 1);
         }
       }
       const chordKey = `${section.id}:${voice}`;
@@ -1156,6 +1181,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const chord = activeChords.get(chordKey) ?? "";
       const voicing = activeVoicings.get(chordKey) ?? [];
       const strumVelocity = composition.guitarBase[trackStep] ?? 0;
+      const strumAccent = onBeatStart && strumVelocity === 1 ? 2 : strumVelocity;
       if (strumVelocity > 0 && (chord || voicing.length)) {
         const chordMidis = voicingOrChordMidis(voicing, chord, 3);
         if (chordMidis) {
@@ -1163,27 +1189,27 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           chordMidis.forEach((midi, index) => {
             const at = when + index * 0.03;
           const duration = Math.max(0.2, stepSeconds * 1.6);
-          if (options.sourceMode === "real" && MELODIC_SAMPLE_VOICES.has(voice)) {
-            triggerRealNote(ctx, at, realNotes, voice, midi, "strum", strumVelocity === 2 ? 4 : 3,
+          if (useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
+            triggerRealNote(ctx, at, realNotes, voice, midi, "strum", (strumVelocity === 2 || onBeatStart) ? 4 : 3,
               duration, activeSources, { gainScale, destination: trackDestination });
             return;
           }
           const pick = melodicPick(midi);
-          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumVelocity, duration, activeSources, { gainScale, destination: trackDestination });
-          else triggerSynthVoice(ctx, at, baseSynth, strumVelocity, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumAccent, duration, activeSources, { gainScale, destination: trackDestination });
+          else triggerSynthVoice(ctx, at, baseSynth, strumAccent, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
         });
         }
       } else if (voice === "baixo" && chord) {
         const notes = chordToMidiNotes(chord, 2);
         notes?.slice(0, 1).forEach((midi) => {
           const duration = Math.max(0.25, stepSeconds * 1.8);
-          if (options.sourceMode === "real") {
-            triggerRealNote(ctx, when, realNotes, voice, midi, "none", 3, duration, activeSources, { destination: trackDestination });
+          if (useReal) {
+            triggerRealNote(ctx, when, realNotes, voice, midi, "none", onBeatStart ? 4 : 3, duration, activeSources, { destination: trackDestination });
             return;
           }
           const pick = melodicPick(midi);
-          if (pick) triggerMelodicSample(ctx, when, pick, midi, 1, duration, activeSources, { destination: trackDestination });
-          else triggerSynthVoice(ctx, when, baseSynth, 1, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+          if (pick) triggerMelodicSample(ctx, when, pick, midi, onBeatStart ? 2 : 1, duration, activeSources, { destination: trackDestination });
+          else triggerSynthVoice(ctx, when, baseSynth, onBeatStart ? 2 : 1, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
         });
       }
     }

@@ -1232,7 +1232,7 @@ function AudioMessagePlayer({ src, mine }: { src: string | null; mine: boolean }
           if (event.key === "ArrowRight") audio.currentTime = Math.min(duration, audio.currentTime + 5);
           if (event.key === "ArrowLeft") audio.currentTime = Math.max(0, audio.currentTime - 5);
         }}
-        className="relative h-2 min-w-0 flex-1 cursor-pointer rounded-full bg-black/15"
+        className="relative h-2 min-w-0 flex-1 cursor-pointer rounded-full bg-tinta/15"
       >
         <span
           className="absolute inset-y-0 left-0 rounded-full bg-sol"
@@ -5253,7 +5253,7 @@ export default function ChatPanel({
               <p className="p-5 text-sm font-semibold text-tinta/70">Carregando conversas…</p>
             ) : pickerOpen && peopleError ? (
               <div className="p-5">
-                <p className="text-sm font-bold text-sol-600">
+                <p className="text-sm font-bold text-sol-700">
                   Não foi possível carregar as pessoas. {peopleError}
                 </p>
                 <button
@@ -5268,7 +5268,7 @@ export default function ChatPanel({
               </div>
             ) : !pickerOpen && conversationsError && conversations.length === 0 ? (
               <div className="p-5">
-                <p className="text-sm font-bold text-sol-600">
+                <p className="text-sm font-bold text-sol-700">
                   Não foi possível carregar as conversas. {conversationsError}
                 </p>
                 <button
@@ -5638,7 +5638,7 @@ export default function ChatPanel({
                 </div>
               )}
               {videoCallError && (
-                <p className="shrink-0 border-b border-[#0E2E3E]/12 bg-white px-4 py-2 text-sm font-bold text-sol-600">
+                <p className="shrink-0 border-b border-[#0E2E3E]/12 bg-white px-4 py-2 text-sm font-bold text-sol-700">
                   {videoCallError}{" "}
                   <button
                     type="button"
@@ -5738,7 +5738,7 @@ export default function ChatPanel({
                 {threadLoading ? (
                   <p className="text-sm font-semibold text-tinta/70">Carregando mensagens…</p>
                 ) : threadError ? (
-                  <p className="text-sm font-bold text-sol-600">{threadError}</p>
+                  <p className="text-sm font-bold text-sol-700">{threadError}</p>
                 ) : messages.length === 0 ? (
                   <p className="mx-auto max-w-sm rounded-3xl bg-white p-4 text-center text-sm font-semibold text-tinta/70">
                     Nenhuma mensagem ainda.{" "}
@@ -5913,7 +5913,7 @@ export default function ChatPanel({
                                       draggable={false}
                                     />
                                   ) : (
-                                    <span className="flex h-36 w-36 items-center justify-center rounded-2xl bg-black/5 px-2 text-center text-xs font-bold text-tinta/60 sm:h-40 sm:w-40">
+                                    <span className="flex h-36 w-36 items-center justify-center rounded-2xl bg-tinta/5 px-2 text-center text-xs font-bold text-tinta/60 sm:h-40 sm:w-40">
                                       <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando figurinha…
                                     </span>
                                   )}
@@ -5984,7 +5984,7 @@ export default function ChatPanel({
                                       loading="lazy"
                                     />
                                   ) : (
-                                    <span className="flex h-40 w-full items-center justify-center bg-black/5 text-xs font-bold text-tinta/60">
+                                    <span className="flex h-40 w-full items-center justify-center bg-tinta/5 text-xs font-bold text-tinta/60">
                                       <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando foto…
                                     </span>
                                   )
@@ -6199,7 +6199,7 @@ export default function ChatPanel({
                                   setDeleteTarget(message);
                                 }}
                                 aria-label="Apagar esta mensagem"
-                                className="rounded-full px-2 py-0.5 text-xs font-extrabold text-tinta/55 transition hover:bg-white hover:text-sol-600"
+                                className="rounded-full px-2 py-0.5 text-xs font-extrabold text-tinta/55 transition hover:bg-white hover:text-sol-700"
                               >
                                 Apagar
                               </button>
@@ -6242,7 +6242,7 @@ export default function ChatPanel({
               </div>
 
               <div className="relative shrink-0 border-t-2 border-[#0E2E3E]/10 p-3 sm:p-4 [@media(max-height:480px)]:p-2">
-                {sendError && <p className="mb-2 text-sm font-bold text-sol-600">{sendError}</p>}
+                {sendError && <p className="mb-2 text-sm font-bold text-sol-700">{sendError}</p>}
                 {cryptoNotice && (
                   <p className="mb-2 rounded-2xl bg-[#FFF4E0] px-3 py-2 text-sm font-bold text-[#7A4A00]">
                     {cryptoNotice}{" "}
@@ -6599,7 +6599,7 @@ export default function ChatPanel({
                                   <span
                                     className={
                                       favKeySet.has(favoriteKeyForBsp(sticker.id))
-                                        ? "text-sol-600"
+                                        ? "text-sol-700"
                                         : "text-tinta/50"
                                     }
                                   >
@@ -6858,7 +6858,7 @@ export default function ChatPanel({
                                 <span
                                   className={
                                     sticker.syncKey && favKeySet.has(favoriteKeyForPersonal(sticker.syncKey))
-                                      ? "text-sol-600"
+                                      ? "text-sol-700"
                                       : "text-tinta/50"
                                   }
                                 >
@@ -7180,7 +7180,7 @@ export default function ChatPanel({
                   </div>
                 )}
                 {recordError && (
-                  <p className="mb-2 px-1 text-xs font-bold text-sol-600">{recordError}</p>
+                  <p className="mb-2 px-1 text-xs font-bold text-sol-700">{recordError}</p>
                 )}
 
                 {pendingFile && (
@@ -7629,7 +7629,7 @@ export default function ChatPanel({
                   className="max-h-[75dvh] w-full rounded-3xl object-contain"
                 />
               ) : (
-                <p className="flex h-64 items-center justify-center rounded-3xl bg-black/5 text-sm font-bold text-tinta/60">
+                <p className="flex h-64 items-center justify-center rounded-3xl bg-tinta/5 text-sm font-bold text-tinta/60">
                   <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando foto…
                 </p>
               )
@@ -8157,7 +8157,7 @@ export default function ChatPanel({
               </ul>
             )}
             {groupCreateError && (
-              <p className="mt-3 text-sm font-bold text-sol-600">{groupCreateError}</p>
+              <p className="mt-3 text-sm font-bold text-sol-700">{groupCreateError}</p>
             )}
             <button
               type="button"
@@ -8289,7 +8289,7 @@ export default function ChatPanel({
                       type="button"
                       onClick={() => void removeGroupMember(member.id)}
                       disabled={groupBusy === `remove:${member.id}`}
-                      className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold text-sol-600 disabled:opacity-50"
+                      className="shrink-0 rounded-full border border-[#0E2E3E]/20 px-3 py-1.5 text-xs font-extrabold text-sol-700 disabled:opacity-50"
                     >
                       Remover
                     </button>
@@ -8343,13 +8343,13 @@ export default function ChatPanel({
               </>
             )}
             {groupManageError && (
-              <p className="mt-3 text-sm font-bold text-sol-600">{groupManageError}</p>
+              <p className="mt-3 text-sm font-bold text-sol-700">{groupManageError}</p>
             )}
             <button
               type="button"
               onClick={() => void removeGroupMember(currentUserId)}
               disabled={groupBusy === `remove:${currentUserId}`}
-              className="mt-5 w-full rounded-full border border-sol px-4 py-2.5 text-sm font-extrabold text-sol-600 transition enabled:hover:-translate-y-0.5 disabled:opacity-50"
+              className="mt-5 w-full rounded-full border border-sol px-4 py-2.5 text-sm font-extrabold text-sol-700 transition enabled:hover:-translate-y-0.5 disabled:opacity-50"
             >
               Sair do grupo
             </button>
@@ -8562,7 +8562,7 @@ export default function ChatPanel({
                               // eslint-disable-next-line @next/next/no-img-element
                               <img src={src} alt={item.label} className="aspect-square w-full object-cover" loading="lazy" />
                             ) : (
-                              <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
+                              <span className="flex aspect-square w-full items-center justify-center bg-tinta/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
                                 <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando…
                               </span>
                             )
@@ -8578,7 +8578,7 @@ export default function ChatPanel({
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={src} alt={item.label} className="aspect-square w-full object-contain bg-creme/60 p-2" loading="lazy" />
                           ) : item.kind === "sticker" ? (
-                            <span className="flex aspect-square w-full items-center justify-center bg-black/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
+                            <span className="flex aspect-square w-full items-center justify-center bg-tinta/5 px-1 text-center text-[0.65rem] font-bold text-tinta/60">
                               <LockIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Decifrando…
                             </span>
                           ) : (

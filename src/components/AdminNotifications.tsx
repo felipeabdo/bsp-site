@@ -244,7 +244,7 @@ export default function AdminNotifications() {
   if (loadError) {
     return (
       <div className="rounded-[2rem] border border-[#0E2E3E]/10 bg-white p-6 shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
-        <p className="font-bold text-sol-600">{loadError}</p>
+        <p className="font-bold text-sol-700">{loadError}</p>
       </div>
     );
   }
@@ -427,13 +427,13 @@ export default function AdminNotifications() {
             aria-live="polite"
           >
             {previewError ? (
-              <span className="text-sol-600">{previewError}</span>
+              <span className="text-sol-700">{previewError}</span>
             ) : !audienceReady ? (
               "Escolha o público para ver quantas pessoas receberiam."
             ) : preview === null ? (
               "Conferindo quantas pessoas receberiam…"
             ) : preview.count === 0 ? (
-              <span className="text-sol-600">
+              <span className="text-sol-700">
                 Nenhuma pessoa se encaixa nessa audiência ({preview.label}).
               </span>
             ) : (
@@ -444,7 +444,7 @@ export default function AdminNotifications() {
             )}
           </div>
 
-          {sendError && <p className="font-bold text-sol-600">{sendError}</p>}
+          {sendError && <p className="font-bold text-sol-700">{sendError}</p>}
           {success && (
             <p className="rounded-3xl bg-lago-100 px-4 py-3 font-bold text-lago" role="status">
               {success}

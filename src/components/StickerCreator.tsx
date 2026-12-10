@@ -769,7 +769,7 @@ export default function StickerCreator({
 
         {loadError ? (
           <div className="mt-4">
-            <p className="rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-600">{loadError}</p>
+            <p className="rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-700">{loadError}</p>
             <button
               type="button"
               onClick={pickAnotherPhoto}
@@ -905,7 +905,7 @@ export default function StickerCreator({
                 <p className="mt-2 text-xs font-bold text-tinta/70">Identificando o elemento… pode levar alguns segundos.</p>
               )}
               {segError && (
-                <p className="mt-2 text-xs font-bold text-sol-600">
+                <p className="mt-2 text-xs font-bold text-sol-700">
                   {segError}
                   <button type="button" onClick={() => { setSegError(null); setSegStatus("idle"); }} className="ml-2 underline">Tentar de novo</button>
                 </p>
@@ -1021,7 +1021,7 @@ export default function StickerCreator({
               )}
             </fieldset>
 
-            {error && <p className="mt-3 text-sm font-bold text-sol-600">{error}</p>}
+            {error && <p className="mt-3 text-sm font-bold text-sol-700">{error}</p>}
             <p className="mt-3 text-xs font-semibold text-tinta/60">
               A figurinha criada é estática (WebP 512×512). GIF/WebP animado vira só o primeiro quadro no criador — para manter a animação, use “Importar” no painel de figurinhas.
             </p>

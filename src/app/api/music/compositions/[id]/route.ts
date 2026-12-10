@@ -12,10 +12,12 @@ type Context = { params: Promise<{ id: string }> };
 export async function PATCH(req: Request, context: Context) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Entre na sua conta para editar composições." }, 401);
-  if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem editar composições." }, 403);
   const { id } = await context.params;
   const numericId = Number(id);
   if (!Number.isSafeInteger(numericId) || numericId < 1) return json({ error: "Composição não encontrada." }, 404);
+  const [existing] = await db.select({ createdBy: musicCompositions.createdBy }).from(musicCompositions).where(eq(musicCompositions.id, numericId));
+  if (!existing) return json({ error: "Composição não encontrada." }, 404);
+  if (!isMusicAdmin(user) && existing.createdBy !== user.memberId) return json({ error: "Esta composição não é sua." }, 403);
   const body = await readBody(req);
   const title = str(body.title, 100);
   const bpm = typeof body.bpm === "number" ? Math.round(body.bpm) : 92;
@@ -41,10 +43,12 @@ export async function PATCH(req: Request, context: Context) {
 export async function DELETE(_req: Request, context: Context) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Entre na sua conta para excluir composições." }, 401);
-  if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem excluir composições." }, 403);
   const { id } = await context.params;
   const numericId = Number(id);
   if (!Number.isSafeInteger(numericId) || numericId < 1) return json({ error: "Composição não encontrada." }, 404);
+  const [existing] = await db.select({ createdBy: musicCompositions.createdBy }).from(musicCompositions).where(eq(musicCompositions.id, numericId));
+  if (!existing) return json({ error: "Composição não encontrada." }, 404);
+  if (!isMusicAdmin(user) && existing.createdBy !== user.memberId) return json({ error: "Esta composição não é sua." }, 403);
   const [deleted] = await db.delete(musicCompositions).where(eq(musicCompositions.id, numericId)).returning({ id: musicCompositions.id });
   if (!deleted) return json({ error: "Composição não encontrada." }, 404);
   return json({ ok: true });

@@ -95,7 +95,7 @@
   --animate-spin-slower: spin 80s linear infinite;
   --animate-float: float 6s ease-in-out infinite;
   --animate-marquee: marquee 40s linear infinite;
-  --animate-pop: pop 0.7s cubic-bezier(0.2, 1.2, 0.3, 1) both;
+  --animate-pop: pop 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-rise: rise 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-fade: fade 0.4s ease both;
   --animate-pulse-ring: pulse-ring 1.6s ease-out infinite;
@@ -571,6 +571,30 @@ textarea.input {
   .no-print {
     display: none !important;
   }
+
+  /* ---------- Impressão das partes por naipe ---------- */
+  .print-partes,
+  .print-partes * {
+    visibility: visible !important;
+  }
+
+  .print-partes {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    padding: 8mm 10mm !important;
+    color: #173d4e !important;
+  }
+
+  .print-partes table {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  .print-partes section {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
 }
 
 /* Every 16-step editor is presented as two calm, tactile rows of eight pads. */
@@ -607,7 +631,7 @@ textarea.input {
 .step-pad-off { background: #F9F9EA; color: rgba(27, 62, 76, 0.48); }
 .step-pad-on { background: #28799F; color: #FFFFFF; border-color: #28799F; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
 .step-pad-accent { background: #F9834E; color: #FFFFFF; border-color: #F9834E; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
-.step-pad-beat { outline: 2px solid rgba(40, 121, 159, 0.14); outline-offset: -2px; }
+.step-pad-beat { outline: 2px solid rgba(40, 121, 159, 0.55); outline-offset: -2px; box-shadow: inset 0 3px 0 rgba(40, 121, 159, 0.6); }
 .step-pad-playing { outline: 2.5px solid var(--color-sol) !important; outline-offset: 2px; transform: translateY(-1px) scale(1.02); box-shadow: 0 10px 22px rgba(19, 57, 74, 0.16); }
 
 /* Cifras get a vertical, touch-friendly layout instead of squeezing 16 long chord names into one row. */
@@ -667,7 +691,7 @@ textarea.input {
 .step-pad-off { background: #F9F9EA; color: rgba(27, 62, 76, 0.58); border-color: rgba(40, 121, 159, 0.18); }
 .step-pad-on { background: #28799F; color: #FFFFFF; border-color: #28799F; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
 .step-pad-accent { background: #F9834E; color: #FFFFFF; border-color: #F9834E; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
-.step-pad-beat { outline: 2px solid rgba(40, 121, 159, 0.14); outline-offset: -2px; }
+.step-pad-beat { outline: 2px solid rgba(40, 121, 159, 0.55); outline-offset: -2px; box-shadow: inset 0 3px 0 rgba(40, 121, 159, 0.6); }
 .step-pad-playing { outline: 2.5px solid var(--color-sol) !important; outline-offset: 2px; transform: translateY(-1px) scale(1.02); box-shadow: 0 10px 22px rgba(19, 57, 74, 0.16); }
 .step-pad:hover { filter: brightness(0.98); }
 .step-pad:focus-visible { outline: 3px solid #F9834E; outline-offset: 2px; }
@@ -2079,7 +2103,12 @@ textarea.input {
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: thin;
+    padding-top: 0.5rem;
     padding-bottom: 0.25rem;
+    scroll-padding-top: 0.75rem;
+  }
+  .studio-scroll-region > * {
+    scroll-margin-top: 0.75rem;
   }
 }
 .studio-transport {

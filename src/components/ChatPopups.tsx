@@ -2008,7 +2008,7 @@ export default function ChatPopups() {
                               </button>
                             </div>
                             {popup.giphyError && (
-                              <p className="mt-2 text-xs font-bold text-sol-600">
+                              <p className="mt-2 text-xs font-bold text-sol-700">
                                 {popup.giphyError}
                               </p>
                             )}
@@ -2278,7 +2278,7 @@ export default function ChatPopups() {
                     }}
                   />
                   {popup.error && (
-                    <p className="mt-1.5 px-1 text-xs font-bold text-sol-600">{popup.error}</p>
+                    <p className="mt-1.5 px-1 text-xs font-bold text-sol-700">{popup.error}</p>
                   )}
                 </div>
               </>

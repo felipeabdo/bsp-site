@@ -53,7 +53,7 @@ export default function PrivateAssignments() {
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState<number | null>(null);
   const [step, setStep] = useState(-1);
-  const [sourceMode, setSourceMode] = useState<"synth" | "real">("real");
+  const [sourceMode, setSourceMode] = useState<"synth" | "real" | "experimental">("real");
   const stopPlaybackRef = useRef<(() => void) | null>(null);
   const playRequestRef = useRef(0);
 
@@ -140,7 +140,7 @@ export default function PrivateAssignments() {
 
   return <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8">
     <div><span className="chip bg-sol-100 text-sol-700">Área do integrante</span><h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">Meus estudos e arranjos</h2><p className="mt-2 max-w-2xl text-sm text-tinta/70">Aqui aparecem somente as batidas e orientações que o administrador enviou para o seu ID. Esse material não é exibido no simulador público.</p></div>
-    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-areia/70 p-3"><label className="text-xs font-bold text-tinta/70">Fonte de áudio<select aria-label="Fonte de áudio dos estudos" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real")}><option value="real">Gravações reais</option><option value="synth">Síntese eletrônica</option></select></label><span className="text-[11px] text-tinta/55">No modo real, slots sem gravação disponível usam o timbre sintético como alternativa.</span></div>
+    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-areia/70 p-3"><label className="text-xs font-bold text-tinta/70">Fonte de áudio<select aria-label="Fonte de áudio dos estudos" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real" | "experimental")}><option value="real">Gravações reais</option><option value="synth">Síntese eletrônica</option><option value="experimental">Sons experimentais</option></select></label><span className="text-[11px] text-tinta/55">No modo real, slots sem gravação disponível usam o timbre sintético como alternativa.</span>{sourceMode === "experimental" && <span className="text-[11px] font-bold text-sol-700">Som experimental — provisório.</span>}</div>
     {error && <p role="alert" className="mt-5 rounded-xl bg-sol-100 p-3 text-sm text-sol-700">{error}</p>}
     {loading ? <p className="mt-6 text-sm text-tinta/60">Carregando seus materiais…</p> : assignments.length ? <div className="mt-6 space-y-7">{(["oficina", "profissional"] as const).map((audience) => {
       const group = assignments.filter((assignment) => (assignment.audience ?? "profissional") === audience);

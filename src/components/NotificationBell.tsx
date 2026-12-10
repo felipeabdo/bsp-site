@@ -434,7 +434,7 @@ export function NotificationList() {
   if (error) {
     return (
       <div className="rounded-[2rem] border border-[#0E2E3E]/10 bg-white p-6 shadow-[0_16px_40px_rgba(14,46,62,0.12)]">
-        <p className="font-bold text-sol-600">{error}</p>
+        <p className="font-bold text-sol-700">{error}</p>
         <button
           type="button"
           onClick={() => {

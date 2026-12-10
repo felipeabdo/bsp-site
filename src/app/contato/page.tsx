@@ -76,7 +76,7 @@ export default async function ContatoPage({ searchParams }: { searchParams: Prom
               </a>
             ))}
             <div className="rounded-[2rem] bg-white p-6 ring-1 ring-tinta/5">
-              <p className="text-sm font-bold uppercase tracking-widest text-sol-600">Onde estamos</p>
+              <p className="text-sm font-bold uppercase tracking-widest text-sol-700">Onde estamos</p>
               <p className="font-display mt-1 text-2xl">{SITE.city}</p>
               <p className="mt-2 text-tinta/75">Atendemos eventos corporativos, festas, pré-carnavais e cortejos durante todo o ano.</p>
             </div>

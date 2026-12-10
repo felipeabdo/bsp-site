@@ -39,7 +39,7 @@ export function LoginForm() {
         <label className="field-label" htmlFor="l-pass">Senha</label>
         <input id="l-pass" name="password" type="password" required className="input" autoComplete="current-password" />
       </div>
-      {error && <p className="rounded-2xl bg-sol-100 p-3 text-sm font-semibold text-sol-600" role="alert">{error}</p>}
+      {error && <p className="rounded-2xl bg-sol-100 p-3 text-sm font-semibold text-sol-700" role="alert">{error}</p>}
       <button className="btn btn-sol w-full" disabled={loading}>{loading ? "Entrando…" : "Entrar"}</button>
       <div className="rounded-3xl bg-white p-5 text-center">
         <p className="font-display text-2xl text-lago">Tem tambor? Tem carteirinha.</p>
@@ -168,7 +168,7 @@ export function RegisterForm() {
               <div className="flex gap-3">
                 {(["m", "f"] as const).map((v) => (
                   <button type="button" key={v} onClick={() => setD((p) => ({ ...p, silhouette: v }))} aria-pressed={d.silhouette === v}
-                    className={`flex flex-1 items-center gap-2 rounded-2xl border-2 p-2 text-sm font-semibold ${d.silhouette === v ? "border-sol bg-sol-100 text-sol-600" : "border-tinta/10 bg-white text-tinta"}`}>
+                    className={`flex flex-1 items-center gap-2 rounded-2xl border-2 p-2 text-sm font-semibold ${d.silhouette === v ? "border-sol bg-sol-100 text-sol-700" : "border-tinta/10 bg-white text-tinta"}`}>
                     <BodySilhouette variant={v} className="h-14 w-7" /> {v === "m" ? "Masculina" : "Feminina"}
                   </button>
                 ))}
@@ -243,7 +243,7 @@ export function RegisterForm() {
         )}
       </div>
 
-      {error && <p className="mt-5 rounded-2xl bg-sol-100 p-3 text-sm font-semibold text-sol-600" role="alert">{error}</p>}
+      {error && <p className="mt-5 rounded-2xl bg-sol-100 p-3 text-sm font-semibold text-sol-700" role="alert">{error}</p>}
 
       <div className="mt-8 flex items-center justify-between gap-3">
         {step > 0 ? <button type="button" className="btn btn-ghost min-h-11 !text-tinta" onClick={() => { setError(""); setStep(step - 1); }}><BackArrow className="h-4 w-auto" /> Voltar</button> : <span />}

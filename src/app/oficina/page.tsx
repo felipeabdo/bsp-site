@@ -79,7 +79,7 @@ export default async function OficinaPage() {
       {/* Quebra de objeções */}
       <section className="section-pad py-16 sm:py-24" id="para-quem-e">
         <div className="container-bsp">
-          <span className="chip bg-sol-100 text-sol-600">Para quem é a Oficina</span>
+          <span className="chip bg-sol-100 text-sol-700">Para quem é a Oficina</span>
           <h2 className="font-display mt-4 max-w-4xl text-4xl text-lago sm:text-5xl lg:text-6xl">Seu primeiro toque pode começar aqui.</h2>
           <div className="mt-9 grid gap-5 md:grid-cols-3">
             <article className="rounded-[2rem] bg-sol p-7 text-creme">
@@ -130,7 +130,7 @@ export default async function OficinaPage() {
       {/* Informações práticas */}
       <section className="section-pad py-16 sm:py-24" id="informacoes">
         <div className="container-bsp">
-          <span className="chip bg-sol-100 text-sol-600">Organize sua chegada</span>
+          <span className="chip bg-sol-100 text-sol-700">Organize sua chegada</span>
           <h2 className="font-display mt-4 text-4xl text-lago sm:text-5xl">Informações práticas</h2>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             <article className="rounded-[1.75rem] bg-lago p-6 text-creme">
@@ -139,7 +139,7 @@ export default async function OficinaPage() {
               <p className="mt-2 leading-relaxed text-creme/85">{OFICINA.schedule}.</p>
             </article>
             <article className="rounded-[1.75rem] bg-areia p-6 text-tinta ring-1 ring-tinta/10">
-              <p className="text-xs font-black uppercase tracking-widest text-sol-600">Local</p>
+              <p className="text-xs font-black uppercase tracking-widest text-sol-700">Local</p>
               <h3 className="font-display mt-3 text-2xl">Sede em Brasília</h3>
               <p className="mt-2 leading-relaxed text-tinta/75">A coordenação confirma endereço, turma e orientações de chegada após a pré-inscrição.</p>
             </article>
@@ -162,7 +162,7 @@ export default async function OficinaPage() {
             <span className="chip bg-lago text-creme">Dúvidas comuns</span>
             <h2 className="font-display mt-4 text-4xl text-lago sm:text-5xl">Antes de entrar na roda.</h2>
             <p className="mt-4 max-w-md text-tinta/75">A ideia é que você chegue para aprender, não para se preocupar com o que ainda não sabe.</p>
-            <Link href="/contato" className="mt-5 inline-flex font-extrabold text-sol-600 underline underline-offset-4">Ainda tem dúvida? Fale com a gente.</Link>
+            <Link href="/contato" className="mt-5 inline-flex font-extrabold text-sol-700 underline underline-offset-4">Ainda tem dúvida? Fale com a gente.</Link>
           </div>
           <div className="space-y-3">
             {FAQ.map((item) => (
@@ -183,7 +183,7 @@ export default async function OficinaPage() {
         <div className="container-bsp grid gap-8 overflow-hidden rounded-[2.5rem] bg-sol p-6 text-tinta sm:p-10 lg:grid-cols-[0.8fr_1.2fr] lg:p-12">
           <div className="relative text-creme">
             <LogoMark className="pointer-events-none absolute -bottom-12 -left-12 h-64 w-64 text-creme/15" />
-            <span className="chip bg-creme text-sol-600">Próxima etapa: sua primeira batida</span>
+            <span className="chip bg-creme text-sol-700">Próxima etapa: sua primeira batida</span>
             <h2 className="font-display relative mt-4 text-5xl sm:text-6xl">Bora fazer Brasília tremer?</h2>
             <p className="relative mt-4 max-w-md text-lg text-creme/90">Deixe seus dados e a coordenação entra em contato para apresentar as turmas, combinar uma aula experimental e explicar os próximos passos.</p>
           </div>

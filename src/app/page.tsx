@@ -209,8 +209,8 @@ export default async function Home() {
               href="/oficina"
               className="group flex min-h-[148px] flex-col rounded-2xl border border-lago/10 bg-creme p-5 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-sol/50 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sol"
             >
-              <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sol/15 text-sol-600" aria-hidden="true">
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <span className="mb-3 inline-flex text-sol-700" aria-hidden="true">
+                <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <ellipse cx="12" cy="7" rx="7.5" ry="3.5" />
                   <path d="M4.5 7v8c0 1.9 3.4 3.5 7.5 3.5s7.5-1.6 7.5-3.5V7M7.5 10.2l9 4.2M16.5 10.2l-9 4.2" />
                 </svg>
@@ -226,8 +226,8 @@ export default async function Home() {
               href="/inspiracoes"
               className="group flex min-h-[148px] flex-col rounded-2xl border border-lago/10 bg-creme p-5 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-sol/50 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sol"
             >
-              <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-lago/10 text-lago" aria-hidden="true">
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <span className="mb-3 inline-flex text-lago" aria-hidden="true">
+                <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M3 12h2l2.2-6 4.1 12 3.4-10 2.1 4H21" />
                 </svg>
               </span>
@@ -242,8 +242,8 @@ export default async function Home() {
               href="/galeria"
               className="group flex min-h-[148px] flex-col rounded-2xl border border-lago/10 bg-creme p-5 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-sol/50 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sol"
             >
-              <span className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sol/15 text-sol-600" aria-hidden="true">
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <span className="mb-3 inline-flex text-sol-700" aria-hidden="true">
+                <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3" y="4" width="18" height="16" rx="2.5" />
                   <circle cx="8.5" cy="9" r="1.5" />
                   <path d="m21 15-5-5L5 20" />

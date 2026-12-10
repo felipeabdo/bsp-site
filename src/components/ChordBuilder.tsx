@@ -61,6 +61,75 @@ const VOICINGS: { value: VoicingStyle; label: string; hint: string }[] = [
 ];
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+// Afinação padrão, da 6ª corda (grave) à 1ª (aguda), em MIDI.
+const STRING_MIDI = [40, 45, 50, 55, 59, 64];
+
+function noteNameToMidi(note: string): number | null {
+  const match = /^([A-G][#b]?)(-?\d+)$/.exec(note);
+  if (!match) return null;
+  const pc = NOTE_NAMES.indexOf(match[1].replace("Db", "C#").replace("Eb", "D#").replace("Gb", "F#").replace("Ab", "G#").replace("Bb", "A#"));
+  if (pc < 0) return null;
+  return (Number(match[2]) + 1) * 12 + pc;
+}
+
+/**
+ * Diagrama de pestana da posição do voicing atual no braço
+ * (violão/guitarra). Cada nota do voicing cai na corda mais grave
+ * livre em que ela cabe (trastes 0–12); corda sem nota fica muda.
+ * É uma referência do voicing, não uma digitação canônica.
+ */
+function ChordDiagram({ symbol, voicing }: { symbol: string; voicing: string[] }) {
+  const midi = useMemo(() => {
+    const fromVoicing = voicing.map(noteNameToMidi).filter((note): note is number => note !== null);
+    return fromVoicing.length ? fromVoicing : (chordToMidiNotes(symbol, 3) ?? []);
+  }, [symbol, voicing]);
+  const frets = useMemo(() => {
+    const used = new Set<number>();
+    const diagram: (number | null)[] = [null, null, null, null, null, null];
+    for (const note of midi) {
+      for (let string = 0; string < 6; string++) {
+        if (used.has(string)) continue;
+        const fret = note - STRING_MIDI[string];
+        if (fret >= 0 && fret <= 12) { diagram[string] = fret; used.add(string); break; }
+      }
+    }
+    return diagram;
+  }, [midi]);
+  const pressed = frets.filter((fret): fret is number => fret !== null);
+  if (!pressed.length) return null;
+  const startFret = Math.min(...pressed) > 0 ? Math.min(...pressed) : 0;
+  const stringX = (string: number) => 22 + string * 22;
+  const fretY = (fret: number) => 26 + (fret - startFret) * 26;
+  return (
+    <div className="mt-3 rounded-xl bg-white p-2 ring-1 ring-tinta/10">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">No braço · posição {startFret === 0 ? "aberta" : `a partir do traste ${startFret}`}</p>
+      <svg viewBox="0 0 154 168" width="154" height="168" role="img" aria-label={`Diagrama do acorde ${symbol} no braço do violão`} className="mx-auto mt-1 block">
+        {startFret > 0 && <text x="4" y={fretY(startFret) + 17} fontSize="10" fontWeight="800" fill="#28799F">{startFret}</text>}
+        {Array.from({ length: 6 }).map((_, fret) => (
+          <line key={`fret-${fret}`} x1={stringX(0) - 8} x2={stringX(5) + 8} y1={26 + fret * 26} y2={26 + fret * 26} stroke="#28799F" strokeWidth={startFret === 0 && fret === 0 ? 4 : 1.2} />
+        ))}
+        {Array.from({ length: 6 }).map((_, string) => (
+          <line key={`string-${string}`} x1={stringX(string)} x2={stringX(string)} y1="26" y2={26 + 5 * 26} stroke="#28799F" strokeWidth={string === 0 || string === 5 ? 1.8 : 1.1} />
+        ))}
+        {frets.map((fret, string) => (
+          <text key={`mark-${string}`} x={stringX(string)} y="16" textAnchor="middle" fontSize="12" fontWeight="800" fill={fret === null ? "#B34A12" : "#28799F"}>
+            {fret === null ? "×" : fret === 0 ? "○" : ""}
+          </text>
+        ))}
+        {frets.map((fret, string) => fret !== null && fret > 0 ? (
+          <circle key={`dot-${string}`} cx={stringX(string)} cy={fretY(fret) + 13} r="8" fill="#F9834E" stroke="#28799F" strokeWidth="1" />
+        ) : null)}
+        {frets.map((fret, string) => (
+          <text key={`note-${string}`} x={stringX(string)} y="166" textAnchor="middle" fontSize="10" fontWeight="700" fill="#28799F">
+            {fret === null ? "—" : NOTE_NAMES[(STRING_MIDI[string] + fret) % 12]}
+          </text>
+        ))}
+      </svg>
+      <p className="text-[11px] text-tinta/50">Referência do voicing atual; a 6ª corda fica à esquerda.</p>
+    </div>
+  );
+}
 
 function manualSymbol(root: string, quality: string, extension: string, alterations: string[], bass: string): string {
   let body: string;
@@ -302,6 +371,19 @@ export default function ChordBuilder({
   const symbolValid = isValidChordSymbol(symbol);
   const voicing = useMemo(() => (symbolValid ? voicingNotesFor(symbol, voicingStyle) : []), [symbol, symbolValid, voicingStyle]);
 
+  // Inversões: o baixo passa a ser a 3ª, a 5ª ou a 7ª do acorde.
+  const inversionOptions = useMemo(() => {
+    if (!symbolValid) return [];
+    const tones = chordToMidiNotes(symbol, 3);
+    if (!tones || tones.length < 3) return [];
+    const names = root.includes("b") ? FLAT_NAMES : NOTE_NAMES;
+    const labels = ["Fundamental", "1ª inversão", "2ª inversão", "3ª inversão"];
+    return tones.slice(0, 4).map((note, index) => ({
+      label: labels[index],
+      bass: index === 0 ? "" : names[((note % 12) + 12) % 12],
+    }));
+  }, [symbol, symbolValid, root]);
+
   const typedValue = typed ?? stepChord;
   const typedValid = !typedValue.trim() || isValidChordSymbol(typedValue.trim());
 
@@ -369,11 +451,22 @@ export default function ChordBuilder({
                 {EXTENSIONS.map((item) => <option key={item.value || "triade"} value={item.value}>{item.label}</option>)}
               </select>
             </label>
-            <label className="text-xs font-bold text-tinta/70">Baixo / inversão
+            <label className="text-xs font-bold text-tinta/70 sm:col-span-2">Baixo / inversão
               <select className="input mt-1" value={bass} onChange={(event) => setBass(event.target.value)} aria-label="Nota do baixo (inversão)">
                 <option value="">Fundamental no baixo</option>
                 {ROOTS.map((note) => <option key={note} value={note}>/{note}</option>)}
               </select>
+              {inversionOptions.length > 0 && <div className="mt-1 flex flex-wrap gap-1">
+                {inversionOptions.map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={bass === option.bass}
+                    onClick={() => setBass(option.bass)}
+                    className={`rounded-full px-2 py-1 text-[11px] font-bold ${bass === option.bass ? "bg-lago text-creme" : "bg-areia text-tinta ring-1 ring-tinta/10"}`}
+                  >{option.label}</button>
+                ))}
+              </div>}
             </label>
             <label className="text-xs font-bold text-tinta/70">Voicing (distribuição)
               <select className="input mt-1" value={voicingStyle} onChange={(event) => setVoicingStyle(event.target.value as VoicingStyle)} aria-label="Tipo de voicing">
@@ -426,6 +519,7 @@ export default function ChordBuilder({
               }}
             >{sectionApplyLabel}</button>
           </div>
+          {voice === "guitarra" && symbolValid && <ChordDiagram symbol={symbol} voicing={voicing} />}
         </div>
       </div>
 

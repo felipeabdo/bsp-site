@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
-import type { InstrumentComposition, NoteTechnique } from "@/lib/music";
+import type { InstrumentComposition, NoteTechnique, StaffClef } from "@/lib/music";
+import { PERCUSSION_VOICES, TIME_SIGNATURES, beatStartsFor } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 import { CloseIcon, TieIcon } from "@/components/BspIcons";
 
-type Clef = "treble" | "bass";
 type Props = {
   instrument: string;
   composition: InstrumentComposition;
@@ -14,6 +14,13 @@ type Props = {
   currentStep?: number;
   selectedStep?: number;
   onSelectStep?: (step: number) => void;
+  /** Patch de clave/formula: grava na composicao (salva junto). */
+  onMeta?: (patch: { trebleClef?: StaffClef; bassClef?: StaffClef; timeSignature?: string }) => void;
+  /** Padrao da grade (percussao): 0 = silencio, > 0 = toque no passo. */
+  gridPattern?: number[] | null;
+  gridScrapeSteps?: number[] | null;
+  /** Copia o padrao da grade para a pauta (clave de percussao). */
+  onImportGrid?: () => void;
 };
 
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
@@ -54,9 +61,26 @@ const DYNAMIC_LABELS = ["", "pp", "p", "mf", "f", "ff"];
 const LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
 const NATURAL_LABEL: Record<string, string> = { natural: "♮ natural", sharp: "♯ sustenido", flat: "♭ bemol", doubleSharp: "𝄪 dobrado sustenido", doubleFlat: "𝄫 dobrado bemol" };
 const ACCIDENTAL: Record<string, string> = { natural: "", sharp: "#", flat: "b", doubleSharp: "##", doubleFlat: "bb" };
-const BOTTOM_NOTE: Record<Clef, { letter: string; octave: number }> = {
+const CLEF_META: Record<StaffClef, { glyph: string; label: string; name: string }> = {
+  treble: { glyph: "𝄞", label: "SOL", name: "sol" },
+  bass: { glyph: "𝄢", label: "FÁ", name: "fá" },
+  alto: { glyph: "𝄡", label: "DÓ · ALTO", name: "dó alto" },
+  tenor: { glyph: "𝄡", label: "DÓ · TENOR", name: "dó tenor" },
+  percussion: { glyph: "", label: "PERCUSSÃO", name: "percussão" },
+};
+const CLEF_OPTIONS: { value: StaffClef; label: string }[] = [
+  { value: "treble", label: "Sol" },
+  { value: "bass", label: "Fá" },
+  { value: "alto", label: "Dó · alto" },
+  { value: "tenor", label: "Dó · tenor" },
+  { value: "percussion", label: "Percussão" },
+];
+const BOTTOM_NOTE: Record<StaffClef, { letter: string; octave: number }> = {
   treble: { letter: "E", octave: 4 },
   bass: { letter: "G", octave: 2 },
+  alto: { letter: "F", octave: 3 },
+  tenor: { letter: "D", octave: 3 },
+  percussion: { letter: "C", octave: 4 },
 };
 const STAFF_TOP = 58;
 const STAFF_BOTTOM = 98;
@@ -65,7 +89,9 @@ const SVG_HEIGHT = 152;
 const STEP_WIDTH = 62;
 const BASE_LEFT = 86;
 
-function noteForPosition(clef: Clef, position: number, accidental: string) {
+function noteForPosition(clef: StaffClef, position: number, accidental: string) {
+  // Na clave de percussão a altura não existe: todo toque é C4 (linha do meio).
+  if (clef === "percussion") return "C4";
   const base = BOTTOM_NOTE[clef];
   const startIndex = base.octave * 7 + LETTERS.indexOf(base.letter);
   const absolute = startIndex + position;
@@ -74,7 +100,9 @@ function noteForPosition(clef: Clef, position: number, accidental: string) {
   return `${letter}${ACCIDENTAL[accidental] ?? ""}${octave}`;
 }
 
-function positionForNote(clef: Clef, note: string) {
+function positionForNote(clef: StaffClef, note: string) {
+  // Na clave de percussão todo toque fica na linha do meio.
+  if (clef === "percussion") return 4;
   const match = /^([A-G])([#b]{0,2})(-?\d{1,2})$/i.exec(note || "");
   if (!match) return null;
   const base = BOTTOM_NOTE[clef];
@@ -84,7 +112,7 @@ function positionForNote(clef: Clef, note: string) {
 }
 
 /** Posição (0–8, dentro da pauta) de uma letra da armadura nesta clave. */
-function keyAccidentalPosition(clef: Clef, accidental: string) {
+function keyAccidentalPosition(clef: StaffClef, accidental: string) {
   const letter = accidental.replace(/[#b]/g, "").toUpperCase();
   for (let octave = 1; octave <= 6; octave++) {
     const position = positionForNote(clef, `${letter}${octave}`);
@@ -104,8 +132,10 @@ function useIsMobileStudio() {
   );
 }
 
-function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile }: {
-  clef: Clef;
+function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental }: {
+  clef: StaffClef;
+  timeSignature: string;
+  onClef?: (clef: StaffClef) => void;
   label: string;
   notes: string[];
   techniques: InstrumentComposition["techniques"];
@@ -121,6 +151,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   onTechnique: (index: number, value: InstrumentComposition["techniques"][number]) => void;
   accidental: string;
   setAccidental: (value: string) => void;
+  hideAccidental?: boolean;
   instrument: string;
   mobile: boolean;
 }) {
@@ -130,7 +161,10 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   // operada sem mouse. null = segue a nota do passo selecionado.
   const [kbPosition, setKbPosition] = useState<number | null>(null);
   const keyEntry = KEY_SIGNATURES.find((item) => item.value === keySignature);
-  const keyAccidentals = keyEntry?.accidentals ?? [];
+  // Percussão não tem armadura: os acidentes da tonalidade somem.
+  const keyAccidentals = clef === "percussion" ? [] : keyEntry?.accidentals ?? [];
+  const beatStarts = beatStartsFor(timeSignature);
+  const [tsTop, tsBottom] = timeSignature.split("/");
   // Janelas de passos: desktop = um sistema de 16; celular = 4 sistemas
   // de 4 (um tempo por sistema), com clave/armadura repetidas.
   const windows = mobile ? [0, 4, 8, 12] : [0];
@@ -138,7 +172,8 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   const compact = mobile;
   const baseLeft = compact ? 44 : BASE_LEFT;
   const keySpacing = compact ? 12 : 15;
-  const left = baseLeft + keyAccidentals.length * keySpacing + (compact ? 20 : 26); // clave + armadura + fórmula 4/4
+  const tsWidth = (compact ? 20 : 26) + ((tsTop?.length ?? 1) > 1 ? 8 : 0);
+  const left = baseLeft + keyAccidentals.length * keySpacing + tsWidth; // clave + armadura + fórmula
   const svgWidth = left + STEP_WIDTH * stepCount + 14;
 
   function pointerCell(event: MouseEvent<SVGSVGElement>, startStep: number) {
@@ -197,39 +232,51 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   return <div className="mt-4 rounded-2xl border border-tinta/10 bg-white p-3 sm:p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0"><p className="text-sm font-bold text-lago">{label}</p><p className="text-xs text-tinta/55">Clique na altura desejada para inserir; clique de novo na mesma nota para remover. Pelo teclado, com a pauta focada: ←/→ muda o passo, ↑/↓ muda a altura, Enter insere ou remove, Delete apaga.</p></div>
-      <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-tinta/65">Acidente
+      {onClef && <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-tinta/65">Clave
+        <select aria-label={`Clave para ${label}`} className="input !w-auto max-w-full !py-1.5 !px-2 text-xs" value={clef} onChange={(event) => onClef(event.target.value as StaffClef)}>
+          {CLEF_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </label>}
+      {!hideAccidental && <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-tinta/65">Acidente
         <select aria-label={`Acidente para ${label}`} className="input !w-auto max-w-full !py-1.5 !px-2 text-xs" value={accidental} onChange={(event) => setAccidental(event.target.value)}>
           {Object.entries(NATURAL_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select>
-      </label>
+      </label>}
     </div>
     {windows.map((startStep) => <div key={startStep} className="studio-stave-scroll mt-3 overflow-x-auto pb-2">
-      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role="group" tabIndex={0} aria-label={`Pauta em clave de ${clef === "treble" ? "sol" : "fá"}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para inserir notas; pelo teclado, setas mudam o passo e a altura, Enter insere ou remove, Delete apaga.`} onClick={(event) => handleStaffClick(event, startStep)} onKeyDown={(event) => handleStaffKeyDown(event, startStep)} onMouseMove={(event) => setHovered(pointerCell(event, startStep))} onMouseLeave={() => setHovered(null)} className="studio-stave-svg block max-w-none select-none touch-manipulation">
+      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role="group" tabIndex={0} aria-label={`Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para inserir notas; pelo teclado, setas mudam o passo e a altura, Enter insere ou remove, Delete apaga.`} onClick={(event) => handleStaffClick(event, startStep)} onKeyDown={(event) => handleStaffKeyDown(event, startStep)} onMouseMove={(event) => setHovered(pointerCell(event, startStep))} onMouseLeave={() => setHovered(null)} className="studio-stave-svg block max-w-none select-none touch-manipulation">
         <rect x={left} y="42" width={STEP_WIDTH * stepCount} height="78" rx="8" fill="#F9F9EA" />
         {currentStep >= startStep && currentStep < startStep + stepCount && <rect x={left + (currentStep - startStep) * STEP_WIDTH + 1} y="36" width={STEP_WIDTH - 2} height="90" rx="6" fill="#F9834E" fillOpacity="0.16" pointerEvents="none" />}
         {selectedStep >= startStep && selectedStep < startStep + stepCount && <rect x={left + (selectedStep - startStep) * STEP_WIDTH + 1} y="42" width={STEP_WIDTH - 2} height="78" fill="none" stroke="#28799F" strokeOpacity="0.55" strokeWidth="1.6" strokeDasharray="4 3" pointerEvents="none" />}
-        {Array.from({ length: stepCount + 1 }).map((_, index) => <line key={`v-${index}`} x1={left + index * STEP_WIDTH} x2={left + index * STEP_WIDTH} y1="43" y2="120" stroke="#28799F" strokeOpacity={(startStep + index) % 4 === 0 ? 0.32 : 0.09} strokeWidth={(startStep + index) % 4 === 0 ? 1.8 : 1} />)}
+        {Array.from({ length: stepCount + 1 }).map((_, index) => <line key={`v-${index}`} x1={left + index * STEP_WIDTH} x2={left + index * STEP_WIDTH} y1="43" y2="120" stroke="#28799F" strokeOpacity={beatStarts.includes(startStep + index) ? 0.32 : 0.09} strokeWidth={beatStarts.includes(startStep + index) ? 1.8 : 1} />)}
         {[0, 1, 2, 3, 4].map((index) => <line key={`staff-${index}`} x1={left - keyAccidentals.length * keySpacing - (compact ? 24 : 30)} x2={svgWidth - 10} y1={STAFF_TOP + index * 10} y2={STAFF_TOP + index * 10} stroke="#28799F" strokeWidth="1.4" />)}
         {/* Barra final dupla */}
         <line x1={svgWidth - 16} x2={svgWidth - 16} y1={STAFF_TOP} y2={STAFF_BOTTOM} stroke="#28799F" strokeWidth="1.4" />
         <line x1={svgWidth - 11} x2={svgWidth - 11} y1={STAFF_TOP} y2={STAFF_BOTTOM} stroke="#28799F" strokeWidth={startStep + stepCount >= 16 ? "3.4" : "1.4"} />
-        <text x={compact ? 2 : 18} y={compact ? 100 : 106} fontSize={compact ? 52 : 72} fill="#28799F" fontFamily="serif">{clef === "treble" ? "𝄞" : "𝄢"}</text>
-        <text x={compact ? 2 : 18} y="24" fontSize="11" fontWeight="700" fill="#28799F">{clef === "treble" ? "SOL" : "FÁ"}</text>
+        {clef === "percussion" ? (
+          <g stroke="#28799F" strokeWidth="2.4">
+            <line x1={compact ? 8 : 26} x2={compact ? 8 : 26} y1={STAFF_TOP} y2={STAFF_BOTTOM} />
+            <line x1={compact ? 16 : 34} x2={compact ? 16 : 34} y1={STAFF_TOP} y2={STAFF_BOTTOM} />
+          </g>
+        ) : (
+          <text x={compact ? 2 : 18} y={compact ? 100 : 106} fontSize={compact ? 52 : 72} fill="#28799F" fontFamily="serif">{CLEF_META[clef].glyph}</text>
+        )}
+        <text x={compact ? 2 : 18} y="24" fontSize="11" fontWeight="700" fill="#28799F">{CLEF_META[clef].label}</text>
         {/* Armadura da tonalidade */}
         {keyAccidentals.map((acc, index) => {
           const position = keyAccidentalPosition(clef, acc);
           const symbol = acc.includes("#") ? "♯" : acc.includes("b") ? "♭" : "";
           return <text key={`${acc}-${index}`} x={baseLeft - (compact ? 18 : 24) + index * keySpacing} y={noteY(position) + 6} fontSize={compact ? 18 : 22} fill="#28799F" fontFamily="serif">{symbol}</text>;
         })}
-        <text x={left - (compact ? 18 : 24)} y={STAFF_TOP + 14} fontSize="17" fontWeight="800" fill="#28799F" fontFamily="serif">4</text>
-        <text x={left - (compact ? 18 : 24)} y={STAFF_BOTTOM - 2} fontSize="17" fontWeight="800" fill="#28799F" fontFamily="serif">4</text>
-        {keyEntry && <text x={baseLeft - (compact ? 18 : 24)} y="24" fontSize="11" fontWeight="700" fill="#28799F">{keyEntry.label}</text>}
+        <text x={left - (compact ? 18 : 24)} y={STAFF_TOP + 14} fontSize="17" fontWeight="800" fill="#28799F" fontFamily="serif">{tsTop}</text>
+        <text x={left - (compact ? 18 : 24)} y={STAFF_BOTTOM - 2} fontSize="17" fontWeight="800" fill="#28799F" fontFamily="serif">{tsBottom}</text>
+        {keyEntry && clef !== "percussion" && <text x={baseLeft - (compact ? 18 : 24)} y="24" fontSize="11" fontWeight="700" fill="#28799F">{keyEntry.label}</text>}
         {/* Cifras acima da pauta, alinhadas aos passos */}
         {chords?.slice(startStep, startStep + stepCount).map((chord, local) => chord ? (
           <text key={`chord-${startStep + local}`} x={left + local * STEP_WIDTH + STEP_WIDTH / 2} y="30" textAnchor="middle" fontSize="14" fontWeight="800" fill="#F9834E">{chord}</text>
         ) : null)}
         {hovered && hovered.index >= startStep && hovered.index < startStep + stepCount && !notes[hovered.index] && (
-          <ellipse cx={left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} cy={noteY(hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} ${noteY(hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
+          <ellipse cx={left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} cy={noteY(clef === "percussion" ? 4 : hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} ${noteY(clef === "percussion" ? 4 : hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
         )}
         {notes.slice(startStep, startStep + stepCount).map((note, local) => {
           const index = startStep + local;
@@ -278,12 +325,17 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   </div>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
+  const trebleClef = composition.trebleClef ?? "treble";
+  const bassClef = composition.bassClef ?? "bass";
+  const timeSignature = composition.timeSignature ?? "4/4";
   const mobile = useIsMobileStudio();
-  const shared = { keySignature, currentStep, selectedStep, onSelectStep, instrument, mobile };
+  const shared = { keySignature, currentStep, selectedStep, onSelectStep, instrument, mobile, timeSignature };
+  const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(instrument);
+  const hasGrid = Boolean(isPercussion && gridPattern && gridPattern.some((step) => step > 0));
   const step = Math.min(15, Math.max(0, selectedStep));
   const inBass = Boolean(composition.bassNotes[step]) && !composition.notes[step];
   const technique = inBass ? composition.bassTechniques[step] : composition.techniques[step];
@@ -295,11 +347,26 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const hasNote = Boolean(composition.notes[step] || composition.bassNotes[step]);
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   return <div>
-    <p className="mb-1 text-sm text-tinta/65">As duas pautas ficam alinhadas aos 16 passos (cada coluna é uma semicolcheia). Escolha o acidente e clique na altura da nota; as cifras aparecem acima da pauta de sol.</p>
-    <Staff clef="treble" label="Clave de sol · região aguda" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} chords={composition.chords} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={trebleAccidental} setAccidental={setTrebleAccidental} {...shared} />
-    <Staff clef="bass" label="Clave de fá · região grave" notes={composition.bassNotes} techniques={composition.bassTechniques} durations={composition.bassDurations} ties={composition.bassTies} dynamics={composition.bassDynamics} onNote={(index, value) => onChange("bassNotes", index, value)} onTechnique={(index, value) => onChange("bassTechniques", index, value)} accidental={bassAccidental} setAccidental={setBassAccidental} {...shared} />
+    <p className="mb-1 text-sm text-tinta/65">{isPercussion ? "A pauta de percussão fica alinhada aos 16 passos (cada coluna é uma semicolcheia). Clique num passo para inserir um toque na linha do meio; clique de novo na mesma nota para remover." : "As duas pautas ficam alinhadas aos 16 passos (cada coluna é uma semicolcheia). Escolha o acidente e clique na altura da nota; as cifras aparecem acima da pauta de cima."}</p>
+    <div className="mb-2 flex flex-wrap items-center gap-3">
+      {onMeta && <label className="flex items-center gap-2 text-xs font-semibold text-tinta/65">Fórmula de compasso
+        <select aria-label="Fórmula de compasso" className="input !w-auto !py-1.5 !px-2 text-xs" value={timeSignature} onChange={(event) => onMeta({ timeSignature: event.target.value })}>
+          {TIME_SIGNATURES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+      </label>}
+      {hasGrid && onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Copia os toques da grade para a pauta de percussão (um toque por passo, na linha do meio)">Importar ritmo da grade</button>}
+      <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
+    </div>
+    {isPercussion ? (
+      <Staff clef="percussion" label="Pauta de percussão" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={trebleAccidental} setAccidental={setTrebleAccidental} hideAccidental {...shared} />
+    ) : (
+      <>
+        <Staff clef={trebleClef} label="Pauta de cima" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} chords={composition.chords} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={trebleAccidental} setAccidental={setTrebleAccidental} onClef={onMeta ? (clef) => onMeta({ trebleClef: clef }) : undefined} {...shared} />
+        <Staff clef={bassClef} label="Pauta de baixo" notes={composition.bassNotes} techniques={composition.bassTechniques} durations={composition.bassDurations} ties={composition.bassTies} dynamics={composition.bassDynamics} onNote={(index, value) => onChange("bassNotes", index, value)} onTechnique={(index, value) => onChange("bassTechniques", index, value)} accidental={bassAccidental} setAccidental={setBassAccidental} onClef={onMeta ? (clef) => onMeta({ bassClef: clef }) : undefined} {...shared} />
+      </>
+    )}
     <div className="mt-3 rounded-2xl bg-areia/70 p-3" aria-label="Detalhes da nota selecionada">
-      <p className="text-xs font-extrabold text-lago">Nota do passo {step + 1}{inBass ? " (clave de fá)" : ""} · duração, ligadura e dinâmica</p>
+      <p className="text-xs font-extrabold text-lago">Nota do passo {step + 1}{inBass ? " (pauta de baixo)" : ""} · duração, ligadura e dinâmica</p>
       <div className="mt-2 flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-[11px] font-bold text-tinta/65 sm:flex-none">Duração
           <select className="input mt-1 !w-full max-w-full !py-1.5 text-xs sm:!w-auto" value={composition[durationKey][step] ?? 1} onChange={(event) => onChange(durationKey, step, Number(event.target.value))} aria-label="Duração da nota selecionada">
@@ -325,6 +392,6 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         <span className="text-[11px] text-tinta/55">Sem nota no passo, ele é uma pausa.<span className="hidden sm:inline"> A técnica fica no seletor sob cada nota.</span></span>
       </div>
     </div>
-    <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-tinta/60"><span>• Clique novamente na mesma posição para remover a nota.</span><span>• Acidentes: natural, sustenido, bemol e dobrados.</span><span>• A armadura segue a tonalidade escolhida no inspetor.</span></div>
+    <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-tinta/60"><span>• Clique novamente na mesma posição para remover a nota.</span><span>• Acidentes: natural, sustenido, bemol e dobrados.</span><span>• A armadura segue a tonalidade escolhida no inspetor.</span><span>• Troque a clave de cada pauta no seletor ao lado de “Acidente”.</span>{hasGrid && <span>• “Importar ritmo da grade” copia os toques para a pauta de percussão.</span>}</div>
   </div>;
 }

@@ -1,4 +1,4 @@
-export type Voice = "surdo" | "dobra" | "martelo" | "repinique" | "timbal" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "voz";
+export type Voice = "surdo" | "dobra" | "martelo" | "repinique" | "timbal" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
 
 export type Instrument = {
   id: Voice;
@@ -6,7 +6,7 @@ export type Instrument = {
   family: string;
   role: string;
   detail: string;
-  icon: "drum-tall" | "drum-small" | "snare" | "bell" | "shaker" | "guitar" | "horn" | "mic";
+  icon: "drum-tall" | "drum-small" | "snare" | "bell" | "shaker" | "guitar" | "horn" | "mic" | "piano" | "keys" | "woodwind" | "strings";
   color: "sol" | "lago" | "areia";
   pattern: number[]; // 16 passos: 0 = silêncio, 1 = toque normal, 2 = acento
   sample: boolean;
@@ -145,6 +145,54 @@ export const INSTRUMENTS: Instrument[] = [
     icon: "horn",
     color: "lago",
     pattern: [2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0],
+    sample: true,
+  },
+  {
+    id: "piano",
+    name: "Piano",
+    family: "Teclas",
+    role: "O piano do bloco",
+    detail:
+      "Piano de cauda para harmonias e melodias que pedem peso e brilho. Som experimental e provisório (Salamander Grand Piano, CC BY 3.0) até o bloco gravar o seu próprio.",
+    icon: "piano",
+    color: "lago",
+    pattern: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    sample: true,
+  },
+  {
+    id: "teclado",
+    name: "Teclado",
+    family: "Teclas · elétrico",
+    role: "O Rhodes do bloco",
+    detail:
+      "Piano elétrico (Rhodes) para os balanços e as levadas com cara de soul. Som experimental e provisório (GeneralUser GS) até o bloco gravar o seu próprio.",
+    icon: "keys",
+    color: "sol",
+    pattern: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    sample: true,
+  },
+  {
+    id: "madeiras",
+    name: "Madeiras",
+    family: "Sopros · madeiras",
+    role: "O sopro doce",
+    detail:
+      "Flauta, oboé, clarinete e fagote em uníssono, para as melodias que pedem doçura. Som experimental e provisório (VSCO 2, CC0) até o bloco gravar o seu próprio.",
+    icon: "woodwind",
+    color: "areia",
+    pattern: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    sample: true,
+  },
+  {
+    id: "cordas",
+    name: "Cordas",
+    family: "Cordas · arco",
+    role: "O arco do bloco",
+    detail:
+      "Violino, viola e cello em uníssono, para as partes que pedem emoção. Som experimental e provisório (VSCO 2, CC0) até o bloco gravar o seu próprio.",
+    icon: "strings",
+    color: "lago",
+    pattern: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     sample: true,
   },
   {
@@ -303,6 +351,39 @@ export const NOTE_TECHNIQUES: NoteTechnique[] = [
   "ghost", "muted", "slap", "pop", "harmonic", "accent", "staccato", "strum",
 ];
 
+export type StaffClef = "treble" | "bass" | "alto" | "tenor" | "percussion";
+
+/** Fórmulas de compasso que a pauta desenha (a grade continua com 16 passos). */
+export const TIME_SIGNATURES = [
+  { value: "2/4", label: "2/4 — dois tempos" },
+  { value: "3/4", label: "3/4 — três tempos (valsa)" },
+  { value: "4/4", label: "4/4 — quatro tempos" },
+  { value: "6/8", label: "6/8 — dois tempos ternários" },
+  { value: "12/8", label: "12/8 — quatro tempos ternários" },
+] as const;
+
+/** Passos (semicolcheias) por compasso para cada fórmula. */
+export function stepsPerBarFor(timeSignature: string): number {
+  const [top, bottom] = timeSignature.split("/").map(Number);
+  if (bottom === 8) return (top || 6) * 2;
+  return (top || 4) * 4;
+}
+
+/** Inícios de tempo (passos) da fórmula: 6/8 e 12/8 agrupam em 6 passos. */
+export function beatStartsFor(timeSignature: string): number[] {
+  const [top, bottom] = timeSignature.split("/").map(Number);
+  if (bottom === 8) {
+    const beats = top === 12 ? 4 : top === 6 ? 2 : 1;
+    return Array.from({ length: beats }, (_, i) => i * 6);
+  }
+  return Array.from({ length: top || 4 }, (_, i) => i * 4);
+}
+
+/** Vozes de percussão: o ritmo da grade pode virar notação na pauta. */
+export const PERCUSSION_VOICES: ReadonlySet<Voice> = new Set([
+  "surdo", "dobra", "martelo", "repinique", "timbal", "caixa", "guira", "agogo",
+]);
+
 export type InstrumentComposition = {
   notes: string[];
   bassNotes: string[];
@@ -320,6 +401,9 @@ export type InstrumentComposition = {
   guitarBase: number[];
   keySignature: string;
   chordVoicings: string[][];
+  trebleClef: StaffClef;
+  bassClef: StaffClef;
+  timeSignature: string;
 };
 
 export const EMPTY_COMPOSITION: InstrumentComposition = {
@@ -339,6 +423,9 @@ export const EMPTY_COMPOSITION: InstrumentComposition = {
   guitarBase: Array(16).fill(0),
   keySignature: "C",
   chordVoicings: Array.from({ length: 16 }, () => [] as string[]),
+  trebleClef: "treble",
+  bassClef: "bass",
+  timeSignature: "4/4",
 };
 
 const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
@@ -353,6 +440,10 @@ const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
   baixo: { waveform: "sawtooth", pitch: 55, decay: 0.46, filterHz: 420, noise: 0 },
   guitarra: { waveform: "sawtooth", pitch: 220, decay: 0.18, filterHz: 2500, noise: 0 },
   metais: { waveform: "sawtooth", pitch: 440, decay: 0.34, filterHz: 3200, noise: 4 },
+  piano: { waveform: "triangle", pitch: 220, decay: 0.5, filterHz: 2800, noise: 0 },
+  teclado: { waveform: "sawtooth", pitch: 220, decay: 0.4, filterHz: 1800, noise: 0 },
+  madeiras: { waveform: "sine", pitch: 440, decay: 0.4, filterHz: 3000, noise: 0 },
+  cordas: { waveform: "sawtooth", pitch: 220, decay: 0.6, filterHz: 2200, noise: 0 },
   voz: { waveform: "triangle", pitch: 220, decay: 0.3, filterHz: 2600, noise: 0 },
 };
 
@@ -386,6 +477,12 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     && /^[A-G][#b]?m?$/.test(data.keySignature.trim())
     ? data.keySignature.trim()
     : "C";
+  const clef = (value: unknown, fallback: StaffClef): StaffClef =>
+    value === "treble" || value === "bass" || value === "alto" || value === "tenor" || value === "percussion" ? value : fallback;
+  const timeSignature = typeof data.timeSignature === "string"
+    && TIME_SIGNATURES.some((item) => item.value === data.timeSignature)
+    ? data.timeSignature
+    : "4/4";
   const chordVoicings = Array.isArray(data.chordVoicings)
     ? Array.from({ length: 16 }, (_, i) => {
         const voicing = data.chordVoicings?.[i];
@@ -415,6 +512,9 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
       : [...EMPTY_COMPOSITION.guitarBase],
     keySignature,
     chordVoicings,
+    trebleClef: clef(data.trebleClef, "treble"),
+    bassClef: clef(data.bassClef, "bass"),
+    timeSignature,
   };
 }
 

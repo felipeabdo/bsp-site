@@ -2,19 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { IDCardBack, IDCardFront } from "@/components/IDCard";
-import { BookIcon, CameraIcon, IdCardIcon, LockIcon, MusicNoteIcon, PersonIcon } from "@/components/BspIcons";
+import { CameraIcon, IdCardIcon, LockIcon, PersonIcon } from "@/components/BspIcons";
 import { AccountPanel, PhotosManager, PrintButton, ProfileForm } from "@/components/SettingsClient";
 import { LogoMark } from "@/components/art";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
-import nextDynamic from "next/dynamic";
-
-// Estúdio do admin só entra no pacote quando a aba é aberta (só admin
-// vê; os demais nunca baixam esse JavaScript).
-const MusicStudioAdmin = nextDynamic(() => import("@/components/MusicStudioAdmin"), {
-  loading: () => <p className="text-sm text-tinta/70">Carregando estúdio…</p>,
-});
-import PrivateAssignments from "@/components/PrivateAssignments";
 import { displayName } from "@/lib/member-utils";
 import { createMemberQrToken } from "@/lib/member-qr";
 import { getSiteOrigin } from "@/lib/site-origin";
@@ -31,7 +23,6 @@ const TABS = [
   { key: "fotos", label: "Fotos", icon: CameraIcon },
   { key: "carteirinha", label: "Carteirinha", icon: IdCardIcon },
   { key: "conta", label: "Conta", icon: LockIcon },
-  { key: "estudos", label: "Meus estudos", icon: BookIcon },
 ] as const;
 
 export default async function ConfiguracoesPage({ searchParams }: { searchParams: Promise<{ aba?: string; novo?: string }> }) {
@@ -39,7 +30,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
   if (!user) redirect("/entrar");
   const sp = await searchParams;
   const admin = isMusicAdmin(user);
-  const tabs = admin ? [...TABS, { key: "estudio", label: "Estúdio musical", icon: MusicNoteIcon }] : TABS;
+  const tabs = TABS;
   const aba = tabs.find((t) => t.key === sp.aba)?.key ?? "perfil";
   const cardQrValue = aba === "carteirinha"
     ? `${await getSiteOrigin()}/q/${createMemberQrToken(user.id, user.memberId)}`
@@ -73,18 +64,16 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
               className={`inline-flex shrink-0 items-center gap-2 rounded-full px-5 py-2.5 font-semibold transition ${aba === t.key ? "bg-sol text-creme shadow-[0_10px_24px_rgba(249,131,78,0.28)]" : "bg-white ring-1 ring-tinta/10 hover:bg-sol-100"}`}
               aria-current={aba === t.key ? "page" : undefined}
             >
-              <t.icon className={`h-5 w-5 shrink-0 ${aba === t.key && t.key === "estudio" ? "text-lago" : ""}`} />
+              <t.icon className="h-5 w-5 shrink-0" />
               {t.label}
             </Link>
           ))}
         </nav>
       </div>
 
-      <section className={`section-pad py-10 sm:py-14 ${aba === "estudio" ? "studio-page" : ""}`}>
+      <section className="section-pad py-10 sm:py-14">
         <div className="container-bsp">
           {aba === "perfil" && <ProfileForm user={user} />}
-          {aba === "estudio" && admin && <MusicStudioAdmin />}
-          {aba === "estudos" && <PrivateAssignments />}
           {aba === "fotos" && <PhotosManager user={user} />}
           {aba === "conta" && <AccountPanel email={user.email} />}
           {aba === "carteirinha" && (

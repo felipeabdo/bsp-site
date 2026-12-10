@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicCompositions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
@@ -11,21 +11,24 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Entre na sua conta para acessar as composições." }, 401);
-  if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem acessar as composições." }, 403);
-  const rows = await db.select({
+  // Admin ve todas; integrante ve so as proprias (createdBy = seu memberId).
+  const admin = isMusicAdmin(user);
+  const base = db.select({
     id: musicCompositions.id,
     title: musicCompositions.title,
     bpm: musicCompositions.bpm,
     arrangement: musicCompositions.arrangement,
     updatedAt: musicCompositions.updatedAt,
-  }).from(musicCompositions).orderBy(desc(musicCompositions.updatedAt)).limit(100);
+  }).from(musicCompositions);
+  const rows = admin
+    ? await base.orderBy(desc(musicCompositions.updatedAt)).limit(100)
+    : await base.where(eq(musicCompositions.createdBy, user.memberId)).orderBy(desc(musicCompositions.updatedAt)).limit(100);
   return json({ compositions: rows });
 }
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Entre na sua conta para criar composições." }, 401);
-  if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem criar composições." }, 403);
   const body = await readBody(req);
   const title = str(body.title, 100);
   const bpm = typeof body.bpm === "number" ? Math.round(body.bpm) : 92;

@@ -1,0 +1,147 @@
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { musicCompositions } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
+import { INSTRUMENTS, PERCUSSION_VOICES, normalizeSongArrangement, type Voice } from "@/lib/music";
+import { isMusicAdmin } from "@/lib/music-admin";
+import { PrintButton } from "@/components/SettingsClient";
+
+export const metadata: Metadata = {
+  title: "Partes por naipe",
+  description: "Partes por naipe da composição, para imprimir ou salvar em PDF.",
+  alternates: { canonical: "/estudio" },
+};
+export const dynamic = "force-dynamic";
+
+const DURATION_LABELS: Record<number, string> = {
+  1: "semicolcheia", 2: "colcheia", 3: "colcheia pont.", 4: "semínima",
+  6: "semínima pont.", 8: "mínima", 12: "mínima pont.", 16: "semibreve",
+};
+
+const TECHNIQUE_LABELS: Record<string, string> = {
+  ghost: "fantasma", muted: "abafado", hammer: "hammer-on", pulloff: "pull-off",
+  slide: "slide", bend: "bend", vibrato: "vibrato", accent: "acento",
+  staccato: "staccato", strum: "rasgueado",
+};
+
+function PatternRow({ label, pattern, scrapeSteps }: { label: string; pattern: number[]; scrapeSteps?: number[] }) {
+  return (
+    <div className="mt-1 flex items-center gap-2">
+      <span className="w-28 shrink-0 truncate text-xs font-bold text-tinta/70">{label}</span>
+      <div className="grid flex-1 grid-cols-16 gap-0.5">
+        {pattern.map((value, index) => {
+          const scrape = scrapeSteps?.[index] ?? 0;
+          const text = value === 0 ? "·" : scrape === 3 ? "T" : scrape === 2 ? "A" : value === 2 ? "◆" : "●";
+          return (
+            <span key={index} title={`Passo ${index + 1}: ${value === 0 ? "silêncio" : scrape === 3 ? "tercina" : scrape === 2 ? "arrasto" : value === 2 ? "acento" : "toque"}`} className={`flex h-6 items-center justify-center rounded text-xs font-black ${value === 0 ? "bg-areia/60 text-tinta/35" : value === 2 ? "bg-sol text-creme" : "bg-lago text-creme"}`}>
+              {text}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default async function PartesPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser();
+  if (!user) redirect("/entrar");
+  const { id } = await params;
+  const numericId = Number(id);
+  if (!Number.isSafeInteger(numericId) || numericId < 1) notFound();
+  const [row] = await db.select({
+    id: musicCompositions.id,
+    title: musicCompositions.title,
+    bpm: musicCompositions.bpm,
+    arrangement: musicCompositions.arrangement,
+    createdBy: musicCompositions.createdBy,
+    updatedAt: musicCompositions.updatedAt,
+  }).from(musicCompositions).where(eq(musicCompositions.id, numericId));
+  if (!row) notFound();
+  if (!isMusicAdmin(user) && row.createdBy !== user.memberId) notFound();
+  const arrangement = normalizeSongArrangement(row.arrangement);
+  const voices = INSTRUMENTS.reduce<Record<string, string>>((acc, item) => ({ ...acc, [item.id]: item.name }), {});
+  const families = INSTRUMENTS.reduce<Record<string, string>>((acc, item) => ({ ...acc, [item.id]: item.family }), {});
+
+  return (
+    <section className="section-pad py-8 sm:py-12">
+      <div className="container-bsp">
+        <div className="no-print mb-6 flex flex-wrap items-center gap-3">
+          <PrintButton />
+          <a href="/estudio" className="btn btn-creme">Voltar ao estúdio</a>
+          <span className="text-xs text-tinta/55">Use “Imprimir / salvar PDF” e escolha “Salvar como PDF” na janela de impressão.</span>
+        </div>
+        <div className="print-partes rounded-2xl border border-tinta/10 bg-white p-4 sm:p-6">
+          <p className="text-xs font-black uppercase tracking-[0.18em] text-sol-700">Bloco Santo Pecado · partes por naipe</p>
+          <h1 className="font-display mt-2 text-3xl text-lago sm:text-4xl">{row.title}</h1>
+          <p className="mt-1 text-sm text-tinta/65">{row.bpm} BPM · {arrangement.sections.length} {arrangement.sections.length === 1 ? "parte" : "partes"} · atualizado em {new Date(row.updatedAt).toLocaleDateString("pt-BR")}</p>
+          {arrangement.sections.map((section) => (
+            <div key={section.id} className="mt-6">
+              <h2 className="font-display text-2xl text-lago">{section.name} <span className="text-base text-tinta/55">· {section.bars} {section.bars === 1 ? "compasso" : "compassos"}</span></h2>
+              {(Object.entries(section.tracks) as [Voice, NonNullable<(typeof section.tracks)[Voice]>][]).filter(([, track]) => Boolean(track)).map(([voice, track]) => {
+                const comp = track.composition;
+                const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(voice);
+                const chordChanges: { step: number; chord: string }[] = [];
+                comp.chords.forEach((chord, index) => {
+                  if (chord && chord !== comp.chords[index - 1]) chordChanges.push({ step: index + 1, chord });
+                });
+                return (
+                  <section key={`${section.id}-${voice}`} className="mt-4 rounded-2xl border border-tinta/10 p-3 sm:p-4">
+                    <h3 className="text-base font-black text-lago">{voices[voice] ?? voice} <span className="text-xs font-bold text-tinta/55">· {families[voice] ?? ""}</span></h3>
+                    {!isPercussion && (
+                      <p className="mt-0.5 text-xs text-tinta/60">
+                        Tonalidade {comp.keySignature} · fórmula {comp.timeSignature} · claves {comp.trebleClef === "percussion" ? "percussão" : comp.trebleClef} / {comp.bassClef === "percussion" ? "percussão" : comp.bassClef}
+                        {chordChanges.length > 0 && <> · Acordes: {chordChanges.map((item) => `p${item.step} ${item.chord}`).join(" · ")}</>}
+                      </p>
+                    )}
+                    {isPercussion ? (
+                      <div className="mt-2">
+                        {track.soundSlots.map((slot) => (
+                          <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
+                        ))}
+                        <p className="mt-2 text-[11px] text-tinta/55">● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia).</p>
+                      </div>
+                    ) : (
+                      <table className="mt-2 w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="text-left text-tinta/55">
+                            <th className="border-b border-tinta/10 px-1 py-1">Passo</th>
+                            <th className="border-b border-tinta/10 px-1 py-1">Nota (cima)</th>
+                            <th className="border-b border-tinta/10 px-1 py-1">Nota (baixo)</th>
+                            <th className="border-b border-tinta/10 px-1 py-1">Duração</th>
+                            <th className="border-b border-tinta/10 px-1 py-1">Técnica</th>
+                            <th className="border-b border-tinta/10 px-1 py-1">Acorde</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Array.from({ length: 16 }).map((_, index) => {
+                            const inBass = Boolean(comp.bassNotes[index]) && !comp.notes[index];
+                            const technique = inBass ? comp.bassTechniques[index] : comp.techniques[index];
+                            const duration = inBass ? comp.bassDurations[index] : comp.durations[index];
+                            return (
+                              <tr key={index} className={index % 4 === 0 ? "bg-areia/40" : ""}>
+                                <td className="px-1 py-1 font-bold">{index + 1}</td>
+                                <td className="px-1 py-1 font-bold">{comp.notes[index] || "—"}</td>
+                                <td className="px-1 py-1 font-bold">{comp.bassNotes[index] || "—"}</td>
+                                <td className="px-1 py-1">{comp.notes[index] || comp.bassNotes[index] ? DURATION_LABELS[duration ?? 1] ?? `${duration ?? 1} passos` : "pausa"}</td>
+                                <td className="px-1 py-1">{technique && technique !== "none" ? TECHNIQUE_LABELS[technique] ?? technique : "—"}</td>
+                                <td className="px-1 py-1 font-bold text-sol-700">{comp.chords[index] || ""}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          ))}
+          <p className="mt-6 text-[11px] text-tinta/50">Partes geradas no estúdio do Bloco Santo Pecado. A notação em pauta completa (com claves e armaduras desenhadas) ainda não sai neste PDF — as tabelas acima trazem passo, nota, duração, técnica e acorde de cada naipe.</p>
+        </div>
+      </div>
+    </section>
+  );
+}

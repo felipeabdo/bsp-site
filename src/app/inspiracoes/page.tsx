@@ -28,7 +28,7 @@ export default function InspiracoesPage() {
 
       <section id="inspiracoes" className="section-pad scroll-mt-24 py-20 sm:py-28">
         <div className="container-bsp">
-          <span className="chip bg-sol-100 text-sol-600">De onde vem a batida</span>
+          <span className="chip bg-sol-100 text-sol-700">De onde vem a batida</span>
           <h2 className="font-display mt-4 text-5xl text-lago sm:text-6xl">Nossas inspirações</h2>
           <p className="mt-4 max-w-3xl text-lg text-tinta/80">
             O samba-reggae nasceu em Salvador e atravessou o Brasil. O Santo Pecado bebe dele, do axé e de artistas que

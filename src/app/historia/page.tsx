@@ -198,12 +198,12 @@ export default function HistoriaPage() {
       <section className="section-pad py-12 sm:py-16">
         <div className="container-bsp grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(17rem,0.75fr)] lg:gap-8">
           <div>
-            <span className="chip bg-sol-100 text-sol-600">Ficha técnica</span>
+            <span className="chip bg-sol-100 text-sol-700">Ficha técnica</span>
             <h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">O bloco em uma página</h2>
             <dl className="mt-5 divide-y divide-tinta/10 overflow-hidden rounded-2xl bg-white ring-1 ring-tinta/5">
               {FICHA.map(([key, value]) => (
                 <div key={key} className="grid gap-1 px-4 py-3 sm:grid-cols-[10rem_1fr] sm:gap-4 sm:px-5">
-                  <dt className="text-[0.65rem] font-bold uppercase tracking-[0.12em] text-sol-600">{key}</dt>
+                  <dt className="text-[0.65rem] font-bold uppercase tracking-[0.12em] text-sol-700">{key}</dt>
                   <dd className="text-sm font-medium leading-snug text-tinta">{value}</dd>
                 </div>
               ))}

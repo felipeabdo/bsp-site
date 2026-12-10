@@ -101,6 +101,7 @@ export default function Header({ user }: { user: HeaderUser }) {
     if (pathname.startsWith("/conversas")) return "Conversas";
     if (pathname.startsWith("/notificacoes")) return "Notificações";
     if (pathname.startsWith("/configuracoes")) return "Configurações";
+    if (pathname.startsWith("/estudio")) return "Estúdio";
     if (pathname.startsWith("/eventos/leitor")) return "Leitor de eventos";
     if (pathname === "/entrar") return "Acesso";
     if (pathname === "/cadastro") return "Cadastro";
@@ -137,6 +138,9 @@ export default function Header({ user }: { user: HeaderUser }) {
                 <Link href="/area-integrante" aria-current={isActive("/area-integrante") ? "page" : undefined} className="header-nav-link relative shrink-0 whitespace-nowrap rounded-full bg-lago font-extrabold text-creme">
                   Área do Integrante
                 </Link>
+                <Link href="/estudio" aria-current={isActive("/estudio") ? "page" : undefined} className="header-nav-link relative shrink-0 whitespace-nowrap rounded-full bg-sol font-extrabold text-creme">
+                  Estúdio
+                </Link>
                 <ChatNavLink active={isActive("/conversas")} />
               </>
             ) : NAV.map((item) => (
@@ -145,7 +149,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                 href={item.href}
                 aria-current={isActive(item.href) ? "page" : undefined}
                 className={`header-nav-link relative shrink-0 whitespace-nowrap rounded-full font-extrabold transition-colors ${
-                  isActive(item.href) ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-600"
+                  isActive(item.href) ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-700"
                 }`}
               >
                 {item.label}
@@ -180,12 +184,13 @@ export default function Header({ user }: { user: HeaderUser }) {
                     </div>
                     <MenuLink href="/conversas" label="Conversas" />
                     <MenuLink href="/notificacoes" label="Notificações" />
+                    <MenuLink href="/estudio" label="Estúdio musical" />
                     <MenuLink href="/configuracoes?aba=perfil" label="Configurações" />
                     <MenuLink href="/configuracoes?aba=fotos" label="Minhas fotos" />
                     <MenuLink href="/configuracoes?aba=carteirinha" label="Minha carteirinha" />
                     <button
                       onClick={logout}
-                      className="w-full rounded-2xl px-4 py-2.5 text-left text-sm font-extrabold text-sol-600 hover:bg-sol-100"
+                      className="w-full rounded-2xl px-4 py-2.5 text-left text-sm font-extrabold text-sol-700 hover:bg-sol-100"
                     >
                       Sair
                     </button>
@@ -263,6 +268,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                   { href: "/area-integrante", label: "Área do Integrante" },
                   { href: "/conversas", label: "Conversas" },
                   { href: "/notificacoes", label: "Notificações" },
+                  { href: "/estudio", label: "Estúdio musical" },
                 ]
               : NAV
             ).map((item, i) => (
@@ -345,7 +351,7 @@ function ChatNavLink({ active }: { active: boolean }) {
       aria-current={active ? "page" : undefined}
       aria-label={unread > 0 ? `Conversas, ${unread} mensagens não lidas` : "Conversas"}
       className={`header-nav-link relative shrink-0 whitespace-nowrap rounded-full font-extrabold transition-colors ${
-        active ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-600"
+        active ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-700"
       }`}
     >
       Conversas

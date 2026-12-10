@@ -496,7 +496,7 @@ export default function OficinaFinanceiro({
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-600">Oficina BSP</p>
+              <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Oficina BSP</p>
               <h2 id="oficina-student-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">
                 Área do aluno da oficina
               </h2>
@@ -589,7 +589,7 @@ export default function OficinaFinanceiro({
           className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8"
           aria-labelledby="oficina-admin-title"
         >
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-600">Administração</p>
+          <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Administração</p>
           <h2 id="oficina-admin-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">
             Alunos da oficina
           </h2>

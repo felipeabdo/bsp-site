@@ -35,7 +35,7 @@ function midiFrequency(value: string) {
 
 // Vozes que tocam pauta/acordes com gravação real transposta a partir da
 // raiz do sample (sampleRootMidi). A voz (canto) não tem sample real.
-const MELODIC_SAMPLE_VOICES = new Set<Voice>(["baixo", "guitarra", "metais"]);
+const MELODIC_SAMPLE_VOICES = new Set<Voice>(["baixo", "guitarra", "metais", "piano", "teclado", "madeiras", "cordas"]);
 const MELODIC_MAX_TRANSPOSE_SEMITONES = 3;
 
 type MelodicSample = { rootMidi: number; instrument: string; buffer: AudioBuffer };
@@ -293,7 +293,17 @@ function playChord(ctx: Ctx, out: AudioNode, voice: Voice, chord: string, at: nu
   });
 }
 
-const DEFAULT_CONFIGURATIONS = Object.fromEntries(INSTRUMENTS.map((instrument) => [instrument.id, {
+/**
+ * O Sampler público só mostra naipes com som do bloco; os naipes
+ * experimentais (piano, teclado, madeiras, cordas) ficam fora até o
+ * Felipe gravar os sons próprios — senão um visitante ouviria um
+ * placeholder como se fosse o som do bloco.
+ */
+const SAMPLER_INSTRUMENTS = INSTRUMENTS.filter((instrument) =>
+  !MELODIC_SAMPLE_VOICES.has(instrument.id)
+  || MULTISAMPLES.some((entry) => entry.voice === instrument.id && entry.fonte !== "experimental"));
+
+const DEFAULT_CONFIGURATIONS = Object.fromEntries(SAMPLER_INSTRUMENTS.map((instrument) => [instrument.id, {
   soundSlots: instrument.id === "voz" ? [] : [createDefaultSoundSlot(instrument)],
   composition: normalizeComposition(null),
 }])) as Partial<Record<Voice, InstrumentConfig>>;
@@ -304,13 +314,13 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
   const [step, setStep] = useState(-1);
   const [publicSyncing, setPublicSyncing] = useState(false);
   const [lastPublicSync, setLastPublicSync] = useState<number | null>(null);
-  const [instruments, setInstruments] = useState<Instrument[]>(INSTRUMENTS);
+  const [instruments, setInstruments] = useState<Instrument[]>(SAMPLER_INSTRUMENTS);
   const [configurations, setConfigurations] = useState<Partial<Record<Voice, InstrumentConfig>>>(DEFAULT_CONFIGURATIONS);
   const ctxRef = useRef<Ctx | null>(null);
   const nbRef = useRef<AudioBuffer | null>(null);
   const masterRef = useRef<GainNode | null>(null);
   const activeRef = useRef<Voice[]>([]);
-  const instrumentsRef = useRef<Instrument[]>(INSTRUMENTS);
+  const instrumentsRef = useRef<Instrument[]>(SAMPLER_INSTRUMENTS);
   const configurationsRef = useRef<Partial<Record<Voice, InstrumentConfig>>>(DEFAULT_CONFIGURATIONS);
   const sampleBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const samplePromisesRef = useRef<Map<string, Promise<AudioBuffer | null>>>(new Map());
@@ -326,7 +336,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     if (!response.ok) throw new Error("music config unavailable");
     const data = await response.json() as MusicResponse;
     const configs: Partial<Record<Voice, InstrumentConfig>> = {};
-    const next = INSTRUMENTS.map((instrument) => {
+    const next = SAMPLER_INSTRUMENTS.map((instrument) => {
       const raw = data.instruments?.[instrument.id];
       const slots = raw?.soundSlots ?? (instrument.id === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
       const normalizedSlots = normalizeSoundSlots(slots, instrument);
@@ -616,7 +626,7 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
         {!compact && <span className={`chip ${dark ? "bg-creme/20" : "bg-tinta/10"}`}>{inst.family}</span>}
       </div>
       <h3 className={`font-display relative ${compact ? "mt-3 text-2xl" : "mt-5 text-3xl"}`}>{inst.name}</h3>
-      <p className={`relative text-sm font-bold uppercase tracking-wider ${dark ? "text-creme/80" : "text-sol-600"}`}>{inst.role}</p>
+      <p className={`relative text-sm font-bold uppercase tracking-wider ${dark ? "text-creme/80" : "text-sol-700"}`}>{inst.role}</p>
       {!compact && <p className="relative mt-3 flex-1 leading-relaxed opacity-95">{inst.detail}</p>}
 
       {playable ? (
@@ -711,6 +721,36 @@ function Icon({ kind }: { kind: Instrument["icon"] }) {
         <>
           <rect x="17" y="5" width="14" height="22" rx="7" />
           <path d="M10 22c0 8 6 12 14 12s14-4 14-12M24 34v8M17 42h14" />
+        </>
+      )}
+      {kind === "piano" && (
+        <>
+          <rect x="6" y="16" width="36" height="18" rx="2" />
+          <path d="M14 16v18M22 16v18M30 16v18M38 16v18" />
+          <path d="M11 16h4v9h-4zM19 16h4v9h-4zM27 16h4v9h-4zM35 16h4v9h-4z" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === "keys" && (
+        <>
+          <rect x="6" y="18" width="36" height="16" rx="2" />
+          <path d="M14 18v16M22 18v16M30 18v16M38 18v16" />
+          <circle cx="13" cy="9" r="2.5" />
+          <circle cx="24" cy="9" r="2.5" />
+        </>
+      )}
+      {kind === "woodwind" && (
+        <>
+          <rect x="5" y="20" width="38" height="8" rx="4" />
+          <circle cx="15" cy="24" r="1.8" fill="currentColor" stroke="none" />
+          <circle cx="24" cy="24" r="1.8" fill="currentColor" stroke="none" />
+          <circle cx="33" cy="24" r="1.8" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === "strings" && (
+        <>
+          <circle cx="20" cy="30" r="9" />
+          <circle cx="20" cy="30" r="3" />
+          <path d="M20 21l6-13M26 8l4-3" />
         </>
       )}
     </svg>

@@ -91,7 +91,7 @@ export function EventList({ events, compact = false }: { events: Ev[]; compact?:
             {!compact && (
               <div className="mt-2 flex flex-wrap gap-2">
                 <span className="chip bg-lago-100 text-lago-700">{e.kind}</span>
-                {e.free && <span className="chip bg-sol-100 text-sol-600">Gratuito</span>}
+                {e.free && <span className="chip bg-sol-100 text-sol-700">Gratuito</span>}
                 {!e.confirmed && <span className="chip bg-areia text-tinta/70">A confirmar</span>}
               </div>
             )}
@@ -107,7 +107,7 @@ export function PastEventList({ events }: { events: Ev[] }) {
     <ul className="divide-y divide-tinta/10">
       {events.map((e) => (
         <li key={e.id} className="flex items-baseline gap-4 py-3">
-          <span className="w-20 shrink-0 text-sm font-semibold text-sol-600">{fmt(e.startsAt, { month: "short", year: "numeric" })}</span>
+          <span className="w-20 shrink-0 text-sm font-semibold text-sol-700">{fmt(e.startsAt, { month: "short", year: "numeric" })}</span>
           <span className="font-medium">{e.title}</span>
         </li>
       ))}

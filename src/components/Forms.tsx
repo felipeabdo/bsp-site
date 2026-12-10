@@ -52,7 +52,7 @@ function Status({ state, error, ok }: { state: string; error: string; ok: string
   if (state === "ok")
     return <p className="rounded-2xl bg-lago-100 p-4 font-semibold text-lago-700" role="status">{ok}</p>;
   if (state === "error")
-    return <p className="rounded-2xl bg-sol-100 p-4 font-semibold text-sol-600" role="alert">{error}</p>;
+    return <p className="rounded-2xl bg-sol-100 p-4 font-semibold text-sol-700" role="alert">{error}</p>;
   return null;
 }
 
