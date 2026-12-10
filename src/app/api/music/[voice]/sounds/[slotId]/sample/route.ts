@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { db } from "@/db";
 import { musicInstrumentSettings, musicSoundSamples } from "@/db/schema";
-import { INSTRUMENTS, type Voice } from "@/lib/music";
+import { INSTRUMENTS, resolveVoiceId, type Voice } from "@/lib/music";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { json } from "@/lib/api";
@@ -18,8 +18,9 @@ const ALLOWED_MIME = new Set([
 type Ctx = { params: Promise<{ voice: string; slotId: string }> };
 async function resolve(ctx: Ctx) {
   const { voice, slotId } = await ctx.params;
-  if (!INSTRUMENTS.some((item) => item.id === voice) || !/^sound-[1-9]$|^sound-10$/.test(slotId)) return null;
-  return { voice: voice as Voice, slotId };
+  const resolved = resolveVoiceId(voice);
+  if (!resolved || !/^sound-[1-9]$|^sound-10$/.test(slotId)) return null;
+  return { voice: resolved, slotId };
 }
 async function adminError() {
   const user = await getCurrentUser();

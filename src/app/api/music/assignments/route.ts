@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { musicAssignments, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
-import { INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, type Voice } from "@/lib/music";
+import { INSTRUMENTS, createDefaultSoundSlot, instrumentForVoice, normalizeComposition, normalizeSoundSlots, resolveVoiceId, type Voice } from "@/lib/music";
 import { json, readBody, str } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,7 @@ export async function GET() {
     ? await db.select(columns).from(musicAssignments).orderBy(desc(musicAssignments.createdAt)).limit(100)
     : await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt));
   const assignments = rows.map((row) => {
-    const instrumentDefinition = INSTRUMENTS.find((item) => item.id === row.instrument);
+    const instrumentDefinition = instrumentForVoice(row.instrument);
     if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [] };
     const legacyPattern = Array.isArray(row.pattern)
       ? Array.from({ length: 16 }, (_, index) => row.pattern[index] === 1 || row.pattern[index] === 2 ? row.pattern[index] : 0)
@@ -50,7 +50,7 @@ export async function POST(req: Request) {
   const title = str(body.title, 100);
   const description = str(body.description, 1200);
   const audience = body.audience === "oficina" ? "oficina" : body.audience === "profissional" ? "profissional" : null;
-  const instrument = typeof body.instrument === "string" ? body.instrument as Voice : null;
+  const instrument = typeof body.instrument === "string" ? resolveVoiceId(body.instrument) : null;
   const recipientsRaw = Array.isArray(body.recipientMemberIds) ? body.recipientMemberIds : [];
   const recipients = [...new Set(recipientsRaw.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean))].slice(0, 50);
   const pattern = body.pattern;

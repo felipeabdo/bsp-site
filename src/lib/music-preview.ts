@@ -9,8 +9,13 @@ import {
   type SoundSlot,
   type Voice,
   createDefaultSoundSlot,
-  isTimbalTripletCell,
-  isTimbalTripletSlot,
+  isTimbauDoubleEvent,
+  isTimbauTripletEvent,
+  timbauCellEvent,
+  timbauEventSlotId,
+  TIMBAU_EVENT_DOUBLE_GHOST,
+  TIMBAU_EVENT_GHOST,
+  TIMBAU_EVENT_TRIPLET_GHOST,
   beatStartsFor,
   stepsPerBarFor,
   normalizeComposition,
@@ -725,6 +730,60 @@ function triggerSynthVoice(
   }
 }
 
+/** Toca um evento do Timbau (grade única) no instante `when`.
+ *  Regra da "sobrinha" (dez/2026): open e slap simples tocam o buffer
+ *  inteiro, sem corte seco na fronteira do passo — a cauda faz a emenda
+ *  com o próximo som. A nota fantasma é a única seca: simples e tercina
+ *  cortadas após 1 tick, sem sobrinha (nem o último hit da tercina).
+ *  Na tercina de open/slap, os 2 primeiros hits são cortados após
+ *  1 tick e só o último ganha a sobra (2 ticks), como a tercina da
+ *  Guira. O duplo toca 2 ataques dentro de UM só passo (em `when` e
+ *  em `when + 1,5 tick`): o primeiro é cortado após 1 tick e o segundo
+ *  ganha a sobrinha (2 ticks) no open/slap — na fantasma os dois são
+ *  secos (1 tick cada). `tickSeconds` = duração de 1 tick (1/3 de
+ *  passo). Sem sample (modo sintético), cai para a síntese do slot,
+ *  como antes. */
+function triggerTimbauEvent(
+  ctx: AudioContext,
+  when: number,
+  event: number,
+  slotFor: (slotId: string) => SoundSlot | undefined,
+  bufferFor: (slotId: string) => AudioBuffer | null | undefined,
+  tickSeconds: number,
+  activeSources: Set<AudioScheduledSourceNode>,
+  simpleVelocity = 1,
+  destination?: AudioNode,
+): void {
+  const slotId = timbauEventSlotId(event);
+  const slot = slotFor(slotId);
+  if (!slot) return;
+  const sample = slot.source === "sample" ? bufferFor(slotId) : null;
+  const onset = bundledSampleOnsetSeconds("timbau", slotId);
+  const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
+  const playHit = (at: number, durationSeconds: number | undefined, velocity: number) => {
+    if (sample) triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, durationSeconds, false, undefined, onset, destination);
+    else triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, durationSeconds, activeSources, false, destination);
+  };
+  if (isTimbauDoubleEvent(event)) {
+    // Duplo: 2 ataques num só passo (o passo seguinte fica livre).
+    // O primeiro é cortado após 1 tick, antes do segundo; o segundo
+    // ganha a sobrinha (2 ticks) no open/slap e fica seco na fantasma.
+    playHit(when, tickSeconds, 1);
+    playHit(when + tickSeconds * 1.5, isGhost ? tickSeconds : tickSeconds * 2, 1);
+    return;
+  }
+  if (!isTimbauTripletEvent(event)) {
+    // Toque simples: open/slap com a cauda inteira (sobrinha);
+    // fantasma cortada após 1 tick (som seco por natureza).
+    playHit(when, isGhost ? tickSeconds : undefined, simpleVelocity);
+    return;
+  }
+  for (let hit = 0; hit < 3; hit++) {
+    const duration = isGhost ? tickSeconds : hit === 2 ? tickSeconds * 2 : tickSeconds;
+    playHit(when + hit * 2 * tickSeconds, duration, 1);
+  }
+}
+
 export async function startMusicPreview(options: MusicPreviewOptions): Promise<MusicPreviewHandle> {
   const ctx = getAudioContext();
   if (ctx.state === "suspended") {
@@ -739,11 +798,12 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
   const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
-  const stepsPerBar = advancedGuira ? 48 : 16;
-  const stepSeconds = beatSeconds / (advancedGuira ? 12 : 4);
+  const advancedTimbau = options.voice === "timbau" && Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48;
+  const stepsPerBar = advancedGuira || advancedTimbau ? 48 : 16;
+  const stepSeconds = beatSeconds / (advancedGuira || advancedTimbau ? 12 : 4);
   const loop = options.loop ?? true;
   const requestedLength = Math.round(options.playbackLengthSteps ?? stepsPerBar);
-  const playbackLengthSteps = advancedGuira
+  const playbackLengthSteps = advancedGuira || advancedTimbau
     ? Math.min(768, Math.max(1, requestedLength))
     : Math.min(256, Math.max(16, requestedLength));
   const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
@@ -775,7 +835,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, when: number) {
-    const compositionStep = advancedGuira ? Math.floor(step / 3) : step;
+    const compositionStep = advancedGuira || advancedTimbau ? Math.floor(step / 3) : step;
     // Acento de tempo: o início de cada tempo da fórmula soa um pouco
     // mais forte. A Guira fica fora — o som aprovado dela não se mexe.
     const onBeatStart = options.voice !== "guira"
@@ -818,6 +878,23 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           }
         }
       }
+    } else if (advancedTimbau) {
+      const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+      const event = step % 3 === 0 ? timbauCellEvent(master, Math.floor(step / 3)) : 0;
+      if (event > 0) {
+        // A tercina ocupa 2 passos: a continuação não tem som próprio
+        // e não começa outro toque (a migração já limpa, isto é rede).
+        const activeUntil = activeUntilBySlot.get("timbau") ?? -1;
+        if (when + 1e-9 >= activeUntil) {
+          if (isTimbauTripletEvent(event)) activeUntilBySlot.set("timbau", when + stepSeconds * 6);
+          const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
+          const bufferFor = (slotId: string) => useReal ? sampleBuffers.get(slotId) : null;
+          // Acento de início de tempo no toque simples, como nas
+          // demais vozes de percussão; a tercina toca sem acento.
+          triggerTimbauEvent(ctx, when, event, slotFor, bufferFor, stepSeconds, activeSources,
+            onBeatStart && !isTimbauTripletEvent(event) ? 2 : 1, trackDestination);
+        }
+      }
     } else {
       slots.forEach((slot, slotIdx) => {
         const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
@@ -825,7 +902,6 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
         const isGuira = options.voice === "guira";
         const isScrape = isGuira && (slot.scrapeSteps?.[step] ?? 0) > 0 && step < 15;
-        const isTimbalTriplet = isTimbalTripletSlot(options.voice, slot.id) && isTimbalTripletCell(slot, step);
         const activeKey = isGuira ? "guira" : slot.id;
         const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
         if (when + 1e-9 < activeUntil || velocity <= 0) return;
@@ -834,21 +910,6 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
-        if (isTimbalTriplet) {
-          // Tercina do timbal: 3 toques no espaço de 2 passos, ataques
-          // a cada 2 ticks (ticks 0, 2 e 4), como a tercina da Guira.
-          // Cada hit é cortado após 1 tick; só o último ganha a sobra
-          // do trecho (2 ticks), com a cauda decaindo até o próximo
-          // passo, sem invadir o passo seguinte.
-          const hitSeconds = beatSeconds / 12;
-          for (let hit = 0; hit < 3; hit++) {
-            const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
-            const at = when + hit * 2 * hitSeconds;
-            if (sample) triggerSampleVoice(ctx, at, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination);
-            else triggerSynthVoice(ctx, at, slot.synth, 1, undefined, undefined, duration, activeSources, false, trackDestination);
-          }
-          return;
-        }
         if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination);
         else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
       });
@@ -858,7 +919,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     // escritas na pauta não tocam para vozes de percussão, senão a
     // síntese (sine + ruído na frequência da nota) dobraria o sample
     // real da grade.
-    if ((!advancedGuira || step % 3 === 0) && !PERCUSSION_VOICES.has(options.voice)) {
+    if ((!advancedGuira && !advancedTimbau || step % 3 === 0) && !PERCUSSION_VOICES.has(options.voice)) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
     // sem slot compatível, cada nota cai para a síntese atual.
@@ -954,7 +1015,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
     const uiTimer = setTimeout(() => {
       if (!stopped) {
-        if (advancedGuira) options.onStep?.(Math.floor(step / 3));
+        if (advancedGuira || advancedTimbau) options.onStep?.(Math.floor(step / 3));
         else options.onStep?.(step);
       }
     }, delayMs);
@@ -1106,6 +1167,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
       if (position.step === 0) { activeChords.set(`${section.id}:${voice}`, ""); activeVoicings.set(`${section.id}:${voice}`, []); }
       const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
+      const advancedTimbau = voice === "timbau" && Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48;
       const trackStep = Math.floor(position.step / 3);
       const trackComp = normalizeComposition(track.composition);
       const onBeatStart = voice !== "guira"
@@ -1125,6 +1187,22 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
           }
         }
+      } else if (advancedTimbau) {
+        // Timbau, grade única: a tercina expande em 3 ataques aqui
+        // também (não copiar o defeito da Guira no arranjo, que toca
+        // a tercina dela como um único seco).
+        const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+        const event = position.step % 3 === 0 ? timbauCellEvent(master, Math.floor(position.step / 3)) : 0;
+        if (event > 0) {
+          const activeUntil = activeUntilBySlot.get("timbau") ?? -1;
+          if (when + 1e-9 >= activeUntil) {
+            if (isTimbauTripletEvent(event)) activeUntilBySlot.set("timbau", when + tickSeconds * 6);
+            const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
+            const bufferFor = (slotId: string) => (useReal || voice === "timbau") ? buffers.get(`timbau:${slotId}`) : null;
+            triggerTimbauEvent(ctx, when, event, slotFor, bufferFor, tickSeconds, activeSources,
+              onBeatStart && !isTimbauTripletEvent(event) ? 2 : 1, trackDestination);
+          }
+        }
       } else {
         if (position.step % 3 !== 0) continue;
         for (const slot of slots) {
@@ -1132,31 +1210,18 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
           const isGuira = voice === "guira";
           const isScrape = isGuira && (slot.scrapeSteps?.[trackStep] ?? 0) > 0 && trackStep < 15;
-          const isTimbalTriplet = isTimbalTripletSlot(voice, slot.id) && isTimbalTripletCell(slot, trackStep);
           const scrapeKey = `${voice}:${isScrape ? "sound-2" : slot.id}`;
           const activeUntil = isGuira ? activeUntilBySlot.get("guira") ?? -1 : -1;
           if (!velocity || when + 1e-9 < activeUntil) continue;
           const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
           if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
-          if (isTimbalTriplet) {
-            // Tercina do timbal: 3 toques no espaço de 2 passos
-            // (ticks 0, 2 e 4), como a tercina da Guira. Cada hit é
-            // cortado após 1 tick; só o último ganha a sobra (2 ticks).
-            for (let hit = 0; hit < 3; hit++) {
-              const duration = hit === 2 ? tickSeconds * 2 : tickSeconds;
-              const at = when + hit * 2 * tickSeconds;
-              if (sample) triggerSampleVoice(ctx, at, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
-              else triggerSynthVoice(ctx, at, slot.synth, 1, undefined, undefined, duration, activeSources, false, trackDestination);
-            }
-            continue;
-          }
           if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination);
           else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
         }
       }
 
-      if (advancedGuira && position.step % 3 !== 0) continue;
+      if ((advancedGuira || advancedTimbau) && position.step % 3 !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
       const composition = trackComp;
       // Sample melódico real (baixo/guitarra/metais) no modo "real";

@@ -12,7 +12,10 @@
 import {
   INSTRUMENTS,
   PERCUSSION_VOICES,
+  isTimbauDoubleEvent,
+  isTimbauTripletEvent,
   normalizeComposition,
+  timbauEventVelocity,
   stepsPerBarFor,
   type InstrumentComposition,
   type SongSection,
@@ -193,7 +196,15 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
         for (let step = barStart; step < barEnd; step++) {
           const hit = slot?.pattern[step] ?? 0;
           if (hit > 0) {
-            out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${divisions}</duration><voice>1</voice><type>16th</type><notehead>x</notehead><staff>1</staff></note>`;
+            // Timbau: a tercina ocupa 2 passos (nota de 2 divisões e
+            // pula a continuação); o duplo (2 ataques num só passo)
+            // vira 1 nota de 1 passo — a grade é a referência dos
+            // 2 ataques, porque a pauta não tem subdivisão de 32º.
+            const isTimbauTriplet = item.id === "timbau" && isTimbauTripletEvent(hit);
+            const duration = isTimbauTriplet ? divisions * 2 : divisions;
+            const type = isTimbauTriplet ? "eighth" : "16th";
+            out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${duration}</duration><voice>1</voice><type>${type}</type><notehead>x</notehead><staff>1</staff></note>`;
+            if (isTimbauTriplet) step++;
           } else {
             out += restXml(1, divisions, 1);
           }
@@ -245,7 +256,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
 // ── MIDI (SMF formato 1, 480 ppq) ─────────────────────────────
 
 const GM_DRUMS: Partial<Record<Voice, number>> = {
-  surdo: 36, surdo2: 41, dobra: 36, martelo: 38, repinique: 50, timbal: 48,
+  surdo: 36, surdo2: 41, dobra: 36, martelo: 38, repinique: 50, timbau: 48,
   caixa: 38, guira: 70, agogo: 56,
 };
 
@@ -296,14 +307,38 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(item.id);
     if (isPercussion) {
       const drum = GM_DRUMS[item.id] ?? 38;
-      for (const slot of track.soundSlots) {
-        slot.pattern.forEach((value, step) => {
-          if (value <= 0) return;
+      const noteOn = (tick: number, length: number, velocity: number) => {
+        events.push({ tick, order: 1, bytes: [0x99, drum, velocity] });
+        events.push({ tick: tick + length, order: 0, bytes: [0x89, drum, 0] });
+      };
+      if (item.id === "timbau") {
+        // Grade única: só o mestre (sound-1) tem eventos; as fontes
+        // (sound-2/3) têm padrão zerado.
+        const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
+        master?.pattern.forEach((event, step) => {
+          if (event <= 0) return;
           const tick = step * ticksPerStep;
-          const velocity = value === 2 ? 127 : 100;
-          events.push({ tick, order: 1, bytes: [0x99, drum, velocity] });
-          events.push({ tick: tick + ticksPerStep, order: 0, bytes: [0x89, drum, 0] });
+          const velocity = timbauEventVelocity(event);
+          if (isTimbauTripletEvent(event)) {
+            // Tercina: 3 ataques em 2 passos (ticks 0, 2 e 4 de 6).
+            for (let hit = 0; hit < 3; hit++) noteOn(tick + Math.round(hit * ticksPerStep * 2 / 3), Math.round(ticksPerStep * 2 / 3), velocity);
+          } else if (isTimbauDoubleEvent(event)) {
+            // Duplo: 2 ataques num só passo (em 0 e em meio passo).
+            noteOn(tick, Math.round(ticksPerStep / 2), velocity);
+            noteOn(tick + Math.round(ticksPerStep / 2), Math.round(ticksPerStep / 2), velocity);
+          } else {
+            noteOn(tick, ticksPerStep, velocity);
+          }
         });
+      } else {
+        for (const slot of track.soundSlots) {
+          slot.pattern.forEach((value, step) => {
+            if (value <= 0) return;
+            const tick = step * ticksPerStep;
+            const velocity = value === 2 ? 127 : 100;
+            noteOn(tick, ticksPerStep, velocity);
+          });
+        }
       }
     } else {
       const addNote = (midi: number, startStep: number, durationSteps: number, velocity = 100) => {

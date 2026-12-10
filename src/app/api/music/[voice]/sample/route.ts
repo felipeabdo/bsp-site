@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicInstrumentSettings } from "@/db/schema";
-import { INSTRUMENTS, type Voice } from "@/lib/music";
+import { INSTRUMENTS, resolveVoiceId, type Voice } from "@/lib/music";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { json } from "@/lib/api";
@@ -18,7 +18,7 @@ type RouteContext = { params: Promise<{ voice: string }> };
 
 async function resolveVoice(context: RouteContext): Promise<Voice | null> {
   const { voice } = await context.params;
-  return INSTRUMENTS.some((instrument) => instrument.id === voice) ? voice as Voice : null;
+  return resolveVoiceId(voice);
 }
 
 async function requireAdmin() {

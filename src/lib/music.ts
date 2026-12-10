@@ -1,4 +1,4 @@
-export type Voice = "surdo" | "surdo2" | "dobra" | "martelo" | "repinique" | "timbal" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
+export type Voice = "surdo" | "surdo2" | "dobra" | "martelo" | "repinique" | "timbau" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
 
 export type Instrument = {
   id: Voice;
@@ -76,8 +76,8 @@ export const INSTRUMENTS: Instrument[] = [
     sample: true,
   },
   {
-    id: "timbal",
-    name: "Timbal",
+    id: "timbau",
+    name: "Timbau",
     family: "Percussão · agudo",
     role: "A assinatura baiana",
     detail:
@@ -244,10 +244,10 @@ export const INSPIRATIONS = [
     name: "Timbalada",
     place: "Candeal · Salvador (BA)",
     year: "1991",
-    tag: "A força do timbal",
+    tag: "A força do timbau",
     story:
-      "Idealizada por Carlinhos Brown no bairro do Candeal, reúne dezenas de timbaleiros pintados com símbolos nos corpos. A Timbalada colocou o timbal no centro do palco e criou uma estética inconfundível de som e de cor.",
-    gives: "O timbal, o brilho dos agudos e a alegria visual do cortejo.",
+      "Idealizada por Carlinhos Brown no bairro do Candeal, reúne dezenas de timbaleiros pintados com símbolos nos corpos. A Timbalada colocou o timbau no centro do palco e criou uma estética inconfundível de som e de cor.",
+    gives: "O timbau, o brilho dos agudos e a alegria visual do cortejo.",
   },
   {
     name: "Chiclete com Banana",
@@ -306,8 +306,36 @@ export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
 // guardavam a textura antiga do kit CC0, e era ela que soava.
 // A Guira veio primeiro (wavs aprovados do Felipe); os surdos 1 e 2
 // são as gravações reais dele (grave ~86 Hz, agudo ~106 Hz).
-// O timbal tem 3 sons reais do vídeo do Daniel Penido (dez/2026):
+// O timbau tem 3 sons reais do vídeo do Daniel Penido (dez/2026):
 // open (grave), slap (agudo) e nota fantasma (fraca).
+/** Nome antigo da voz do timbau: o instrumento se chamava "timbal" até
+ *  dez/2026 e composições, arranjos, estudos e configurações salvos no
+ *  banco ainda usam esse id. A normalização resolve o alias para o id
+ *  atual ("timbau"); nada é migrado no banco. */
+export const LEGACY_VOICE_ID_ALIASES: Record<string, Voice> = { timbal: "timbau" };
+
+/** Resolve um id de voz (salvo no banco, vindo da URL ou do cliente)
+ *  para o id atual, aceitando o nome antigo do timbau. */
+export function resolveVoiceId(value: unknown): Voice | null {
+  if (typeof value !== "string") return null;
+  if (value in LEGACY_VOICE_ID_ALIASES) return LEGACY_VOICE_ID_ALIASES[value];
+  return INSTRUMENTS.some((instrument) => instrument.id === value) ? (value as Voice) : null;
+}
+
+/** Id antigo (se houver) que ainda pode aparecer salvo para esta voz. */
+export function legacyVoiceId(voice: Voice): string | null {
+  for (const [legacy, current] of Object.entries(LEGACY_VOICE_ID_ALIASES)) {
+    if (current === voice) return legacy;
+  }
+  return null;
+}
+
+/** Instrumento pelo id de voz, aceitando o nome antigo do timbau. */
+export function instrumentForVoice(value: unknown): Instrument | null {
+  const id = resolveVoiceId(value);
+  return id ? INSTRUMENTS.find((instrument) => instrument.id === id) ?? null : null;
+}
+
 export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { file: string; onsetSeconds: number; name?: string }>>> = {
   guira: {
     "sound-1": { file: "/audio/guira/1%20tempo%20curto%20seco.wav", onsetSeconds: 0.057, name: "Seco · 1 tempo" },
@@ -319,7 +347,7 @@ export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { 
   surdo2: {
     "sound-1": { file: "/audio/surdo/surdo-2-agudo.mp3", onsetSeconds: 0.023, name: "Surdo 2 · agudo" },
   },
-  timbal: {
+  timbau: {
     "sound-1": { file: "/audio/timbau/timbau-open.mp3", onsetSeconds: 0.005, name: "Open · grave" },
     "sound-2": { file: "/audio/timbau/timbau-slap.mp3", onsetSeconds: 0.005, name: "Slap · agudo" },
     "sound-3": { file: "/audio/timbau/timbau-fantasma.mp3", onsetSeconds: 0.005, name: "Nota fantasma · fraca" },
@@ -327,7 +355,7 @@ export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { 
 };
 
 export function bundledSampleUrl(voice: Voice, slotId: string): string | null {
-  return BUNDLED_PERCUSSION_SAMPLES[voice]?.[slotId]?.file ?? null;
+  return BUNDLED_PERCUSSION_SAMPLES[resolveVoiceId(voice) ?? voice]?.[slotId]?.file ?? null;
 }
 
 // Onset real dentro de cada arquivo embarcado (medido nos arquivos):
@@ -336,15 +364,15 @@ export function bundledSampleUrl(voice: Voice, slotId: string): string | null {
 // trecho inicial, o ataque cai atrasado no passo (o seco da Guira
 // soava ~55 ms atrasado e o arrasto seguinte parecia adiantado).
 // A reprodução pula esse trecho para o ataque cair no passo.
-// e os 3 sons do timbal têm ~5 ms (o corte já começa 5 ms antes do
+// e os 3 sons do timbau têm ~5 ms (o corte já começa 5 ms antes do
 // transiente, com fade-in de 5 ms).
 export function bundledSampleOnsetSeconds(voice: Voice, slotId: string): number {
-  return BUNDLED_PERCUSSION_SAMPLES[voice]?.[slotId]?.onsetSeconds ?? 0;
+  return BUNDLED_PERCUSSION_SAMPLES[resolveVoiceId(voice) ?? voice]?.[slotId]?.onsetSeconds ?? 0;
 }
 
 /** Slot base embarcado (a gravação real do repositório; não pode ser trocado nem removido pelo editor). */
 export function isBundledBaseSlot(voice: Voice, slotId: string): boolean {
-  return slotId in (BUNDLED_PERCUSSION_SAMPLES[voice] ?? {});
+  return slotId in (BUNDLED_PERCUSSION_SAMPLES[resolveVoiceId(voice) ?? voice] ?? {});
 }
 
 export type SoundSlot = {
@@ -371,6 +399,8 @@ export type SoundSlot = {
   guiraEvents?: number[]; // 48 ticks por compasso: 0 silêncio, 1 seco, 2 arrastado, 3 tercina (3 secos em 2 passos)
   guiraDurations?: number[]; // fixo: seco 0,25, arrasto e tercina 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
   guiraSubdivision?: GuiraSubdivision;
+  timbauEvents?: number[]; // 48 ticks por compasso: 0 silêncio, 1 open, 2 slap, 3 fantasma, 4 tercina-open, 5 tercina-slap, 6 tercina-fantasma (3 ataques em 2 passos), 7 duplo-open, 8 duplo-slap, 9 duplo-fantasma (2 ataques em 1 passo)
+  timbauDurations?: number[]; // fixo: simples e duplo 0,25, tercina 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
 };
 export type NoteTechnique =
   | "none" | "slide" | "hammer" | "pulloff" | "bend" | "vibrato"
@@ -412,7 +442,7 @@ export function beatStartsFor(timeSignature: string): number[] {
 
 /** Vozes de percussão: o ritmo da grade pode virar notação na pauta. */
 export const PERCUSSION_VOICES: ReadonlySet<Voice> = new Set([
-  "surdo", "surdo2", "dobra", "martelo", "repinique", "timbal", "caixa", "guira", "agogo",
+  "surdo", "surdo2", "dobra", "martelo", "repinique", "timbau", "caixa", "guira", "agogo",
 ]);
 
 export type InstrumentComposition = {
@@ -465,7 +495,7 @@ const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
   dobra: { waveform: "sine", pitch: 125, decay: 0.4, filterHz: 340, noise: 0 },
   martelo: { waveform: "triangle", pitch: 165, decay: 0.24, filterHz: 1800, noise: 22 },
   repinique: { waveform: "triangle", pitch: 380, decay: 0.18, filterHz: 3400, noise: 32 },
-  timbal: { waveform: "sine", pitch: 540, decay: 0.2, filterHz: 2600, noise: 8 },
+  timbau: { waveform: "sine", pitch: 540, decay: 0.2, filterHz: 2600, noise: 8 },
   caixa: { waveform: "triangle", pitch: 210, decay: 0.12, filterHz: 4200, noise: 76 },
   guira: { waveform: "sawtooth", pitch: 680, decay: 0.09, filterHz: 7200, noise: 100 },
   agogo: { waveform: "sine", pitch: 920, decay: 0.32, filterHz: 5200, noise: 0 },
@@ -491,20 +521,127 @@ export function createDefaultSoundSlot(instrument: Instrument, index = 0): Sound
   };
 }
 
-// Tercina do timbal (open/slap): 3 toques no espaço de 2 passos,
-// marcada por scrapeSteps = 3 na célula — o mesmo marcador da
-// tercina da Guira. A nota fantasma não tem tercina. O passo
-// seguinte é continuação (sem som próprio, sem começar outro toque)
-// e no passo 16 só cabe o toque simples.
-export const TIMBAL_TRIPLET_SCRAPE_STEPS = 3;
-export function isTimbalTripletSlot(voice: Voice, slotId: string): boolean {
-  return voice === "timbal" && (slotId === "sound-1" || slotId === "sound-2");
+// Timbau — grade única estilo Guira: 1 painel de 16 passos, 9 toques.
+// Eventos (timbauEvents, 48 ticks; só index*3 é usado):
+// 0 silêncio, 1 open, 2 slap, 3 nota fantasma, 4 tercina-open,
+// 5 tercina-slap, 6 tercina-fantasma, 7 duplo-open, 8 duplo-slap,
+// 9 duplo-fantasma. A tercina toca 3 ataques no espaço de 2 passos
+// (ticks 0, 2 e 4); o passo seguinte é continuação (sem som próprio,
+// sem começar outro toque) e no passo 16 só cabe o toque simples.
+// O duplo toca 2 ataques dentro de UM só passo (em `when` e em
+// `when + passo/2`); o passo seguinte fica livre e no passo 16 cabe
+// duplo normalmente.
+export const TIMBAU_EVENT_OPEN = 1;
+export const TIMBAU_EVENT_SLAP = 2;
+export const TIMBAU_EVENT_GHOST = 3;
+export const TIMBAU_EVENT_TRIPLET_OPEN = 4;
+export const TIMBAU_EVENT_TRIPLET_SLAP = 5;
+export const TIMBAU_EVENT_TRIPLET_GHOST = 6;
+export const TIMBAU_EVENT_DOUBLE_OPEN = 7;
+export const TIMBAU_EVENT_DOUBLE_SLAP = 8;
+export const TIMBAU_EVENT_DOUBLE_GHOST = 9;
+/** Evento é tercina (4, 5 ou 6)? */
+export function isTimbauTripletEvent(event: number): boolean {
+  return event === TIMBAU_EVENT_TRIPLET_OPEN || event === TIMBAU_EVENT_TRIPLET_SLAP || event === TIMBAU_EVENT_TRIPLET_GHOST;
 }
-export function isTimbalTripletCell(slot: SoundSlot, index: number): boolean {
-  return (slot.scrapeSteps?.[index] ?? 0) === TIMBAL_TRIPLET_SCRAPE_STEPS && index < 15 && (slot.pattern[index] ?? 0) > 0;
+/** Evento é duplo (7, 8 ou 9)? */
+export function isTimbauDoubleEvent(event: number): boolean {
+  return event === TIMBAU_EVENT_DOUBLE_OPEN || event === TIMBAU_EVENT_DOUBLE_SLAP || event === TIMBAU_EVENT_DOUBLE_GHOST;
 }
-export function isTimbalTripletContinuation(slot: SoundSlot, index: number): boolean {
-  return index > 0 && (slot.scrapeSteps?.[index - 1] ?? 0) === TIMBAL_TRIPLET_SCRAPE_STEPS && (slot.pattern[index - 1] ?? 0) > 0;
+/** Slot-fonte do sample de um evento (sound-1 open, sound-2 slap, sound-3 fantasma). */
+export function timbauEventSlotId(event: number): string {
+  return event === TIMBAU_EVENT_SLAP || event === TIMBAU_EVENT_TRIPLET_SLAP || event === TIMBAU_EVENT_DOUBLE_SLAP ? "sound-2"
+    : event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST ? "sound-3" : "sound-1";
+}
+/** Evento da célula (passo) no slot mestre do Timbau. */
+export function timbauCellEvent(slot: SoundSlot, index: number): number {
+  const event = slot.timbauEvents?.[index * 3] ?? 0;
+  return event >= 1 && event <= 9 ? event : 0;
+}
+/** A célula é continuação de uma tercina (o passo anterior é tercina)? */
+export function isTimbauTripletContinuation(slot: SoundSlot, index: number): boolean {
+  return index > 0 && isTimbauTripletEvent(timbauCellEvent(slot, index - 1));
+}
+/** Nome do evento, para legendas e aria-labels. */
+export function timbauEventLabel(event: number): string {
+  switch (event) {
+    case TIMBAU_EVENT_OPEN: return "open";
+    case TIMBAU_EVENT_SLAP: return "slap";
+    case TIMBAU_EVENT_GHOST: return "nota fantasma";
+    case TIMBAU_EVENT_TRIPLET_OPEN: return "tercina de open";
+    case TIMBAU_EVENT_TRIPLET_SLAP: return "tercina de slap";
+    case TIMBAU_EVENT_TRIPLET_GHOST: return "tercina de nota fantasma";
+    case TIMBAU_EVENT_DOUBLE_OPEN: return "duplo de open";
+    case TIMBAU_EVENT_DOUBLE_SLAP: return "duplo de slap";
+    case TIMBAU_EVENT_DOUBLE_GHOST: return "duplo de nota fantasma";
+    default: return "silêncio";
+  }
+}
+/** Classe CSS da célula do Timbau para um evento (grade única).
+ * open = lago, slap = sol, fantasma = esmaecida; tercina = cor do som
+ * + anel laranja (classe step-pad-triplet); duplo = cor do som + selo
+ * "×2" (renderizado pelo componente). */
+export function timbauCellClass(event: number, index: number): string {
+  if (isTimbauTripletEvent(event)) {
+    const base = event === TIMBAU_EVENT_TRIPLET_OPEN ? "step-pad-on" : event === TIMBAU_EVENT_TRIPLET_SLAP ? "step-pad-accent" : "step-pad-ghost";
+    return `${base} step-pad-triplet ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`;
+  }
+  if (event === TIMBAU_EVENT_OPEN || event === TIMBAU_EVENT_DOUBLE_OPEN) return "step-pad-on";
+  if (event === TIMBAU_EVENT_SLAP || event === TIMBAU_EVENT_DOUBLE_SLAP) return "step-pad-accent";
+  if (event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST) return "step-pad-ghost";
+  return "step-pad-off";
+}
+/** Velocidade MIDI de um evento do Timbau (fantasma 60, open 100, slap 127). */
+export function timbauEventVelocity(event: number): number {
+  if (event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST) return 60;
+  if (event === TIMBAU_EVENT_SLAP || event === TIMBAU_EVENT_TRIPLET_SLAP || event === TIMBAU_EVENT_DOUBLE_SLAP) return 127;
+  return 100;
+}
+/** Eventos de reprodução (48 ticks) derivados das 16 células do Timbau. */
+export function timbauEventsFromCells(cells: number[]): { timbauEvents: number[]; timbauDurations: number[] } {
+  const timbauEvents = Array(48).fill(0);
+  const timbauDurations = Array(48).fill(0);
+  for (let index = 0; index < 16; index++) {
+    const event = cells[index] ?? 0;
+    if (event < 1 || event > 9) continue;
+    timbauEvents[index * 3] = event;
+    timbauDurations[index * 3] = isTimbauTripletEvent(event) ? 0.5 : 0.25;
+  }
+  return { timbauEvents, timbauDurations };
+}
+/** Normaliza as 16 células do Timbau: a continuação de uma tercina
+ *  não tem som próprio e a tercina não cabe no passo 16 (vira o
+ *  toque simples do mesmo som). */
+function normalizeTimbauCells(cells: number[]): number[] {
+  const out = cells.map((event) => event >= 1 && event <= 9 ? event : 0);
+  for (let index = 0; index < 16; index++) {
+    if (index > 0 && isTimbauTripletEvent(out[index - 1])) out[index] = 0;
+    if (index === 15 && isTimbauTripletEvent(out[index])) {
+      out[index] = out[index] === TIMBAU_EVENT_TRIPLET_OPEN ? TIMBAU_EVENT_OPEN
+        : out[index] === TIMBAU_EVENT_TRIPLET_SLAP ? TIMBAU_EVENT_SLAP : TIMBAU_EVENT_GHOST;
+    }
+  }
+  return out;
+}
+/** Mescla os 3 padrões antigos do Timbau (um por slot) numa só grade
+ *  de 16 células. Prioridade quando dois sons caem no mesmo passo:
+ *  tercina-slap > tercina-open > slap > open > fantasma (o slap é o
+ *  mais audível e o que menos se perde; a fantasma é a mais fraca).
+ *  A tercina antiga é marcada por scrapeSteps = 3 (o marcador do
+ *  modelo anterior). O acento antigo (pattern 2) não existe no
+ *  modelo novo e vira o toque simples do mesmo som. */
+function timbauCellsFromSlots(open: SoundSlot, slap: SoundSlot, ghost: SoundSlot): number[] {
+  const cells = Array(16).fill(0);
+  for (let index = 0; index < 16; index++) {
+    const openTriplet = (open.scrapeSteps?.[index] ?? 0) === 3 && (open.pattern[index] ?? 0) > 0;
+    const slapTriplet = (slap.scrapeSteps?.[index] ?? 0) === 3 && (slap.pattern[index] ?? 0) > 0;
+    if (slapTriplet) cells[index] = TIMBAU_EVENT_TRIPLET_SLAP;
+    else if (openTriplet) cells[index] = TIMBAU_EVENT_TRIPLET_OPEN;
+    else if ((slap.pattern[index] ?? 0) > 0) cells[index] = TIMBAU_EVENT_SLAP;
+    else if ((open.pattern[index] ?? 0) > 0) cells[index] = TIMBAU_EVENT_OPEN;
+    else if ((ghost.pattern[index] ?? 0) > 0) cells[index] = TIMBAU_EVENT_GHOST;
+  }
+  return normalizeTimbauCells(cells);
 }
 
 export function normalizeComposition(value: unknown): InstrumentComposition {
@@ -599,6 +736,20 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
       ...(typeof item.sampleRootMidi === "number" && Number.isFinite(item.sampleRootMidi)
         ? { sampleRootMidi: Math.min(127, Math.max(0, Math.round(item.sampleRootMidi))) }
         : {}),
+      ...(instrument.id === "timbau" ? {
+        timbauEvents: Array.isArray(item.timbauEvents)
+          ? Array.from({ length: 48 }, (_, i) => {
+              const event = item.timbauEvents?.[i] ?? 0;
+              return event >= 1 && event <= 9 ? event : 0;
+            })
+          : Array(48).fill(0),
+        // Duração NÃO é configurável no Timbau: simples e duplo = 1
+        // passo (0,25 tempo de compasso), tercina = 2 passos (0,5).
+        timbauDurations: Array.from({ length: 48 }, (_, i) => {
+          const event = item.timbauEvents?.[i] ?? 0;
+          return event >= 4 && event <= 6 ? 0.5 : event >= 1 ? 0.25 : 0;
+        }),
+      } : {}),
       ...(instrument.id === "guira" ? {
         guiraEvents: Array.isArray(item.guiraEvents)
           ? Array.from({ length: 48 }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 || item.guiraEvents?.[i] === 3 ? item.guiraEvents[i] as number : 0)
@@ -614,11 +765,10 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
   });
 
   if (instrument.id !== "guira") {
-    // Slot base embarcado (surdos): a gravação real do repositório
-    // é a fonte, com duração original — qualquer slot antigo salvo
-    // no banco (textura CC0, duração cortada) é substituído aqui,
-    // sem precisar mexer no banco publicado. O segundo tipo de som
-    // (ex.: tan-tan do Surdo 1) não é tocado.
+    // Slot base embarcado (surdos, timbau): a gravação real do
+    // repositório é a fonte, com duração original — qualquer slot
+    // antigo salvo no banco (textura CC0, duração cortada) é
+    // substituído aqui, sem precisar mexer no banco publicado.
     const forceBundled = (slot: SoundSlot): SoundSlot => {
       const bundled = BUNDLED_PERCUSSION_SAMPLES[instrument.id]?.[slot.id];
       if (!bundled) return slot;
@@ -629,16 +779,56 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
         samplePlayback: { ...slot.samplePlayback, durationSeconds: 0 },
       };
     };
-    if (instrument.id === "timbal") {
-      // O timbal tem 3 sons reais (open, slap, nota fantasma), cada
-      // um com seu próprio padrão de 16 passos; a grade mostra o som
-      // escolhido no seletor "Tipo de som" e a reprodução mistura os 3.
-      // O padrão antigo (1 slot) vira o open; slap e fantasma começam vazios.
+    if (instrument.id === "surdo" || instrument.id === "surdo2") {
+      // Um só som por surdo: a gravação real do Felipe. O "Tan-tan ·
+      // surdo de colo" (som CC0 antigo, pré-gravação) não soa mais por
+      // padrão — qualquer slot extra salvo no banco é descartado aqui,
+      // para nenhum dado antigo voltar a dobrar o toque (dois sons por
+      // tempo). Os surdos não têm tercina: as células só alternam
+      // silêncio → toque → acento.
+      const base = normalized.find((slot) => slot.id === "sound-1") ?? createDefaultSoundSlot(instrument, 0);
+      return [forceBundled({ ...base, id: "sound-1" })];
+    }
+    if (instrument.id === "timbau") {
+      // Modelo único (dez/2026): 1 grade de 16 passos com 9 toques
+      // (open/slap/fantasma simples + tercinas e duplos dos 3). Os 3 slots
+      // continuam existindo como fontes dos samples (sound-1 open,
+      // sound-2 slap, sound-3 fantasma), mas só o mestre (sound-1)
+      // carrega o padrão — os outros dois têm pattern zerado e nunca
+      // tocam por conta própria. Padrões antigos (um por slot) são
+      // mesclados aqui, sem precisar migrar o banco.
       const open = normalized.find((slot) => slot.id === "sound-1") ?? createDefaultSoundSlot(instrument, 0);
       const slap = normalized.find((slot) => slot.id === "sound-2") ?? createDefaultSoundSlot(instrument, 1);
       const ghost = normalized.find((slot) => slot.id === "sound-3") ?? createDefaultSoundSlot(instrument, 2);
       const extras = normalized.filter((slot) => slot.id !== "sound-1" && slot.id !== "sound-2" && slot.id !== "sound-3");
-      return [open, slap, ghost, ...extras].map(forceBundled).slice(0, 10);
+      const rawItems = Array.isArray(value) ? value as Partial<SoundSlot>[] : [];
+      const rawMaster = rawItems.find((slot) => slot?.id === "sound-1") ?? rawItems[0];
+      const hasAdvancedEvents = Array.isArray(rawMaster?.timbauEvents) && rawMaster.timbauEvents.length === 48;
+      const cells = hasAdvancedEvents
+        ? normalizeTimbauCells(Array.from({ length: 16 }, (_, i) => rawMaster.timbauEvents?.[i * 3] ?? 0))
+        : timbauCellsFromSlots(open, slap, ghost);
+      const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells);
+      const master: SoundSlot = {
+        ...open,
+        id: "sound-1",
+        name: "Timbau · grade única",
+        source: "sample",
+        pattern: [...cells],
+        scrapeSteps: cells.map((event) => isTimbauTripletEvent(event) ? 3 : 0),
+        samplePlayback: { ...open.samplePlayback, durationSeconds: 0 },
+        timbauEvents,
+        timbauDurations,
+      };
+      const silentSource = (slot: SoundSlot): SoundSlot => ({
+        ...slot,
+        source: "sample",
+        pattern: Array(16).fill(0),
+        scrapeSteps: Array(16).fill(0),
+        samplePlayback: { ...slot.samplePlayback, durationSeconds: 0 },
+        timbauEvents: Array(48).fill(0),
+        timbauDurations: Array(48).fill(0),
+      });
+      return [master, forceBundled(silentSource(slap)), forceBundled(silentSource(ghost)), ...extras.map(forceBundled)].slice(0, 10);
     }
     if (!Array.isArray(value) && instrument.id !== "voz") return [forceBundled(createDefaultSoundSlot(instrument))];
     return normalized.map(forceBundled);
@@ -731,7 +921,9 @@ export function normalizeSongMixer(value: unknown): SongMixer {
   const rawTracks = data.tracks && typeof data.tracks === "object" ? data.tracks as Record<string, unknown> : {};
   const tracks: Partial<Record<Voice, TrackMixer>> = {};
   for (const instrument of INSTRUMENTS) {
-    const raw = rawTracks[instrument.id];
+    // Compat: configurações salvas antes do rename guardam o timbau como "timbal".
+    const legacyId = legacyVoiceId(instrument.id);
+    const raw = rawTracks[instrument.id] ?? (legacyId ? rawTracks[legacyId] : undefined);
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Partial<TrackMixer>;
     tracks[instrument.id] = {
@@ -767,7 +959,9 @@ export function normalizeSongArrangement(value: unknown): SongArrangement {
       : {};
     const tracks: Partial<Record<Voice, SongTrack>> = {};
     for (const instrument of INSTRUMENTS) {
-      const rawTrack = rawTracks[instrument.id];
+      // Compat: arranjos salvos antes do rename guardam o naipe do timbau como "timbal".
+      const legacyId = legacyVoiceId(instrument.id);
+      const rawTrack = rawTracks[instrument.id] ?? (legacyId ? rawTracks[legacyId] : undefined);
       if (!rawTrack || typeof rawTrack !== "object") continue;
       const track = rawTrack as Partial<SongTrack>;
       tracks[instrument.id] = {

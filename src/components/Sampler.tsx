@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbalTripletCell, isTimbalTripletSlot, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, TIMBAU_EVENT_DOUBLE_GHOST, TIMBAU_EVENT_GHOST, TIMBAU_EVENT_TRIPLET_GHOST, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -140,7 +140,7 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     noiseHit(voice === "martelo" ? 0.11 : 0.035, 0.026, "bandpass", 1700);
     return;
   }
-  if (voice === "repinique" || voice === "timbal") {
+  if (voice === "repinique" || voice === "timbau") {
     hit(pitch, 0.35, decay, "triangle", pitch * (voice === "repinique" ? 0.82 : 0.7), filterHz);
     hit(pitch * 2.72, 0.085, decay * 0.42, "sine", undefined, filterHz);
     noiseHit(0.06 + noisePercent / 100 * 0.18, 0.034, "highpass", Math.max(1100, filterHz * 0.45));
@@ -489,24 +489,52 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 }
               }
             }
+          } else if (voice === "timbau") {
+            // Grade única: 6 toques no slot mestre (open/slap/fantasma
+            // simples + tercinas dos 3). Os slots sound-2/sound-3 são
+            // só fontes dos samples e não tocam por conta própria.
+            const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
+            const event = master?.timbauEvents?.[currentStep * 3] ?? 0;
+            if (master && event > 0) {
+              const slotId = timbauEventSlotId(event);
+              const slot = config.soundSlots.find((item) => item.id === slotId) ?? master;
+              const stepSeconds = 60 / bpmRef.current / 4;
+              const tickSeconds = stepSeconds / 3;
+              const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
+              const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
+              if (isTimbauDoubleEvent(event)) {
+                // Duplo: 2 ataques num só passo. O primeiro é cortado
+                // após 1 tick, antes do segundo; o segundo ganha a
+                // sobrinha (2 ticks) no open/slap e fica seco na fantasma.
+                if (sample) {
+                  playSample(current, output, sample, at, 1, slot, tickSeconds, bundledSampleOnsetSeconds(voice, slotId));
+                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, isGhost ? tickSeconds : tickSeconds * 2, bundledSampleOnsetSeconds(voice, slotId));
+                } else {
+                  playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
+                  playSynthSlot(current, output, noiseSource, voice, slot, at + stepSeconds / 2, 1, currentStep);
+                }
+              } else if (isTimbauTripletEvent(event)) {
+                // Tercina: 3 ataques em 2 passos. Open/slap: os 2
+                // primeiros cortados após 1 tick, o último com a sobra
+                // (2 ticks). Fantasma: os 3 cortados após 1 tick.
+                for (let hit = 0; hit < 3; hit++) {
+                  const duration = isGhost ? tickSeconds : hit === 2 ? tickSeconds * 2 : tickSeconds;
+                  const hitAt = at + hit * 2 * tickSeconds;
+                  if (sample) playSample(current, output, sample, hitAt, 1, slot, duration, bundledSampleOnsetSeconds(voice, slotId));
+                  else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
+                }
+              } else if (sample) {
+                // Simples: open/slap com a cauda inteira (sobrinha);
+                // fantasma cortada após 1 tick (som seco por natureza).
+                playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
+              } else {
+                playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
+              }
+            }
           } else for (const sound of config.soundSlots) {
             const velocity = sound.pattern[currentStep] ?? 0;
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
-            if (isTimbalTripletSlot(voice, sound.id) && isTimbalTripletCell(sound, currentStep)) {
-              // Tercina do timbal: 3 toques no espaço de 2 passos, um a
-              // cada 2/3 de passo. Cada hit é cortado após 1/3 de passo
-              // (1 tick); só o último ganha a sobra (2/3 de passo), como
-              // a tercina da Guira.
-              const stepSeconds = 60 / bpmRef.current / 4;
-              for (let hit = 0; hit < 3; hit++) {
-                const duration = hit === 2 ? stepSeconds * 2 / 3 : stepSeconds / 3;
-                const hitAt = at + hit * stepSeconds * 2 / 3;
-                if (sample) playSample(current, output, sample, hitAt, 1, sound, duration, bundledSampleOnsetSeconds(voice, sound.id));
-                else playSynthSlot(current, output, noiseSource, voice, sound, hitAt, 1, currentStep);
-              }
-              continue;
-            }
             if (sample) playSample(current, output, sample, at, velocity, sound, undefined, bundledSampleOnsetSeconds(voice, sound.id));
             else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
           }
@@ -571,7 +599,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
   };
   const running = active.length > 0;
   const visibleVoices = compact
-    ? (featuredVoices ?? ["surdo", "repinique", "timbal", "caixa"] as Voice[])
+    ? (featuredVoices ?? ["surdo", "repinique", "timbau", "caixa"] as Voice[])
     : instruments.map((instrument) => instrument.id);
   const visibleInstruments = instruments.filter((instrument) => visibleVoices.includes(instrument.id));
 
@@ -647,10 +675,24 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
         <>
           {!compact && (
             <div className="relative mt-5 space-y-2" aria-label="Padrões públicos salvos">
-              {(config?.soundSlots ?? []).slice(0, 10).map((slot) => (
+              {(config?.soundSlots ?? []).filter((slot) => inst.id !== "timbau" || slot.id === "sound-1").slice(0, 10).map((slot) => (
                 <div key={slot.id}>
                   <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider opacity-80"><span className="truncate">{slot.name}</span><span>{slot.source === "sample" ? "Áudio real" : "Timbre BSP"}</span></div>
-                  <div className="public-pattern-grid w-full min-w-0">{slot.pattern.map((value, index) => <span key={index} className={`h-2.5 rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10"}`} />)}</div>
+                  <div className="public-pattern-grid w-full min-w-0">{slot.pattern.map((value, index) => {
+                    // Timbau, grade única: o pattern do mestre guarda o
+                    // código do evento (1 open, 2 slap, 3 fantasma,
+                    // 4/5/6 tercinas) — uma cor por som, tercina com anel.
+                    const event = inst.id === "timbau" ? (slot.timbauEvents?.[index * 3] ?? value) : value;
+                    const isTriplet = inst.id === "timbau" && event >= 4 && event <= 6;
+                    const isDouble = inst.id === "timbau" && event >= 7;
+                    const color = inst.id === "timbau"
+                      ? event === 2 || event === 5 || event === 8 ? (dark ? "bg-sol" : "bg-sol-700")
+                      : event === 3 || event === 6 || event === 9 ? (dark ? "bg-creme/40" : "bg-tinta/35")
+                      : event >= 1 ? (dark ? "bg-creme/80" : "bg-lago")
+                      : dark ? "bg-creme/15" : "bg-tinta/10"
+                      : value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10";
+                    return <span key={index} title={inst.id === "timbau" && isDouble ? "Duplo · 2 toques em 1 tempo" : inst.id === "timbau" && isTriplet ? "Tercina · 3 toques em 2 tempos" : undefined} className={`h-2.5 rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${isTriplet ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`} />;
+                  })}</div>
                 </div>
               ))}
               {config?.composition.notes.some(Boolean) && <p className="pt-1 text-xs font-semibold opacity-90"><MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Melodia: {config.composition.notes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.notes.filter(Boolean).length > 4 ? " …" : ""}</p>}

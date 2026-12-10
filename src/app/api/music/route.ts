@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicInstrumentSettings, musicSoundSamples } from "@/db/schema";
-import { INSTRUMENTS, EMPTY_COMPOSITION, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, type Voice, type SoundSlot } from "@/lib/music";
+import { INSTRUMENTS, EMPTY_COMPOSITION, createDefaultSoundSlot, legacyVoiceId, normalizeComposition, normalizeSoundSlots, resolveVoiceId, type Voice, type SoundSlot } from "@/lib/music";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { json, readBody } from "@/lib/api";
@@ -36,7 +36,9 @@ export async function GET() {
   const legacySamples: { voice: string; name: string }[] = [];
 
   for (const instrument of INSTRUMENTS) {
-    const row = overrides.get(instrument.id);
+    // Compat: configurações salvas antes do rename guardam o timbau como "timbal".
+    const legacyId = legacyVoiceId(instrument.id);
+    const row = overrides.get(instrument.id) ?? (legacyId ? overrides.get(legacyId) : undefined);
     let slots = normalizeSoundSlots(row?.soundSlots, instrument);
     // Keep older installations working: lift the previous instrument-wide pattern into slot 1.
     if (!row?.soundSlots && row?.pattern?.length === 16 && slots[0]) {
@@ -48,6 +50,16 @@ export async function GET() {
           if (velocity > 0) { guiraEvents[index * 3] = 1; guiraDurations[index * 3] = 0.25; } // seco fixo: 1 dos 16 passos
         });
         slots[0] = { ...slots[0], pattern: legacyPattern, guiraEvents, guiraDurations };
+      } else if (instrument.id === "timbau") {
+        // Padrão antigo (1 dos 16 passos) vira open simples; a
+        // migração dos 3 slots já aconteceu em normalizeSoundSlots,
+        // mas este levantamento só vê o padrão único da linha antiga.
+        const timbauEvents = Array(48).fill(0);
+        const timbauDurations = Array(48).fill(0);
+        legacyPattern.forEach((velocity, index) => {
+          if (velocity > 0) { timbauEvents[index * 3] = 1; timbauDurations[index * 3] = 0.25; } // open simples
+        });
+        slots[0] = { ...slots[0], pattern: legacyPattern, timbauEvents, timbauDurations };
       } else { slots[0] = { ...slots[0], pattern: legacyPattern }; }
     }
     if (!row?.soundSlots && row?.sampleMime && slots[0]) slots[0] = { ...slots[0], source: "sample" };
@@ -71,7 +83,7 @@ export async function PATCH(req: Request) {
   if (!isMusicAdmin(user)) return json({ error: "Apenas administradores autorizados podem editar o estúdio." }, user ? 403 : 401);
 
   const body = await readBody(req);
-  const voice = typeof body.voice === "string" ? body.voice as Voice : null;
+  const voice = typeof body.voice === "string" ? resolveVoiceId(body.voice) : null;
   if (!voice || !VOICES.has(voice)) return json({ error: "Instrumento não encontrado." }, 400);
   const instrument = INSTRUMENTS.find((item) => item.id === voice)!;
 

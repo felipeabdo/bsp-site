@@ -235,7 +235,7 @@ export async function POST() {
     importedCount,
     importedVoices: Array.from(importsByVoice.entries()).map(([voice, count]) => ({ voice, count })),
     missingVoices: CC0_SAMPLE_MISSING_VOICES,
-    note: "Importação aditiva só dos melódicos: nenhum sample existente foi apagado e a percussão (incl. Guira) não foi tocada. Baixo, guitarra e metais entram com gravações reais CC0 (pitch conferido). Timbal e voz permanecem em síntese (sem gravação CC0 compatível; voz é só ao vivo).",
+    note: "Importação aditiva só dos melódicos: nenhum sample existente foi apagado e a percussão (incl. Guira) não foi tocada. Baixo, guitarra e metais entram com gravações reais CC0 (pitch conferido). Timbau e voz permanecem em síntese (sem gravação CC0 compatível; voz é só ao vivo).",
     sources: importedSources,
     failures,
   }, importedCount ? 200 : 502);

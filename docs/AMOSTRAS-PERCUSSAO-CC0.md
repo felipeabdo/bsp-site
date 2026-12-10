@@ -40,9 +40,9 @@ A biblioteca usa os arquivos públicos de áudio do Freesound. A maior parte dos
 - Durante o arrasto, novos ataques do mesmo slot são ignorados até o gesto terminar. A gravação é repetida suavemente quando a duração selecionada ultrapassa os 15 segundos disponíveis.
 - O vídeo de referência enviado mostra uma güira metálica LP Merengue LP305; foi usado como referência gestual para a raspagem contínua, enquanto o timbre incorporado é a gravação identificada como reco-reco na página de origem.
 
-## Por que o timbal baiano não foi substituído
+## Por que o timbau baiano não foi substituído
 
-A busca encontrou timbales cubanos (um instrumento diferente), arquivos de bateria eletrônica e material sem licença adequada para redistribuição como som isolado em um sampler. O slot do timbal continua com o sintetizador original até surgir uma gravação real do timbal baiano com licença explícita compatível ou autorização do titular.
+A busca encontrou timbales cubanos (um instrumento diferente), arquivos de bateria eletrônica e material sem licença adequada para redistribuição como som isolado em um sampler. O slot do timbau continua com o sintetizador original até surgir uma gravação real do timbau baiano com licença explícita compatível ou autorização do titular.
 
 ## Segurança e comportamento da importação
 

@@ -5,8 +5,22 @@ import { MusicNoteIcon, PlayIcon, StopIcon } from "@/components/BspIcons";
 import {
   createDefaultSoundSlot,
   INSTRUMENTS,
+  instrumentForVoice,
+  isTimbauDoubleEvent,
+  isTimbauTripletEvent,
   normalizeComposition,
   normalizeSoundSlots,
+  timbauCellEvent,
+  timbauEventLabel,
+  TIMBAU_EVENT_DOUBLE_GHOST,
+  TIMBAU_EVENT_DOUBLE_OPEN,
+  TIMBAU_EVENT_DOUBLE_SLAP,
+  TIMBAU_EVENT_GHOST,
+  TIMBAU_EVENT_OPEN,
+  TIMBAU_EVENT_SLAP,
+  TIMBAU_EVENT_TRIPLET_GHOST,
+  TIMBAU_EVENT_TRIPLET_OPEN,
+  TIMBAU_EVENT_TRIPLET_SLAP,
   type InstrumentComposition,
   type SoundSlot,
   type Voice,
@@ -36,7 +50,7 @@ function normalizePattern(value: unknown, fallback: number[] = Array(16).fill(0)
 }
 
 function getAssignmentSlots(assignment: PrivateAssignment): SoundSlot[] {
-  const instrument = INSTRUMENTS.find((item) => item.id === assignment.instrument);
+  const instrument = instrumentForVoice(assignment.instrument);
   if (!instrument || instrument.id === "voz") return [];
   if (Array.isArray(assignment.soundSlots) && assignment.soundSlots.length) {
     const normalized = normalizeSoundSlots(assignment.soundSlots, instrument);
@@ -138,6 +152,22 @@ export default function PrivateAssignments() {
     })}</div></div>;
   }
 
+  function renderTimbauPattern(slot: SoundSlot, isPlaying: boolean) {
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · open, slap e fantasma · simples ocupam 1 tempo · tercina ocupa 2 tempos (3 ataques) · duplo ocupa 1 tempo (2 ataques)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+      const event = timbauCellEvent(slot, index);
+      const prevEvent = index > 0 ? timbauCellEvent(slot, index - 1) : 0;
+      const isContinuation = isTimbauTripletEvent(prevEvent);
+      const isTriplet = isTimbauTripletEvent(event);
+      const isDouble = isTimbauDoubleEvent(event);
+      const isSlap = event === TIMBAU_EVENT_SLAP || event === TIMBAU_EVENT_TRIPLET_SLAP || event === TIMBAU_EVENT_DOUBLE_SLAP;
+      const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
+      const active = isPlaying && step === index;
+      const color = isSlap ? "bg-sol text-creme" : isGhost ? "bg-lago/35 text-tinta" : event > 0 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25";
+      const title = isContinuation ? "Continuação da tercina, sem som próprio" : event <= 0 ? "Silêncio" : isTriplet ? `${timbauEventLabel(event)} · 3 ataques em 2 tempos` : isDouble ? `${timbauEventLabel(event)} · 2 ataques em 1 tempo` : `${timbauEventLabel(event)} · 1 tempo`;
+      return <div key={index} title={title} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${isTriplet ? "ring-2 ring-sol" : ""} ${isContinuation ? "bg-sol text-creme opacity-60" : color}`}><span>{STEP_NAMES[index]}</span>{isDouble ? <span className="text-[9px] leading-none">×2</span> : null}</div>;
+    })}</div></div>;
+  }
+
   return <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8">
     <div><span className="chip bg-sol-100 text-sol-700">Área do integrante</span><h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">Meus estudos e arranjos</h2><p className="mt-2 max-w-2xl text-sm text-tinta/70">Aqui aparecem somente as batidas e orientações que o administrador enviou para o seu ID. Esse material não é exibido no simulador público.</p></div>
     <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-areia/70 p-3"><label className="text-xs font-bold text-tinta/70">Fonte de áudio<select aria-label="Fonte de áudio dos estudos" className="ml-2 rounded-full border border-tinta/10 bg-white px-3 py-2 text-xs font-bold text-tinta" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real" | "experimental")}><option value="real">Gravações reais</option><option value="synth">Síntese eletrônica</option><option value="experimental">Sons experimentais</option></select></label><span className="text-[11px] text-tinta/55">No modo real, slots sem gravação disponível usam o timbre sintético como alternativa.</span>{sourceMode === "experimental" && <span className="text-[11px] font-bold text-sol-700">Som experimental — provisório.</span>}</div>
@@ -151,9 +181,9 @@ export default function PrivateAssignments() {
           const slots = getAssignmentSlots(assignment);
           const composition = normalizeComposition(assignment.composition);
           return <article key={assignment.id} className="rounded-3xl bg-areia/70 p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{INSTRUMENTS.find((instrument) => instrument.id === assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Ouvir estudo</>)}</button></div>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{instrumentForVoice(assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Ouvir estudo</>)}</button></div>
             {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
-            {assignment.instrument === "guira" && slots[0] ? renderGuiraPattern(slots[0], playing === assignment.id) : slots.length ? <div className="mt-4 space-y-4">{slots.map((slot) => <div key={slot.id} className="rounded-2xl border border-lago/10 bg-white/80 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-lago">{slot.name}</p><span className="text-[10px] font-semibold uppercase tracking-wide text-tinta/45">{slot.source === "sample" ? "Gravação real associada" : "Timbre sintético"}</span></div>{renderPattern(slot.pattern, slot.scrapeSteps, playing === assignment.id)}</div>)}</div> : renderPattern(assignment.pattern, undefined, playing === assignment.id)}
+            {assignment.instrument === "guira" && slots[0] ? renderGuiraPattern(slots[0], playing === assignment.id) : assignment.instrument === "timbau" && slots[0] ? renderTimbauPattern(slots[0], playing === assignment.id) : slots.length ? <div className="mt-4 space-y-4">{slots.map((slot) => <div key={slot.id} className="rounded-2xl border border-lago/10 bg-white/80 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-lago">{slot.name}</p><span className="text-[10px] font-semibold uppercase tracking-wide text-tinta/45">{slot.source === "sample" ? "Gravação real associada" : "Timbre sintético"}</span></div>{renderPattern(slot.pattern, slot.scrapeSteps, playing === assignment.id)}</div>)}</div> : renderPattern(assignment.pattern, undefined, playing === assignment.id)}
             {composition.notes.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
             {composition.bassNotes.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
             {composition.chords.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}

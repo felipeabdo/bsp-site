@@ -42,7 +42,7 @@ export const INSTRUMENT_OPTIONS = [
   "Dobra",
   "Martelo",
   "Repinique",
-  "Timbal",
+  "Timbau",
   "Caixa",
   "Guira",
   "Percussão geral",

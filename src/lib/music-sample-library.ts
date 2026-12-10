@@ -343,7 +343,7 @@ export type MelodicCc0Candidate = {
 export const MELODIC_CC0_CANDIDATES: MelodicCc0Candidate[] = [];
 
 /**
- * Vozes sem sample CC0 importável nesta biblioteca: timbal (sem gravação
+ * Vozes sem sample CC0 importável nesta biblioteca: timbau (sem gravação
  * compatível) e voz (sem sample real; continua síntese/só ao vivo).
  */
-export const CC0_SAMPLE_MISSING_VOICES: Voice[] = ["guira", "timbal", "voz"];
+export const CC0_SAMPLE_MISSING_VOICES: Voice[] = ["guira", "timbau", "voz"];

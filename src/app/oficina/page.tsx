@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 const INSTRUMENTS = [
   { name: "Surdo", phrase: "O coração grave que faz o peito vibrar.", detail: "Aprenda a marcar o pulso e construir o chão da bateria.", tone: "bg-sol text-creme" },
   { name: "Repinique", phrase: "O chamado e o brilho das viradas.", detail: "Descubra os sinais, as respostas e os desenhos que conduzem a roda.", tone: "bg-lago text-creme" },
-  { name: "Timbal", phrase: "A agilidade e o swing das mãos.", detail: "Trabalhe coordenação, acentos e a conversa rítmica das mãos.", tone: "bg-areia text-tinta" },
+  { name: "Timbau", phrase: "A agilidade e o swing das mãos.", detail: "Trabalhe coordenação, acentos e a conversa rítmica das mãos.", tone: "bg-areia text-tinta" },
   { name: "Caixa", phrase: "A cadência e a pressão constante.", detail: "Construa precisão, resistência e a pulsação que costura os naipes.", tone: "bg-tinta text-creme" },
 ];
 

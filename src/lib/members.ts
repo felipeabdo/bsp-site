@@ -128,7 +128,7 @@ async function seed() {
           lastName: "Exemplo",
           stageName: "Lu (exemplo)",
           category: "ex",
-          instrument: "Timbal",
+          instrument: "Timbau",
           leftYear: 2020,
           silhouette: "m",
           bio: "Perfil de exemplo de alguém que já passou pelo bloco. Ex-integrantes também têm carteirinha e história contada na página.",
