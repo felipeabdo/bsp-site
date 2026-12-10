@@ -731,18 +731,14 @@ function triggerSynthVoice(
 }
 
 /** Toca um evento do Timbau (grade única) no instante `when`.
- *  Regra da "sobrinha" (dez/2026): open e slap simples tocam o buffer
- *  inteiro, sem corte seco na fronteira do passo — a cauda faz a emenda
- *  com o próximo som. A nota fantasma é a única seca: simples e tercina
- *  cortadas após 1 tick, sem sobrinha (nem o último hit da tercina).
- *  Na tercina de open/slap, os 2 primeiros hits são cortados após
- *  1 tick e só o último ganha a sobra (2 ticks), como a tercina da
- *  Guira. O duplo toca 2 ataques dentro de UM só passo (em `when` e
- *  em `when + 1,5 tick`): o primeiro é cortado após 1 tick e o segundo
- *  ganha a sobrinha (2 ticks) no open/slap — na fantasma os dois são
- *  secos (1 tick cada). `tickSeconds` = duração de 1 tick (1/3 de
- *  passo). Sem sample (modo sintético), cai para a síntese do slot,
- *  como antes. */
+ *  Regra da "sobrinha" (dez/2026): open e slap tocam o buffer inteiro,
+ *  sem corte — simples, os 3 hits da tercina e os 2 do duplo, deixando
+ *  soar até o final mesmo com as caudas sobrepostas. A nota fantasma
+ *  é a única seca: simples, tercina e duplo cortados após 1 tick,
+ *  sem sobrinha. O duplo toca 2 ataques dentro de UM só passo (em
+ *  `when` e em `when + 1,5 tick`). `tickSeconds` = duração de 1 tick
+ *  (1/3 de passo). Sem sample (modo sintético), cai para a síntese
+ *  do slot, como antes. */
 function triggerTimbauEvent(
   ctx: AudioContext,
   when: number,
@@ -766,10 +762,10 @@ function triggerTimbauEvent(
   };
   if (isTimbauDoubleEvent(event)) {
     // Duplo: 2 ataques num só passo (o passo seguinte fica livre).
-    // O primeiro é cortado após 1 tick, antes do segundo; o segundo
-    // ganha a sobrinha (2 ticks) no open/slap e fica seco na fantasma.
-    playHit(when, tickSeconds, 1);
-    playHit(when + tickSeconds * 1.5, isGhost ? tickSeconds : tickSeconds * 2, 1);
+    // Open/slap: os 2 toques soam inteiros (buffer inteiro, sem corte);
+    // fantasma: os 2 cortados após 1 tick (som seco por natureza).
+    playHit(when, isGhost ? tickSeconds : undefined, 1);
+    playHit(when + tickSeconds * 1.5, isGhost ? tickSeconds : undefined, 1);
     return;
   }
   if (!isTimbauTripletEvent(event)) {
@@ -779,7 +775,7 @@ function triggerTimbauEvent(
     return;
   }
   for (let hit = 0; hit < 3; hit++) {
-    const duration = isGhost ? tickSeconds : hit === 2 ? tickSeconds * 2 : tickSeconds;
+    const duration = isGhost ? tickSeconds : undefined;
     playHit(when + hit * 2 * tickSeconds, duration, 1);
   }
 }

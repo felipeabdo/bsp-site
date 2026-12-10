@@ -490,9 +490,9 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               }
             }
           } else if (voice === "timbau") {
-            // Grade única: 6 toques no slot mestre (open/slap/fantasma
-            // simples + tercinas dos 3). Os slots sound-2/sound-3 são
-            // só fontes dos samples e não tocam por conta própria.
+            // Grade única: 9 toques no slot mestre (open/slap/fantasma
+            // simples + tercinas + duplos dos 3). Os slots sound-2/sound-3
+            // são só fontes dos samples e não tocam por conta própria.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
             const event = master?.timbauEvents?.[currentStep * 3] ?? 0;
             if (master && event > 0) {
@@ -503,22 +503,22 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
               const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
               if (isTimbauDoubleEvent(event)) {
-                // Duplo: 2 ataques num só passo. O primeiro é cortado
-                // após 1 tick, antes do segundo; o segundo ganha a
-                // sobrinha (2 ticks) no open/slap e fica seco na fantasma.
+                // Duplo: 2 ataques num só passo. Open/slap: os 2 toques
+                // soam inteiros (buffer inteiro, sem corte); fantasma:
+                // os 2 cortados após 1 tick (som seco por natureza).
                 if (sample) {
-                  playSample(current, output, sample, at, 1, slot, tickSeconds, bundledSampleOnsetSeconds(voice, slotId));
-                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, isGhost ? tickSeconds : tickSeconds * 2, bundledSampleOnsetSeconds(voice, slotId));
+                  playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
+                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
                 } else {
                   playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
                   playSynthSlot(current, output, noiseSource, voice, slot, at + stepSeconds / 2, 1, currentStep);
                 }
               } else if (isTimbauTripletEvent(event)) {
-                // Tercina: 3 ataques em 2 passos. Open/slap: os 2
-                // primeiros cortados após 1 tick, o último com a sobra
-                // (2 ticks). Fantasma: os 3 cortados após 1 tick.
+                // Tercina: 3 ataques em 2 passos. Open/slap: os 3 toques
+                // soam inteiros (buffer inteiro, sem corte). Fantasma:
+                // os 3 cortados após 1 tick (som seco por natureza).
                 for (let hit = 0; hit < 3; hit++) {
-                  const duration = isGhost ? tickSeconds : hit === 2 ? tickSeconds * 2 : tickSeconds;
+                  const duration = isGhost ? tickSeconds : undefined;
                   const hitAt = at + hit * 2 * tickSeconds;
                   if (sample) playSample(current, output, sample, hitAt, 1, slot, duration, bundledSampleOnsetSeconds(voice, slotId));
                   else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
