@@ -6,7 +6,7 @@ import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from
 import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, TIMBAU_EVENT_DOUBLE_GHOST, TIMBAU_EVENT_GHOST, TIMBAU_EVENT_TRIPLET_GHOST, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
-import { pickRealNote } from "@/lib/music-preview";
+import { chokeTimbauTails, pickRealNote, trackTimbauSource, type TimbauRinging } from "@/lib/music-preview";
 
 type Ctx = AudioContext;
 type InstrumentConfig = { soundSlots: SoundSlot[]; composition: InstrumentComposition };
@@ -114,9 +114,10 @@ function playMelodicSample(
   source.stop(at + duration);
 }
 
-function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, slot: SoundSlot, at: number, velocity: number, step: number) {
+function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, slot: SoundSlot, at: number, velocity: number, step: number): AudioScheduledSourceNode[] {
   const { pitch, decay, filterHz, noise: noisePercent } = slot.synth;
   const power = velocity === 2 ? 1 : 0.62;
+  const nodes: AudioScheduledSourceNode[] = [];
   const hit = (frequency: number, level: number, seconds: number, type: OscillatorType = "sine", end?: number, cutoff = filterHz) => {
     const oscillator = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
@@ -124,12 +125,14 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     oscillator.type = type; oscillator.frequency.setValueAtTime(Math.max(22, frequency), at);
     if (end && end !== frequency) oscillator.frequency.exponentialRampToValueAtTime(Math.max(22, end), at + Math.min(seconds * 0.72, 0.28));
     oscillator.connect(filter); filter.connect(env(ctx, at, level * power, seconds, out));
+    nodes.push(oscillator);
     oscillator.start(at); oscillator.stop(at + seconds + 0.03);
   };
   const noiseHit = (level: number, seconds: number, filterType: BiquadFilterType, cutoff: number, when = at) => {
     const source = ctx.createBufferSource(); const filter = ctx.createBiquadFilter();
     filter.type = filterType; filter.frequency.setValueAtTime(cutoff, when); filter.Q.value = filterType === "bandpass" ? 1.2 : 0.7;
     source.buffer = nb; source.connect(filter); filter.connect(env(ctx, when, level * power, seconds, out));
+    nodes.push(source);
     source.start(when); source.stop(when + seconds + 0.02);
   };
 
@@ -138,34 +141,34 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     hit(pitch, 0.42, decay, "sine", pitch * fall, Math.min(filterHz, 1400));
     hit(pitch * 1.48, 0.06, Math.min(decay * 0.48, 0.18), "triangle", pitch * 1.05, 2400);
     noiseHit(voice === "martelo" ? 0.11 : 0.035, 0.026, "bandpass", 1700);
-    return;
+    return nodes;
   }
   if (voice === "repinique" || voice === "timbau") {
     hit(pitch, 0.35, decay, "triangle", pitch * (voice === "repinique" ? 0.82 : 0.7), filterHz);
     hit(pitch * 2.72, 0.085, decay * 0.42, "sine", undefined, filterHz);
     noiseHit(0.06 + noisePercent / 100 * 0.18, 0.034, "highpass", Math.max(1100, filterHz * 0.45));
-    return;
+    return nodes;
   }
   if (voice === "caixa") {
     hit(pitch, 0.055, Math.min(decay, 0.12), "triangle", pitch * 0.8, 1200);
     noiseHit(0.26, Math.min(0.15, decay * 1.1), "highpass", 1600);
-    return;
+    return nodes;
   }
   if (voice === "guira") {
     noiseHit(0.28, Math.min(0.14, decay * 1.4), "bandpass", Math.min(9000, Math.max(2200, filterHz * 0.72)));
     noiseHit(0.13, Math.min(0.1, decay), "highpass", 4200, at + 0.024);
-    return;
+    return nodes;
   }
   if (voice === "agogo") {
     const bell = pitch * (step % 8 === 0 || step % 8 === 4 ? 1.5 : 1);
     [1, 2.76, 5.4].forEach((ratio, index) => hit(bell * ratio, [0.27, 0.1, 0.035][index], decay * [1, 0.64, 0.42][index], "sine", undefined, filterHz));
-    return;
+    return nodes;
   }
   // String family: a Karplus-Strong style pluck gives a decaying string body.
   const base = voice === "baixo" ? pitch * 0.5 : pitch;
   if (voice === "baixo" || voice === "guitarra") {
     playPluckedString(ctx, out, base, at, decay, power, voice === "baixo" ? 0.38 : 0.66);
-    return;
+    return nodes;
   }
   hit(base, 0.32, decay, "triangle", base * 0.995, filterHz);
   hit(base * 2.01, 0.11, decay * 0.45, "sine", undefined, filterHz);
@@ -174,8 +177,9 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     hit(base * 1.006, 0.06, decay * 0.82, "sawtooth", undefined, Math.min(filterHz, 4200));
     noiseHit(0.025, 0.025, "bandpass", 1800);
   }
+  return nodes;
 }
-function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, velocity: number, slot: SoundSlot, maxDurationSeconds?: number, sampleOffsetSeconds = 0) {
+function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, velocity: number, slot: SoundSlot, maxDurationSeconds?: number, sampleOffsetSeconds = 0): AudioBufferSourceNode {
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.setValueAtTime(Math.pow(2, slot.samplePlayback.pitchSemitones / 12), at);
@@ -192,6 +196,7 @@ function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, v
   source.start(at, Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001)));
   const stopAfter = maxDurationSeconds && maxDurationSeconds > 0 ? maxDurationSeconds : slot.samplePlayback.durationSeconds;
   if (stopAfter > 0) source.stop(at + stopAfter);
+  return source;
 }
 
 function playPluckedString(ctx: Ctx, out: AudioNode, frequency: number, at: number, duration: number, velocity = 1, brightness = 0.62) {
@@ -328,6 +333,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
   const nextTime = useRef(0);
   const stepRef = useRef(0);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timbauRingingRef = useRef<TimbauRinging>(new Map());
   const startGenerationRef = useRef(0);
 
   useEffect(() => { bpmRef.current = bpm; }, [bpm]);
@@ -511,16 +517,29 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const tickSeconds = stepSeconds / 3;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
               const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
+              const onsetSeconds = bundledSampleOnsetSeconds(voice, slotId);
+              // Choke: a fantasma corta qualquer cauda do Timbau que
+              // ainda esteja soando quando ela entra.
+              if (isGhost) chokeTimbauTails(timbauRingingRef.current, at);
+              const trackTimbauHit = (nodes: AudioScheduledSourceNode | AudioScheduledSourceNode[] | void, hitAt: number, durationSeconds: number | undefined) => {
+                const list = Array.isArray(nodes) ? nodes : nodes ? [nodes] : [];
+                for (const node of list) {
+                  const endAt = durationSeconds !== undefined
+                    ? hitAt + durationSeconds
+                    : sample ? hitAt + Math.max(0, sample.duration - onsetSeconds) : hitAt + slot.synth.decay;
+                  trackTimbauSource(timbauRingingRef.current, node, hitAt, endAt);
+                }
+              };
               if (isTimbauDoubleEvent(event)) {
                 // Duplo: 2 ataques num só passo. Open/slap: os 2 toques
                 // soam inteiros (buffer inteiro, sem corte); fantasma:
                 // os 2 cortados após 1 tick (som seco por natureza).
                 if (sample) {
-                  playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
-                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
+                  trackTimbauHit(playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, onsetSeconds), at, isGhost ? tickSeconds : undefined);
+                  trackTimbauHit(playSample(current, output, sample, at + stepSeconds / 2, 1, slot, isGhost ? tickSeconds : undefined, onsetSeconds), at + stepSeconds / 2, isGhost ? tickSeconds : undefined);
                 } else {
-                  playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
-                  playSynthSlot(current, output, noiseSource, voice, slot, at + stepSeconds / 2, 1, currentStep);
+                  trackTimbauHit(playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep), at, undefined);
+                  trackTimbauHit(playSynthSlot(current, output, noiseSource, voice, slot, at + stepSeconds / 2, 1, currentStep), at + stepSeconds / 2, undefined);
                 }
               } else if (isTimbauTripletEvent(event)) {
                 // Tercina: 3 ataques em 2 passos. Open/slap: os 3 toques
@@ -529,15 +548,15 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 for (let hit = 0; hit < 3; hit++) {
                   const duration = isGhost ? tickSeconds : undefined;
                   const hitAt = at + hit * 2 * tickSeconds;
-                  if (sample) playSample(current, output, sample, hitAt, 1, slot, duration, bundledSampleOnsetSeconds(voice, slotId));
-                  else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
+                  if (sample) trackTimbauHit(playSample(current, output, sample, hitAt, 1, slot, duration, onsetSeconds), hitAt, duration);
+                  else trackTimbauHit(playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep), hitAt, undefined);
                 }
               } else if (sample) {
                 // Simples: open/slap com a cauda inteira (sobrinha);
                 // fantasma cortada após 1 tick (som seco por natureza).
-                playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
+                trackTimbauHit(playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, onsetSeconds), at, isGhost ? tickSeconds : undefined);
               } else {
-                playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
+                trackTimbauHit(playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep), at, undefined);
               }
             }
           } else for (const sound of config.soundSlots) {
