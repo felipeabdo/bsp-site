@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbalTripletCell, isTimbalTripletSlot, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -493,6 +493,20 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             const velocity = sound.pattern[currentStep] ?? 0;
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
+            if (isTimbalTripletSlot(voice, sound.id) && isTimbalTripletCell(sound, currentStep)) {
+              // Tercina do timbal: 3 toques no espaço de 2 passos, um a
+              // cada 2/3 de passo. Cada hit é cortado após 1/3 de passo
+              // (1 tick); só o último ganha a sobra (2/3 de passo), como
+              // a tercina da Guira.
+              const stepSeconds = 60 / bpmRef.current / 4;
+              for (let hit = 0; hit < 3; hit++) {
+                const duration = hit === 2 ? stepSeconds * 2 / 3 : stepSeconds / 3;
+                const hitAt = at + hit * stepSeconds * 2 / 3;
+                if (sample) playSample(current, output, sample, hitAt, 1, sound, duration, bundledSampleOnsetSeconds(voice, sound.id));
+                else playSynthSlot(current, output, noiseSource, voice, sound, hitAt, 1, currentStep);
+              }
+              continue;
+            }
             if (sample) playSample(current, output, sample, at, velocity, sound, undefined, bundledSampleOnsetSeconds(voice, sound.id));
             else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
           }

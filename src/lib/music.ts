@@ -306,6 +306,8 @@ export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
 // guardavam a textura antiga do kit CC0, e era ela que soava.
 // A Guira veio primeiro (wavs aprovados do Felipe); os surdos 1 e 2
 // são as gravações reais dele (grave ~86 Hz, agudo ~106 Hz).
+// O timbal tem 3 sons reais do vídeo do Daniel Penido (dez/2026):
+// open (grave), slap (agudo) e nota fantasma (fraca).
 export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { file: string; onsetSeconds: number; name?: string }>>> = {
   guira: {
     "sound-1": { file: "/audio/guira/1%20tempo%20curto%20seco.wav", onsetSeconds: 0.057, name: "Seco · 1 tempo" },
@@ -316,6 +318,11 @@ export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { 
   },
   surdo2: {
     "sound-1": { file: "/audio/surdo/surdo-2-agudo.mp3", onsetSeconds: 0.023, name: "Surdo 2 · agudo" },
+  },
+  timbal: {
+    "sound-1": { file: "/audio/timbau/timbau-open.mp3", onsetSeconds: 0.005, name: "Open · grave" },
+    "sound-2": { file: "/audio/timbau/timbau-slap.mp3", onsetSeconds: 0.005, name: "Slap · agudo" },
+    "sound-3": { file: "/audio/timbau/timbau-fantasma.mp3", onsetSeconds: 0.005, name: "Nota fantasma · fraca" },
   },
 };
 
@@ -329,6 +336,8 @@ export function bundledSampleUrl(voice: Voice, slotId: string): string | null {
 // trecho inicial, o ataque cai atrasado no passo (o seco da Guira
 // soava ~55 ms atrasado e o arrasto seguinte parecia adiantado).
 // A reprodução pula esse trecho para o ataque cair no passo.
+// e os 3 sons do timbal têm ~5 ms (o corte já começa 5 ms antes do
+// transiente, com fade-in de 5 ms).
 export function bundledSampleOnsetSeconds(voice: Voice, slotId: string): number {
   return BUNDLED_PERCUSSION_SAMPLES[voice]?.[slotId]?.onsetSeconds ?? 0;
 }
@@ -482,6 +491,22 @@ export function createDefaultSoundSlot(instrument: Instrument, index = 0): Sound
   };
 }
 
+// Tercina do timbal (open/slap): 3 toques no espaço de 2 passos,
+// marcada por scrapeSteps = 3 na célula — o mesmo marcador da
+// tercina da Guira. A nota fantasma não tem tercina. O passo
+// seguinte é continuação (sem som próprio, sem começar outro toque)
+// e no passo 16 só cabe o toque simples.
+export const TIMBAL_TRIPLET_SCRAPE_STEPS = 3;
+export function isTimbalTripletSlot(voice: Voice, slotId: string): boolean {
+  return voice === "timbal" && (slotId === "sound-1" || slotId === "sound-2");
+}
+export function isTimbalTripletCell(slot: SoundSlot, index: number): boolean {
+  return (slot.scrapeSteps?.[index] ?? 0) === TIMBAL_TRIPLET_SCRAPE_STEPS && index < 15 && (slot.pattern[index] ?? 0) > 0;
+}
+export function isTimbalTripletContinuation(slot: SoundSlot, index: number): boolean {
+  return index > 0 && (slot.scrapeSteps?.[index - 1] ?? 0) === TIMBAL_TRIPLET_SCRAPE_STEPS && (slot.pattern[index - 1] ?? 0) > 0;
+}
+
 export function normalizeComposition(value: unknown): InstrumentComposition {
   const data = value && typeof value === "object" ? value as Partial<InstrumentComposition> : {};
   const strings = (input: unknown, fallback: string[], maxLength = 12) => Array.isArray(input)
@@ -604,6 +629,17 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
         samplePlayback: { ...slot.samplePlayback, durationSeconds: 0 },
       };
     };
+    if (instrument.id === "timbal") {
+      // O timbal tem 3 sons reais (open, slap, nota fantasma), cada
+      // um com seu próprio padrão de 16 passos; a grade mostra o som
+      // escolhido no seletor "Tipo de som" e a reprodução mistura os 3.
+      // O padrão antigo (1 slot) vira o open; slap e fantasma começam vazios.
+      const open = normalized.find((slot) => slot.id === "sound-1") ?? createDefaultSoundSlot(instrument, 0);
+      const slap = normalized.find((slot) => slot.id === "sound-2") ?? createDefaultSoundSlot(instrument, 1);
+      const ghost = normalized.find((slot) => slot.id === "sound-3") ?? createDefaultSoundSlot(instrument, 2);
+      const extras = normalized.filter((slot) => slot.id !== "sound-1" && slot.id !== "sound-2" && slot.id !== "sound-3");
+      return [open, slap, ghost, ...extras].map(forceBundled).slice(0, 10);
+    }
     if (!Array.isArray(value) && instrument.id !== "voz") return [forceBundled(createDefaultSoundSlot(instrument))];
     return normalized.map(forceBundled);
   }

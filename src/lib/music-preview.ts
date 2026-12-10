@@ -9,9 +9,12 @@ import {
   type SoundSlot,
   type Voice,
   createDefaultSoundSlot,
+  isTimbalTripletCell,
+  isTimbalTripletSlot,
   beatStartsFor,
   stepsPerBarFor,
   normalizeComposition,
+  PERCUSSION_VOICES,
   bundledSampleOnsetSeconds,
   bundledSampleUrl,
   type SongArrangement,
@@ -811,6 +814,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
         const isGuira = options.voice === "guira";
         const isScrape = isGuira && (slot.scrapeSteps?.[step] ?? 0) > 0 && step < 15;
+        const isTimbalTriplet = isTimbalTripletSlot(options.voice, slot.id) && isTimbalTripletCell(slot, step);
         const activeKey = isGuira ? "guira" : slot.id;
         const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
         if (when + 1e-9 < activeUntil || velocity <= 0) return;
@@ -819,12 +823,31 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
+        if (isTimbalTriplet) {
+          // Tercina do timbal: 3 toques no espaço de 2 passos, ataques
+          // a cada 2 ticks (ticks 0, 2 e 4), como a tercina da Guira.
+          // Cada hit é cortado após 1 tick; só o último ganha a sobra
+          // do trecho (2 ticks), com a cauda decaindo até o próximo
+          // passo, sem invadir o passo seguinte.
+          const hitSeconds = beatSeconds / 12;
+          for (let hit = 0; hit < 3; hit++) {
+            const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
+            const at = when + hit * 2 * hitSeconds;
+            if (sample) triggerSampleVoice(ctx, at, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination);
+            else triggerSynthVoice(ctx, at, slot.synth, 1, undefined, undefined, duration, activeSources, false, trackDestination);
+          }
+          return;
+        }
         if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination);
         else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
       });
     }
 
-    if (!advancedGuira || step % 3 === 0) {
+    // A pauta de percussão é notação — o som é a grade. As notas
+    // escritas na pauta não tocam para vozes de percussão, senão a
+    // síntese (sine + ruído na frequência da nota) dobraria o sample
+    // real da grade.
+    if ((!advancedGuira || step % 3 === 0) && !PERCUSSION_VOICES.has(options.voice)) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
     // sem slot compatível, cada nota cai para a síntese atual.
@@ -1098,12 +1121,25 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
           const isGuira = voice === "guira";
           const isScrape = isGuira && (slot.scrapeSteps?.[trackStep] ?? 0) > 0 && trackStep < 15;
+          const isTimbalTriplet = isTimbalTripletSlot(voice, slot.id) && isTimbalTripletCell(slot, trackStep);
           const scrapeKey = `${voice}:${isScrape ? "sound-2" : slot.id}`;
           const activeUntil = isGuira ? activeUntilBySlot.get("guira") ?? -1 : -1;
           if (!velocity || when + 1e-9 < activeUntil) continue;
           const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
           if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
+          if (isTimbalTriplet) {
+            // Tercina do timbal: 3 toques no espaço de 2 passos
+            // (ticks 0, 2 e 4), como a tercina da Guira. Cada hit é
+            // cortado após 1 tick; só o último ganha a sobra (2 ticks).
+            for (let hit = 0; hit < 3; hit++) {
+              const duration = hit === 2 ? tickSeconds * 2 : tickSeconds;
+              const at = when + hit * 2 * tickSeconds;
+              if (sample) triggerSampleVoice(ctx, at, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+              else triggerSynthVoice(ctx, at, slot.synth, 1, undefined, undefined, duration, activeSources, false, trackDestination);
+            }
+            continue;
+          }
           if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination);
           else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
         }
@@ -1147,7 +1183,9 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         }
       };
       const note = composition.notes[trackStep]?.trim();
-      if (note) {
+      // Percussão: a pauta é notação, o som é a grade — a nota escrita
+      // não toca (senão a síntese dobraria o sample real da grade).
+      if (note && !PERCUSSION_VOICES.has(voice)) {
         const midi = noteToMidi(note);
         const previous = trackStep > 0 ? noteToMidi(composition.notes[trackStep - 1]?.trim() ?? "") : null;
         const tied = trackStep > 0 && composition.ties[trackStep - 1] && previous === midi;
@@ -1158,7 +1196,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         }
       }
       const bassNote = composition.bassNotes[trackStep]?.trim();
-      if (bassNote) {
+      if (bassNote && !PERCUSSION_VOICES.has(voice)) {
         const midi = noteToMidi(bassNote);
         const previous = trackStep > 0 ? noteToMidi(composition.bassNotes[trackStep - 1]?.trim() ?? "") : null;
         const tied = trackStep > 0 && composition.bassTies[trackStep - 1] && previous === midi;
@@ -1182,7 +1220,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const voicing = activeVoicings.get(chordKey) ?? [];
       const strumVelocity = composition.guitarBase[trackStep] ?? 0;
       const strumAccent = onBeatStart && strumVelocity === 1 ? 2 : strumVelocity;
-      if (strumVelocity > 0 && (chord || voicing.length)) {
+      if (strumVelocity > 0 && (chord || voicing.length) && !PERCUSSION_VOICES.has(voice)) {
         const chordMidis = voicingOrChordMidis(voicing, chord, 3);
         if (chordMidis) {
           const gainScale = 1 / Math.sqrt(chordMidis.length);

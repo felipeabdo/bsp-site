@@ -28,6 +28,11 @@ import {
   createDefaultSoundSlot,
   normalizeComposition,
   normalizeSongArrangement,
+  normalizeSoundSlots,
+  TIMBAL_TRIPLET_SCRAPE_STEPS,
+  isTimbalTripletCell,
+  isTimbalTripletContinuation,
+  isTimbalTripletSlot,
   PERCUSSION_VOICES,
   type InstrumentComposition,
   type SongArrangement,
@@ -155,7 +160,8 @@ function cloneTrack(track: SongTrack): SongTrack {
   };
 }
 function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
-  const soundSlots = instrument.soundSlots.length
+  const definition = INSTRUMENTS.find((item) => item.id === instrument.id)!;
+  const copiedSlots = instrument.soundSlots.length
     ? instrument.soundSlots.map((slot) => {
         const copied = { ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(16).fill(0))], guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined, guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined, synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } };
         // No estúdio de composição o Guira segue o painel de
@@ -163,7 +169,14 @@ function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
         // arranjo público traga arrastos longos do editor avançado.
         return instrument.id === "guira" ? syncGuiraSlot(copied) : copied;
       })
-    : instrument.id === "voz" ? [] : [createDefaultSoundSlot(INSTRUMENTS.find((item) => item.id === instrument.id)!)];
+    : instrument.id === "voz" ? [] : [createDefaultSoundSlot(definition)];
+  // O naipe novo já nasce normalizado: sem isso, vozes com sons reais
+  // embarcados (timbal: open/slap/fantasma; surdos: gravação real)
+  // chegavam com 1 slot "Base" sintético e os sons reais só apareciam
+  // depois de salvar e recarregar (a normalização só rodava no
+  // salvar/carregar). A Guira fica fora: a normalização genérica não
+  // preserva a tercina (evento 3), então ela mantém o syncGuiraSlot.
+  const soundSlots = instrument.id === "guira" ? copiedSlots : normalizeSoundSlots(copiedSlots, definition);
   return { soundSlots, composition: normalizeComposition(instrument.composition ?? EMPTY_COMPOSITION) };
 }
 function initialArrangement(): SongArrangement {
@@ -636,6 +649,47 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
             ...guiraEventsFromPattern(pattern, scrapeSteps),
             guiraSubdivision: "straight" as const,
           };
+        }),
+      }));
+      return;
+    }
+    if (isTimbalTripletSlot(selectedVoice, gridSlot.id)) {
+      // Tercina do timbal (open/slap): silêncio → toque → acento →
+      // tercina (3 toques em 2 tempos) → silêncio. A continuação de
+      // uma tercina não começa outro toque.
+      if (isTimbalTripletContinuation(gridSlot, index)) return;
+      const value = gridSlot.pattern[index] ?? 0;
+      const scrape = gridSlot.scrapeSteps?.[index] ?? 0;
+      let next = 0;
+      let nextScrape = 0;
+      if (value === 0) {
+        next = 1; // toque normal
+      } else if (scrape === TIMBAL_TRIPLET_SCRAPE_STEPS) {
+        next = 0; // tercina -> silêncio
+      } else if (value === 1) {
+        next = 2; // acento
+      } else if (index === 15) {
+        // A tercina ocupa 2 tempos e não cabe no passo 16: volta
+        // para silêncio e explica o motivo.
+        setMessage("A tercina do timbal ocupa 2 tempos e não cabe no passo 16. O toque voltou para silêncio — para uma tercina, comece no passo 15.");
+        setIsError(false);
+        next = 0;
+      } else {
+        next = 1; // tercina · 3 toques em 2 tempos
+        nextScrape = TIMBAL_TRIPLET_SCRAPE_STEPS;
+      }
+      const clearsNext = nextScrape > 0 && index < 15;
+      updateTrack((track) => ({
+        ...track,
+        soundSlots: track.soundSlots.map((slot) => {
+          if (slot.id !== gridSlot.id) return slot;
+          const pattern = slot.pattern.map((old, cell) => cell === index ? next : clearsNext && cell === index + 1 ? 0 : old);
+          const scrapeSteps = Array.from({ length: 16 }, (_, cell) => {
+            if (cell === index) return nextScrape;
+            if (clearsNext && cell === index + 1) return 0;
+            return slot.scrapeSteps?.[cell] ?? 0;
+          });
+          return { ...slot, pattern, scrapeSteps };
         }),
       }));
       return;
@@ -1305,8 +1359,8 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                 <div className="music-step-grid mt-2 w-full min-w-0" role="group" aria-label="Grade de 16 passos">{gridSlot.pattern.map((value, index) => {
                   const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index) : null;
                   const isDrag = kind === "drag";
-                  const isTriplet = kind === "triplet";
-                  const isContinuation = kind === "continuation";
+                  const isTriplet = kind === "triplet" || (isTimbalTripletSlot(selectedVoice, gridSlot.id) && isTimbalTripletCell(gridSlot, index));
+                  const isContinuation = kind === "continuation" || (isTimbalTripletSlot(selectedVoice, gridSlot.id) && isTimbalTripletContinuation(gridSlot, index));
                   const prevKind = selectedVoice === "guira" && index > 0 ? guiraCellKind(gridSlot, index - 1) : null;
                   const gesture = selectedVoice === "guira"
                     ? isDrag ? "arrastado · 2 tempos (ocupa este passo e o próximo)"
@@ -1314,6 +1368,8 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                     : isContinuation ? (prevKind === "triplet" ? "continuação da tercina — sem som próprio" : "continuação do arrasto — sem som próprio")
                     : kind === "dry" ? "seco · 1 tempo"
                     : "silêncio"
+                    : isTriplet ? "tercina · 3 toques em 2 tempos (ocupa este passo e o próximo)"
+                    : isContinuation ? "continuação da tercina — sem som próprio"
                     : value === 0 ? "silêncio" : (value === 2 ? "acento" : "toque normal");
                   const cellClass = selectedVoice === "guira"
                     ? isDrag ? `step-pad-accent ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
@@ -1321,6 +1377,8 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                     : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}`
                     : kind === "dry" ? "step-pad-on"
                     : "step-pad-off"
+                    : isTriplet ? `step-pad-on ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
+                    : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}`
                     : value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off";
                   const playing = previewing && previewStep === index && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId);
                   const isBeatStart = beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index);
@@ -1330,6 +1388,10 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                   <p className="text-xs font-extrabold text-lago">Guira · 3 toques</p>
                   <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 dos 16 tempos) → <strong>arrastado</strong> (2 dos 16 tempos) → <strong>tercina</strong> (3 secos em 2 tempos) → silêncio. O arrastado e a tercina ocupam o passo clicado e o próximo — o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque (no celular, o passo seguinte fica marcado como continuação quando ele continua na linha de baixo). No passo 16 só cabe o seco, porque não há um 17º passo.</p>
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Seco · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Arrastado · 2 tempos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 secos em 2 tempos</span></div>
+                </div> : isTimbalTripletSlot(selectedVoice, gridSlot.id) ? <div className="mt-4 rounded-xl bg-areia p-3">
+                  <p className="text-xs font-extrabold text-lago">Timbal · tercina</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>toque</strong> → <strong>acento</strong> → <strong>tercina</strong> (3 toques em 2 tempos) → silêncio. A tercina ocupa o passo clicado e o próximo — o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque. No passo 16 só cabe o toque simples, porque não há um 17º passo.</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Toque</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Acento</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 toques em 2 tempos</span></div>
                 </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento. O contorno marca o início de cada tempo da fórmula.</p>}
               </>}
             </> : <p className="rounded-xl bg-areia p-4 text-sm text-tinta/60">Este naipe não tem grade de percussão.</p>}

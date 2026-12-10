@@ -42,6 +42,13 @@ além de ±3 semitons a partir da gravação mais próxima.
   gravação real do Felipe (`public/audio/guira/`), aprovada de ouvido
   por ele.
 
+- Timbal (open, slap e nota fantasma): 3 sons recortados do vídeo do
+  Daniel Penido (@danielpenidooficial), embarcados em
+  `public/audio/timbau/` (`timbau-open.mp3`, `timbau-slap.mp3` e
+  `timbau-fantasma.mp3`). O slap é o som agudo da borda, o open é o
+  grave de pele vibrando e a nota fantasma é o toque fraco que dá o
+  swing da levada.
+
 Slap/pop de baixo e harmônicos ainda não têm gravação real licenciada
 confirmada neste pacote; por isso não são oferecidos como som real.
 
