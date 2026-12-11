@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MusicNoteIcon, PlayIcon, StopIcon } from "@/components/BspIcons";
 import {
+  beatStepsForLength,
   createDefaultSoundSlot,
-  INSTRUMENTS,
   instrumentForVoice,
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
@@ -39,10 +39,26 @@ type PrivateAssignment = {
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 
-function normalizePattern(value: unknown, fallback: number[] = Array(16).fill(0)) {
-  return Array.isArray(value)
-    ? Array.from({ length: 16 }, (_, index) => value[index] === 1 || value[index] === 2 ? value[index] as number : 0)
+/** Padrão de 16, 32 ou 64 passos, sem cortar o trecho. */
+function normalizePattern(value: unknown, fallback: number[] = Array(16).fill(0), maxValue = 2) {
+  return Array.isArray(value) && value.length
+    ? Array.from({ length: beatStepsForLength(value.length) }, (_, index) => Number.isInteger(value[index]) && value[index] >= 0 && value[index] <= maxValue ? value[index] as number : 0)
     : [...fallback];
+}
+
+/** Rótulo da instância que o envio traz no título ("… · Timbau 2"). */
+function instanceLabelFromTitle(title: string, instrumentName: string): string | null {
+  const escaped = instrumentName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`·\\s*(${escaped}\\s+\\d+)\\s*$`).exec(title)
+    ?? /·\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]*?\s+\d+)\s*$/.exec(title);
+  return match ? match[1].trim() : null;
+}
+
+/** Agrupa os passos em compassos de 16 para a leitura no celular. */
+function barsOf<T>(items: T[]): T[][] {
+  const bars: T[][] = [];
+  for (let start = 0; start < items.length; start += 16) bars.push(items.slice(start, start + 16));
+  return bars.length ? bars : [[]];
 }
 
 function getAssignmentSlots(assignment: PrivateAssignment): SoundSlot[] {
@@ -53,7 +69,19 @@ function getAssignmentSlots(assignment: PrivateAssignment): SoundSlot[] {
     if (normalized.length) return normalized;
   }
   const fallback = createDefaultSoundSlot(instrument);
-  fallback.pattern = normalizePattern(assignment.pattern, instrument.pattern);
+  const maxValue = instrument.id === "timbau" ? 27 : instrument.id === "guira" ? 3 : 2;
+  const pattern = normalizePattern(assignment.pattern, instrument.pattern, maxValue);
+  if (instrument.id === "guira" || instrument.id === "timbau") {
+    // Pattern guarda o toque/código: vira evento direto para a
+    // tercina da Guira e as figuras do Timbau não se perderem.
+    const events = Array(pattern.length * 3).fill(0);
+    pattern.forEach((value, index) => { events[index * 3] = value; });
+    const slot = instrument.id === "guira"
+      ? { ...fallback, pattern, guiraEvents: events }
+      : { ...fallback, pattern, timbauEvents: events };
+    return normalizeSoundSlots([slot], instrument, beatStepsForLength(pattern.length));
+  }
+  fallback.pattern = pattern;
   return [fallback];
 }
 
@@ -130,26 +158,40 @@ export default function PrivateAssignments() {
     }
   }
 
+  function renderBars(totalSteps: number, cell: (index: number) => ReactNode) {
+    const bars = barsOf(Array.from({ length: totalSteps }, (_, index) => index));
+    return <div className="mt-2 space-y-3">{bars.map((bar, barIndex) => (
+      <div key={barIndex}>
+        {bars.length > 1 && <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-tinta/45">Compasso {barIndex + 1} de {bars.length}</p>}
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{bar.map((index) => cell(index))}</div>
+      </div>
+    ))}</div>;
+  }
+
   function renderPattern(pattern: number[], scrapeSteps: number[] | undefined, isPlaying: boolean) {
-    return <div className="step-grid-16 mt-4">{normalizePattern(pattern).map((value, index) => {
+    const normalized = normalizePattern(pattern);
+    return <div className="mt-4">{renderBars(normalized.length, (index) => {
+      const value = normalized[index];
       const scrape = scrapeSteps?.[index] ?? 0;
       const active = isPlaying && step === index;
-      return <div key={index} title={scrape === 3 ? "Tercina · 3 secos em 2 dos 16 tempos" : scrape > 0 ? "Arrasto de 2 dos 16 tempos" : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${scrape === 3 ? "bg-lago text-creme ring-2 ring-sol" : scrape > 0 || value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
+      return <div key={index} title={`Compasso ${Math.floor(index / 16) + 1}, passo ${index % 16 + 1}: ${scrape === 3 ? "Tercina · 3 secos em 2 passos" : scrape > 0 ? "Arrasto de 2 passos" : value === 2 ? "Acento" : value === 1 ? "Toque" : "Silêncio"}`} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${scrape === 3 ? "bg-lago text-creme ring-2 ring-sol" : scrape > 0 || value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index % 16]}</span></div>;
     })}</div>;
   }
 
   function renderGuiraPattern(slot: SoundSlot, isPlaying: boolean) {
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Guira · seco ocupa 1 dos 16 tempos · arrasto e tercina ocupam 2 dos 16 tempos (a tercina toca 3 secos)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+    const totalSteps = beatStepsForLength(slot.pattern.length);
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Guira · {totalSteps} passos ({totalSteps / 16} {totalSteps === 16 ? "compasso" : "compassos"}) · seco ocupa 1 passo · arrasto e tercina ocupam 2 passos (a tercina toca 3 secos)</p>{renderBars(totalSteps, (index) => {
       const event = slot.guiraEvents?.[index * 3] ?? 0;
       const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 3] ?? 0 : 0;
       const isContinuation = prevEvent === 2 || prevEvent === 3;
       const active = isPlaying && step === index;
-      return <div key={index} title={event === 2 ? "Arrasto de 2 dos 16 tempos" : event === 3 ? "Tercina · 3 secos em 2 dos 16 tempos" : event === 1 ? "Seco de 1 dos 16 tempos" : isContinuation ? (prevEvent === 3 ? "Continuação da tercina, sem som próprio" : "Continuação do arrasto, sem som próprio") : "Silêncio"} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : event === 3 ? "bg-lago text-creme ring-2 ring-sol" : isContinuation ? "bg-sol text-creme opacity-60" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index]}</span></div>;
-    })}</div></div>;
+      return <div key={index} title={`Compasso ${Math.floor(index / 16) + 1}, passo ${index % 16 + 1}: ${event === 2 ? "Arrasto de 2 passos" : event === 3 ? "Tercina · 3 secos em 2 passos" : event === 1 ? "Seco de 1 passo" : isContinuation ? (prevEvent === 3 ? "Continuação da tercina, sem som próprio" : "Continuação do arrasto, sem som próprio") : "Silêncio"}`} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : event === 3 ? "bg-lago text-creme ring-2 ring-sol" : isContinuation ? "bg-sol text-creme opacity-60" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index % 16]}</span></div>;
+    })}</div>;
   }
 
   function renderTimbauPattern(slot: SoundSlot, isPlaying: boolean) {
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · open, slap e grave · simples ocupa 1 passo · tercinas (cheia, com pausa ou só uma nota) ocupam 2 passos · duplo ocupa um tempo inteiro (4 passos)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+    const totalSteps = beatStepsForLength(slot.pattern.length);
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · {totalSteps} passos ({totalSteps / 16} {totalSteps === 16 ? "compasso" : "compassos"}) · open, slap e grave · simples ocupa 1 passo · tercinas (cheia, com pausa ou só uma nota) ocupam 2 passos · duplo ocupa um tempo inteiro (4 passos)</p>{renderBars(totalSteps, (index) => {
       const event = timbauCellEvent(slot, index);
       const continuationEvent = timbauContinuationEvent(slot, index);
       const isContinuation = continuationEvent > 0;
@@ -161,8 +203,8 @@ export default function PrivateAssignments() {
       const active = isPlaying && step === index;
       const color = isSlap ? "bg-sol text-creme" : isGrave ? "bg-[#123F57] text-creme" : event > 0 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25";
       const title = isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "Continuação do duplo, sem som próprio" : "Continuação da tercina, sem som próprio") : event <= 0 ? "Silêncio" : isTriplet ? `${timbauEventLabel(event)} · figura de tercina em 2 passos` : isDouble ? `${timbauEventLabel(event)} · 2 ataques espaçados em um tempo inteiro (4 passos)` : `${timbauEventLabel(event)} · 1 passo`;
-      return <div key={index} title={title} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${isTriplet ? "ring-2 ring-sol" : ""} ${isContinuation ? "bg-sol text-creme opacity-60" : color}`}><span>{STEP_NAMES[index]}</span>{event > 0 ? <TimbauPatternIcon event={event} className="timbau-assignment-icon" /> : null}</div>;
-    })}</div></div>;
+      return <div key={index} title={`Compasso ${Math.floor(index / 16) + 1}, passo ${index % 16 + 1}: ${title}`} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${isTriplet ? "ring-2 ring-sol" : ""} ${isContinuation ? "bg-sol text-creme opacity-60" : color}`}><span>{STEP_NAMES[index % 16]}</span>{event > 0 ? <TimbauPatternIcon event={event} className="timbau-assignment-icon" /> : null}</div>;
+    })}</div>;
   }
 
   return <section className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-8">
@@ -177,8 +219,10 @@ export default function PrivateAssignments() {
         {group.map((assignment) => {
           const slots = getAssignmentSlots(assignment);
           const composition = normalizeComposition(assignment.composition);
+          const instrumentName = instrumentForVoice(assignment.instrument)?.name ?? assignment.instrument;
+          const instanceLabel = instanceLabelFromTitle(assignment.title, instrumentName);
           return <article key={assignment.id} className="rounded-3xl bg-areia/70 p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{instrumentForVoice(assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Ouvir estudo</>)}</button></div>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{instanceLabel ?? instrumentName} · {assignment.bpm} BPM{slots[0] ? ` · trecho de ${beatStepsForLength(slots[0].pattern.length)} passos` : ""}</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Ouvir estudo</>)}</button></div>
             {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
             {assignment.instrument === "guira" && slots[0] ? renderGuiraPattern(slots[0], playing === assignment.id) : assignment.instrument === "timbau" && slots[0] ? renderTimbauPattern(slots[0], playing === assignment.id) : slots.length ? <div className="mt-4 space-y-4">{slots.map((slot) => <div key={slot.id} className="rounded-2xl border border-lago/10 bg-white/80 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-lago">{slot.name}</p><span className="text-[10px] font-semibold uppercase tracking-wide text-tinta/45">{slot.source === "sample" ? "Gravação real associada" : "Timbre sintético"}</span></div>{renderPattern(slot.pattern, slot.scrapeSteps, playing === assignment.id)}</div>)}</div> : renderPattern(assignment.pattern, undefined, playing === assignment.id)}
             {assignment.instrument === "timbau" && <div className="mt-4 rounded-2xl bg-white/80 p-3">

@@ -3,6 +3,7 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { BackArrow } from "@/components/BackArrow";
+import { normalizeSongArrangement, sectionTrackEntries } from "@/lib/music";
 import {
   CameraIcon,
   CheckIcon,
@@ -7800,7 +7801,12 @@ export default function ChatPanel({
 
             <div className="mt-4 space-y-2">
               {arrangementShare.arrangement.sections.map((section, index) => {
-                const voices = Object.keys(section.tracks);
+                // Rótulos das instâncias ("Timbau 1", "Timbau 2"),
+                // nunca o id cru ("timbau#2"); normalizar também
+                // preserva as duplicatas do arranjo compartilhado.
+                const voices = sectionTrackEntries(
+                  normalizeSongArrangement({ sections: [section] }).sections[0],
+                ).map((entry) => entry.label);
                 const chords = [
                   ...new Set(
                     Object.values(section.tracks).flatMap(
@@ -7821,9 +7827,7 @@ export default function ChatPanel({
                     </p>
                     <p className="mt-1 text-sm font-semibold text-tinta/70">
                       {voices.length
-                        ? voices
-                            .map((voice) => voice.charAt(0).toUpperCase() + voice.slice(1))
-                            .join(" · ")
+                        ? voices.join(" · ")
                         : "Sem naipes nesta parte"}
                     </p>
                     {chords.length > 0 && (

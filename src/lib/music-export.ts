@@ -10,8 +10,9 @@
  * outro programa e voltar por MusicXML.
  */
 import {
-  INSTRUMENTS,
   PERCUSSION_VOICES,
+  sectionTrackEntries,
+  timbauStaffTicks,
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
   hasTimbauStaff,
@@ -210,15 +211,22 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
   // a figura de tercina do Timbau (com pausas) cabe exata na pauta.
   const divisions = 12;
   const unitsPerStep = divisions / 4;
-  const present = INSTRUMENTS.filter((item) => section.tracks[item.id]);
-  const partList = present.map((item, index) =>
-    `<score-part id="P${index + 1}"><part-name>${xmlEscape(item.name)}</part-name><part-abbreviation>${xmlEscape(item.name)}</part-abbreviation></score-part>`).join("");
-  const parts = present.map((item, index) => {
-    const track = section.tracks[item.id]!;
+  // Uma parte por instância: dois timbaus viram "Timbau 1" e "Timbau 2".
+  const present = sectionTrackEntries(section);
+  const partList = present.map((entry, index) =>
+    `<score-part id="P${index + 1}"><part-name>${xmlEscape(entry.label)}</part-name><part-abbreviation>${xmlEscape(entry.label)}</part-abbreviation></score-part>`).join("");
+  const parts = present.map((entry, index) => {
+    const item = { id: entry.voice, name: entry.label };
+    const track = entry.track;
     const comp = normalizeComposition(track.composition);
     const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(item.id);
     const stepsPerBar = stepsPerBarFor(comp.timeSignature ?? "4/4");
-    const measureCount = Math.max(1, Math.ceil(16 / stepsPerBar));
+    // Percussão exporta o trecho inteiro (16/32/64) ou a pauta
+    // inteira do Timbau; melódicos seguem com o compasso de 16.
+    const totalSteps = isPercussion
+      ? Math.max(track.beatSteps, item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) / 3 : 0)
+      : 16;
+    const measureCount = Math.max(1, Math.ceil(totalSteps / stepsPerBar));
     const [tsTop, tsBottom] = (comp.timeSignature ?? "4/4").split("/");
     const fifths = fifthsForKey(comp.keySignature ?? "C");
     const mode = (comp.keySignature ?? "C").endsWith("m") ? `<mode>minor</mode>` : "";
@@ -227,7 +235,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
     let skipSteps = 0; // continuações de figura que cruzou o compasso
     for (let measure = 0; measure < measureCount; measure++) {
       const barStart = measure * stepsPerBar;
-      const barEnd = Math.min(16, barStart + stepsPerBar);
+      const barEnd = Math.min(totalSteps, barStart + stepsPerBar);
       const barLength = barEnd - barStart;
       out += `<measure number="${measure + 1}">`;
       if (measure === 0) {
@@ -285,7 +293,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
         // passos e limpa as continuações, mesmo se o dado salvo
         // ainda traz células dentro da figura.
         const timbauCells = item.id === "timbau" && slot
-          ? normalizeTimbauCells(Array.from({ length: 16 }, (_, cell) => timbauCellEvent(slot, cell)))
+          ? normalizeTimbauCells(Array.from({ length: track.beatSteps }, (_, cell) => timbauCellEvent(slot, cell)))
           : null;
         for (let step = barStart; step < barEnd; step++) {
           if (skipSteps > 0) { skipSteps--; continue; }
@@ -320,6 +328,24 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
             const advance = Math.min(continuations, barEnd - step - 1);
             step += advance;
             skipSteps = continuations - advance;
+          } else if (hit > 0 && item.id === "guira" && slot && (slot.guiraEvents?.[step * 3] ?? 0) === 3) {
+            // Tercina da Guira: 3 secos em 2 passos.
+            for (let position = 0; position < 3; position++) {
+              const tuplet = position === 0
+                ? `<notations><tuplet type="start" bracket="yes"><tuplet-actual><tuplet-number>3</tuplet-number><tuplet-type>16th</tuplet-type></tuplet-actual><tuplet-normal><tuplet-number>2</tuplet-number><tuplet-type>16th</tuplet-type></tuplet-normal></tuplet></notations>`
+                : position === 2 ? `<notations><tuplet type="stop"/></notations>` : "";
+              out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>2</duration><voice>1</voice><type>16th</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>16th</normal-type></time-modification><notehead>x</notehead>${tuplet}<staff>1</staff></note>`;
+            }
+            const continuations = 1;
+            const advance = Math.min(continuations, barEnd - step - 1);
+            step += advance;
+            skipSteps = continuations - advance;
+          } else if (hit > 0 && item.id === "guira" && slot && (slot.guiraEvents?.[step * 3] ?? 0) === 2) {
+            // Arrasto da Guira: uma colcheia ocupando 2 passos.
+            out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${unitsPerStep * 2}</duration><voice>1</voice><type>eighth</type><notehead>x</notehead><staff>1</staff></note>`;
+            const advance = Math.min(1, barEnd - step - 1);
+            step += advance;
+            skipSteps = 1 - advance;
           } else if (hit > 0) {
             out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${unitsPerStep}</duration><voice>1</voice><type>16th</type><notehead>x</notehead><staff>1</staff></note>`;
           } else {
@@ -416,9 +442,9 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     { tick: 0, order: 0, bytes: [0xff, 0x51, 0x03, (tempo >> 16) & 0xff, (tempo >> 8) & 0xff, tempo & 0xff] },
   ];
   tracks.push(midiTrack(conductor, title));
-  for (const item of INSTRUMENTS) {
-    const track = section.tracks[item.id];
-    if (!track) continue;
+  for (const entry of sectionTrackEntries(section)) {
+    const item = { id: entry.voice, name: entry.label };
+    const track = entry.track;
     const comp = normalizeComposition(track.composition);
     const events: MidiEvent[] = [];
     const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(item.id);
@@ -441,9 +467,9 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
         // (sound-2/3) têm padrão zerado.
         const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
         const cells = master
-          ? normalizeTimbauCells(Array.from({ length: 16 }, (_, cell) => timbauCellEvent(master, cell)))
-          : Array(16).fill(0);
-        for (let step = 0; step < 16; step++) {
+          ? normalizeTimbauCells(Array.from({ length: track.beatSteps }, (_, cell) => timbauCellEvent(master, cell)))
+          : Array(track.beatSteps).fill(0);
+        for (let step = 0; step < track.beatSteps; step++) {
           const event = cells[step] ?? 0;
           if (event <= 0) continue;
           const tick = step * ticksPerStep;
@@ -458,6 +484,21 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
             : isTimbauDoubleEvent(event) ? ticksPerStep * 2 : ticksPerStep;
           for (const attackTick of timbauEventAttackTicks(event)) {
             noteOn(tick + Math.round(attackTick * ticksPerStep / 3), length, velocity);
+          }
+        }
+      } else if (item.id === "guira") {
+        const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
+        for (let step = 0; step < track.beatSteps; step++) {
+          const event = master?.guiraEvents?.[step * 3] ?? 0;
+          const tick = step * ticksPerStep;
+          if (event === 3) {
+            for (let hit = 0; hit < 3; hit++) {
+              noteOn(tick + Math.round(hit * 2 * ticksPerStep / 3), Math.round(ticksPerStep * 2 / 3), 100);
+            }
+          } else if (event === 2) {
+            noteOn(tick, ticksPerStep * 2, 100);
+          } else if (event === 1) {
+            noteOn(tick, ticksPerStep, 100);
           }
         }
       } else {

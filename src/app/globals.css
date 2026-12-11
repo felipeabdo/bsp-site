@@ -2136,6 +2136,47 @@ textarea.input {
     box-shadow 0.18s ease,
     filter 0.18s ease;
 }
+/* Nome do documento: rótulo pequeno dentro da pílula, como o
+   DESTINO — legenda em caixa alta em cima, valor editável embaixo. */
+.studio-transport-name {
+  display: block;
+  min-height: 3.25rem;
+  border-radius: 999px;
+  background: var(--color-creme);
+  color: var(--color-tinta);
+  padding: 0.42rem 1rem 0.5rem;
+  box-shadow: 0 8px 20px rgba(14, 46, 62, 0.10);
+  cursor: text;
+}
+.studio-transport-name-caption {
+  display: block;
+  font-size: 0.625rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+.studio-transport-name-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-tinta);
+  padding: 0;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.studio-transport-name-input::placeholder { color: rgba(23, 61, 78, 0.45); font-weight: 600; }
+.studio-transport-name:focus-within {
+  outline: 3px solid #F9834E;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px #14506E;
+}
+.studio-transport-name-input:focus-visible { outline: none; box-shadow: none; }
 /* Ao rolar a região abaixo do box, ele vira uma barra
    densa. Nenhum controle some: só os textos longos de ajuda recolhem.
    No celular o box continua estático e quem acompanha é a barra do
@@ -2161,21 +2202,13 @@ textarea.input {
     line-height: 1.1;
   }
   .studio-transport-compact .studio-transport-name {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
     flex: 1 1 13rem;
     max-width: 17rem;
-    font-size: 0.62rem;
+    min-height: 2.35rem;
+    padding: 0.28rem 0.8rem 0.34rem;
   }
-  .studio-transport-compact .studio-transport-name-input {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 1.95rem;
-    margin-top: 0;
-    padding: 0.4rem 0.7rem !important;
-    font-size: 0.8rem;
-  }
+  .studio-transport-compact .studio-transport-name-caption { font-size: 0.52rem; }
+  .studio-transport-compact .studio-transport-name-input { font-size: 0.8rem; }
   .studio-transport-compact .studio-transport-bpm {
     display: grid;
     grid-template-columns: minmax(3.5rem, 1fr) auto;

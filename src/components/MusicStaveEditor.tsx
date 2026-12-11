@@ -26,6 +26,10 @@ type Props = {
   onReplaceComposition?: (next: InstrumentComposition) => void;
   /** Visão de partitura empilhada: só a pauta, sem controles de edição. */
   compact?: boolean;
+  /** Trecho da pauta do Timbau selecionado para o editor de batidas. */
+  timbauSelection?: { startTick: number; steps: 16 | 32 | 64 } | null;
+  onTimbauSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
+  onSendTimbauSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
 };
 
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
@@ -331,7 +335,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   </div>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
@@ -353,7 +357,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const hasNote = Boolean(composition.notes[step] || composition.bassNotes[step]);
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   if (instrument === "timbau" && compact) {
-    return <TimbauStaffEditor composition={composition} currentStep={currentStep} selectedStep={-1} readOnly compact />;
+    return <TimbauStaffEditor composition={composition} currentStep={currentStep} selectedStep={-1} readOnly compact selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} />;
   }
   if (instrument === "timbau") {
     return <div>
@@ -366,7 +370,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         {onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-sol !px-4 !py-2 text-sm font-extrabold" title="Converte o painel colorido da grade em notação na pauta e abre a pauta">Transpor pra pauta</button>}
         <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
       </div>
-      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} />
+      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} />
     </div>;
   }
   if (compact) {

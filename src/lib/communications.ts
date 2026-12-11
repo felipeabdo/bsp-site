@@ -38,7 +38,7 @@ import {
   stickerSyncPackages,
   users,
 } from "@/db/schema";
-import { INSTRUMENTS, normalizeSongArrangement, type SongArrangement } from "@/lib/music";
+import { arrangementTrackEntries, normalizeSongArrangement, type SongArrangement } from "@/lib/music";
 import type { CurrentUser } from "@/lib/auth";
 import { displayName } from "@/lib/member-utils";
 import { parseVideoCallInvite } from "@/lib/chat-video-calls";
@@ -816,13 +816,9 @@ async function enrichMessages(
     const share = row.arrangementShareId ? shareById.get(row.arrangementShareId) : undefined;
     if (share) {
       const arrangement = normalizeSongArrangement(share.arrangement);
-      const voices = new Set<string>();
-      for (const section of arrangement.sections) {
-        for (const voice of Object.keys(section.tracks)) {
-          const instrument = INSTRUMENTS.find((item) => item.id === voice);
-          if (instrument) voices.add(instrument.name);
-        }
-      }
+      // Rótulos das instâncias ("Timbau 1", "Timbau 2"), nunca o id
+      // cru ("timbau#2"); a normalização preserva as duplicatas.
+      const voices = new Set(arrangementTrackEntries(arrangement).map((entry) => entry.label));
       view.arrangement = {
         shareId: share.id,
         title: share.title,

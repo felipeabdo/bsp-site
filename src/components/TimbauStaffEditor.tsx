@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   TIMBAU_STAFF_DURATIONS,
   hasTimbauStaff,
   normalizeComposition,
   normalizeTimbauStaff,
+  timbauStaffBars,
   timbauStaffDurationLabel,
   timbauStaffFromLegacyComposition,
+  timbauStaffTicks,
   type InstrumentComposition,
   type TimbauStaffNote,
   type TimbauStaffSound,
@@ -58,17 +60,26 @@ function noteKey(note: TimbauStaffNote) {
   return `${note.tick}:${note.sound}:${note.durationTicks}`;
 }
 
-function snapTick(tick: number, durationTicks: number) {
+export type TimbauStaffSelection = { startTick: number; steps: 16 | 32 | 64 };
+
+function snapTick(tick: number, durationTicks: number, totalTicks = 48) {
   const triplet = [2, 4, 8, 16].includes(durationTicks);
   const grid = triplet ? durationTicks : 3;
-  return Math.max(0, Math.min(48 - durationTicks, Math.floor(tick / grid) * grid));
+  return Math.max(0, Math.min(Math.max(0, totalTicks - durationTicks), Math.floor(tick / grid) * grid));
 }
 
-function replaceOverlaps(notes: readonly TimbauStaffNote[], next: TimbauStaffNote, exceptKey?: string) {
+function replaceOverlaps(notes: readonly TimbauStaffNote[], next: TimbauStaffNote, totalTicks = 48, exceptKey?: string) {
   const kept = notes.filter((note) => noteKey(note) === exceptKey
     ? false
     : note.tick + note.durationTicks <= next.tick || note.tick >= next.tick + next.durationTicks);
-  return normalizeTimbauStaff([...kept, next]);
+  return normalizeTimbauStaff([...kept, next], totalTicks);
+}
+
+function clampSelection(selection: TimbauStaffSelection, totalTicks: number): TimbauStaffSelection {
+  const steps = selection.steps === 32 || selection.steps === 64 ? selection.steps : 16;
+  const maxStart = Math.max(0, totalTicks - steps * 3);
+  const aligned = Math.floor((Number.isFinite(selection.startTick) ? selection.startTick : 0) / 3) * 3;
+  return { startTick: Math.max(0, Math.min(maxStart, aligned)), steps };
 }
 
 function flagsFor(note: TimbauStaffNote) {
@@ -91,7 +102,7 @@ function RestGlyph({ x, durationTicks, color }: { x: number; durationTicks: numb
   </g>;
 }
 
-export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false }: {
+export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false, selection, onSelectionChange, onSendSelectionToBeatEditor }: {
   composition: InstrumentComposition;
   onReplaceComposition?: (next: InstrumentComposition) => void;
   currentStep?: number;
@@ -99,9 +110,17 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   onSelectStep?: (step: number) => void;
   readOnly?: boolean;
   compact?: boolean;
+  selection?: { startTick: number; steps: 16 | 32 | 64 } | null;
+  onSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
+  onSendSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
 }) {
   const mobile = useIsMobileStudio();
-  const explicitNotes = useMemo(() => normalizeTimbauStaff(composition.timbauStaff), [composition.timbauStaff]);
+  const staffBars = timbauStaffBars(composition);
+  const totalTicks = timbauStaffTicks(composition);
+  const explicitNotes = useMemo(
+    () => normalizeTimbauStaff(composition.timbauStaff, totalTicks),
+    [composition.timbauStaff, totalTicks],
+  );
   const legacyNotes = useMemo(
     () => explicitNotes.length ? [] : timbauStaffFromLegacyComposition(composition),
     [composition, explicitNotes.length],
@@ -114,10 +133,50 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   const [cursorTick, setCursorTick] = useState(0);
   const [message, setMessage] = useState("");
   const [drag, setDrag] = useState<{ key: string; startX: number; startY: number; tick: number; sound: TimbauStaffSound; moved: boolean } | null>(null);
+  const [internalSelection, setInternalSelection] = useState<TimbauStaffSelection | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectionSteps, setSelectionSteps] = useState<16 | 32 | 64>(16);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const selectDragRef = useRef<{ anchorTick: number; startX: number; startY: number; moved: boolean; hitKey: string | null; tick: number } | null>(null);
+  const pendingTouchRef = useRef<{ tick: number; startX: number; startY: number } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressFiredRef = useRef(false);
+
+  const controlledSelection = selection !== undefined;
+  const rawSelection = controlledSelection ? selection : internalSelection;
+  const activeSelection = rawSelection ? clampSelection(rawSelection, totalTicks) : null;
+  const selectionActive = selectionMode || Boolean(activeSelection);
+  const showSelectionUi = !compact && (!readOnly || controlledSelection || Boolean(onSelectionChange) || Boolean(onSendSelectionToBeatEditor));
+
+  function setSelection(next: TimbauStaffSelection | null) {
+    const value = next ? clampSelection(next, totalTicks) : null;
+    if (!controlledSelection) setInternalSelection(value);
+    if (value) setSelectionSteps(value.steps);
+    onSelectionChange?.(value);
+  }
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setContextMenu(null); };
+    const onPointer = () => setContextMenu(null);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [contextMenu]);
+
+  useEffect(() => () => {
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+  }, []);
 
   const selectedNote = notes.find((note) => noteKey(note) === selectedKey) ?? null;
-  const windows = compact ? [0] : mobile ? [0, 12, 24, 36] : [0];
-  const ticksPerWindow = compact ? 48 : mobile ? 12 : 48;
+  // Desktop e compacto: um sistema por compasso, empilhados. Celular:
+  // janelas de um tempo (12 ticks) dentro de cada compasso.
+  const windows = Array.from({ length: staffBars }, (_, bar) => bar * 48)
+    .flatMap((barStart) => (!compact && mobile ? [0, 12, 24, 36].map((offset) => barStart + offset) : [barStart]));
+  const ticksPerWindow = !compact && mobile ? 12 : 48;
   const left = mobile || compact ? 82 : 112;
   const tickWidth = compact ? 18 : mobile ? 21 : 18;
   const svgWidth = left + ticksPerWindow * tickWidth + 16;
@@ -130,17 +189,18 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
 
   function commit(nextNotes: TimbauStaffNote[], nextMessage = "") {
     if (readOnly || !onReplaceComposition) return;
-    const normalized = normalizeTimbauStaff(nextNotes);
+    const normalized = normalizeTimbauStaff(nextNotes, totalTicks);
     onReplaceComposition(normalizeComposition({
       ...composition,
       timbauStaff: normalized,
+      timbauStaffBars: staffBars,
       trebleClef: "percussion",
     }));
     setMessage(nextMessage);
   }
 
   function place(tick: number, sound: TimbauStaffSound, durationTicks = brushDuration) {
-    const safeTick = snapTick(Math.round(tick), durationTicks);
+    const safeTick = snapTick(Math.round(tick), durationTicks, totalTicks);
     const duration = TIMBAU_STAFF_DURATIONS.find((item) => item.ticks === durationTicks);
     const next: TimbauStaffNote = {
       tick: safeTick,
@@ -150,7 +210,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       dynamic: 3,
     };
     commit(
-      replaceOverlaps(notes, next),
+      replaceOverlaps(notes, next, totalTicks),
       `${SOUND_META[sound].label} · ${timbauStaffDurationLabel(durationTicks)} no passo ${Math.floor(safeTick / 3) + 1}. A pauta assumiu o som.`,
     );
     setSelectedKey(noteKey(next));
@@ -161,7 +221,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   function updateSelected(patch: Partial<TimbauStaffNote>) {
     if (!selectedNote) return;
     const durationTicks = patch.durationTicks ?? selectedNote.durationTicks;
-    const tick = snapTick(patch.tick ?? selectedNote.tick, durationTicks);
+    const tick = snapTick(patch.tick ?? selectedNote.tick, durationTicks, totalTicks);
     const next: TimbauStaffNote = {
       ...selectedNote,
       ...patch,
@@ -169,7 +229,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       durationTicks,
       triplet: TIMBAU_STAFF_DURATIONS.find((item) => item.ticks === durationTicks)?.triplet,
     };
-    commit(replaceOverlaps(notes, next, noteKey(selectedNote)), "Nota da pauta ajustada.");
+    commit(replaceOverlaps(notes, next, totalTicks, noteKey(selectedNote)), "Nota da pauta ajustada.");
     setSelectedKey(noteKey(next));
     setCursorTick(tick);
     onSelectStep?.(Math.floor(tick / 3));
@@ -205,10 +265,77 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     return { x, y, tick, sound };
   }
 
+  function selectionFromDrag(anchorTick: number, currentTick: number): TimbauStaffSelection {
+    const anchorStep = Math.floor(anchorTick / 3);
+    const currentStepTick = Math.max(0, Math.min(totalTicks - 3, Math.floor(currentTick / 3) * 3));
+    const currentStep = Math.floor(currentStepTick / 3);
+    const rawSteps = Math.abs(currentStep - anchorStep) + 1;
+    const rounded: 16 | 32 | 64 = rawSteps <= 16 ? 16 : rawSteps <= 32 ? 32 : 64;
+    const steps = Math.max(activeSelection?.steps ?? selectionSteps, rounded) as 16 | 32 | 64;
+    const startTick = Math.min(anchorStep, currentStep) * 3;
+    return clampSelection({ startTick, steps }, totalTicks);
+  }
+
+  function openContextMenu(clientX: number, clientY: number, tick: number) {
+    let target = activeSelection;
+    if (!target) {
+      target = clampSelection({ startTick: Math.floor(Math.max(0, tick) / 48) * 48, steps: 16 }, totalTicks);
+      setSelectionMode(true);
+      setSelection(target);
+    } else {
+      setSelectionMode(true);
+    }
+    const maxX = typeof window !== "undefined" ? Math.max(8, window.innerWidth - 272) : clientX;
+    const maxY = typeof window !== "undefined" ? Math.max(8, window.innerHeight - 240) : clientY;
+    setContextMenu({ x: Math.max(8, Math.min(clientX, maxX)), y: Math.max(8, Math.min(clientY, maxY)) });
+    return target;
+  }
+
+  function clearLongPress() {
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+  }
+
+  function armLongPress(event: ReactPointerEvent<SVGSVGElement>, tick: number) {
+    if (event.pointerType === "mouse" || compact || !showSelectionUi) return;
+    clearLongPress();
+    longPressFiredRef.current = false;
+    const { clientX, clientY } = event;
+    longPressTimerRef.current = setTimeout(() => {
+      longPressFiredRef.current = true;
+      selectDragRef.current = null;
+      pendingTouchRef.current = null;
+      setDrag(null);
+      openContextMenu(clientX, clientY, tick);
+    }, 550);
+  }
+
+  function handleContextMenu(event: ReactMouseEvent<SVGSVGElement>, startTick: number) {
+    if (compact || (readOnly && !showSelectionUi)) return;
+    event.preventDefault();
+    const pos = pointerPosition(event as unknown as ReactPointerEvent<SVGSVGElement>, startTick);
+    openContextMenu(event.clientX, event.clientY, Math.max(startTick, Math.min(startTick + ticksPerWindow - 1, pos.tick)));
+  }
+
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>, startTick: number) {
-    if (readOnly) return;
+    if (event.button !== undefined && event.button !== 0) return;
     const pos = pointerPosition(event, startTick);
     if (pos.tick < startTick || pos.tick >= startTick + ticksPerWindow || pos.y < 38 || pos.y > 122) return;
+    armLongPress(event, pos.tick);
+    if (!compact && selectionActive && showSelectionUi) {
+      const hit = notes.find((note) => pos.tick >= note.tick && pos.tick < note.tick + note.durationTicks);
+      selectDragRef.current = {
+        anchorTick: Math.floor(pos.tick / 3) * 3,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        hitKey: hit ? noteKey(hit) : null,
+        tick: pos.tick,
+      };
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ponteiro já liberado */ }
+      return;
+    }
+    if (readOnly) return;
     const hit = notes.find((note) => pos.tick >= note.tick && pos.tick < note.tick + note.durationTicks);
     if (hit) {
       audition(hit);
@@ -216,26 +343,80 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       setCursorTick(hit.tick);
       onSelectStep?.(Math.floor(hit.tick / 3));
       setDrag({ key: noteKey(hit), startX: event.clientX, startY: event.clientY, tick: hit.tick, sound: hit.sound, moved: false });
-      event.currentTarget.setPointerCapture(event.pointerId);
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ponteiro já liberado */ }
+      return;
+    }
+    // No toque, escrever espera o soltar: assim pressionar e segurar
+    // abre o menu sem escrever uma nota acidental antes.
+    if (event.pointerType !== "mouse") {
+      pendingTouchRef.current = { tick: pos.tick, startX: event.clientX, startY: event.clientY };
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ponteiro já liberado */ }
       return;
     }
     place(pos.tick, brushSound);
   }
 
   function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>, startTick: number) {
+    const selectDrag = selectDragRef.current;
+    if (selectDrag) {
+      if (Math.hypot(event.clientX - selectDrag.startX, event.clientY - selectDrag.startY) > 7) {
+        clearLongPress();
+        selectDrag.moved = true;
+        const pos = pointerPosition(event, startTick);
+        setSelection(selectionFromDrag(selectDrag.anchorTick, pos.tick));
+      }
+      return;
+    }
+    if (pendingTouchRef.current && Math.hypot(event.clientX - pendingTouchRef.current.startX, event.clientY - pendingTouchRef.current.startY) > 10) {
+      clearLongPress();
+      pendingTouchRef.current = null;
+    }
     if (!drag || readOnly) return;
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 10) clearLongPress();
     const pos = pointerPosition(event, startTick);
     const moved = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 7;
-    setDrag({ ...drag, tick: Math.max(0, Math.min(47, pos.tick)), sound: drag.sound === "rest" ? "rest" : pos.sound, moved: drag.moved || moved });
+    setDrag({ ...drag, tick: Math.max(0, Math.min(totalTicks - 1, pos.tick)), sound: drag.sound === "rest" ? "rest" : pos.sound, moved: drag.moved || moved });
   }
 
-  function handlePointerUp() {
+  function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
+    clearLongPress();
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
+      selectDragRef.current = null;
+      pendingTouchRef.current = null;
+      setDrag(null);
+      return;
+    }
+    const selectDrag = selectDragRef.current;
+    if (selectDrag) {
+      selectDragRef.current = null;
+      if (!selectDrag.moved && !readOnly) {
+        // Clique sem arrastar continua clicando: nota toca/seleciona,
+        // posição vazia escreve.
+        const hit = selectDrag.hitKey ? notes.find((note) => noteKey(note) === selectDrag.hitKey) : null;
+        if (hit) {
+          audition(hit);
+          setSelectedKey(noteKey(hit));
+          setCursorTick(hit.tick);
+          onSelectStep?.(Math.floor(hit.tick / 3));
+        } else {
+          place(selectDrag.tick, brushSound);
+        }
+      }
+      return;
+    }
+    const pending = pendingTouchRef.current;
+    pendingTouchRef.current = null;
+    if (pending && !readOnly && Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY) <= 10) {
+      place(pending.tick, brushSound);
+      return;
+    }
     if (!drag || readOnly) return;
     const note = notes.find((item) => noteKey(item) === drag.key);
     if (note && drag.moved) {
-      const tick = snapTick(drag.tick, note.durationTicks);
+      const tick = snapTick(drag.tick, note.durationTicks, totalTicks);
       const next = { ...note, tick, sound: drag.sound };
-      commit(replaceOverlaps(notes, next, drag.key), "Nota movida na pauta.");
+      commit(replaceOverlaps(notes, next, totalTicks, drag.key), "Nota movida na pauta.");
       setSelectedKey(noteKey(next));
       setCursorTick(tick);
       onSelectStep?.(Math.floor(tick / 3));
@@ -243,14 +424,35 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     setDrag(null);
   }
 
+  function handlePointerCancel() {
+    clearLongPress();
+    longPressFiredRef.current = false;
+    selectDragRef.current = null;
+    pendingTouchRef.current = null;
+    setDrag(null);
+  }
+
+  function sendSelectionToBeatEditor() {
+    if (!activeSelection) return;
+    onSendSelectionToBeatEditor?.(activeSelection);
+    setContextMenu(null);
+    setMessage(`Trecho de ${activeSelection.steps} passos mandado ao editor de batidas.`);
+  }
+
+  function changeSelectionSteps(steps: 16 | 32 | 64) {
+    setSelectionSteps(steps);
+    if (activeSelection) setSelection({ startTick: activeSelection.startTick, steps });
+  }
+
   function handleKeyDown(event: ReactKeyboardEvent<SVGSVGElement>) {
+    if (event.key === "Escape" && contextMenu) { setContextMenu(null); return; }
     if (readOnly) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       const delta = event.key === "ArrowRight" ? 1 : -1;
       if (selectedNote) updateSelected({ tick: selectedNote.tick + delta * (selectedNote.triplet ? selectedNote.durationTicks : 3) });
       else {
-        const next = Math.max(0, Math.min(47, cursorTick + delta));
+        const next = Math.max(0, Math.min(totalTicks - 1, cursorTick + delta));
         setCursorTick(next);
         onSelectStep?.(Math.floor(next / 3));
       }
@@ -290,7 +492,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     return groups;
   }
 
-  return <div data-timbau-staff-editor="true">
+  return <div data-timbau-staff-editor="true" data-timbau-staff="true" data-timbau-bars={staffBars}>
     {!compact && <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <p className="text-sm text-tinta/65">
@@ -345,9 +547,91 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       {message && <p className="mt-2 text-xs font-bold text-lago" role="status">{message}</p>}
     </div>}
 
+    {showSelectionUi && <div
+      data-timbau-selection-controls="true"
+      className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-lago/20 bg-white/80 p-2.5"
+      aria-label="Seleção de trecho da pauta do Timbau"
+    >
+      <button
+        type="button"
+        aria-pressed={selectionActive}
+        className={`btn !px-3 !py-1.5 text-xs ${selectionActive ? "btn-sol" : "btn-creme"}`}
+        onClick={() => {
+          if (selectionActive) {
+            setSelectionMode(false);
+            setSelection(null);
+            setContextMenu(null);
+          } else {
+            setSelectionMode(true);
+            if (!activeSelection) {
+              setSelection({ startTick: Math.floor(cursorTick / 48) * 48, steps: selectionSteps });
+            }
+          }
+        }}
+      >{selectionActive ? "Desativar seleção" : "Selecionar trecho"}</button>
+      <div className="flex items-center gap-1" role="group" aria-label="Tamanho do trecho em passos">
+        {([16, 32, 64] as const).map((steps) => <button
+          key={steps}
+          type="button"
+          aria-pressed={(activeSelection?.steps ?? selectionSteps) === steps}
+          className={`rounded-full px-2.5 py-1.5 text-xs font-extrabold ring-1 ${(activeSelection?.steps ?? selectionSteps) === steps ? "bg-lago text-creme ring-lago" : "bg-white text-tinta ring-tinta/20"}`}
+          onClick={() => changeSelectionSteps(steps)}
+        >{steps} passos</button>)}
+      </div>
+      <button
+        type="button"
+        className="btn btn-sol !px-3 !py-1.5 text-xs font-extrabold disabled:opacity-50"
+        disabled={!activeSelection}
+        onClick={sendSelectionToBeatEditor}
+      >Mandar trecho ao editor de batidas</button>
+      <span className="text-[11px] font-semibold text-tinta/60" aria-live="polite">
+        {activeSelection
+          ? `Trecho: compasso ${Math.floor(activeSelection.startTick / 48) + 1}, passo ${Math.floor((activeSelection.startTick % 48) / 3) + 1} · ${activeSelection.steps} passos. Arraste na pauta para ajustar.`
+          : "Ative e arraste na pauta, ou use o botão direito / pressione e segure."}
+      </span>
+    </div>}
+
+    {contextMenu && activeSelection && <div
+      data-timbau-context-menu="true"
+      role="menu"
+      aria-label="Menu do trecho selecionado"
+      className="fixed z-50 w-64 rounded-2xl border border-tinta/15 bg-white p-2 shadow-xl"
+      style={{ left: contextMenu.x, top: contextMenu.y }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <p className="px-2 pb-1 text-[11px] font-extrabold uppercase tracking-wide text-tinta/55">
+        Trecho · compasso {Math.floor(activeSelection.startTick / 48) + 1} · {activeSelection.steps} passos
+      </p>
+      <button type="button" role="menuitem" className="btn btn-sol w-full !px-3 !py-2 text-xs font-extrabold" onClick={sendSelectionToBeatEditor}>
+        Mandar trecho ao editor de batidas
+      </button>
+      <div className="mt-2 flex items-center gap-1 px-1" role="group" aria-label="Tamanho do trecho em passos">
+        {([16, 32, 64] as const).map((steps) => <button
+          key={steps}
+          type="button"
+          aria-pressed={activeSelection.steps === steps}
+          className={`flex-1 rounded-full px-2 py-1.5 text-xs font-extrabold ring-1 ${activeSelection.steps === steps ? "bg-lago text-creme ring-lago" : "bg-white text-tinta ring-tinta/20"}`}
+          onClick={() => changeSelectionSteps(steps)}
+        >{steps} passos</button>)}
+      </div>
+      <button type="button" role="menuitem" className="btn btn-creme mt-2 w-full !px-3 !py-1.5 text-xs" onClick={() => setContextMenu(null)}>
+        Cancelar
+      </button>
+    </div>}
+
     {windows.map((startTick) => {
-      const windowNotes = notes.filter((note) => note.tick >= startTick && note.tick < startTick + ticksPerWindow);
-      const groups = tripletGroups(windowNotes);
+      const windowNotes = notes.filter((note) => {
+        const effectiveTick = drag?.moved && noteKey(note) === drag.key ? drag.tick : note.tick;
+        return effectiveTick < startTick + ticksPerWindow && effectiveTick + note.durationTicks > startTick;
+      });
+      const groups = tripletGroups(windowNotes.filter((note) => note.tick >= startTick));
+      const barNumber = Math.floor(startTick / 48) + 1;
+      const selectionOverlap = activeSelection
+        ? {
+            from: Math.max(startTick, activeSelection.startTick),
+            to: Math.min(startTick + ticksPerWindow, activeSelection.startTick + activeSelection.steps * 3),
+          }
+        : null;
       return <div key={startTick} className={compact ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -355,15 +639,39 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           height={svgHeight}
           role="group"
           tabIndex={readOnly ? -1 : 0}
-          aria-label={`Pauta do Timbau, passos ${startTick / 3 + 1} a ${(startTick + ticksPerWindow) / 3}. Slap na linha de cima, open no meio e grave embaixo.`}
+          data-timbau-staff="true"
+          data-timbau-bar={barNumber}
+          data-timbau-start-tick={startTick}
+          aria-label={`Pauta do Timbau, compasso ${barNumber}, passos ${startTick / 3 + 1} a ${(startTick + ticksPerWindow) / 3}. Slap na linha de cima, open no meio e grave embaixo.`}
           onPointerDown={(event) => handlePointerDown(event, startTick)}
           onPointerMove={(event) => handlePointerMove(event, startTick)}
           onPointerUp={handlePointerUp}
-          onPointerCancel={() => setDrag(null)}
+          onPointerCancel={handlePointerCancel}
+          onContextMenu={(event) => handleContextMenu(event, startTick)}
           onKeyDown={handleKeyDown}
           className={`studio-stave-svg block select-none touch-pan-y rounded-2xl bg-white ${compact ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}
         >
           <rect x={left} y={42} width={ticksPerWindow * tickWidth} height={78} rx={8} fill="#F9F9EA" />
+          {selectionOverlap && selectionOverlap.to > selectionOverlap.from && (
+            <rect
+              data-timbau-selection="true"
+              data-timbau-selection-start={activeSelection?.startTick}
+              data-timbau-selection-steps={activeSelection?.steps}
+              x={left + (selectionOverlap.from - startTick) * tickWidth}
+              y={38}
+              width={(selectionOverlap.to - selectionOverlap.from) * tickWidth}
+              height={86}
+              rx={6}
+              fill="#F9834E"
+              fillOpacity={0.22}
+              stroke="#B34A12"
+              strokeWidth={2}
+              pointerEvents="none"
+            />
+          )}
+          <text x={svgWidth - 12} y={24} textAnchor="end" fontSize={11} fontWeight={800} fill="#28799F">
+            Compasso {barNumber}{staffBars > 1 ? ` de ${staffBars}` : ""}
+          </text>
           {currentStep >= 0 && currentStep * 3 >= startTick && currentStep * 3 < startTick + ticksPerWindow && (
             <rect x={left + (currentStep * 3 - startTick) * tickWidth + 1} y={36} width={tickWidth * 3 - 2} height={90} rx={6} fill="#F9834E" fillOpacity={0.16} pointerEvents="none" />
           )}
@@ -406,14 +714,16 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             const displayTick = isDragged ? drag.tick : note.tick;
             const displaySound = isDragged ? drag.sound : note.sound;
             const displayMeta = SOUND_META[displaySound];
-            const spanX = left + (displayTick - startTick) * tickWidth;
-            const x = spanX + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2));
+            const rawSpanX = left + (displayTick - startTick) * tickWidth;
+            const spanX = Math.max(left, rawSpanX);
+            const spanEndX = Math.min(left + ticksPerWindow * tickWidth, rawSpanX + note.durationTicks * tickWidth);
+            const x = Math.max(left + 8, Math.min(left + ticksPerWindow * tickWidth - 8, rawSpanX + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2))));
             const y = displayMeta.y;
             const selected = selectedKey === noteKey(note);
             const hollow = note.durationTicks >= 24;
             const dotted = [36, 18, 9].includes(note.durationTicks);
             return <g key={noteKey(note)} data-timbau-staff-note={`${note.sound}:${note.tick}:${note.durationTicks}`}>
-              <rect x={spanX + 1} y={y - 10} width={Math.max(4, note.durationTicks * tickWidth - 2)} height={20} rx={6}
+              <rect x={spanX + 1} y={y - 10} width={Math.max(4, spanEndX - spanX - 2)} height={20} rx={6}
                 fill={meta.color} fillOpacity={selected ? 0.24 : 0.1} stroke={selected ? "#173D4E" : "none"} strokeWidth={selected ? 1.6 : 0} />
               {note.sound === "rest" ? <RestGlyph x={x} durationTicks={note.durationTicks} color={meta.color} /> : <>
                 <ellipse cx={x} cy={y} rx={7.5} ry={5.4} transform={`rotate(-18 ${x} ${y})`}
@@ -429,7 +739,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
                 const next = notes.find((item) => item.tick === note.tick + note.durationTicks && item.sound === note.sound && item.tieStop);
                 const nextX = next && next.tick < startTick + ticksPerWindow
                   ? left + (next.tick - startTick) * tickWidth + Math.min(14, Math.max(8, next.durationTicks * tickWidth / 2))
-                  : spanX + note.durationTicks * tickWidth + 10;
+                  : Math.min(left + ticksPerWindow * tickWidth, rawSpanX + note.durationTicks * tickWidth + 10);
                 return <path d={`M ${x + 8} ${y - 7} Q ${(x + nextX) / 2} ${y - 18} ${nextX - 8} ${y - 7}`} fill="none" stroke={meta.color} strokeWidth={2} strokeLinecap="round" />;
               })()}
               <text x={x} y={116} textAnchor="middle" fontSize={9} fontWeight={800} fill={meta.color}>{meta.label}</text>
@@ -438,7 +748,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           {Array.from({ length: ticksPerWindow / 3 }).map((_, local) => {
             const step = startTick / 3 + local;
             return <g key={step}>
-              <text x={left + local * tickWidth * 3 + tickWidth * 1.5} y={139} textAnchor="middle" fontSize={11} fill={currentStep === step ? "#F9834E" : "#28799F"} fontWeight={800}>{STEP_LABELS[step]}</text>
+              <text x={left + local * tickWidth * 3 + tickWidth * 1.5} y={139} textAnchor="middle" fontSize={11} fill={currentStep === step ? "#F9834E" : "#28799F"} fontWeight={800}>{STEP_LABELS[step % 16]}</text>
               <text x={left + local * tickWidth * 3 + tickWidth * 1.5} y={150} textAnchor="middle" fontSize={9} fill="#28799F" fillOpacity={0.6}>{step + 1}</text>
             </g>;
           })}
@@ -451,7 +761,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
         <div className="min-w-36">
           <p className="text-[11px] font-extrabold uppercase tracking-wide text-tinta/55">Nota selecionada</p>
           <p className="mt-1 text-sm font-extrabold" style={{ color: SOUND_META[selectedNote.sound].color }}>
-            {SOUND_META[selectedNote.sound].label} · {timbauStaffDurationLabel(selectedNote.durationTicks)} · passo {Math.floor(selectedNote.tick / 3) + 1}
+            {SOUND_META[selectedNote.sound].label} · {timbauStaffDurationLabel(selectedNote.durationTicks)} · compasso {Math.floor(selectedNote.tick / 48) + 1}, passo {Math.floor((selectedNote.tick % 48) / 3) + 1}
           </p>
         </div>
         <label className="text-[11px] font-bold text-tinta/65">Som
@@ -493,6 +803,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     {!readOnly && <p className="mt-3 text-xs text-tinta/60">
       Clique numa nota para ouvir o som dela. Clique numa posição vazia para escrever com o som e o valor escolhidos. Arraste uma nota para mover de tempo ou de som;
       com a pauta focada, setas movem a nota selecionada, Enter escreve no cursor e Delete apaga.
+      Para mandar um trecho ao editor de batidas, ative “Selecionar trecho” e arraste, ou use o botão direito (no celular, pressione e segure).
       Com notas na pauta, a grade fica muda para não dobrar; limpe a pauta para a grade voltar a soar.
     </p>}
   </div>;

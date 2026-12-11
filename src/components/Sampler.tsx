@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauNextAttackIntervalTicks, hasTimbauStaff, timbauStaffAttackTicks, timbauStaffSoundingDurationTicks, TIMBAU_SOUNDS, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, beatStepsForLength, canonicalTrackId, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauNextAttackIntervalTicks, hasTimbauStaff, timbauStaffAttackTicks, timbauStaffBars, timbauStaffSoundingDurationTicks, trackInstanceNumber, voiceFromTrackId, TIMBAU_SOUNDS, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type BeatSteps, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { sustainedTimbauBuffer } from "@/lib/timbau-sustain";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import { TimbauSourceIndicator } from "@/components/TimbauStaffEditor";
@@ -13,7 +13,51 @@ import { pickRealNote } from "@/lib/music-preview";
 
 type Ctx = AudioContext;
 type InstrumentConfig = { soundSlots: SoundSlot[]; composition: InstrumentComposition };
-type MusicResponse = { instruments?: Partial<Record<Voice, { soundSlots?: SoundSlot[]; composition?: InstrumentComposition }>> };
+type MusicResponse = { instruments?: Record<string, { soundSlots?: SoundSlot[]; composition?: InstrumentComposition }> };
+
+/** Um módulo do Sampler: uma instância publicada ("timbau", "timbau#2"…). */
+type SamplerEntry = {
+  trackId: string;
+  voice: Voice;
+  instance: number;
+  label: string;
+  instrument: Instrument;
+  config: InstrumentConfig;
+  beatSteps: BeatSteps;
+  /** Ciclo desta instância em passos: trecho (16/32/64) ou pauta do Timbau. */
+  cycleSteps: number;
+};
+
+function entryCycleSteps(voice: Voice, config: InstrumentConfig): number {
+  const patternSteps = beatStepsForLength(Math.max(16, ...config.soundSlots.map((slot) => slot.pattern.length)));
+  const staffSteps = voice === "timbau" && hasTimbauStaff(config.composition)
+    ? timbauStaffBars(config.composition) * 16
+    : 16;
+  return Math.max(patternSteps, staffSteps);
+}
+
+function makeEntry(trackId: string, instrument: Instrument, config: InstrumentConfig, label: string): SamplerEntry {
+  return {
+    trackId,
+    voice: instrument.id,
+    instance: trackInstanceNumber(trackId),
+    label,
+    instrument,
+    config,
+    beatSteps: beatStepsForLength(Math.max(16, ...config.soundSlots.map((slot) => slot.pattern.length))),
+    cycleSteps: entryCycleSteps(instrument.id, config),
+  };
+}
+
+function entryPlayable(entry: SamplerEntry): boolean {
+  const { config } = entry;
+  return config.soundSlots.some((slot) => slot.pattern.some((step) => step > 0))
+    || hasTimbauStaff(config.composition)
+    || config.composition.notes.some(Boolean)
+    || config.composition.bassNotes.some(Boolean)
+    || config.composition.chords.some(Boolean)
+    || config.composition.guitarBase.some((step) => step > 0);
+}
 
 function noiseBuffer(ctx: Ctx) {
   const buf = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate);
@@ -315,25 +359,24 @@ const SAMPLER_INSTRUMENTS = INSTRUMENTS.filter((instrument) =>
   !MELODIC_SAMPLE_VOICES.has(instrument.id)
   || MULTISAMPLES.some((entry) => entry.voice === instrument.id && entry.fonte !== "experimental"));
 
-const DEFAULT_CONFIGURATIONS = Object.fromEntries(SAMPLER_INSTRUMENTS.map((instrument) => [instrument.id, {
-  soundSlots: instrument.id === "voz" ? [] : [createDefaultSoundSlot(instrument)],
+const DEFAULT_ENTRIES: SamplerEntry[] = SAMPLER_INSTRUMENTS.map((instrument) => makeEntry(instrument.id, instrument, {
+  soundSlots: instrument.id === "voz" ? [] : normalizeSoundSlots([createDefaultSoundSlot(instrument)], instrument),
   composition: normalizeComposition(null),
-}])) as Partial<Record<Voice, InstrumentConfig>>;
+}, instrument.name));
 
 export default function Sampler({ compact = false, featuredVoices }: { compact?: boolean; featuredVoices?: Voice[] } = {}) {
-  const [active, setActive] = useState<Voice[]>([]);
+  const [active, setActive] = useState<string[]>([]);
   const [bpm, setBpm] = useState(BPM_DEFAULT);
   const [step, setStep] = useState(-1);
+  const [cycleSteps, setCycleSteps] = useState(16);
   const [publicSyncing, setPublicSyncing] = useState(false);
   const [lastPublicSync, setLastPublicSync] = useState<number | null>(null);
-  const [instruments, setInstruments] = useState<Instrument[]>(SAMPLER_INSTRUMENTS);
-  const [configurations, setConfigurations] = useState<Partial<Record<Voice, InstrumentConfig>>>(DEFAULT_CONFIGURATIONS);
+  const [entries, setEntries] = useState<SamplerEntry[]>(DEFAULT_ENTRIES);
   const ctxRef = useRef<Ctx | null>(null);
   const nbRef = useRef<AudioBuffer | null>(null);
   const masterRef = useRef<GainNode | null>(null);
-  const activeRef = useRef<Voice[]>([]);
-  const instrumentsRef = useRef<Instrument[]>(SAMPLER_INSTRUMENTS);
-  const configurationsRef = useRef<Partial<Record<Voice, InstrumentConfig>>>(DEFAULT_CONFIGURATIONS);
+  const activeRef = useRef<string[]>([]);
+  const entriesRef = useRef<SamplerEntry[]>(DEFAULT_ENTRIES);
   const sampleBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const samplePromisesRef = useRef<Map<string, Promise<AudioBuffer | null>>>(new Map());
   const bpmRef = useRef(bpm);
@@ -343,27 +386,68 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
   const startGenerationRef = useRef(0);
 
   useEffect(() => { bpmRef.current = bpm; }, [bpm]);
+
+  /** Ciclo do transporte: o maior tamanho entre as instâncias ativas. */
+  const cycleFor = useCallback((ids: string[], pool: SamplerEntry[] = entriesRef.current) => {
+    const cycles = ids
+      .map((id) => pool.find((entry) => entry.trackId === id)?.cycleSteps ?? 16);
+    return cycles.length ? Math.max(...cycles) : 16;
+  }, []);
+
   const refreshPublicConfiguration = useCallback(async () => {
     const response = await fetch("/api/music", { cache: "no-store" });
     if (!response.ok) throw new Error("music config unavailable");
     const data = await response.json() as MusicResponse;
-    const configs: Partial<Record<Voice, InstrumentConfig>> = {};
-    const next = SAMPLER_INSTRUMENTS.map((instrument) => {
-      const raw = data.instruments?.[instrument.id];
-      const slots = raw?.soundSlots ?? (instrument.id === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
-      const normalizedSlots = normalizeSoundSlots(slots, instrument);
-      const composition = normalizeComposition(raw?.composition);
-      configs[instrument.id] = { soundSlots: normalizedSlots, composition };
-      return { ...instrument, pattern: normalizedSlots[0]?.pattern ?? Array(16).fill(0), sample: normalizedSlots.length > 0 };
+    const published = data.instruments ?? {};
+    // Primárias + duplicatas publicadas ("timbau#2"), cada uma com
+    // módulo próprio; os samples continuam os da voz base.
+    const trackIds: string[] = [];
+    for (const instrument of SAMPLER_INSTRUMENTS) trackIds.push(instrument.id);
+    for (const rawId of Object.keys(published)) {
+      const trackId = canonicalTrackId(rawId);
+      if (!trackId || trackInstanceNumber(trackId) <= 1 || trackIds.includes(trackId)) continue;
+      const voice = voiceFromTrackId(trackId);
+      if (voice && SAMPLER_INSTRUMENTS.some((instrument) => instrument.id === voice)) trackIds.push(trackId);
+    }
+    const counts = new Map<Voice, number>();
+    for (const trackId of trackIds) {
+      const voice = voiceFromTrackId(trackId)!;
+      counts.set(voice, (counts.get(voice) ?? 0) + 1);
+    }
+    const next = trackIds.map((trackId) => {
+      const voice = voiceFromTrackId(trackId)!;
+      const instrument = SAMPLER_INSTRUMENTS.find((item) => item.id === voice)!;
+      const raw = published[trackId];
+      const slots = raw?.soundSlots ?? (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
+      const config: InstrumentConfig = {
+        soundSlots: normalizeSoundSlots(slots, instrument),
+        composition: normalizeComposition(raw?.composition),
+      };
+      const instance = trackInstanceNumber(trackId);
+      const label = (counts.get(voice) ?? 1) > 1 || instance > 1
+        ? `${instrument.name} ${instance}`
+        : instrument.name;
+      return makeEntry(trackId, instrument, {
+        ...config,
+        soundSlots: config.soundSlots,
+      }, label);
+    }).sort((a, b) => {
+      const order = SAMPLER_INSTRUMENTS.findIndex((item) => item.id === a.voice)
+        - SAMPLER_INSTRUMENTS.findIndex((item) => item.id === b.voice);
+      return order || a.instance - b.instance;
     });
     sampleBuffersRef.current.clear();
     samplePromisesRef.current.clear();
-    configurationsRef.current = configs;
-    instrumentsRef.current = next;
-    setConfigurations(configs);
-    setInstruments(next);
+    entriesRef.current = next;
+    setEntries(next);
+    const stillActive = activeRef.current.filter((id) => next.some((entry) => entry.trackId === id));
+    if (stillActive.length !== activeRef.current.length) {
+      activeRef.current = stillActive;
+      setActive(stillActive);
+    }
+    setCycleSteps(cycleFor(activeRef.current, next));
     setLastPublicSync(Date.now());
-  }, []);
+  }, [cycleFor]);
 
   const syncPublicNow = async () => {
     setPublicSyncing(true);
@@ -429,7 +513,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
   const stop = useCallback(() => {
     startGenerationRef.current += 1;
     if (timer.current) clearInterval(timer.current);
-    timer.current = null; activeRef.current = []; setActive([]); setStep(-1);
+    timer.current = null; activeRef.current = []; setActive([]); setStep(-1); setCycleSteps(16);
   }, []);
   useEffect(() => () => { if (timer.current) clearInterval(timer.current); ctxRef.current?.close().catch(() => {}); }, []);
 
@@ -437,12 +521,22 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     const generation = ++startGenerationRef.current;
     const ctx = ensureCtx();
     if (ctx.state === "suspended") await ctx.resume();
-    const activeConfigs = activeRef.current.flatMap((voice) => (configurationsRef.current[voice]?.soundSlots ?? []).filter((slot) => slot.source === "sample").map((slot) => ({ voice, slotId: slot.id })));
-    await Promise.all(activeConfigs.map(({ voice, slotId }) => loadSample(ctx, voice, slotId)));
+    const activeEntries = () => activeRef.current
+      .map((id) => entriesRef.current.find((entry) => entry.trackId === id))
+      .filter((entry): entry is SamplerEntry => Boolean(entry));
+    // Samples são da voz base: duplicatas compartilham os arquivos.
+    const sampleKeys = new Map<string, { voice: Voice; slotId: string }>();
+    for (const entry of activeEntries()) {
+      for (const slot of entry.config.soundSlots) {
+        if (slot.source === "sample") sampleKeys.set(`${entry.voice}:${slot.id}`, { voice: entry.voice, slotId: slot.id });
+      }
+    }
+    await Promise.all([...sampleKeys.values()].map(({ voice, slotId }) => loadSample(ctx, voice, slotId)));
     const realFiles = new Set<string>();
-    for (const voice of activeRef.current) {
-      const composition = configurationsRef.current[voice]?.composition;
-      if (!composition || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
+    for (const entry of activeEntries()) {
+      const voice = entry.voice;
+      const composition = entry.config.composition;
+      if (!MELODIC_SAMPLE_VOICES.has(voice)) continue;
       const midis = [...composition.notes, ...composition.bassNotes]
         .map((note) => note ? noteToMidi(note) : null).filter((midi): midi is number => midi !== null);
       composition.chords.forEach((chord) => {
@@ -456,9 +550,10 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
     }
     // Grade de voz melódica: a célula não tem altura própria; ela toca
     // o sample real da raiz mais próxima do pitch do synth do slot.
-    for (const voice of activeRef.current) {
-      const config = configurationsRef.current[voice];
-      if (!config || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
+    for (const entry of activeEntries()) {
+      const voice = entry.voice;
+      const config = entry.config;
+      if (!MELODIC_SAMPLE_VOICES.has(voice)) continue;
       for (const slot of config.soundSlots) {
         pickRealNote(voice, frequencyToMidi(slot.synth.pitch)).forEach((pick) => realFiles.add(pick.entry.file));
       }
@@ -476,16 +571,26 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
       const current = ctxRef.current; const output = masterRef.current; const noiseSource = nbRef.current;
       if (!current || !output || !noiseSource) return;
       while (nextTime.current < current.currentTime + 0.12) {
-        const currentStep = stepRef.current; const at = nextTime.current;
-        for (const voice of activeRef.current) {
-          const config = configurationsRef.current[voice];
-          if (!config) continue;
+        const globalStep = stepRef.current; const at = nextTime.current;
+        const cycle = cycleFor(activeRef.current);
+        const currentStep = globalStep % cycle;
+        for (const trackId of activeRef.current) {
+          const entry = entriesRef.current.find((item) => item.trackId === trackId);
+          if (!entry) continue;
+          const voice = entry.voice;
+          const config = entry.config;
+          // Cada instância gira no seu próprio ciclo (trecho de
+          // 16/32/64 ou pauta de vários compassos) dentro do ciclo
+          // maior do transporte.
+          const localStep = globalStep % entry.cycleSteps;
+          const patternStep = localStep % entry.beatSteps;
+          const compositionStep = localStep % 16;
           if (voice === "guira") {
-            // 3 toques, duração fixa: seco = 1 dos 16 passos,
-            // arrasto = 2 dos 16 passos, tercina = 3 secos em
-            // 2 passos (sem som na continuação).
+            // 3 toques, duração fixa: seco = 1 passo, arrasto = 2
+            // passos, tercina = 3 secos em 2 passos (sem som na
+            // continuação), no trecho de 16/32/64 desta instância.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
-            const event = master?.guiraEvents?.[currentStep * 3] ?? 0;
+            const event = master?.guiraEvents?.[patternStep * 3] ?? 0;
             if (master && event > 0) {
               const slot = config.soundSlots.find((item) => item.id === (event === 2 ? "sound-2" : "sound-1")) ?? master;
               const stepSeconds = 60 / bpmRef.current / 4;
@@ -519,12 +624,13 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             const tickSeconds = stepSeconds / 3;
             const attackTickList = timbauStaffAttackTicks(config.composition.timbauStaff);
             for (const note of config.composition.timbauStaff) {
-              if (note.sound === "rest" || note.tieStop || Math.floor(note.tick / 3) !== currentStep) continue;
+              if (note.sound === "rest" || note.tieStop || Math.floor(note.tick / 3) !== localStep) continue;
               const slotId = TIMBAU_SOUNDS.find((sound) => sound.id === note.sound)?.slotId ?? "sound-1";
               const slot = config.soundSlots.find((item) => item.id === slotId) ?? config.soundSlots[0];
               const sample = sampleBuffersRef.current.get(`${voice}:${slotId}`);
               if (!slot || !sample) continue;
-              const nextInterval = timbauNextAttackIntervalTicks(attackTickList, note.tick, 48) ?? 48;
+              const staffTicks = timbauStaffBars(config.composition) * 48;
+              const nextInterval = timbauNextAttackIntervalTicks(attackTickList, note.tick, staffTicks) ?? staffTicks;
               const durationSeconds = Math.min(timbauStaffSoundingDurationTicks(config.composition.timbauStaff, note), nextInterval) * tickSeconds;
               playSample(
                 current,
@@ -546,7 +652,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             // até o próximo entrar (cauda sustentada, sem buraco seco
             // e sem cortar a sobra cheia), nos ticks da figura.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
-            const event = master ? timbauCellEvent(master, currentStep) : 0;
+            const event = master ? timbauCellEvent(master, patternStep) : 0;
             if (master && event > 0) {
               const slotId = timbauEventSlotId(event);
               const slot = config.soundSlots.find((item) => item.id === slotId) ?? master;
@@ -554,22 +660,22 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const tickSeconds = stepSeconds / 3;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
               const attackTickList = timbauAttackTicks(
-                Array.from({ length: 16 }, (_, index) => timbauCellEvent(master, index)),
+                Array.from({ length: entry.beatSteps }, (_, index) => timbauCellEvent(master, index)),
               );
               for (const tick of timbauEventAttackTicks(event)) {
                 const hitAt = at + tick * tickSeconds;
                 const intervalTicks = timbauNextAttackIntervalTicks(
                   attackTickList,
-                  currentStep * 3 + tick,
-                  48,
-                ) ?? 48;
+                  patternStep * 3 + tick,
+                  entry.beatSteps * 3,
+                ) ?? entry.beatSteps * 3;
                 const intervalSeconds = intervalTicks * tickSeconds;
                 if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId), intervalSeconds);
-                else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep, Math.max(slot.synth.decay, Math.min(intervalSeconds, 3)));
+                else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, patternStep, Math.max(slot.synth.decay, Math.min(intervalSeconds, 3)));
               }
             }
           } else for (const sound of config.soundSlots) {
-            const velocity = sound.pattern[currentStep] ?? 0;
+            const velocity = sound.pattern[patternStep] ?? 0;
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
             if (sample) playSample(current, output, sample, at, velocity, sound, undefined, bundledSampleOnsetSeconds(voice, sound.id));
@@ -584,31 +690,31 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                   gainScale: picks.length > 1 ? 0.62 : 1,
                 }));
               } else {
-                playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
+                playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, patternStep);
               }
             }
-            else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, currentStep);
+            else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, patternStep);
           }
           const duration = Math.max(0.09, 60 / bpmRef.current / 4 * 0.9);
           const melodicSamples = melodicSamplesFor(voice, sampleBuffersRef.current);
-          const prevStep = (currentStep + 15) % 16;
-          const trebleNote = voice === "timbau" ? "" : config.composition.notes[currentStep];
-          const bassNote = voice === "timbau" ? "" : config.composition.bassNotes[currentStep];
-          if (trebleNote) playMelodyNote(current, output, voice, trebleNote, config.composition.techniques[currentStep], at, duration, 1, melodicSamples, config.composition.notes[prevStep]);
-          if (bassNote) playMelodyNote(current, output, voice, bassNote, config.composition.bassTechniques[currentStep], at, duration, 1, melodicSamples, config.composition.bassNotes[prevStep]);
-          const chord = voice === "timbau" ? "" : config.composition.chords[currentStep];
-          const voicing = voice === "timbau" ? [] : config.composition.chordVoicings[currentStep] ?? [];
+          const prevStep = (compositionStep + 15) % 16;
+          const trebleNote = voice === "timbau" ? "" : config.composition.notes[compositionStep];
+          const bassNote = voice === "timbau" ? "" : config.composition.bassNotes[compositionStep];
+          if (trebleNote) playMelodyNote(current, output, voice, trebleNote, config.composition.techniques[compositionStep], at, duration, 1, melodicSamples, config.composition.notes[prevStep]);
+          if (bassNote) playMelodyNote(current, output, voice, bassNote, config.composition.bassTechniques[compositionStep], at, duration, 1, melodicSamples, config.composition.bassNotes[prevStep]);
+          const chord = voice === "timbau" ? "" : config.composition.chords[compositionStep];
+          const voicing = voice === "timbau" ? [] : config.composition.chordVoicings[compositionStep] ?? [];
           if (voice === "baixo" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
           // Metais: acorde/abertura escrita vira stab no passo (como o baixo toca a fundamental).
           if (voice === "metais" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
           if (voice === "guitarra") {
-            const baseVelocity = config.composition.guitarBase[currentStep];
+            const baseVelocity = config.composition.guitarBase[compositionStep];
             if (baseVelocity) {
               let baseChord = chord;
               let baseVoicing = voicing;
               if (!baseChord && !baseVoicing.length) {
                 for (let offset = 1; offset <= 16; offset++) {
-                  const index = (currentStep - offset + 16) % 16;
+                  const index = (compositionStep - offset + 16) % 16;
                   if (config.composition.chords[index] || config.composition.chordVoicings[index]?.length) {
                     baseChord = config.composition.chords[index];
                     baseVoicing = config.composition.chordVoicings[index] ?? [];
@@ -623,37 +729,34 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
           }
         }
         const delay = Math.max(0, (at - current.currentTime) * 1000);
-        setTimeout(() => setStep(currentStep), delay);
+        setTimeout(() => { setCycleSteps(cycle); setStep(currentStep); }, delay);
         nextTime.current += 60 / bpmRef.current / 4;
-        stepRef.current = (currentStep + 1) % 16;
+        stepRef.current = globalStep + 1;
       }
     }, 25);
   };
 
-  const toggle = (id: Voice) => {
-    const next = activeRef.current.includes(id) ? activeRef.current.filter((voice) => voice !== id) : [...activeRef.current, id];
+  const toggle = (id: string) => {
+    const next = activeRef.current.includes(id) ? activeRef.current.filter((trackId) => trackId !== id) : [...activeRef.current, id];
     activeRef.current = next; setActive(next);
+    setCycleSteps(cycleFor(next));
     if (next.length === 0) stop(); else void startLoop();
   };
+  const visibleEntries = compact
+    ? entries.filter((entry) => (featuredVoices ?? ["surdo", "repinique", "timbau", "caixa"] as Voice[]).includes(entry.voice))
+    : entries;
   const all = () => {
-    const ids = instrumentsRef.current.filter((instrument) => visibleVoices.includes(instrument.id)).filter((instrument) => {
-      const config = configurationsRef.current[instrument.id];
-      if (!config) return false;
-      const composition = config.composition;
-      const hasWrittenMusic = hasTimbauStaff(composition)
-        || composition.notes.some(Boolean)
-        || composition.bassNotes.some(Boolean)
-        || composition.chords.some(Boolean)
-        || composition.guitarBase.some((step) => step > 0);
-      return config.soundSlots.some((slot) => slot.pattern.some((step) => step > 0)) || hasWrittenMusic;
-    }).map((instrument) => instrument.id);
-    activeRef.current = ids; setActive(ids); void startLoop();
+    const ids = visibleEntries.filter(entryPlayable).map((entry) => entry.trackId);
+    activeRef.current = ids; setActive(ids);
+    setCycleSteps(cycleFor(ids));
+    void startLoop();
   };
   const running = active.length > 0;
-  const visibleVoices = compact
-    ? (featuredVoices ?? ["surdo", "repinique", "timbau", "caixa"] as Voice[])
-    : instruments.map((instrument) => instrument.id);
-  const visibleInstruments = instruments.filter((instrument) => visibleVoices.includes(instrument.id));
+  const progressLabel = cycleSteps > 16 && step >= 0
+    ? `Compasso ${Math.floor(step / 16) + 1} de ${cycleSteps / 16} · passo ${step % 16 + 1} de 16`
+    : cycleSteps > 16
+      ? `Ciclo de ${cycleSteps} passos (${cycleSteps / 16} compassos)`
+      : null;
 
   return (
     <div className="w-full min-w-0">
@@ -676,29 +779,30 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               <button type="button" onClick={stop} className="btn btn-creme" disabled={!running}>Parar</button>
             </div>
           </div>
-          <div className="relative mt-5 flex gap-1.5" aria-label="Progresso da batida">{Array.from({ length: 16 }).map((_, index) => <span key={index} className={`h-2.5 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[1.7] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />)}</div>
+          <div className="relative mt-5 space-y-1.5" aria-label="Progresso da batida">
+            {Array.from({ length: cycleSteps / 16 }).map((_, bar) => (
+              <div key={bar} className="flex gap-1">{Array.from({ length: 16 }).map((_, offset) => { const index = bar * 16 + offset; return <span key={index} className={`h-2.5 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[1.7] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />; })}</div>
+            ))}
+            {progressLabel && <p className="text-xs font-bold text-creme/75">{progressLabel}</p>}
+          </div>
         </div>
       ) : (
         <div className="relative min-w-0 overflow-hidden rounded-[2.5rem] bg-tinta p-6 text-creme sm:p-10">
           <Spiral className={`absolute -right-24 -top-24 h-80 w-80 text-sol-600 ${running ? "animate-spin-slow" : ""}`} stroke={7} />
           <div className="relative grid items-center gap-8 lg:grid-cols-[1.2fr_1fr]">
             <div><span className="chip bg-sol text-creme">Estúdio BSP · simulação em samba-reggae</span><h3 className="font-display mt-4 text-4xl sm:text-5xl">Monte a bateria e aperte o play</h3><p className="mt-3 max-w-xl text-creme/85">Cada instrumento pode combinar vários tipos de som, gravações reais e timbres sintéticos. Guitarra, baixo e metais também podem receber linhas melódicas e acordes: quando há uma gravação real publicada para o naipe, ela é transposta nota a nota; sem gravação, a melodia usa o timbre sintético. A voz não tem sample real — é só ao vivo.</p></div>
-            <div className="space-y-5 rounded-3xl bg-creme/10 p-5"><div className="flex flex-wrap gap-3"><button onClick={all} className="btn btn-sol"><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Banda completa</button><button onClick={stop} className="btn btn-creme" disabled={!running}><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</button></div><label className="block"><span className="flex justify-between text-sm font-semibold"><span>Andamento</span><span>{bpm} BPM</span></span><input type="range" min={40} max={220} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} className="mt-2 w-full accent-[#F9834E]" /></label><div className="flex gap-1.5" aria-hidden="true">{Array.from({ length: 16 }).map((_, index) => <span key={index} className={`h-3 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[2] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />)}</div></div>
+            <div className="space-y-5 rounded-3xl bg-creme/10 p-5"><div className="flex flex-wrap gap-3"><button onClick={all} className="btn btn-sol"><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Banda completa</button><button onClick={stop} className="btn btn-creme" disabled={!running}><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</button></div><label className="block"><span className="flex justify-between text-sm font-semibold"><span>Andamento</span><span>{bpm} BPM</span></span><input type="range" min={40} max={220} value={bpm} onChange={(event) => setBpm(Number(event.target.value))} className="mt-2 w-full accent-[#F9834E]" /></label><div className="space-y-1.5" aria-hidden="true">
+                {Array.from({ length: cycleSteps / 16 }).map((_, bar) => (
+                  <div key={bar} className="flex gap-1">{Array.from({ length: 16 }).map((_, offset) => { const index = bar * 16 + offset; return <span key={index} className={`h-3 flex-1 rounded-full transition-all duration-75 ${step === index ? "scale-y-[2] bg-sol" : index % 4 === 0 ? "bg-creme/50" : "bg-creme/20"}`} />; })}</div>
+                ))}
+                {progressLabel && <p className="text-xs font-bold text-creme/75">{progressLabel}</p>}
+              </div></div>
           </div>
         </div>
       )}
-      <ul className={`${compact ? "mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" : "mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3"}`}>{visibleInstruments.map((instrument) => {
-        const config = configurations[instrument.id];
-        const playable = Boolean(config && (
-          config.soundSlots.some((slot) => slot.pattern.some((step) => step > 0))
-          || hasTimbauStaff(config.composition)
-          || config.composition.notes.some(Boolean)
-          || config.composition.bassNotes.some(Boolean)
-          || config.composition.chords.some(Boolean)
-          || config.composition.guitarBase.some((step) => step > 0)
-        ));
-        return <InstrumentCard key={instrument.id} inst={instrument} config={config} playable={playable} on={active.includes(instrument.id)} step={step} compact={compact} onToggle={() => toggle(instrument.id)} />;
-      })}</ul>
+      <ul className={`${compact ? "mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" : "mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3"}`}>{visibleEntries.map((entry) => (
+        <InstrumentCard key={entry.trackId} entry={entry} playable={entryPlayable(entry)} on={active.includes(entry.trackId)} step={step} compact={compact} onToggle={() => toggle(entry.trackId)} />
+      ))}</ul>
     </div>
   );
 }
@@ -709,8 +813,13 @@ const CARD = {
   areia: "bg-areia text-tinta",
 };
 
-function InstrumentCard({ inst, config, playable, on, step, compact = false, onToggle }: { inst: Instrument; config?: InstrumentConfig; playable: boolean; on: boolean; step: number; compact?: boolean; onToggle: () => void }) {
+function InstrumentCard({ entry, playable, on, step, compact = false, onToggle }: { entry: SamplerEntry; playable: boolean; on: boolean; step: number; compact?: boolean; onToggle: () => void }) {
+  const inst = entry.instrument;
+  const config = entry.config;
   const dark = inst.color !== "areia";
+  // Passo local desta instância dentro do ciclo do transporte.
+  const localStep = step < 0 ? -1 : step % entry.cycleSteps;
+  const staffBars = inst.id === "timbau" && hasTimbauStaff(config.composition) ? timbauStaffBars(config.composition) : 0;
   return (
     <li className={`relative flex min-w-0 flex-col overflow-hidden rounded-[2rem] ${compact ? "p-5" : "p-6"} ${CARD[inst.color]} ${on ? "ring-4 ring-tinta/80 ring-offset-4 ring-offset-creme" : ""}`}>
       <Spiral className={`pointer-events-none absolute -right-10 -top-10 h-36 w-36 opacity-20 ${on ? "animate-spin-slow" : ""}`} stroke={8} />
@@ -720,8 +829,9 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
         </div>
         {!compact && <span className={`chip ${dark ? "bg-creme/20" : "bg-tinta/10"}`}>{inst.family}</span>}
       </div>
-      <h3 className={`font-display relative ${compact ? "mt-3 text-2xl" : "mt-5 text-3xl"}`}>{inst.name}</h3>
+      <h3 className={`font-display relative ${compact ? "mt-3 text-2xl" : "mt-5 text-3xl"}`}>{entry.label}</h3>
       <p className={`relative text-sm font-bold uppercase tracking-wider ${dark ? "text-creme/80" : "text-sol-700"}`}>{inst.role}</p>
+      {!compact && <p className="relative mt-1 text-xs font-bold opacity-80">Trecho de {entry.beatSteps} passos{staffBars > 0 ? ` · pauta de ${staffBars} ${staffBars === 1 ? "compasso" : "compassos"}` : ""}{entry.instance > 1 ? " · gravações compartilhadas com a primária" : ""}</p>}
       {!compact && <p className="relative mt-3 flex-1 leading-relaxed opacity-95">{inst.detail}</p>}
 
       {playable ? (
@@ -731,7 +841,11 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
               {(config?.soundSlots ?? []).filter((slot) => inst.id !== "timbau" || slot.id === "sound-1").slice(0, 10).map((slot) => (
                 <div key={slot.id}>
                   <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider opacity-80"><span className="truncate">{slot.name}</span><span>{slot.source === "sample" ? "Áudio real" : "Timbre BSP"}</span></div>
-                  <div className="public-pattern-grid w-full min-w-0">{slot.pattern.map((value, index) => {
+                  {Array.from({ length: slot.pattern.length / 16 }).map((_, bar) => (
+                  <div key={bar} className={bar > 0 ? "mt-1.5" : ""}>
+                    {slot.pattern.length > 16 && <p className="mb-0.5 text-[10px] font-bold uppercase tracking-wider opacity-70">Compasso {bar + 1} de {slot.pattern.length / 16}</p>}
+                  <div className="public-pattern-grid w-full min-w-0">{slot.pattern.slice(bar * 16, bar * 16 + 16).map((value, offset) => {
+                    const index = bar * 16 + offset;
                     // Timbau, grade única: o pattern do mestre guarda o
                     // código do evento (0–27) — uma cor por som, tercina
                     // com anel e o desenho da figura dentro da célula.
@@ -747,9 +861,11 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                       : soundIndex === 1 ? (dark ? "bg-sol text-[#431407]" : "bg-sol-700 text-creme")
                       : soundIndex === 2 ? "bg-[#123F57] text-creme"
                       : dark ? "bg-creme/80 text-tinta" : "bg-lago text-creme"
-                      : value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10";
-                    return <span key={index} title={inst.id === "timbau" ? (isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "Continuação do duplo — sem som próprio" : "Continuação da tercina — sem som próprio") : event > 0 ? timbauEventLabel(event) : "Silêncio") : undefined} className={`${inst.id === "timbau" ? "flex h-8 items-center justify-center" : "h-2.5"} rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${isTriplet ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`}>{inst.id === "timbau" && event > 0 ? <TimbauPatternIcon event={event} className="timbau-public-icon" /> : null}</span>;
+                      : value === 3 ? (dark ? "bg-creme/80" : "bg-lago") : value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10";
+                    return <span key={index} title={inst.id === "timbau" ? `Compasso ${bar + 1}, passo ${offset + 1}: ${isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "continuação do duplo" : "continuação da tercina") : event > 0 ? timbauEventLabel(event) : "silêncio"}` : `Compasso ${bar + 1}, passo ${offset + 1}`} className={`${inst.id === "timbau" ? "flex h-8 items-center justify-center" : "h-2.5"} rounded-sm transition ${on && localStep === index ? "ring-2 ring-tinta" : ""} ${isTriplet || (inst.id === "guira" && value === 3) ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`}>{inst.id === "timbau" && event > 0 ? <TimbauPatternIcon event={event} className="timbau-public-icon" /> : null}</span>;
                   })}</div>
+                  </div>
+                  ))}
                 </div>
               ))}
               {inst.id === "timbau" && config && <p className="pt-1"><TimbauSourceIndicator composition={config.composition} /></p>}

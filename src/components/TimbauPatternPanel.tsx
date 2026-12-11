@@ -112,7 +112,7 @@ export default function TimbauPatternPanel({
     );
     if (!target) return null;
     const index = Number(target.dataset.timbauStep);
-    return Number.isInteger(index) && index >= 0 && index < 16 ? index : null;
+    return Number.isInteger(index) && index >= 0 && index < 64 ? index : null;
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLButtonElement>, timbauEvent: number) {

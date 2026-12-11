@@ -3,10 +3,42 @@ import { db } from "@/db";
 import { musicAssignments, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
-import { INSTRUMENTS, createDefaultSoundSlot, instrumentForVoice, normalizeComposition, normalizeSoundSlots, resolveVoiceId, type Voice } from "@/lib/music";
+import {
+  INSTRUMENTS,
+  beatStepsForLength,
+  createDefaultSoundSlot,
+  instrumentForVoice,
+  normalizeComposition,
+  normalizeSoundSlots,
+  voiceFromTrackId,
+  type Instrument,
+  type SoundSlot,
+} from "@/lib/music";
 import { json, readBody, str } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Slots de um estudo a partir do padrão salvo (legado ou sem slots):
+ * o padrão pode ter 16, 32 ou 64 passos e a normalização deriva os
+ * eventos da Guira (tercina preservada) e do Timbau sem cortar.
+ */
+function slotsFromPattern(instrument: Instrument, pattern: number[]): SoundSlot[] {
+  const beatSteps = beatStepsForLength(pattern.length);
+  const base = createDefaultSoundSlot(instrument);
+  if (instrument.id === "guira" || instrument.id === "timbau") {
+    // O pattern da Guira guarda o toque (1 seco, 2 arrasto, 3
+    // tercina) e o do Timbau o código do evento (0–27): viram
+    // eventos direto, sem reinterpretar arrasto/tercina/slap.
+    const events = Array(beatSteps * 3).fill(0);
+    pattern.forEach((value, index) => { events[index * 3] = value; });
+    const slot = instrument.id === "guira"
+      ? { ...base, pattern: [...pattern], guiraEvents: events }
+      : { ...base, pattern: [...pattern], timbauEvents: events };
+    return normalizeSoundSlots([slot], instrument, beatSteps);
+  }
+  return normalizeSoundSlots([{ ...base, pattern: [...pattern] }], instrument, beatSteps);
+}
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -31,15 +63,21 @@ export async function GET() {
   const assignments = rows.map((row) => {
     const instrumentDefinition = instrumentForVoice(row.instrument);
     if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [] };
-    const maxPatternValue = instrumentDefinition.id === "timbau" ? 27 : 2;
-    const legacyPattern = Array.isArray(row.pattern)
-      ? Array.from({ length: 16 }, (_, index) => Number.isInteger(row.pattern[index]) && row.pattern[index] >= 0 && row.pattern[index] <= maxPatternValue ? row.pattern[index] : 0)
+    const maxPatternValue = instrumentDefinition.id === "timbau" ? 27 : instrumentDefinition.id === "guira" ? 3 : 2;
+    // Sem cortar para 16: o trecho pode ter 32 ou 64 passos.
+    const legacyPattern = Array.isArray(row.pattern) && row.pattern.length
+      ? Array.from({ length: beatStepsForLength(row.pattern.length) }, (_, index) => Number.isInteger(row.pattern[index]) && row.pattern[index] >= 0 && row.pattern[index] <= maxPatternValue ? row.pattern[index] : 0)
       : [...instrumentDefinition.pattern];
     const storedSlots = Array.isArray(row.soundSlots) && row.soundSlots.length
       ? normalizeSoundSlots(row.soundSlots, instrumentDefinition)
       : [];
-    const soundSlots = storedSlots.length ? storedSlots : [{ ...createDefaultSoundSlot(instrumentDefinition), pattern: legacyPattern }];
-    return { ...row, soundSlots };
+    const soundSlots = storedSlots.length ? storedSlots : slotsFromPattern(instrumentDefinition, legacyPattern);
+    return {
+      ...row,
+      pattern: soundSlots[0]?.pattern ?? legacyPattern,
+      soundSlots,
+      composition: normalizeComposition(row.composition),
+    };
   });
   return json({ assignments });
 }
@@ -51,7 +89,10 @@ export async function POST(req: Request) {
   const title = str(body.title, 100);
   const description = str(body.description, 1200);
   const audience = body.audience === "oficina" ? "oficina" : body.audience === "profissional" ? "profissional" : null;
-  const instrument = typeof body.instrument === "string" ? resolveVoiceId(body.instrument) : null;
+  // O estudo guarda a voz base; se vier uma instância ("timbau#2"),
+  // ela é resolvida para a voz — o rótulo da instância vai no
+  // título/descrição enviados pelo estúdio.
+  const instrument = typeof body.instrument === "string" ? voiceFromTrackId(body.instrument) : null;
   const recipientsRaw = Array.isArray(body.recipientMemberIds) ? body.recipientMemberIds : [];
   const recipients = [...new Set(recipientsRaw.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean))].slice(0, 50);
   const pattern = body.pattern;
@@ -60,10 +101,12 @@ export async function POST(req: Request) {
   if (!audience) return json({ error: "Escolha Oficina BSP ou Profissional como público do envio." }, 400);
   if (!instrument || !INSTRUMENTS.some((item) => item.id === instrument)) return json({ error: "Escolha um instrumento válido." }, 400);
   if (!recipients.length) return json({ error: "Informe ao menos um ID de integrante." }, 400);
-  // No Timbau o pattern guarda o código do evento (0–27); nas demais
-  // vozes, 0 silêncio, 1 toque, 2 acento.
-  const maxPatternValue = instrument === "timbau" ? 27 : 2;
-  if (!Array.isArray(pattern) || pattern.length !== 16 || !pattern.every((value) => Number.isInteger(value) && value >= 0 && value <= maxPatternValue)) return json({ error: "A batida precisa ter 16 células válidas." }, 400);
+  // No Timbau o pattern guarda o código do evento (0–27); na Guira,
+  // 1 seco, 2 arrasto, 3 tercina; nas demais vozes, 0 silêncio,
+  // 1 toque, 2 acento. O trecho pode ter 16, 32
+  // ou 64 passos.
+  const maxPatternValue = instrument === "timbau" ? 27 : instrument === "guira" ? 3 : 2;
+  if (!Array.isArray(pattern) || ![16, 32, 64].includes(pattern.length) || !pattern.every((value) => Number.isInteger(value) && value >= 0 && value <= maxPatternValue)) return json({ error: "A batida precisa ter 16, 32 ou 64 células válidas." }, 400);
   if (bpm < 40 || bpm > 220) return json({ error: "O andamento deve estar entre 40 e 220 BPM." }, 400);
 
   const knownMembers = await db.select({ memberId: users.memberId }).from(users).where(inArray(users.memberId, recipients));
@@ -72,12 +115,28 @@ export async function POST(req: Request) {
   if (missing.length) return json({ error: `Não encontrei estes IDs: ${missing.join(", ")}. Confira a numeração.` }, 400);
 
   const instrumentDefinition = INSTRUMENTS.find((item) => item.id === instrument)!;
-  const requestedSlots = Array.isArray(body.soundSlots) ? normalizeSoundSlots(body.soundSlots, instrumentDefinition) : [];
+  // O tamanho do trecho é o maior entre o pattern e os slots/eventos
+  // enviados, para nenhum dos dois encolher o outro.
+  const slotsLength = Array.isArray(body.soundSlots)
+    ? body.soundSlots.reduce((max: number, entry: unknown) => {
+        if (!entry || typeof entry !== "object") return max;
+        const slot = entry as Partial<SoundSlot>;
+        return Math.max(
+          max,
+          Array.isArray(slot.pattern) ? slot.pattern.length : 0,
+          Array.isArray(slot.scrapeSteps) ? slot.scrapeSteps.length : 0,
+          Array.isArray(slot.timbauEvents) ? Math.floor(slot.timbauEvents.length / 3) : 0,
+          Array.isArray(slot.guiraEvents) ? Math.floor(slot.guiraEvents.length / 3) : 0,
+        );
+      }, 0)
+    : 0;
+  const beatSteps = beatStepsForLength(Math.max(pattern.length, slotsLength));
+  const requestedSlots = Array.isArray(body.soundSlots) ? normalizeSoundSlots(body.soundSlots, instrumentDefinition, beatSteps) : [];
   const soundSlots = instrument === "voz"
     ? []
     : requestedSlots.length
       ? requestedSlots
-      : [{ ...createDefaultSoundSlot(instrumentDefinition), pattern: pattern as number[] }];
+      : slotsFromPattern(instrumentDefinition, pattern as number[]);
   const composition = normalizeComposition(body.composition);
   const created = await db.insert(musicAssignments).values(recipients.map((recipientMemberId) => ({
     title,

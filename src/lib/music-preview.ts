@@ -28,6 +28,10 @@ import {
   PERCUSSION_VOICES,
   bundledSampleOnsetSeconds,
   bundledSampleUrl,
+  beatStepsForLength,
+  sectionTrackEntries,
+  timbauStaffTicks,
+  voiceFromTrackId,
   type SongArrangement,
   type SongSection,
 } from "./music";
@@ -64,6 +68,9 @@ export type MusicPreviewOptions = {
  *  (onlyVoices null = todos). */
 export type LiveMixUpdate = {
   mixer?: SongMixer;
+  /** Instâncias audíveis (ids de trilha, ex.: "timbau#2"); null = todas. */
+  onlyTrackIds?: string[] | null;
+  /** Compatível: vozes audíveis (vale para todas as instâncias da voz). */
   onlyVoices?: Voice[] | null;
 };
 
@@ -553,13 +560,12 @@ export async function playRealNotesPreview(
 export function outOfRangeNotes(arrangement: SongArrangement, allowExperimental = false): string[] {
   const missing = new Set<string>();
   for (const section of arrangement.sections) {
-    for (const [voiceKey, track] of Object.entries(section.tracks)) {
-      const voice = voiceKey as Voice;
-      if (!track || !MELODIC_SAMPLE_VOICES.has(voice)) continue;
+    for (const { voice, track, label } of sectionTrackEntries(section)) {
+      if (!MELODIC_SAMPLE_VOICES.has(voice)) continue;
       const comp = normalizeComposition(track.composition);
       for (const request of collectCompositionRequests(voice, comp)) {
         if (!realNoteAvailable(voice, request.midi, request.technique, allowExperimental)) {
-          missing.add(`${voice} MIDI ${request.midi}`);
+          missing.add(`${label} MIDI ${request.midi}`);
         }
       }
     }
@@ -577,25 +583,29 @@ export function outOfRangeNotes(arrangement: SongArrangement, allowExperimental 
 function createMixerRouting(
   ctx: AudioContext,
   initialMixer: SongMixer,
+  initialOnlyTrackIds?: string[] | null,
   initialOnlyVoices?: Voice[] | null,
 ) {
   let mixer = normalizeSongMixer(initialMixer);
+  let allowedTrackIds = initialOnlyTrackIds ? new Set<string>(initialOnlyTrackIds) : null;
   let allowedVoices = initialOnlyVoices ? new Set<Voice>(initialOnlyVoices) : null;
   const master = ctx.createGain();
   master.gain.value = mixer.masterVolume;
   master.connect(ctx.destination);
   let masterTarget = mixer.masterVolume;
-  const channels = new Map<Voice, {
+  const channels = new Map<string, {
     gain: GainNode;
     panner: StereoPannerNode | null;
     targetGain: number;
     targetPan: number;
   }>();
 
-  const audibleGain = (voice: Voice): number => {
-    if (allowedVoices && !allowedVoices.has(voice)) return 0;
-    const own = mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER;
-    return mixerAudible(mixer, voice) ? own.volume : 0;
+  const audibleGain = (trackId: string): number => {
+    if (allowedTrackIds && !allowedTrackIds.has(trackId)) return 0;
+    const voice = voiceFromTrackId(trackId);
+    if (allowedVoices && (!voice || !allowedVoices.has(voice))) return 0;
+    const own = mixer.tracks[trackId] ?? DEFAULT_TRACK_MIXER;
+    return mixerAudible(mixer, trackId) ? own.volume : 0;
   };
 
   // Suavização curta anti-clique, aplicada SOMENTE ao parâmetro cujo
@@ -612,13 +622,13 @@ function createMixerRouting(
       masterTarget = mixer.masterVolume;
       smoothParam(master.gain, masterTarget);
     }
-    for (const [voice, channel] of channels) {
-      const targetGain = audibleGain(voice);
+    for (const [trackId, channel] of channels) {
+      const targetGain = audibleGain(trackId);
       if (Math.abs(targetGain - channel.targetGain) > 1e-6) {
         channel.targetGain = targetGain;
         smoothParam(channel.gain.gain, targetGain);
       }
-      const targetPan = (mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER).pan;
+      const targetPan = (mixer.tracks[trackId] ?? DEFAULT_TRACK_MIXER).pan;
       if (channel.panner && Math.abs(targetPan - channel.targetPan) > 1e-6) {
         channel.targetPan = targetPan;
         smoothParam(channel.panner.pan, targetPan);
@@ -628,18 +638,21 @@ function createMixerRouting(
 
   const updateMix = (update: LiveMixUpdate) => {
     if (update.mixer) mixer = normalizeSongMixer(update.mixer);
+    if ("onlyTrackIds" in update) {
+      allowedTrackIds = update.onlyTrackIds ? new Set<string>(update.onlyTrackIds) : null;
+    }
     if ("onlyVoices" in update) {
       allowedVoices = update.onlyVoices ? new Set<Voice>(update.onlyVoices) : null;
     }
     applyMix();
   };
 
-  const destinationFor = (voice: Voice): AudioNode => {
-    const existing = channels.get(voice);
+  const destinationFor = (trackId: string): AudioNode => {
+    const existing = channels.get(trackId);
     if (existing) return existing.gain;
-    const own = mixer.tracks[voice] ?? DEFAULT_TRACK_MIXER;
+    const own = mixer.tracks[trackId] ?? DEFAULT_TRACK_MIXER;
     const gain = ctx.createGain();
-    gain.gain.value = audibleGain(voice);
+    gain.gain.value = audibleGain(trackId);
     let panner: StereoPannerNode | null = null;
     let node: AudioNode = gain;
     if (typeof ctx.createStereoPanner === "function") {
@@ -649,7 +662,7 @@ function createMixerRouting(
       node = panner;
     }
     node.connect(master);
-    channels.set(voice, { gain, panner, targetGain: gain.gain.value, targetPan: own.pan });
+    channels.set(trackId, { gain, panner, targetGain: gain.gain.value, targetPan: own.pan });
     return gain;
   };
 
@@ -892,16 +905,26 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const comp = normalizeComposition(options.composition);
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
-  const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
+  const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 48;
   const timbauStaffActive = options.voice === "timbau" && hasTimbauStaff(comp);
   const advancedTimbau = options.voice === "timbau"
-    && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48));
-  const stepsPerBar = advancedGuira || advancedTimbau ? 48 : 16;
-  const stepSeconds = beatSeconds / (advancedGuira || advancedTimbau ? 12 : 4);
+    && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 48));
+  const advanced = advancedGuira || advancedTimbau;
+  // Ciclo da prévia: o tamanho do trecho (16/32/64 passos) ou da
+  // pauta escrita do Timbau, o que for maior. A pauta melódica de
+  // 16 passos se repete dentro do ciclo.
+  const patternSteps = beatStepsForLength(Math.max(16, ...slots.map((slot) => slot.pattern?.length ?? 16)));
+  const staffTicks = timbauStaffActive ? timbauStaffTicks(comp) : 48;
+  const cycleSteps = advanced
+    ? Math.max(patternSteps, Math.ceil(staffTicks / 3))
+    : patternSteps;
+  const cycleTicks = cycleSteps * 3;
+  const stepsPerBar = advanced ? cycleTicks : cycleSteps;
+  const stepSeconds = beatSeconds / (advanced ? 12 : 4);
   const loop = options.loop ?? true;
   const requestedLength = Math.round(options.playbackLengthSteps ?? stepsPerBar);
-  const playbackLengthSteps = advancedGuira || advancedTimbau
-    ? Math.min(768, Math.max(1, requestedLength))
+  const playbackLengthSteps = advanced
+    ? Math.min(768 * 4, Math.max(1, requestedLength))
     : Math.min(256, Math.max(16, requestedLength));
   const timbauMaster = advancedTimbau
     ? slots.find((slot) => slot.id === "sound-1") ?? slots[0]
@@ -909,7 +932,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const timbauAttackTickList = timbauStaffActive
     ? timbauStaffAttackTicks(comp.timbauStaff)
     : timbauMaster
-      ? timbauAttackTicks(Array.from({ length: 16 }, (_, index) => timbauCellEvent(timbauMaster, index)))
+      ? timbauAttackTicks(Array.from({ length: patternSteps }, (_, index) => timbauCellEvent(timbauMaster, index)))
       : [];
   const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
   const useReal = usesRealSamples(sourceMode);
@@ -940,14 +963,15 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, when: number, absoluteStep = 0) {
-    const compositionStep = advancedGuira || advancedTimbau ? Math.floor(step / 3) : step;
+    const compositionStep = (advanced ? Math.floor(step / 3) : step) % 16;
+    const patternStep = (advanced ? Math.floor(step / 3) : step) % patternSteps;
     // Acento de tempo: o início de cada tempo da fórmula soa um pouco
     // mais forte. A Guira fica fora — o som aprovado dela não se mexe.
     const onBeatStart = options.voice !== "guira"
       && beatStartsFor(comp.timeSignature ?? "4/4").includes(compositionStep % stepsPerBarFor(comp.timeSignature ?? "4/4"));
     if (advancedGuira) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-      const eventType = step % 3 === 0 ? master.guiraEvents?.[step] ?? 0 : 0;
+      const eventType = step % 3 === 0 ? master.guiraEvents?.[patternStep * 3] ?? 0 : 0;
       if (eventType > 0) {
         const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
         // Fixo, sem duração configurável: seco = 1 dos 16 passos
@@ -986,8 +1010,8 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     } else if (advancedTimbau && timbauStaffActive) {
       // Pauta escrita assume: a grade desta voz não soa junto.
       for (const note of comp.timbauStaff) {
-        if (note.tick !== step || note.sound === "rest" || note.tieStop) continue;
-        const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, note.tick, 48);
+        if (note.tick !== step % staffTicks || note.sound === "rest" || note.tieStop) continue;
+        const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, note.tick, staffTicks);
         const remaining = playbackLengthSteps - absoluteStep;
         const nextInterval = loop ? cyclic : cyclic === null ? null : Math.min(cyclic, Math.max(0, remaining));
         triggerTimbauStaffNote(
@@ -1005,7 +1029,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       }
     } else if (advancedTimbau) {
       const master = timbauMaster ?? slots[0];
-      const event = step % 3 === 0 ? timbauCellEvent(master, Math.floor(step / 3)) : 0;
+      const event = step % 3 === 0 ? timbauCellEvent(master, patternStep) : 0;
       if (event > 0) {
         // Tercina ocupa 2 passos e duplo ocupa 4 (um tempo inteiro):
         // as continuações não têm som próprio e não começam outro
@@ -1020,8 +1044,8 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           // (atravessando a fronteira no loop); sem loop, sustenta
           // até o fim da prévia quando não há próximo toque nela.
           const sustainIntervals = timbauEventAttackTicks(event).map((attack) => {
-            const attackTickInBar = step + attack;
-            const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, attackTickInBar, 48) ?? 48;
+            const attackTickInBar = patternStep * 3 + attack;
+            const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, attackTickInBar, patternSteps * 3) ?? patternSteps * 3;
             const remaining = playbackLengthSteps - (absoluteStep + attack);
             const intervalTicks = loop ? cyclic : Math.min(cyclic, Math.max(0, remaining));
             return intervalTicks * stepSeconds;
@@ -1036,10 +1060,10 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     } else {
       slots.forEach((slot, slotIdx) => {
         const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
-        const velocity = pattern[step] ?? 0;
+        const velocity = pattern[patternStep] ?? 0;
         const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
         const isGuira = options.voice === "guira";
-        const isScrape = isGuira && (slot.scrapeSteps?.[step] ?? 0) > 0 && step < 15;
+        const isScrape = isGuira && (slot.scrapeSteps?.[patternStep] ?? 0) > 0 && patternStep < patternSteps - 1;
         const activeKey = isGuira ? "guira" : slot.id;
         const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
         if (when + 1e-9 < activeUntil || velocity <= 0) return;
@@ -1211,8 +1235,10 @@ export type SongPreviewOptions = {
   onPosition?: (sectionIndex: number, step: number, bar?: number) => void;
   loopMode?: "none" | "section" | "song";
   startSectionIndex?: number;
-  /** Quando definido, só estes naipes soam (individual ou seleção).
+  /** Quando definido, só estas instâncias soam (individual ou seleção).
    *  Volume/pan/mute/solo/master do mixer continuam valendo. */
+  onlyTrackIds?: string[];
+  /** Compatível: só estas vozes soam (todas as instâncias delas). */
   onlyVoices?: Voice[];
   /** Seleção ao vivo: agenda e carrega todos os naipes presentes e
    *  controla quem soa pelo ganho da pista, para os chips de
@@ -1225,13 +1251,22 @@ export type SongPreviewOptions = {
 export function previewVoices(arrangement: SongArrangement, onlyVoices?: Voice[]): Voice[] {
   const present = new Set<Voice>();
   for (const section of arrangement.sections) {
-    for (const voice of Object.keys(section.tracks) as Voice[]) {
-      if (section.tracks[voice]) present.add(voice);
-    }
+    for (const entry of sectionTrackEntries(section)) present.add(entry.voice);
   }
   if (!onlyVoices) return [...present];
   const allowed = new Set(onlyVoices);
   return [...present].filter((voice) => allowed.has(voice));
+}
+
+/** Instâncias que de fato soam numa prévia, filtradas pela seleção. */
+export function previewTrackIds(arrangement: SongArrangement, onlyTrackIds?: string[]): string[] {
+  const present = new Set<string>();
+  for (const section of arrangement.sections) {
+    for (const entry of sectionTrackEntries(section)) present.add(entry.id);
+  }
+  if (!onlyTrackIds) return [...present];
+  const allowed = new Set(onlyTrackIds);
+  return [...present].filter((id) => allowed.has(id));
 }
 
 export async function startSongArrangementPreview(options: SongPreviewOptions): Promise<MusicPreviewHandle> {
@@ -1256,48 +1291,51 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     }
   });
 
+  const initialAllowedTrackIds = options.onlyTrackIds ? new Set<string>(options.onlyTrackIds) : null;
   const initialAllowedVoices = options.onlyVoices ? new Set<Voice>(options.onlyVoices) : null;
   // Com seleção ao vivo, todos os naipes presentes são carregados e
   // agendados; quem soa é decidido pelo ganho da pista (updateMix),
   // então incluir um naipe no meio do play não exige recarregar nada.
-  const scheduleAllVoices = !initialAllowedVoices || options.liveSelection === true;
-  const voiceScheduled = (voice: Voice) =>
-    scheduleAllVoices || (initialAllowedVoices?.has(voice) ?? false);
-  // Ataques do Timbau em toda a linha do tempo do arranjo (ticks
-  // desde o início da prévia), para cada toque sustentar até o
-  // próximo — inclusive atravessando compasso e seção.
-  const timbauAttackTimelineTicks: number[] = [];
-  if (voiceScheduled("timbau")) {
-    timeline.forEach((position, timelineIndex) => {
-      const track = sections[position.sectionIndex].tracks.timbau;
-      if (!track) return;
-      const composition = normalizeComposition(track.composition);
+  const scheduleAllVoices = (!initialAllowedTrackIds && !initialAllowedVoices) || options.liveSelection === true;
+  const trackScheduled = (trackId: string, voice: Voice) =>
+    scheduleAllVoices
+    || ((initialAllowedTrackIds ? initialAllowedTrackIds.has(trackId) : true)
+      && (initialAllowedVoices ? initialAllowedVoices.has(voice) : true));
+  // Ataques de cada Timbau em toda a linha do tempo do arranjo
+  // (ticks desde o início da prévia), para cada toque sustentar até
+  // o próximo da MESMA instância — inclusive atravessando compasso
+  // e seção. Dois timbaus não encurtam a sustentação um do outro.
+  const timbauAttackTimelineByTrack = new Map<string, number[]>();
+  timeline.forEach((position, timelineIndex) => {
+    const section = sections[position.sectionIndex];
+    for (const entry of sectionTrackEntries(section)) {
+      if (entry.voice !== "timbau" || !trackScheduled(entry.id, entry.voice)) continue;
+      const composition = normalizeComposition(entry.track.composition);
+      const list = timbauAttackTimelineByTrack.get(entry.id) ?? [];
       if (hasTimbauStaff(composition)) {
-        if (position.step === 0) {
-          for (const tick of timbauStaffAttackTicks(composition.timbauStaff)) {
-            timbauAttackTimelineTicks.push(timelineIndex + tick);
-          }
+        const staffTick = (position.bar * 48 + position.step) % timbauStaffTicks(composition);
+        if (composition.timbauStaff.some((note) => note.tick === staffTick && note.sound !== "rest" && !note.tieStop)) {
+          list.push(timelineIndex);
         }
-        return;
+      } else if (position.step % 3 === 0) {
+        const master = entry.track.soundSlots.find((slot) => slot.id === "sound-1") ?? entry.track.soundSlots[0];
+        const patternStep = (position.bar * 16 + Math.floor(position.step / 3)) % entry.track.beatSteps;
+        const event = master ? timbauCellEvent(master, patternStep) : 0;
+        for (const attack of timbauEventAttackTicks(event)) list.push(timelineIndex + attack);
       }
-      if (position.step % 3 !== 0) return;
-      const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
-      const event = master ? timbauCellEvent(master, Math.floor(position.step / 3)) : 0;
-      for (const attack of timbauEventAttackTicks(event)) {
-        timbauAttackTimelineTicks.push(timelineIndex + attack);
-      }
-    });
-    timbauAttackTimelineTicks.sort((a, b) => a - b);
-  }
+      timbauAttackTimelineByTrack.set(entry.id, list);
+    }
+  });
+  for (const list of timbauAttackTimelineByTrack.values()) list.sort((a, b) => a - b);
   const buffers = new Map<string, AudioBuffer | null>();
-  if (useReal || sections.some((section) => Boolean(section.tracks.guira)
-    || (section.tracks.timbau && hasTimbauStaff(normalizeComposition(section.tracks.timbau.composition))))) {
+  if (useReal || sections.some((section) => sectionTrackEntries(section).some((entry) =>
+    entry.voice === "guira"
+    || (entry.voice === "timbau" && hasTimbauStaff(normalizeComposition(entry.track.composition)))))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
-      Object.entries(section.tracks).forEach(([voiceKey, track]) => {
-        const voice = voiceKey as Voice;
-        if (!voiceScheduled(voice)) return;
-        track?.soundSlots.forEach((slot) => {
+      sectionTrackEntries(section).forEach(({ id, voice, track }) => {
+        if (!trackScheduled(id, voice)) return;
+        track.soundSlots.forEach((slot) => {
           const key = `${voice}:${slot.id}`;
           if (buffers.has(key)) return;
           requests.push(loadPreviewSample(ctx, voice, slot.id).then((buffer) => { buffers.set(key, buffer); }));
@@ -1307,20 +1345,19 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     await Promise.all(requests);
   }
   const realRequests = useReal
-    ? sections.flatMap((section) => Object.entries(section.tracks).flatMap(([voiceKey, track]) => {
-        if (!track || !voiceScheduled(voiceKey as Voice)) return [];
-        const voice = voiceKey as Voice;
+    ? sections.flatMap((section) => sectionTrackEntries(section).flatMap(({ id, voice, track }) => {
+        if (!trackScheduled(id, voice)) return [];
         const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
         const slots = track.soundSlots?.length ? track.soundSlots : [createDefaultSoundSlot(instrument)];
         return [...collectCompositionRequests(voice, normalizeComposition(track.composition)), ...gridSampleRequests(voice, slots)];
       }))
     : [];
   const realNotes = await loadRealNotes(ctx, realRequests, allowExperimental);
-  const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer), options.onlyVoices ?? null);
-  const missingGuiraSamples = !voiceScheduled("guira") ? [] : sections.flatMap((section) => {
-    const track = section.tracks.guira;
-    return track?.soundSlots?.filter((slot) => slot.source === "sample" && !buffers.get(`guira:${slot.id}`)) ?? [];
-  });
+  const routing = createMixerRouting(ctx, normalizeSongMixer(options.arrangement.mixer), options.onlyTrackIds ?? null, options.onlyVoices ?? null);
+  const missingGuiraSamples = sections.flatMap((section) =>
+    sectionTrackEntries(section)
+      .filter((entry) => entry.voice === "guira" && trackScheduled(entry.id, entry.voice))
+      .flatMap((entry) => entry.track.soundSlots.filter((slot) => slot.source === "sample" && !buffers.get(`guira:${slot.id}`))));
   if (missingGuiraSamples.length) throw new Error("A música contém Guira, mas não consegui carregar os samples reais seco/arrastado.");
 
   let stopped = false;
@@ -1335,44 +1372,58 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
 
   function schedulePosition(position: { sectionIndex: number; step: number; bar: number }, when: number, timelineIndex = 0) {
     const section = sections[position.sectionIndex];
-    for (const [voiceKey, track] of Object.entries(section.tracks)) {
-      if (!track) continue;
-      const voice = voiceKey as Voice;
-      if (!voiceScheduled(voice)) continue;
-      const trackDestination = routing.destinationFor(voice);
+    for (const entry of sectionTrackEntries(section)) {
+      const { id: trackId, voice, track } = entry;
+      if (!trackScheduled(trackId, voice)) continue;
+      const trackDestination = routing.destinationFor(trackId);
       const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
-      if (position.step === 0) { activeChords.set(`${section.id}:${voice}`, ""); activeVoicings.set(`${section.id}:${voice}`, []); }
-      const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
+      if (position.step === 0) { activeChords.set(`${section.id}:${trackId}`, ""); activeVoicings.set(`${section.id}:${trackId}`, []); }
+      const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 48;
       const trackComp = normalizeComposition(track.composition);
       const timbauStaffActive = voice === "timbau" && hasTimbauStaff(trackComp);
       const advancedTimbau = voice === "timbau"
-        && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48));
+        && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 48));
+      // Passo dentro do compasso (pauta melódica) e passo dentro do
+      // trecho do editor de batidas (16/32/64, repetindo na parte).
       const trackStep = Math.floor(position.step / 3);
+      const patternStep = (position.bar * 16 + trackStep) % track.beatSteps;
+      const staffTick = (position.bar * 48 + position.step) % timbauStaffTicks(trackComp);
       const onBeatStart = voice !== "guira"
         && beatStartsFor(trackComp.timeSignature ?? "4/4").includes(trackStep % stepsPerBarFor(trackComp.timeSignature ?? "4/4"));
       if (advancedGuira) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        const eventType = position.step % 3 === 0 ? master.guiraEvents?.[position.step] ?? 0 : 0;
+        const eventType = position.step % 3 === 0 ? master.guiraEvents?.[patternStep * 3] ?? 0 : 0;
         if (eventType > 0) {
           const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
-          // Fixo: seco = 1 dos 16 passos, arrasto = 2 dos 16 passos.
-          const durationSeconds = beatSeconds * (eventType === 2 ? 0.5 : 0.25);
+          // Fixo: seco = 1 passo, arrasto e tercina = 2 passos.
+          const durationSeconds = beatSeconds * (eventType === 1 ? 0.25 : 0.5);
           const scrapeKey = `${voice}:${slot.id}`;
-          const activeUntil = activeUntilBySlot.get("guira") ?? -1;
+          const activeKey = `${trackId}:guira`;
+          const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
           if (when + 1e-9 >= activeUntil) {
-            activeUntilBySlot.set("guira", when + durationSeconds);
+            activeUntilBySlot.set(activeKey, when + durationSeconds);
             const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
-            if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+            if (sample && eventType === 3) {
+              // Tercina no arranjo: 3 secos em 2 passos (ticks 0/2/4),
+              // igual à prévia da voz — não um seco só.
+              const hitSeconds = beatSeconds / 12;
+              for (let hit = 0; hit < 3; hit++) {
+                const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
+                triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+              }
+            } else if (sample) {
+              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+            }
           }
         }
       } else if (advancedTimbau && timbauStaffActive) {
         // Pauta escrita assume no arranjo: a grade do Timbau não dobra.
         for (const note of trackComp.timbauStaff) {
-          if (note.tick !== position.step || note.sound === "rest" || note.tieStop) continue;
+          if (note.tick !== staffTick || note.sound === "rest" || note.tieStop) continue;
           const looping = options.loopMode === "section" || options.loopMode === "song";
           const nextInterval = timbauNextAttackIntervalTicks(
-            timbauAttackTimelineTicks,
+            timbauAttackTimelineByTrack.get(trackId) ?? [],
             timelineIndex,
             looping ? timeline.length : undefined,
           );
@@ -1391,23 +1442,22 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         }
       } else if (advancedTimbau) {
         // Timbau, grade única: tercina expande nos ataques dela e o
-        // duplo toca as duas colcheias do tempo inteiro aqui também
-        // (não copiar o defeito da Guira no arranjo, que toca a
-        // tercina dela como um único seco).
+        // duplo toca as duas colcheias do tempo inteiro aqui também.
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        const event = position.step % 3 === 0 ? timbauCellEvent(master, Math.floor(position.step / 3)) : 0;
+        const event = position.step % 3 === 0 ? timbauCellEvent(master, patternStep) : 0;
         if (event > 0) {
-          const activeUntil = activeUntilBySlot.get("timbau") ?? -1;
+          const activeKey = `${trackId}:timbau`;
+          const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
           if (when + 1e-9 >= activeUntil) {
             const spanTicks = timbauEventSpanSteps(event) * 3;
-            if (spanTicks > 3) activeUntilBySlot.set("timbau", when + tickSeconds * spanTicks);
+            if (spanTicks > 3) activeUntilBySlot.set(activeKey, when + tickSeconds * spanTicks);
             const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
             const bufferFor = (slotId: string) => useReal ? buffers.get(`timbau:${slotId}`) : null;
             const looping = options.loopMode === "section" || options.loopMode === "song";
             const sustainIntervals = timbauEventAttackTicks(event).map((attack) => {
               const currentTick = timelineIndex + attack;
               const nextInterval = timbauNextAttackIntervalTicks(
-                timbauAttackTimelineTicks,
+                timbauAttackTimelineByTrack.get(trackId) ?? [],
                 currentTick,
                 looping ? timeline.length : undefined,
               );
@@ -1425,15 +1475,16 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       } else {
         if (position.step % 3 !== 0) continue;
         for (const slot of slots) {
-          const velocity = slot.pattern[trackStep] ?? 0;
+          const velocity = slot.pattern[patternStep] ?? 0;
           const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
           const isGuira = voice === "guira";
-          const isScrape = isGuira && (slot.scrapeSteps?.[trackStep] ?? 0) > 0 && trackStep < 15;
+          const isScrape = isGuira && (slot.scrapeSteps?.[patternStep] ?? 0) > 0 && patternStep < track.beatSteps - 1;
           const scrapeKey = `${voice}:${isScrape ? "sound-2" : slot.id}`;
-          const activeUntil = isGuira ? activeUntilBySlot.get("guira") ?? -1 : -1;
+          const activeKey = `${trackId}:guira`;
+          const activeUntil = isGuira ? activeUntilBySlot.get(activeKey) ?? -1 : -1;
           if (!velocity || when + 1e-9 < activeUntil) continue;
           const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
-          if (scrapeDuration) activeUntilBySlot.set("guira", when + scrapeDuration);
+          if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
           if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination);
           else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
@@ -1509,7 +1560,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             Math.min(5, (composition.bassDynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.bassTechniqueAmounts[trackStep] ?? 1);
         }
       }
-      const chordKey = `${section.id}:${voice}`;
+      const chordKey = `${section.id}:${trackId}`;
       const writtenChord = composition.chords[trackStep]?.trim();
       const writtenVoicing = composition.chordVoicings[trackStep] ?? [];
       if (writtenChord) {

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicCompositions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, hasTimbauStaff, normalizeSongArrangement, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, type SoundSlot, type Voice } from "@/lib/music";
+import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, hasTimbauStaff, normalizeSongArrangement, sectionTrackEntries, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, timbauStaffBars, type SoundSlot } from "@/lib/music";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import TimbauStaffEditor from "@/components/TimbauStaffEditor";
 import { isMusicAdmin } from "@/lib/music-admin";
@@ -29,40 +29,54 @@ const TECHNIQUE_LABELS: Record<string, string> = {
 };
 
 function PatternRow({ label, pattern, scrapeSteps, timbauSlot }: { label: string; pattern: number[]; scrapeSteps?: number[]; timbauSlot?: SoundSlot }) {
+  // Trecho de 16, 32 ou 64 passos: um compasso de 16 por linha,
+  // para imprimir sem espremer as células.
+  const bars: number[][] = [];
+  for (let start = 0; start < pattern.length; start += 16) {
+    bars.push(Array.from({ length: Math.min(16, pattern.length - start) }, (_, offset) => start + offset));
+  }
   return (
-    <div className="mt-1 flex items-center gap-2">
-      <span className="w-28 shrink-0 truncate text-xs font-bold text-tinta/70">{label}</span>
-      <div className="grid flex-1 grid-cols-16 gap-0.5">
-        {pattern.map((value, index) => {
-          if (timbauSlot) {
-            // Timbau: desenho da figura na cor do som, com o nome da
-            // figura no título (simples, duplo, tercina cheia, com
-            // pausa ou só uma nota).
-            const event = timbauCellEvent(timbauSlot, index);
-            const continuationEvent = timbauContinuationEvent(timbauSlot, index);
-            const isContinuation = continuationEvent > 0;
-            const soundIndex = timbauEventSoundIndex(event);
-            const color = isContinuation
-              ? "bg-sol/60 text-creme"
-              : event <= 0 ? "bg-areia/60 text-tinta/35"
-              : soundIndex === 1 ? "bg-sol text-[#431407]"
-              : soundIndex === 2 ? "bg-[#123F57] text-creme"
-              : "bg-lago text-creme";
-            return (
-              <span key={index} title={`Passo ${index + 1}: ${isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "continuação do duplo" : "continuação da tercina") : event > 0 ? timbauEventLabel(event) : "silêncio"}`} className={`flex h-7 items-center justify-center rounded text-xs font-black ${color} ${isTimbauTripletEvent(event) ? "ring-1 ring-sol" : ""}`}>
-                {event > 0 ? <TimbauPatternIcon event={event} className="h-5 w-7" /> : "·"}
-              </span>
-            );
-          }
-          const scrape = scrapeSteps?.[index] ?? 0;
-          const text = value === 0 ? "·" : scrape === 3 ? "T" : scrape === 2 ? "A" : value === 2 ? "◆" : "●";
-          return (
-            <span key={index} title={`Passo ${index + 1}: ${value === 0 ? "silêncio" : scrape === 3 ? "tercina" : scrape === 2 ? "arrasto" : value === 2 ? "acento" : "toque"}`} className={`flex h-6 items-center justify-center rounded text-xs font-black ${value === 0 ? "bg-areia/60 text-tinta/35" : value === 2 ? "bg-sol text-creme" : "bg-lago text-creme"}`}>
-              {text}
-            </span>
-          );
-        })}
-      </div>
+    <div className="mt-1 space-y-1">
+      {bars.map((bar, barIndex) => (
+        <div key={barIndex} className="flex items-center gap-2">
+          <span className="w-28 shrink-0 truncate text-xs font-bold text-tinta/70">
+            {barIndex === 0 ? label : ""}
+            {bars.length > 1 && <span className="block text-[10px] font-semibold text-tinta/45">Compasso {barIndex + 1}/{bars.length}</span>}
+          </span>
+          <div className="grid flex-1 grid-cols-16 gap-0.5">
+            {bar.map((index) => {
+              const value = pattern[index] ?? 0;
+              if (timbauSlot) {
+                // Timbau: desenho da figura na cor do som, com o nome da
+                // figura no título (simples, duplo, tercina cheia, com
+                // pausa ou só uma nota).
+                const event = timbauCellEvent(timbauSlot, index);
+                const continuationEvent = timbauContinuationEvent(timbauSlot, index);
+                const isContinuation = continuationEvent > 0;
+                const soundIndex = timbauEventSoundIndex(event);
+                const color = isContinuation
+                  ? "bg-sol/60 text-creme"
+                  : event <= 0 ? "bg-areia/60 text-tinta/35"
+                  : soundIndex === 1 ? "bg-sol text-[#431407]"
+                  : soundIndex === 2 ? "bg-[#123F57] text-creme"
+                  : "bg-lago text-creme";
+                return (
+                  <span key={index} title={`Compasso ${barIndex + 1}, passo ${index % 16 + 1}: ${isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "continuação do duplo" : "continuação da tercina") : event > 0 ? timbauEventLabel(event) : "silêncio"}`} className={`flex h-7 items-center justify-center rounded text-xs font-black ${color} ${isTimbauTripletEvent(event) ? "ring-1 ring-sol" : ""}`}>
+                    {event > 0 ? <TimbauPatternIcon event={event} className="h-5 w-7" /> : "·"}
+                  </span>
+                );
+              }
+              const scrape = scrapeSteps?.[index] ?? 0;
+              const text = value === 0 ? "·" : scrape === 3 ? "T" : scrape === 2 ? "A" : value === 2 ? "◆" : "●";
+              return (
+                <span key={index} title={`Compasso ${barIndex + 1}, passo ${index % 16 + 1}: ${value === 0 ? "silêncio" : scrape === 3 ? "tercina" : scrape === 2 ? "arrasto" : value === 2 ? "acento" : "toque"}`} className={`flex h-6 items-center justify-center rounded text-xs font-black ${value === 0 ? "bg-areia/60 text-tinta/35" : value === 2 ? "bg-sol text-creme" : "bg-lago text-creme"}`}>
+                  {text}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -84,7 +98,6 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
   if (!row) notFound();
   if (!isMusicAdmin(user) && row.createdBy !== user.memberId) notFound();
   const arrangement = normalizeSongArrangement(row.arrangement);
-  const voices = INSTRUMENTS.reduce<Record<string, string>>((acc, item) => ({ ...acc, [item.id]: item.name }), {});
   const families = INSTRUMENTS.reduce<Record<string, string>>((acc, item) => ({ ...acc, [item.id]: item.family }), {});
 
   return (
@@ -102,7 +115,9 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
           {arrangement.sections.map((section) => (
             <div key={section.id} className="mt-6">
               <h2 className="font-display text-2xl text-lago">{section.name} <span className="text-base text-tinta/55">· {section.bars} {section.bars === 1 ? "compasso" : "compassos"}</span></h2>
-              {(Object.entries(section.tracks) as [Voice, NonNullable<(typeof section.tracks)[Voice]>][]).filter(([, track]) => Boolean(track)).map(([voice, track]) => {
+              {sectionTrackEntries(section).map((entry) => {
+                const voice = entry.voice;
+                const track = entry.track;
                 const comp = track.composition;
                 const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(voice);
                 const chordChanges: { step: number; chord: string }[] = [];
@@ -110,8 +125,8 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                   if (chord && chord !== comp.chords[index - 1]) chordChanges.push({ step: index + 1, chord });
                 });
                 return (
-                  <section key={`${section.id}-${voice}`} className="mt-4 rounded-2xl border border-tinta/10 p-3 sm:p-4">
-                    <h3 className="text-base font-black text-lago">{voices[voice] ?? voice} <span className="text-xs font-bold text-tinta/55">· {families[voice] ?? ""}</span></h3>
+                  <section key={`${section.id}-${entry.id}`} className="mt-4 rounded-2xl border border-tinta/10 p-3 sm:p-4">
+                    <h3 className="text-base font-black text-lago">{entry.label} <span className="text-xs font-bold text-tinta/55">· {families[voice] ?? ""} · trecho de {track.beatSteps} passos{voice === "timbau" && hasTimbauStaff(comp) ? ` · pauta de ${timbauStaffBars(comp)} ${timbauStaffBars(comp) === 1 ? "compasso" : "compassos"}` : ""}</span></h3>
                     {!isPercussion && (
                       <p className="mt-0.5 text-xs text-tinta/60">
                         Tonalidade {comp.keySignature} · fórmula {comp.timeSignature} · claves {comp.trebleClef === "percussion" ? "percussão" : comp.trebleClef} / {comp.bassClef === "percussion" ? "percussão" : comp.bassClef}
@@ -120,16 +135,22 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                     )}
                     {isPercussion ? (
                       <div className="mt-2">
-                        {voice === "timbau" && hasTimbauStaff(comp)
-                          ? <TimbauStaffEditor composition={comp} readOnly />
-                          : voice === "timbau"
-                          ? (() => { const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0]; return master ? <PatternRow label="Timbau" pattern={master.pattern} timbauSlot={master} /> : null; })()
-                          : track.soundSlots.map((slot) => (
-                            <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
-                          ))}
+                        {voice === "timbau" ? (
+                          <>
+                            {hasTimbauStaff(comp) && <TimbauStaffEditor composition={comp} readOnly />}
+                            {(() => { const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0]; return master ? <PatternRow label={hasTimbauStaff(comp) ? "Grade (muda)" : entry.label} pattern={master.pattern} timbauSlot={master} /> : null; })()}
+                          </>
+                        ) : track.soundSlots.map((slot) => (
+                          <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
+                        ))}
                         <p className="mt-2 text-[11px] text-tinta/55">{voice === "timbau" && hasTimbauStaff(comp) ? "Pauta do Timbau: slap na linha de cima, open no meio e grave embaixo. Com notas na pauta, ela soa e a grade fica muda." : voice === "timbau" ? "Desenho da figura em cada passo: azul = open, laranja = slap, azul-petróleo escuro = grave; tercina com anel laranja ocupa 2 passos e o duplo ocupa um tempo inteiro (4 passos). Cada coluna é um passo (semicolcheia)." : "● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia)."}</p>
                       </div>
                     ) : (
+                      <>
+                      {track.soundSlots.map((slot) => (
+                        <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
+                      ))}
+                      {track.beatSteps > 16 && <p className="mt-1 text-[11px] text-tinta/55">A pauta abaixo tem 16 passos e se repete dentro do trecho de {track.beatSteps} passos.</p>}
                       <table className="mt-2 w-full border-collapse text-xs">
                         <thead>
                           <tr className="text-left text-tinta/55">
@@ -159,6 +180,7 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                           })}
                         </tbody>
                       </table>
+                      </>
                     )}
                   </section>
                 );
