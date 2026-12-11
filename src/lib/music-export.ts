@@ -369,7 +369,12 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
       const barStart = measure * stepsPerBar;
       const barEnd = Math.min(totalSteps, barStart + stepsPerBar);
       const barLength = barEnd - barStart;
-      out += `<measure number="${measure + 1}">`;
+      // Anacruse: o primeiro compasso sai implícito (incompleto),
+      // como nos editores de partitura; o número 0 é a convenção.
+      const pickup = measure === 0 && (comp.pickupSteps ?? 0) > 0;
+      out += pickup
+        ? `<measure number="0" implicit="yes" width="${Math.round(120 * (comp.pickupSteps ?? 0) / stepsPerBar)}">`
+        : `<measure number="${measure + 1}">`;
       if (measure === 0) {
         out += `<attributes><divisions>${divisions}</divisions><key><fifths>${fifths}</fifths>${mode}</key><time><beats>${tsTop}</beats><beat-type>${tsBottom}</beat-type></time><staves>${staves}</staves>${isPercussion ? clefXml("percussion") : `${clefXml(comp.trebleClef ?? "treble")}${clefXml(comp.bassClef ?? "bass")}`}</attributes>`;
         out += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>`;

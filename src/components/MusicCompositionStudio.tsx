@@ -13,6 +13,7 @@ import {
   type WritingTool,
 } from "@/components/NotationTools";
 import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, useStudioPanels, type StudioDestination } from "@/components/StudioChrome";
+import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import { BackArrow } from "@/components/BackArrow";
 import {
   CheckIcon,
@@ -507,6 +508,10 @@ export default function MusicCompositionStudio({
   const [previewBar, setPreviewBar] = useState(-1);
   const [loopMode, setLoopMode] = useState<"none" | "section" | "song">("none");
   const [mixerOpen, setMixerOpen] = useState(false);
+  // Organização tipo Flat: fluxo de nova partitura e lista organizada.
+  const [newScoreOpen, setNewScoreOpen] = useState(false);
+  const [scoreLibraryOpen, setScoreLibraryOpen] = useState(false);
+  const [duplicatingSongId, setDuplicatingSongId] = useState<number | null>(null);
   const [sharePayload, setSharePayload] = useState<{
     title: string;
     bpm: number;
@@ -1256,6 +1261,121 @@ export default function MusicCompositionStudio({
     await refreshSaved();
     setMessage("Composição excluída.");
     setIsError(false);
+  }
+
+  /** Fluxo de nova partitura (título → instrumentos → configuração):
+   *  monta a partitura vazia neste aparelho, no destino atual, sem
+   *  escrever no servidor. Salvar/publicar/enviar continua no botão
+   *  do destino. Instrumento repetido vira outra instância. */
+  function createScoreFromWizard(config: NewScoreConfig) {
+    const hasContent = selectedSongId !== null || arrangement.sections.some((section) =>
+      Object.values(section.tracks).some((track) => track && (
+        track.soundSlots.some((slot) => slot.pattern.some((value) => value > 0))
+        || track.composition.notes.some(Boolean)
+        || track.composition.bassNotes.some(Boolean)
+        || (track.composition.timbauStaff ?? []).length > 0
+      )));
+    if (hasContent && !window.confirm(
+      `Criar “${config.title}” substitui a partitura aberta neste aparelho. O que já foi salvo no servidor continua salvo. Continuar?`,
+    )) return;
+    stopPreview();
+    const tracks: SongSection["tracks"] = {};
+    let firstTrackId = "";
+    for (const instrument of INSTRUMENTS) {
+      const count = Math.min(8, Math.max(0, config.counts[instrument.id] ?? 0));
+      const studioInstrument = instruments.find((item) => item.id === instrument.id && !item.trackId)
+        ?? instruments.find((item) => item.id === instrument.id);
+      if (!studioInstrument) continue;
+      for (let index = 0; index < count; index++) {
+        const trackId = index === 0 ? instrument.id : `${instrument.id}#${index + 1}`;
+        const base = copyPublishedTrack(studioInstrument, trackId);
+        tracks[trackId] = {
+          ...base,
+          beatSteps: 16,
+          soundSlots: base.soundSlots.map((slot) => ({
+            ...slot,
+            pattern: Array(16).fill(0),
+            scrapeSteps: Array(16).fill(0),
+            guiraEvents: slot.guiraEvents ? Array(48).fill(0) : undefined,
+            guiraDurations: slot.guiraDurations ? Array(48).fill(0) : undefined,
+            timbauEvents: slot.timbauEvents ? Array(48).fill(0) : undefined,
+            timbauDurations: slot.timbauDurations ? Array(48).fill(0) : undefined,
+          })),
+          composition: normalizeComposition({
+            ...EMPTY_COMPOSITION,
+            keySignature: config.keySignature,
+            timeSignature: config.timeSignature,
+            pickupSteps: config.pickupSteps,
+            trebleClef: instrument.id === "baixo" ? "bass" : "treble",
+          }),
+        };
+        if (!firstTrackId) firstTrackId = trackId;
+      }
+    }
+    const sectionId = makeId();
+    setTitle(config.title);
+    setBpm(config.bpm);
+    setArrangement({
+      sections: [{ id: sectionId, name: "Introdução", bars: config.bars, tracks }],
+      mixer: { ...DEFAULT_SONG_MIXER, tracks: {} },
+    });
+    setActiveSectionId(sectionId);
+    setSelectedSongId(null);
+    if (firstTrackId) {
+      setSelectedTrackId(firstTrackId);
+      setSelectedSlotId(tracks[firstTrackId]?.soundSlots[0]?.id ?? "sound-1");
+    }
+    setSelectedStep(0);
+    setBeatExcerpt(null);
+    setStaffSelection(null);
+    setScoreSelection(null);
+    setEditorTab("pauta");
+    setNewScoreOpen(false);
+    setScoreLibraryOpen(false);
+    setMessage(`Partitura “${config.title}” criada neste aparelho, com ${Object.keys(tracks).length} pauta(s) vazia(s) em ${config.bars} compasso(s)${config.pickupSteps > 0 ? ` e anacruse de ${config.pickupSteps} passo(s)` : ""}. Nada foi enviado ao servidor; ${destinationMeta.actionLabel.toLocaleLowerCase("pt-BR")} continua no botão do destino.`);
+    setIsError(false);
+  }
+
+  async function duplicateSong(song: SavedSong) {
+    if (duplicatingSongId !== null) return;
+    setDuplicatingSongId(song.id);
+    try {
+      const response = await fetch("/api/music/compositions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: `${song.title} · cópia`.slice(0, 100),
+          bpm: song.bpm,
+          arrangement: normalizeSongArrangement(song.arrangement),
+        }),
+      });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Não foi possível duplicar a partitura.");
+      await refreshSaved();
+      setMessage(`Partitura “${song.title}” duplicada. A cópia está salva na sua conta.`);
+      setIsError(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Erro ao duplicar a partitura.");
+      setIsError(true);
+    } finally {
+      setDuplicatingSongId(null);
+    }
+  }
+
+  /** Teclado embaixo da pauta: escreve a nota no passo selecionado,
+   *  no valor atual da barra de escrita, toca o som real do
+   *  instrumento e avança o cursor. Nota grave vai para a pauta de
+   *  baixo; o baixo escreve sempre nela. */
+  function writeKeyboardNote(note: string, midi: number) {
+    if (!currentTrack || !isMelodic) return;
+    const step = selectedStep % 16;
+    const staff = selectedVoice === "baixo" || midi < 60 ? "bass" as const : "treble" as const;
+    if (writingTool.rest) setWritingTool((tool) => ({ ...tool, rest: false }));
+    updateComposition(staff === "bass" ? "bassNotes" : "notes", step, note);
+    applyWritingToStep(step, staff);
+    auditionWrittenNote(step, note, staff);
+    const advance = Math.max(1, writingTool.triplet ? writingTool.durationSteps : writingDurationSteps(writingTool));
+    setSelectedStep((step + advance) % 16);
   }
 
   async function openShareStudy(payload: {
@@ -2258,7 +2378,8 @@ export default function MusicCompositionStudio({
 
         <StudioMenu label="Arquivo">
           <div className="studio-menu-section">
-            {destination === "composition" && <button type="button" data-studio-menu-close onClick={newSong} className="studio-menu-action" title="Começar uma composição nova"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova composição</button>}
+            <button type="button" data-studio-menu-close onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Título, instrumentos por categoria e configuração"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova partitura…</button>
+            {showSavedSongs && <button type="button" data-studio-menu-close onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Buscar, abrir, duplicar ou apagar suas partituras salvas">Minhas partituras…</button>}
             {destination === "composition" && <a href={selectedSongId ? `/estudio/partes/${selectedSongId}` : undefined} target="_blank" rel="noreferrer" aria-disabled={!selectedSongId} title={selectedSongId ? "Abrir as partes por naipe para imprimir ou salvar em PDF" : "Salve a composição primeiro para gerar as partes"} className={`studio-menu-action ${!selectedSongId ? "pointer-events-none opacity-50" : ""}`}>Partes em PDF</a>}
             {destination === "composition" && showShare && <button type="button" data-studio-menu-close onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-menu-action" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar estudo para uma pessoa</button>}
             <button type="button" data-studio-menu-close onClick={exportMusicXml} className="studio-menu-action">Exportar MusicXML da parte</button>
@@ -2644,6 +2765,9 @@ export default function MusicCompositionStudio({
                   onClick={() => setSectionBars(activeSection.bars + 1)}>+</button>
               </span>
               <span className="text-[11px] font-semibold text-tinta/55">número do compasso aparece em cada pauta</span>
+              {(currentTrack?.composition.pickupSteps ?? 0) > 0 && <span className="chip bg-sol-100 text-sol-700" data-pickup-chip="true">
+                Anacruse de {currentTrack!.composition.pickupSteps} {currentTrack!.composition.pickupSteps === 1 ? "passo" : "passos"} · {currentTrack!.composition.timeSignature}
+              </span>}
               {hiddenEntries.length > 0 && <span className="text-[11px] font-bold text-sol-700">
                 {hiddenEntries.length} pauta(s) oculta(s), tocando: {hiddenEntries.map((entry) => entry.label).join(", ")}
               </span>}
@@ -2753,6 +2877,7 @@ export default function MusicCompositionStudio({
               <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Monte a base do bloco de uma vez ou abra Instrumentos e inclua os naipes com o ＋."}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <button type="button" onClick={quickStart} className="btn btn-sol"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta</button>
+                <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="btn btn-creme"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova partitura…</button>
                 {!leftOpen && <button type="button" onClick={toggleLeft} className="btn btn-creme">Escolher instrumentos</button>}
               </div>
             </div> : scoreEntries.map((entry) => {
@@ -2823,6 +2948,15 @@ export default function MusicCompositionStudio({
               </section>;
             })}
             </div>
+            {isMelodic && currentTrack && <MelodicKeyboard
+              key={selectedTrackId}
+              voice={selectedVoice}
+              label={selectedLabel}
+              positionLabel={`passo ${(selectedStep % 16) + 1} de 16 · valor da barra de escrita`}
+              currentNote={currentTrack.composition.notes[selectedStep % 16] || currentTrack.composition.bassNotes[selectedStep % 16] || ""}
+              preferFlat={writingTool.accidental === "flat" || writingTool.accidental === "doubleFlat"}
+              onWriteNote={writeKeyboardNote}
+            />}
           </>}
 
           {visibleTab === "acordes" && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-4">
@@ -2904,11 +3038,74 @@ export default function MusicCompositionStudio({
         </div>}
 
         {inspectorTab === "detalhes" && showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+          <h4 className="font-display text-xl text-lago">Minhas partituras</h4>
+          <p className="text-xs text-tinta/55">Composições salvas na sua conta, separadas dos instrumentos públicos.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="btn btn-sol !px-3 !py-2 text-xs font-extrabold">Abrir lista{savedSongs.length ? ` (${savedSongs.length})` : ""}</button>
+            <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold"><PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Nova partitura…</button>
+          </div>
+          {loading ? <p className="mt-3 text-sm text-tinta/55">Carregando…</p>
+            : savedSongs.length ? <div className="mt-3 space-y-2">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/50">Recentes</p>
+                {savedSongs.slice(0, 3).map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}>
+                  <button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left">
+                    <span className="block truncate text-sm font-bold text-tinta">{song.title}</span>
+                    <span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes{selectedSongId === song.id ? " · aberta agora" : ""}</span>
+                  </button>
+                  <button type="button" onClick={() => void duplicateSong(song)} disabled={duplicatingSongId !== null} aria-label={`Duplicar ${song.title}`} className="shrink-0 rounded-full bg-areia px-3 py-1.5 text-xs font-extrabold text-tinta disabled:opacity-50">{duplicatingSongId === song.id ? "Duplicando…" : "Duplicar"}</button>
+                </div>)}
+              </div>
+            : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma partitura salva ainda.</p>}
+        </div>}
+        {inspectorTab === "detalhes" && showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <div className="flex items-center justify-between gap-2"><div><h4 className="font-display text-xl text-lago">Composições salvas</h4><p className="text-xs text-tinta/55">Rascunhos privados do estúdio, separados dos arranjos públicos.</p></div><button type="button" onClick={() => void refreshSaved()} disabled={loading} className="text-xs font-bold text-lago underline">Atualizar</button></div>
           {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-3 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement })} aria-label={`Enviar ${song.title} para uma pessoa`} title="Enviar estudo em privado" className="shrink-0 rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme">Enviar</button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} title="Excluir composição" className="px-2 text-sm font-bold text-sol-700"><CloseIcon className="h-4 w-4" /></button></div>)}</div> : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
         </div>}
       </aside>}
     </div>
+
+    {newScoreOpen && <NewScoreWizard
+      destinationLabel={destinationMeta.label}
+      destinationActionLabel={destinationMeta.actionLabel}
+      onClose={() => setNewScoreOpen(false)}
+      onCreate={createScoreFromWizard}
+    />}
+    {scoreLibraryOpen && showSavedSongs && <ScoreLibrary
+      songs={savedSongs.map((song) => ({
+        id: song.id,
+        title: song.title,
+        bpm: song.bpm,
+        sections: song.arrangement.sections.length,
+        bars: song.arrangement.sections.reduce((sum, section) => sum + section.bars, 0),
+        updatedAt: song.updatedAt,
+      }))}
+      loading={loading}
+      selectedSongId={selectedSongId}
+      draftTitle={selectedSongId === null ? (title.trim() || "Partitura sem título") : null}
+      duplicatingId={duplicatingSongId}
+      onClose={() => setScoreLibraryOpen(false)}
+      onNew={() => { setScoreLibraryOpen(false); setNewScoreOpen(true); }}
+      onOpen={(songId) => {
+        const song = savedSongs.find((item) => item.id === songId);
+        if (song) { loadSong(song); setScoreLibraryOpen(false); }
+      }}
+      onDuplicate={(songId) => {
+        const song = savedSongs.find((item) => item.id === songId);
+        if (song) void duplicateSong(song);
+      }}
+      onDelete={(songId) => {
+        const song = savedSongs.find((item) => item.id === songId);
+        if (song) void deleteSong(song);
+      }}
+      onShare={(songId) => {
+        const song = savedSongs.find((item) => item.id === songId);
+        if (song) { setScoreLibraryOpen(false); void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement }); }
+      }}
+      onRefresh={() => void refreshSaved().catch(() => {
+        setMessage("Não foi possível atualizar a lista de partituras.");
+        setIsError(true);
+      })}
+    />}
 
     {sharePayload && <div className="studio-mixer-backdrop" onClick={() => shareSendingId === null && setSharePayload(null)}>
       <div role="dialog" aria-modal="true" aria-label="Enviar estudo para uma pessoa" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>

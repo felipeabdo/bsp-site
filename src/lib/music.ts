@@ -175,7 +175,7 @@ export const INSTRUMENTS: Instrument[] = [
     family: "Teclas",
     role: "O piano do bloco",
     detail:
-      "Piano de cauda para harmonias e melodias que pedem peso e brilho. Som experimental e provisório (Salamander Grand Piano, CC BY 3.0) até o bloco gravar o seu próprio.",
+      "Piano para harmonias e melodias que pedem peso e brilho, com a gravação real do Felipe nota a nota.",
     icon: "piano",
     color: "lago",
     pattern: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -676,6 +676,11 @@ export type InstrumentComposition = {
   trebleClef: StaffClef;
   bassClef: StaffClef;
   timeSignature: string;
+  /** Anacruse: passos (semicolcheias) do compasso de entrada
+   *  incompleto; 0 = começa no tempo 1. Fica escrita na pauta e sai
+   *  no MusicXML como compasso implícito; a reprodução segue em
+   *  compassos de 16 passos por enquanto. */
+  pickupSteps: number;
   /** Pauta própria do Timbau, em ticks (48 por compasso). Quando tem
    *  qualquer nota/pausa escrita, ela assume o som e a grade não dobra.
    *  A pauta é a música inteira da parte: pode passar de um compasso
@@ -706,6 +711,7 @@ export const EMPTY_COMPOSITION: InstrumentComposition = {
   trebleClef: "treble",
   bassClef: "bass",
   timeSignature: "4/4",
+  pickupSteps: 0,
   timbauStaff: [],
   timbauStaffBars: 1,
   notationMarks: [],
@@ -1340,6 +1346,9 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     trebleClef: clef(data.trebleClef, "treble"),
     bassClef: clef(data.bassClef, "bass"),
     timeSignature,
+    pickupSteps: typeof data.pickupSteps === "number" && Number.isFinite(data.pickupSteps)
+      ? Math.min(stepsPerBarFor(timeSignature) - 1, Math.max(0, Math.round(data.pickupSteps)))
+      : 0,
     timbauStaff: normalizeTimbauStaff(data.timbauStaff),
     timbauStaffBars: timbauStaffBars({
       timbauStaff: normalizeTimbauStaff(data.timbauStaff),
