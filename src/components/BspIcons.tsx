@@ -610,4 +610,72 @@ export function BookIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Casinha do início do estúdio: telhado e paredes no traço do
+ *  bloco, porta em arco laranja (o acento oficial). */
+export function HomeIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M4 11.5 12 4l8 7.5" />
+      <path d="M6.5 9.5V20h11V9.5" />
+      <path d="M10 20v-5a2 2 0 0 1 4 0v5" stroke="#F9834E" />
+    </Base>
+  );
+}
+
+/** Pasta do menu Arquivo: aba e corpo, fecho laranja. */
+export function FolderIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M3.5 6.5a2 2 0 0 1 2-2h4l2.2 2.6h6.8a2 2 0 0 1 2 2v8.4a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2Z" />
+      <path d="M3.5 10h17" stroke="#F9834E" />
+    </Base>
+  );
+}
+
+/** Lista dos Detalhes: três linhas com pontos, o do meio laranja. */
+export function ListIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <circle cx="4.8" cy="6" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="4.8" cy="12" r="1.3" fill="#F9834E" stroke="none" />
+      <circle cx="4.8" cy="18" r="1.3" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
+/** Salvar: disquete simples, janela laranja. */
+export function SaveIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M5 3.5h11L20.5 8v11a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z" />
+      <path d="M8 3.5V9h7V3.5" />
+      <rect x="8" y="14" width="8" height="6.5" stroke="#F9834E" />
+    </Base>
+  );
+}
+
+/** Bússola do destino: círculo e agulha com ponta laranja. */
+export function CompassIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m15.5 8.5-2 5-5 2 2-5Z" />
+      <circle cx="12" cy="12" r="1.2" fill="#F9834E" stroke="none" />
+    </Base>
+  );
+}
+
+/** Metrônomo do BPM: corpo trapezoidal e pêndulo com peso laranja. */
+export function MetronomeIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M9.5 3.5h5l2.5 17h-10Z" />
+      <path d="M12 17.5 16.5 7" />
+      <circle cx="15.6" cy="9.2" r="1.7" fill="#F9834E" stroke="none" />
+      <path d="M8.8 13.5h6.4" />
+    </Base>
+  );
+}
+
 export default MicIcon;

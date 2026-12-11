@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CheckIcon, ChevronDownIcon } from "@/components/BspIcons";
+import { CheckIcon, ChevronDownIcon, CompassIcon } from "@/components/BspIcons";
 
 export type StudioDestination = "composition" | "public" | "private";
 
@@ -75,25 +75,27 @@ export function StudioDestinationSelect({ value, onChange, canUseAdminDestinatio
   const options = STUDIO_DESTINATIONS.filter((item) => canUseAdminDestinations || item.value === "composition");
 
   if (!canUseAdminDestinations) {
-    return <span className="inline-flex min-h-11 items-center rounded-full bg-creme/15 px-4 py-2 text-sm font-extrabold text-creme" aria-label={`Destino: ${meta.label}`}>
-      Destino · {meta.label}
+    return <span className="studio-top-btn studio-top-btn-static" aria-label={`Destino: ${meta.label}`} title={`Destino: ${meta.label}`}>
+      <CompassIcon className="h-5 w-5" />
+      <span className="studio-top-btn-label">{meta.shortLabel}</span>
     </span>;
   }
 
   return <div ref={ref} className="studio-menu-wrap">
     <button
       type="button"
-      className="btn btn-creme studio-destination-button"
+      className="studio-top-btn"
       aria-haspopup="listbox"
       aria-expanded={open}
       aria-label={`Destino: ${meta.label}. Trocar destino`}
+      title={`Destino: ${meta.label}`}
       onClick={() => setOpen((current) => !current)}
     >
-      <span className="min-w-0 text-left">
-        <span className="block text-[10px] font-black uppercase tracking-[0.12em] opacity-60">Destino</span>
-        <span className="block truncate">{meta.label}</span>
+      <span className="relative">
+        <CompassIcon className="h-5 w-5" />
+        <ChevronDownIcon className="absolute -right-2.5 top-1/2 h-3 w-3 -translate-y-1/2 opacity-70" />
       </span>
-      <ChevronDownIcon className="ml-2 h-4 w-4 shrink-0" />
+      <span className="studio-top-btn-label">{meta.shortLabel}</span>
     </button>
     {open && <div className="studio-menu-panel studio-destination-panel" role="listbox" aria-label="Escolher destino do compositor">
       {options.map((option) => <button
@@ -114,9 +116,11 @@ export function StudioDestinationSelect({ value, onChange, canUseAdminDestinatio
   </div>;
 }
 
-/** Menu azul agrupado: controles secundários ficam guardados até abrir. */
-export function StudioMenu({ label, children, align = "left" }: {
+/** Menu azul agrupado: ícone com nome pequeno; os controles
+ *  secundários ficam guardados até abrir. */
+export function StudioMenu({ label, icon, children, align = "left" }: {
   label: string;
+  icon?: ReactNode;
   children: ReactNode;
   align?: "left" | "right";
 }) {
@@ -125,12 +129,17 @@ export function StudioMenu({ label, children, align = "left" }: {
   return <div ref={ref} className="studio-menu-wrap">
     <button
       type="button"
-      className="btn btn-creme studio-menu-button"
+      className="studio-top-btn"
       aria-haspopup="true"
       aria-expanded={open}
+      title={`Menu ${label}`}
       onClick={() => setOpen((current) => !current)}
     >
-      {label}<ChevronDownIcon className="ml-1.5 h-4 w-4" />
+      <span className="relative">
+        {icon}
+        <ChevronDownIcon className="absolute -right-2.5 top-1/2 h-3 w-3 -translate-y-1/2 opacity-70" />
+      </span>
+      <span className="studio-top-btn-label">{label}</span>
     </button>
     {open && <div
       className={`studio-menu-panel ${align === "right" ? "studio-menu-panel-right" : ""}`}

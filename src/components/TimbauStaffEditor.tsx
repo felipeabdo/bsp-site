@@ -29,6 +29,23 @@ const SOUND_META: Record<TimbauStaffSound, { label: string; position: string; co
   grave: { label: "Grave", position: "linha de baixo", color: "#123F57", y: 98 },
   rest: { label: "Pausa", position: "silêncio escrito", color: "#5B6B73", y: 78 },
 };
+/** Largura real do contêiner: a pauta se distribui pela tela toda,
+ *  sem rolagem lateral, como uma folha de partitura. */
+function useContainerWidth() {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 const SOUND_ORDER: TimbauStaffSound[] = ["slap", "open", "grave", "rest"];
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
 
@@ -197,14 +214,32 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   }, []);
 
   const selectedNote = notes.find((note) => noteKey(note) === selectedKey) ?? null;
-  // Desktop e compacto: um sistema por compasso, empilhados. Celular:
-  // janelas de um tempo (12 ticks) dentro de cada compasso.
-  const windows = Array.from({ length: staffBars }, (_, bar) => bar * 48)
-    .flatMap((barStart) => (!compact && mobile ? [0, 12, 24, 36].map((offset) => barStart + offset) : [barStart]));
-  const ticksPerWindow = !compact && mobile ? 12 : 48;
+  const [rootRef, containerWidth] = useContainerWidth();
+  // Folha de partitura: compassos agrupados por sistema conforme a
+  // largura da tela e distribuídos por ela toda, sem rolagem lateral.
+  // Celular: janelas de um tempo (12 ticks), também em largura toda.
   const left = mobile || compact ? 82 : 112;
-  const tickWidth = compact ? 18 : mobile ? 21 : 18;
-  const svgWidth = left + ticksPerWindow * tickWidth + 16;
+  const mobileWindows = !compact && mobile;
+  const barsPerSystem = (() => {
+    if (mobileWindows) return 1;
+    const available = containerWidth > 0 ? containerWidth - left - 16 : 864;
+    const fit = Math.max(1, Math.min(4, Math.round(available / 440)));
+    const systems = Math.max(1, Math.ceil(staffBars / fit));
+    return Math.max(1, Math.ceil(staffBars / systems));
+  })();
+  const windows = mobileWindows
+    ? Array.from({ length: staffBars }, (_, bar) => bar * 48)
+      .flatMap((barStart) => [0, 12, 24, 36].map((offset) => ({ startTick: barStart + offset, ticks: 12 })))
+    : Array.from({ length: Math.ceil(staffBars / barsPerSystem) }, (_, system) => {
+        const startBar = system * barsPerSystem;
+        const bars = Math.min(barsPerSystem, staffBars - startBar);
+        return { startTick: startBar * 48, ticks: bars * 48 };
+      });
+  function windowGeometry(ticks: number) {
+    const available = containerWidth > 0 ? containerWidth - left - 16 : ticks * 18;
+    const tickWidth = Math.min(34, Math.max(8, available / ticks));
+    return { tickWidth, svgWidth: left + ticks * tickWidth + 16 };
+  }
   const svgHeight = 154;
 
   function audition(note: TimbauStaffNote) {
@@ -309,9 +344,11 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
 
   function pointerPosition(event: ReactPointerEvent<SVGSVGElement>, startTick: number) {
     const bounds = event.currentTarget.getBoundingClientRect();
-    const x = ((event.clientX - bounds.left) / bounds.width) * svgWidth;
+    const geoWidth = Number(event.currentTarget.dataset.svgWidth) || bounds.width;
+    const geoTickWidth = Number(event.currentTarget.dataset.tickWidth) || 18;
+    const x = ((event.clientX - bounds.left) / bounds.width) * geoWidth;
     const y = ((event.clientY - bounds.top) / bounds.height) * svgHeight;
-    const tick = startTick + Math.floor((x - left) / tickWidth);
+    const tick = startTick + Math.floor((x - left) / geoTickWidth);
     const sound: TimbauStaffSound = y < 68 ? "slap" : y > 88 ? "grave" : "open";
     return { x, y, tick, sound };
   }
@@ -365,13 +402,13 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     if (compact || (readOnly && !showSelectionUi)) return;
     event.preventDefault();
     const pos = pointerPosition(event as unknown as ReactPointerEvent<SVGSVGElement>, startTick);
-    openContextMenu(event.clientX, event.clientY, Math.max(startTick, Math.min(startTick + ticksPerWindow - 1, pos.tick)));
+    openContextMenu(event.clientX, event.clientY, Math.max(startTick, Math.min(startTick + (Number(event.currentTarget.dataset.windowTicks) || 48) - 1, pos.tick)));
   }
 
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>, startTick: number) {
     if (event.button !== undefined && event.button !== 0) return;
     const pos = pointerPosition(event, startTick);
-    if (pos.tick < startTick || pos.tick >= startTick + ticksPerWindow || pos.y < 38 || pos.y > 122) return;
+    if (pos.tick < startTick || pos.tick >= startTick + (Number(event.currentTarget.dataset.windowTicks) || 48) || pos.y < 38 || pos.y > 122) return;
     armLongPress(event, pos.tick);
     if (!compact && selectionActive && showSelectionUi) {
       const hit = notes.find((note) => pos.tick >= note.tick && pos.tick < note.tick + note.durationTicks);
@@ -543,13 +580,12 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     return groups;
   }
 
-  return <div data-timbau-staff-editor="true" data-timbau-staff="true" data-timbau-bars={staffBars}>
+  return <div ref={rootRef} data-timbau-staff-editor="true" data-timbau-staff="true" data-timbau-bars={staffBars}>
     {!compact && <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <p className="text-sm text-tinta/65">
-          Pauta do Timbau em clave de percussão: <strong className="text-sol-700">slap na linha de cima</strong>,{" "}
-          <strong className="text-lago">open na linha do meio</strong> e <strong className="text-[#123F57]">grave na linha de baixo</strong>.
-          {readOnly ? " Esta é a notação que está soando." : " Escolha o som e o valor, clique na pauta para escrever; arraste uma nota para mover."}
+        <p className="text-xs text-tinta/65" title="Clique na pauta para escrever com o som e o valor escolhidos; arraste uma nota para mover.">
+          <strong className="text-sol-700">slap em cima</strong> · <strong className="text-lago">open no meio</strong> · <strong className="text-[#123F57]">grave embaixo</strong>
+          {readOnly ? " · é a notação que está soando" : ""}
         </p>
         {legacyNotes.length > 0 && <p className="mt-1 text-xs font-semibold text-sol-700">
           Pauta antiga em C4 exibida como open. A grade ainda soa; ao editar esta pauta ou transpor a grade, a pauta assume.
@@ -670,17 +706,18 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       </button>
     </div>}
 
-    {windows.map((startTick) => {
+    {windows.map(({ startTick, ticks: windowTicks }) => {
+      const { tickWidth, svgWidth } = windowGeometry(windowTicks);
       const windowNotes = notes.filter((note) => {
         const effectiveTick = drag?.moved && noteKey(note) === drag.key ? drag.tick : note.tick;
-        return effectiveTick < startTick + ticksPerWindow && effectiveTick + note.durationTicks > startTick;
+        return effectiveTick < startTick + windowTicks && effectiveTick + note.durationTicks > startTick;
       });
       const groups = tripletGroups(windowNotes.filter((note) => note.tick >= startTick));
       const barNumber = Math.floor(startTick / 48) + 1;
       const selectionOverlap = activeSelection
         ? {
             from: Math.max(startTick, activeSelection.startTick),
-            to: Math.min(startTick + ticksPerWindow, activeSelection.startTick + activeSelection.steps * 3),
+            to: Math.min(startTick + windowTicks, activeSelection.startTick + activeSelection.steps * 3),
           }
         : null;
       const scoreSegments = scoreSelection
@@ -690,12 +727,12 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               const cycleStart = cycle * totalTicks;
               return {
                 from: Math.max(startTick, scoreSelection.startTick - cycleStart),
-                to: Math.min(startTick + ticksPerWindow, scoreSelection.endTick - cycleStart),
+                to: Math.min(startTick + windowTicks, scoreSelection.endTick - cycleStart),
               };
             },
           ).filter((segment) => segment.to > segment.from)
         : [];
-      return <div key={startTick} className={compact ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
+      return <div key={startTick} className={compact ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-2 overflow-hidden"}>
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           width={svgWidth}
@@ -705,16 +742,19 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           data-timbau-staff="true"
           data-timbau-bar={barNumber}
           data-timbau-start-tick={startTick}
-          aria-label={`Pauta do Timbau, compasso ${barNumber}, passos ${startTick / 3 + 1} a ${(startTick + ticksPerWindow) / 3}. Slap na linha de cima, open no meio e grave embaixo.`}
+          data-svg-width={svgWidth}
+          data-tick-width={tickWidth}
+          data-window-ticks={windowTicks}
+          aria-label={`Pauta do Timbau, compasso ${barNumber}, passos ${startTick / 3 + 1} a ${(startTick + windowTicks) / 3}. Slap na linha de cima, open no meio e grave embaixo.`}
           onPointerDown={(event) => handlePointerDown(event, startTick)}
           onPointerMove={(event) => handlePointerMove(event, startTick)}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
           onContextMenu={(event) => handleContextMenu(event, startTick)}
           onKeyDown={handleKeyDown}
-          className={`studio-stave-svg block select-none touch-pan-y rounded-2xl bg-white ${compact ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}
+          className={`studio-stave-svg block max-w-full select-none touch-pan-y rounded-2xl bg-white ${compact ? "studio-stave-compact-svg" : ""}`}
         >
-          <rect x={left} y={42} width={ticksPerWindow * tickWidth} height={78} rx={8} fill="#F9F9EA" />
+          <rect x={left} y={42} width={windowTicks * tickWidth} height={78} rx={8} fill="#F9F9EA" />
           {scoreSegments.map((segment, index) => (
             <rect
               key={`score-selection-${index}`}
@@ -749,21 +789,24 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               pointerEvents="none"
             />
           )}
-          <text x={svgWidth - 12} y={24} textAnchor="end" fontSize={11} fontWeight={800} fill="#28799F">
-            Compasso {barNumber} de {Math.max(staffBars, barCount ?? staffBars)}
-          </text>
-          {currentStep >= 0 && currentStep * 3 >= startTick && currentStep * 3 < startTick + ticksPerWindow && (
+          {Array.from({ length: Math.ceil(windowTicks / 48) }, (_, barOffset) => (
+            <text key={`bar-number-${barOffset}`} x={left + barOffset * 48 * tickWidth + 4} y={24} fontSize={11} fontWeight={800} fill="#28799F">
+              {barNumber + barOffset}{barOffset === 0 && windowTicks > 48 ? ` de ${Math.max(staffBars, barCount ?? staffBars)}` : ""}
+            </text>
+          ))}
+          {currentStep >= 0 && currentStep * 3 >= startTick && currentStep * 3 < startTick + windowTicks && (
             <rect x={left + (currentStep * 3 - startTick) * tickWidth + 1} y={36} width={tickWidth * 3 - 2} height={90} rx={6} fill="#F9834E" fillOpacity={0.16} pointerEvents="none" />
           )}
-          {selectedStep >= 0 && selectedStep * 3 >= startTick && selectedStep * 3 < startTick + ticksPerWindow && (
+          {selectedStep >= 0 && selectedStep * 3 >= startTick && selectedStep * 3 < startTick + windowTicks && (
             <rect x={left + (selectedStep * 3 - startTick) * tickWidth + 1} y={42} width={tickWidth * 3 - 2} height={78} fill="none" stroke="#28799F" strokeOpacity={0.55} strokeWidth={1.6} strokeDasharray="4 3" pointerEvents="none" />
           )}
-          {Array.from({ length: ticksPerWindow + 1 }).map((_, local) => {
+          {Array.from({ length: windowTicks + 1 }).map((_, local) => {
             const tick = startTick + local;
+            const isBar = tick % 48 === 0 && local > 0;
             const isBeat = tick % 12 === 0;
             const isStep = tick % 3 === 0;
             return <line key={tick} x1={left + local * tickWidth} x2={left + local * tickWidth} y1={43} y2={120}
-              stroke="#28799F" strokeOpacity={isBeat ? 0.34 : isStep ? 0.14 : 0.045} strokeWidth={isBeat ? 1.8 : 1} />;
+              stroke="#28799F" strokeOpacity={isBar ? 0.65 : isBeat ? 0.34 : isStep ? 0.14 : 0.045} strokeWidth={isBar ? 2.4 : isBeat ? 1.8 : 1} />;
           })}
           {[58, 68, 78, 88, 98].map((y) => <line key={y} x1={left - 34} x2={svgWidth - 10} y1={y} y2={y} stroke="#28799F" strokeWidth={1.4} />)}
           <g stroke="#28799F" strokeWidth={2.4}>
@@ -792,12 +835,12 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           {(composition.notationMarks ?? []).map((mark: NotationMark) => {
             if (mark.staff && mark.staff !== "percussion") return null;
             const endLike = mark.value === "repeat-end" || mark.value === "repeat-both" || mark.value === "barline-final";
-            const inWindow = mark.tick >= startTick && mark.tick < startTick + ticksPerWindow;
-            const endInWindow = endLike && mark.tick === startTick + ticksPerWindow;
+            const inWindow = mark.tick >= startTick && mark.tick < startTick + windowTicks;
+            const endInWindow = endLike && mark.tick === startTick + windowTicks;
             if (!inWindow && !endInWindow) return null;
             const x = left + (mark.tick - startTick) * tickWidth + 12;
             const duration = mark.durationTicks ?? 48;
-            const endX = Math.min(left + ticksPerWindow * tickWidth, x + duration * tickWidth);
+            const endX = Math.min(left + windowTicks * tickWidth, x + duration * tickWidth);
             const glyphs: Record<string, string> = {
               accent: ">", staccato: "·", tenuto: "—", marcato: "^",
               fermata: "𝄐", cesura: "//", breath: "ʼ",
@@ -874,8 +917,8 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             const displayMeta = SOUND_META[displaySound];
             const rawSpanX = left + (displayTick - startTick) * tickWidth;
             const spanX = Math.max(left, rawSpanX);
-            const spanEndX = Math.min(left + ticksPerWindow * tickWidth, rawSpanX + note.durationTicks * tickWidth);
-            const x = Math.max(left + 8, Math.min(left + ticksPerWindow * tickWidth - 8, rawSpanX + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2))));
+            const spanEndX = Math.min(left + windowTicks * tickWidth, rawSpanX + note.durationTicks * tickWidth);
+            const x = Math.max(left + 8, Math.min(left + windowTicks * tickWidth - 8, rawSpanX + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2))));
             const y = displayMeta.y;
             const selected = selectedKey === noteKey(note);
             const hollow = note.durationTicks >= 24;
@@ -895,9 +938,9 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               </>}
               {note.tieStart && (() => {
                 const next = notes.find((item) => item.tick === note.tick + note.durationTicks && item.sound === note.sound && item.tieStop);
-                const nextX = next && next.tick < startTick + ticksPerWindow
+                const nextX = next && next.tick < startTick + windowTicks
                   ? left + (next.tick - startTick) * tickWidth + Math.min(14, Math.max(8, next.durationTicks * tickWidth / 2))
-                  : Math.min(left + ticksPerWindow * tickWidth, rawSpanX + note.durationTicks * tickWidth + 10);
+                  : Math.min(left + windowTicks * tickWidth, rawSpanX + note.durationTicks * tickWidth + 10);
                 return <path d={`M ${x + 8} ${y - 7} Q ${(x + nextX) / 2} ${y - 18} ${nextX - 8} ${y - 7}`} fill="none" stroke={meta.color} strokeWidth={2} strokeLinecap="round" />;
               })()}
               <text x={x} y={116} textAnchor="middle" fontSize={9} fontWeight={800} fill={meta.color}>{meta.label}</text>
@@ -934,7 +977,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               </g>;
             });
           })()}
-          {Array.from({ length: ticksPerWindow / 3 }).map((_, local) => {
+          {Array.from({ length: windowTicks / 3 }).map((_, local) => {
             const step = startTick / 3 + local;
             return <g key={step}>
               <text x={left + local * tickWidth * 3 + tickWidth * 1.5} y={139} textAnchor="middle" fontSize={11} fill={currentStep === step ? "#F9834E" : "#28799F"} fontWeight={800}>{STEP_LABELS[step % 16]}</text>

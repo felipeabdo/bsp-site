@@ -2404,6 +2404,119 @@ textarea.input {
 .studio-stave-scroll { scrollbar-width: thin; }
 
 /* ---------- Espaço único do compositor: menus e partitura ---------- */
+/* Reforma 2026-12-11 (pedido do Felipe): menu azul enxuto com ícones
+   e nomes pequenos, sem pílulas; canvas só pauta em largura toda;
+   uma barrinha esquerda fina de notação; instrumentos, símbolos e
+   detalhes em gavetas por cima da folha, sem barras laterais fixas. */
+.studio-top-btn {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 0.14rem; min-width: 3.35rem; min-height: 3rem; padding: 0.32rem 0.42rem;
+  border: 1px solid transparent; border-radius: 0.85rem;
+  background: rgba(249, 249, 234, 0.10); color: #F9F9EA;
+  font-size: 0.62rem; font-weight: 850; line-height: 1.05; text-align: center;
+  cursor: pointer; touch-action: manipulation;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.studio-top-btn:hover { background: rgba(249, 249, 234, 0.22); }
+.studio-top-btn:focus-visible { outline: 3px solid rgba(249, 131, 78, 0.75); outline-offset: 2px; }
+.studio-top-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.studio-top-btn-label { max-width: 5.2rem; }
+.studio-top-btn-primary { background: #F9834E; color: #0E2E3E; }
+.studio-top-btn-primary:hover { background: #F9834E; filter: brightness(0.97); }
+.studio-top-btn-creme { background: #F9F9EA; color: #173D4E; }
+.studio-top-btn-creme:hover { background: #FFFFFF; }
+.studio-top-btn-static { cursor: default; }
+.studio-top-btn-static:hover { background: rgba(249, 249, 234, 0.10); }
+.studio-top-name { max-width: 11rem; align-items: flex-start; text-align: left; }
+.studio-top-name-title {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.78rem; font-weight: 850; line-height: 1.15;
+}
+.studio-top-name-caption {
+  font-size: 0.55rem; font-weight: 900; letter-spacing: 0.1em;
+  text-transform: uppercase; opacity: 0.65; line-height: 1.1;
+}
+.studio-top-bpm { cursor: default; }
+.studio-top-bpm input {
+  width: 3.4rem; border: 0; border-radius: 0.55rem; background: #F9F9EA; color: #173D4E;
+  padding: 0.14rem 0.2rem; text-align: center; font-size: 0.92rem; font-weight: 900; line-height: 1.15;
+}
+.studio-top-bpm input:focus-visible { outline: 3px solid rgba(249, 131, 78, 0.75); outline-offset: 1px; }
+.studio-top-divider { width: 1px; align-self: stretch; margin: 0.25rem 0.1rem; background: rgba(249, 249, 234, 0.22); }
+
+/* Canvas: barrinha de escrita + folha em largura toda. */
+.studio-canvas { display: flex; align-items: flex-start; gap: 0.6rem; }
+.studio-canvas > main { flex: 1 1 auto; min-width: 0; }
+.studio-write-rail {
+  position: sticky; top: 0.5rem; flex: 0 0 4.15rem; width: 4.15rem;
+  max-height: calc(100dvh - 1rem); overflow-y: auto; scrollbar-width: thin;
+  border: 1px solid rgba(23, 61, 78, 0.14); border-radius: 1.1rem; background: #F9F9EA;
+  padding: 0.35rem 0.3rem;
+}
+.studio-write-rail .notation-toolbar {
+  flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0.45rem;
+  margin-top: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+}
+.studio-write-rail .notation-toolbar-group {
+  flex-direction: column; flex-wrap: nowrap; gap: 0.28rem;
+  padding-right: 0; padding-bottom: 0.45rem;
+  border-right: 0; border-bottom: 1px solid rgba(23, 61, 78, 0.12);
+}
+.studio-write-rail .notation-toolbar-group:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.studio-write-rail .notation-tool-button {
+  width: 100%; min-width: 0; min-height: 2.6rem; padding: 0.28rem 0.1rem;
+  border-radius: 0.7rem; font-size: 0.56rem;
+}
+.studio-write-rail .notation-glyph { font-size: 1.12rem; }
+.studio-write-rail .notation-tool-label { max-width: 100%; font-size: 0.54rem; letter-spacing: -0.01em; overflow-wrap: normal; }
+.studio-write-rail .notation-toolbar-end {
+  flex-direction: column; align-items: stretch; margin-left: 0; gap: 0.35rem;
+}
+.studio-write-rail .notation-position { text-align: center; font-size: 0.58rem; line-height: 1.25; }
+.studio-write-rail .notation-toolbar-end .btn { width: 100%; padding: 0.45rem 0.2rem !important; font-size: 0.66rem; }
+
+/* Gavetas por cima da folha (instrumentos, símbolos, detalhes). */
+.studio-drawer-backdrop {
+  position: fixed; inset: 0; z-index: 75;
+  background: rgba(14, 46, 62, 0.45);
+}
+.studio-drawer {
+  position: fixed; top: 0; bottom: 0; z-index: 76;
+  width: min(24rem, 94vw); overflow-y: auto; scrollbar-width: thin;
+  background: #F9F9EA; color: #173D4E; padding: 0.9rem;
+  box-shadow: 0 24px 60px rgba(14, 46, 62, 0.35);
+}
+.studio-drawer-left { left: 0; border-radius: 0 1.4rem 1.4rem 0; }
+.studio-drawer-right { right: 0; border-radius: 1.4rem 0 0 1.4rem; }
+.studio-drawer-wide { width: min(27rem, 94vw); }
+.studio-drawer-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.dark .studio-drawer { background: #0F2C3E; color: #F2EFE3; }
+.dark .studio-write-rail { background: #0F2C3E; border-color: rgba(140, 200, 220, 0.2); }
+.dark .studio-write-rail .notation-toolbar-group { border-bottom-color: rgba(140, 200, 220, 0.18); }
+
+/* Abas da folha: pauta limpa, editor de batidas só quando chamado. */
+.studio-sheet-tab {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  min-height: 2.5rem; padding: 0.45rem 0.8rem; border-radius: 0.85rem;
+  background: var(--color-areia); color: var(--color-tinta);
+  font-size: 0.8rem; font-weight: 850; touch-action: manipulation;
+}
+.studio-sheet-tab-active { background: #28799F; color: #F9F9EA; }
+.studio-sheet-tab:focus-visible { outline: 3px solid #F9834E; outline-offset: 2px; }
+.studio-stave-svg { max-width: 100%; height: auto; }
+
+@media (max-width: 639.98px) {
+  .studio-top-btn { min-width: 2.95rem; min-height: 2.85rem; padding-inline: 0.3rem; }
+  .studio-top-name { max-width: 8.5rem; }
+  .studio-canvas { gap: 0.4rem; }
+  .studio-write-rail { flex-basis: 3.5rem; width: 3.5rem; padding-inline: 0.22rem; }
+  .studio-write-rail .notation-tool-button { min-height: 2.45rem; font-size: 0.52rem; }
+  .studio-scroll-region > .studio-canvas { order: 4; }
+}
+
 .studio-menu-wrap { position: relative; min-width: 0; }
 .studio-destination-button { min-height: 3.25rem; justify-content: space-between; text-align: left; }
 .studio-menu-button { min-height: 2.75rem; }

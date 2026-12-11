@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import type { InstrumentComposition, NotationMark, NoteTechnique, StaffClef } from "@/lib/music";
 import { PERCUSSION_VOICES, TIME_SIGNATURES, beatStartsFor } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
@@ -156,6 +156,24 @@ function useIsMobileStudio() {
   );
 }
 
+
+/** Largura real do contêiner: a pauta se distribui pela tela toda,
+ *  sem rolagem lateral, como uma folha de partitura. */
+function useContainerWidth() {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false, scoreSelection = null, marks = [], staffName = "treble", barCount = 1, writingTool, onAuditionNote, onWriteRest, onApplyWriting }: {
   clef: StaffClef;
   timeSignature: string;
@@ -207,7 +225,12 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   const keySpacing = compact ? 12 : 15;
   const tsWidth = (compact ? 20 : 26) + ((tsTop?.length ?? 1) > 1 ? 8 : 0);
   const left = baseLeft + keyAccidentals.length * keySpacing + tsWidth; // clave + armadura + fórmula
-  const svgWidth = left + STEP_WIDTH * stepCount + 14;
+  const [rootRef, containerWidth] = useContainerWidth();
+  // Os passos se distribuem pela largura toda da folha.
+  const stepWidth = containerWidth > 0
+    ? Math.min(112, Math.max(28, (containerWidth - (compactView ? 4 : 36) - left - 14) / stepCount))
+    : STEP_WIDTH;
+  const svgWidth = left + stepWidth * stepCount + 14;
   const staffMarks = marks.filter((mark) => !mark.staff || mark.staff === staffName);
   const beamMode = (() => {
     const beam = [...staffMarks].reverse().find((mark) => mark.kind === "beam");
@@ -218,7 +241,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     const bounds = event.currentTarget.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width) * svgWidth;
     const y = ((event.clientY - bounds.top) / bounds.height) * SVG_HEIGHT;
-    const local = Math.floor((x - left) / STEP_WIDTH);
+    const local = Math.floor((x - left) / stepWidth);
     if (local < 0 || local >= stepCount) return null;
     const position = Math.max(-6, Math.min(16, Math.round((STAFF_BOTTOM - y) / STAFF_STEP)));
     return { index: startStep + local, y, position };
@@ -287,9 +310,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     }
   }
 
-  return <div className={compactView ? "studio-stave-compact" : "mt-4 rounded-2xl border border-tinta/10 bg-white p-3 sm:p-4"}>
+  return <div ref={rootRef} className={compactView ? "studio-stave-compact" : "mt-3 rounded-2xl border border-tinta/10 bg-white p-2.5 sm:p-3"}>
     {!compactView && <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0"><p className="text-sm font-bold text-lago">{label}</p><p className="text-xs text-tinta/55">Clique na altura desejada para escrever com o valor da barra superior; clicar numa nota toca o som dela. Pelo teclado, com a pauta focada: ←/→ muda o passo, ↑/↓ muda a altura, Enter escreve ou toca, Delete apaga.</p></div>
+      <p className="min-w-0 text-sm font-bold text-lago" title="Clique na altura desejada para escrever com o valor da barrinha de escrita; clicar numa nota toca o som dela. Pelo teclado, com a pauta focada: ←/→ muda o passo, ↑/↓ muda a altura, Enter escreve ou toca, Delete apaga.">{label}</p>
       {onClef && <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-tinta/65">Clave
         <select aria-label={`Clave para ${label}`} className="input !w-auto max-w-full !py-1.5 !px-2 text-xs" value={clef} onChange={(event) => onClef(event.target.value as StaffClef)}>
           {CLEF_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -301,9 +324,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
         </select>
       </label>}
     </div>}
-    {windows.map((startStep) => <div key={startStep} className={compactView ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
-      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role={compactView ? "img" : "group"} tabIndex={compactView ? -1 : 0} aria-label={compactView ? `${label}, fórmula ${timeSignature}` : `Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para escrever notas ou tocar uma nota existente; pelo teclado, setas mudam o passo e a altura, Enter escreve ou toca, Delete apaga.`} onClick={compactView ? undefined : (event) => handleStaffClick(event, startStep)} onKeyDown={compactView ? undefined : (event) => handleStaffKeyDown(event, startStep)} onMouseMove={compactView ? undefined : (event) => setHovered(pointerCell(event, startStep))} onMouseLeave={compactView ? undefined : () => setHovered(null)} className={`studio-stave-svg block select-none touch-manipulation ${compactView ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}>
-        <rect x={left} y="42" width={STEP_WIDTH * stepCount} height="78" rx="8" fill="#F9F9EA" />
+    {windows.map((startStep) => <div key={startStep} className={compactView ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-2 overflow-hidden"}>
+      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role={compactView ? "img" : "group"} tabIndex={compactView ? -1 : 0} aria-label={compactView ? `${label}, fórmula ${timeSignature}` : `Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para escrever notas ou tocar uma nota existente; pelo teclado, setas mudam o passo e a altura, Enter escreve ou toca, Delete apaga.`} onClick={compactView ? undefined : (event) => handleStaffClick(event, startStep)} onKeyDown={compactView ? undefined : (event) => handleStaffKeyDown(event, startStep)} onMouseMove={compactView ? undefined : (event) => setHovered(pointerCell(event, startStep))} onMouseLeave={compactView ? undefined : () => setHovered(null)} className={`studio-stave-svg block max-w-full select-none touch-manipulation ${compactView ? "studio-stave-compact-svg" : ""}`}>
+        <rect x={left} y="42" width={stepWidth * stepCount} height="78" rx="8" fill="#F9F9EA" />
         {scoreSelection ? Array.from(
           { length: Math.ceil(scoreSelection.endTick / 48) + 1 },
           (_, cycle) => {
@@ -314,9 +337,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             return <rect
               key={`score-selection-${cycle}`}
               data-score-selection="true"
-              x={left + ((from / 3) - startStep) * STEP_WIDTH}
+              x={left + ((from / 3) - startStep) * stepWidth}
               y="34"
-              width={((to - from) / 3) * STEP_WIDTH}
+              width={((to - from) / 3) * stepWidth}
               height="94"
               rx="6"
               fill="#28799F"
@@ -328,9 +351,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             />;
           },
         ) : null}
-        {currentStep >= startStep && currentStep < startStep + stepCount && <rect x={left + (currentStep - startStep) * STEP_WIDTH + 1} y="36" width={STEP_WIDTH - 2} height="90" rx="6" fill="#F9834E" fillOpacity="0.16" pointerEvents="none" />}
-        {!compactView && selectedStep >= startStep && selectedStep < startStep + stepCount && <rect x={left + (selectedStep - startStep) * STEP_WIDTH + 1} y="42" width={STEP_WIDTH - 2} height="78" fill="none" stroke="#28799F" strokeOpacity="0.55" strokeWidth="1.6" strokeDasharray="4 3" pointerEvents="none" />}
-        {Array.from({ length: stepCount + 1 }).map((_, index) => <line key={`v-${index}`} x1={left + index * STEP_WIDTH} x2={left + index * STEP_WIDTH} y1="43" y2="120" stroke="#28799F" strokeOpacity={beatStarts.includes(startStep + index) ? 0.32 : 0.09} strokeWidth={beatStarts.includes(startStep + index) ? 1.8 : 1} />)}
+        {currentStep >= startStep && currentStep < startStep + stepCount && <rect x={left + (currentStep - startStep) * stepWidth + 1} y="36" width={stepWidth - 2} height="90" rx="6" fill="#F9834E" fillOpacity="0.16" pointerEvents="none" />}
+        {!compactView && selectedStep >= startStep && selectedStep < startStep + stepCount && <rect x={left + (selectedStep - startStep) * stepWidth + 1} y="42" width={stepWidth - 2} height="78" fill="none" stroke="#28799F" strokeOpacity="0.55" strokeWidth="1.6" strokeDasharray="4 3" pointerEvents="none" />}
+        {Array.from({ length: stepCount + 1 }).map((_, index) => <line key={`v-${index}`} x1={left + index * stepWidth} x2={left + index * stepWidth} y1="43" y2="120" stroke="#28799F" strokeOpacity={beatStarts.includes(startStep + index) ? 0.32 : 0.09} strokeWidth={beatStarts.includes(startStep + index) ? 1.8 : 1} />)}
         {[0, 1, 2, 3, 4].map((index) => <line key={`staff-${index}`} x1={left - keyAccidentals.length * keySpacing - (compact ? 24 : 30)} x2={svgWidth - 10} y1={STAFF_TOP + index * 10} y2={STAFF_TOP + index * 10} stroke="#28799F" strokeWidth="1.4" />)}
         {/* Barra final dupla */}
         <line x1={svgWidth - 16} x2={svgWidth - 16} y1={STAFF_TOP} y2={STAFF_BOTTOM} stroke="#28799F" strokeWidth="1.4" />
@@ -355,13 +378,13 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
         {keyEntry && clef !== "percussion" && <text x={baseLeft - (compact ? 18 : 24)} y="24" fontSize="11" fontWeight="700" fill="#28799F">{keyEntry.label}</text>}
         {/* Cifras acima da pauta, alinhadas aos passos */}
         {chords?.slice(startStep, startStep + stepCount).map((chord, local) => chord ? (
-          <text key={`chord-${startStep + local}`} x={left + local * STEP_WIDTH + STEP_WIDTH / 2} y="30" textAnchor="middle" fontSize="14" fontWeight="800" fill="#F9834E">{chord}</text>
+          <text key={`chord-${startStep + local}`} x={left + local * stepWidth + stepWidth / 2} y="30" textAnchor="middle" fontSize="14" fontWeight="800" fill="#F9834E">{chord}</text>
         ) : null)}
         {hovered && hovered.index >= startStep && hovered.index < startStep + stepCount && !notes[hovered.index] && (
-          <ellipse cx={left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} cy={noteY(clef === "percussion" ? 4 : hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} ${noteY(clef === "percussion" ? 4 : hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
+          <ellipse cx={left + (hovered.index - startStep) * stepWidth + stepWidth / 2} cy={noteY(clef === "percussion" ? 4 : hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * stepWidth + stepWidth / 2} ${noteY(clef === "percussion" ? 4 : hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
         )}
 
-        <text x={left} y="18" fontSize="11" fontWeight="800" fill="#28799F">
+        <text x={left + 10} y="18" fontSize="11" fontWeight="800" fill="#28799F">
           {barCount > 1 ? `Compasso 1 de ${barCount} · repete` : "Compasso 1"}
         </text>
         {staffMarks.map((mark) => {
@@ -372,9 +395,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           if (!(localTick >= rangeStart && localTick < rangeEnd) && !(endLike && rangeEnd >= 48)) return null;
           const x = endLike && localTick === 0 && mark.tick > 0
             ? svgWidth - 14
-            : left + ((localTick / 3) - startStep) * STEP_WIDTH + STEP_WIDTH / 2;
+            : left + ((localTick / 3) - startStep) * stepWidth + stepWidth / 2;
           const duration = mark.durationTicks ?? 48;
-          const endX = Math.min(svgWidth - 12, x + (duration / 3) * STEP_WIDTH);
+          const endX = Math.min(svgWidth - 12, x + (duration / 3) * stepWidth);
           const articulationGlyph: Record<string, string> = {
             accent: ">", staccato: "·", tenuto: "—", marcato: "^",
             fermata: "𝄐", cesura: "//", breath: "ʼ",
@@ -406,15 +429,15 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
               textAnchor="middle" fontSize={label.length > 2 ? 11 : 20} fontWeight="900" fill="#173D4E">{label}</text>;
           }
           if (mark.kind === "ending") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#28799F" strokeWidth="1.6">
-            <path d={`M ${x - STEP_WIDTH / 2} 42 V 30 H ${endX} ${mark.value === "ending-1" ? "" : "V 42"}`} fill="none" />
-            <text x={x - STEP_WIDTH / 2 + 8} y="25" fontSize="12" fontWeight="900" fill="#173D4E" stroke="none">{mark.value.slice(-1)}ª</text>
+            <path d={`M ${x - stepWidth / 2} 42 V 30 H ${endX} ${mark.value === "ending-1" ? "" : "V 42"}`} fill="none" />
+            <text x={x - stepWidth / 2 + 8} y="25" fontSize="12" fontWeight="900" fill="#173D4E" stroke="none">{mark.value.slice(-1)}ª</text>
           </g>;
           if (mark.kind === "repeat") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#173D4E">
             {(mark.value === "repeat-start" || mark.value === "repeat-both") && <>
-              <line x1={x - STEP_WIDTH / 2} x2={x - STEP_WIDTH / 2} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="3.4" />
-              <line x1={x - STEP_WIDTH / 2 + 6} x2={x - STEP_WIDTH / 2 + 6} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
-              <circle cx={x - STEP_WIDTH / 2 + 13} cy="73" r="2.4" fill="#173D4E" stroke="none" />
-              <circle cx={x - STEP_WIDTH / 2 + 13} cy="83" r="2.4" fill="#173D4E" stroke="none" />
+              <line x1={x - stepWidth / 2} x2={x - stepWidth / 2} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="3.4" />
+              <line x1={x - stepWidth / 2 + 6} x2={x - stepWidth / 2 + 6} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
+              <circle cx={x - stepWidth / 2 + 13} cy="73" r="2.4" fill="#173D4E" stroke="none" />
+              <circle cx={x - stepWidth / 2 + 13} cy="83" r="2.4" fill="#173D4E" stroke="none" />
             </>}
             {(mark.value === "repeat-end" || mark.value === "repeat-both") && <>
               <circle cx={x - 13} cy="73" r="2.4" fill="#173D4E" stroke="none" />
@@ -446,7 +469,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           }
           if (mark.kind === "triplet") {
             const spacing = Math.max(3, duration / 2);
-            const lastX = Math.min(svgWidth - 12, x + ((spacing * 2) / 3) * STEP_WIDTH);
+            const lastX = Math.min(svgWidth - 12, x + ((spacing * 2) / 3) * stepWidth);
             return <g key={mark.id} data-notation-mark={mark.kind} stroke="#B34A12" strokeWidth="1.5">
               <path d={`M ${x} 42 V 32 H ${lastX} V 42`} fill="none" />
               <text x={(x + lastX) / 2} y="28" textAnchor="middle" fontSize="13" fontWeight="900" fill="#B34A12" stroke="none">3</text>
@@ -459,7 +482,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           if (!note) return null;
           const pos = positionForNote(clef, note);
           if (pos === null) return null;
-          const x = left + local * STEP_WIDTH + STEP_WIDTH / 2;
+          const x = left + local * stepWidth + stepWidth / 2;
           const y = noteY(pos);
           const match = /^([A-G])([#b]{0,2})(-?\d{1,2})$/i.exec(note);
           const accidentalText = match?.[2] === "#" ? "♯" : match?.[2] === "b" ? "♭" : match?.[2] === "##" ? "𝄪" : match?.[2] === "bb" ? "𝄫" : "";
@@ -475,7 +498,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             {accidentalText && <text x={x - 16} y={y + 5} textAnchor="end" fontSize="19" fill="#F9834E" fontFamily="serif">{accidentalText}</text>}
             <ellipse cx={x} cy={y} rx="7.5" ry="5.4" transform={`rotate(-18 ${x} ${y})`} fill={(durations[index] ?? 1) >= 8 ? "#FFFFFF" : playing ? "#173D4E" : "#F9834E"} stroke="#28799F" strokeWidth="1.4" />
             {[3, 6, 12].includes(durations[index] ?? 1) && <circle cx={x + 14} cy={y} r="2.2" fill="#173D4E" />}
-            {ties[index] && index < 15 && <path d={`M ${x + 8} ${y - 8} Q ${Math.min(x + STEP_WIDTH / 2, svgWidth - 18)} ${y - 18} ${Math.min(x + STEP_WIDTH - 8, svgWidth - 14)} ${y - 8}`} fill="none" stroke="#28799F" strokeWidth="1.6" />}
+            {ties[index] && index < 15 && <path d={`M ${x + 8} ${y - 8} Q ${Math.min(x + stepWidth / 2, svgWidth - 18)} ${y - 18} ${Math.min(x + stepWidth - 8, svgWidth - 14)} ${y - 8}`} fill="none" stroke="#28799F" strokeWidth="1.6" />}
             {techniques[index] && techniques[index] !== "none" && <text x={x} y={y - 36} textAnchor="middle" fontSize="13" fontWeight="900" fill="#B34A12">{techniqueOptions.find((option) => option.value === techniques[index])?.symbol ?? ""}</text>}
             {(dynamics[index] ?? 3) !== 3 && <text x={x} y="126" textAnchor="middle" fontSize="11" fontStyle="italic" fontWeight="800" fill="#28799F">{DYNAMIC_LABELS[dynamics[index] ?? 3]}</text>}
             <line x1={stemUp ? x + 7 : x - 7} x2={stemUp ? x + 7 : x - 7} y1={y - 1} y2={stemUp ? y - 29 : y + 29} stroke="#28799F" strokeWidth="1.5" />
@@ -503,7 +526,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           return groups.map((indices, groupIndex) => {
             const points = indices.map((index) => {
               const pos = positionForNote(clef, notes[index]) ?? 4;
-              const x = left + (index - startStep) * STEP_WIDTH + STEP_WIDTH / 2;
+              const x = left + (index - startStep) * stepWidth + stepWidth / 2;
               const y = noteY(pos);
               const stemUp = pos < 4;
               return { index, stemUp, x: stemUp ? x + 7 : x - 7, y: stemUp ? y - 29 : y + 29 };
@@ -520,8 +543,8 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           });
         })()}
         {Array.from({ length: stepCount }).map((_, local) => { const index = startStep + local; return <g key={`step-${index}`}>
-          <text x={left + local * STEP_WIDTH + STEP_WIDTH / 2} y="139" textAnchor="middle" fontSize="11" fill={currentStep === index ? "#F9834E" : "#28799F"} fontWeight="800">{STEP_LABELS[index]}</text>
-          <text x={left + local * STEP_WIDTH + STEP_WIDTH / 2} y="150" textAnchor="middle" fontSize="9" fill="#28799F" fillOpacity="0.6">{index + 1}</text>
+          <text x={left + local * stepWidth + stepWidth / 2} y="139" textAnchor="middle" fontSize="11" fill={currentStep === index ? "#F9834E" : "#28799F"} fontWeight="800">{STEP_LABELS[index]}</text>
+          <text x={left + local * stepWidth + stepWidth / 2} y="150" textAnchor="middle" fontSize="9" fill="#28799F" fillOpacity="0.6">{index + 1}</text>
         </g>; })}
       </svg>
     </div>)}

@@ -12,7 +12,7 @@ import {
   type NotationMarkInput,
   type WritingTool,
 } from "@/components/NotationTools";
-import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, useStudioPanels, type StudioDestination } from "@/components/StudioChrome";
+import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, type StudioDestination } from "@/components/StudioChrome";
 import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
 import { BackArrow } from "@/components/BackArrow";
@@ -20,11 +20,18 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  BookIcon,
   CloseIcon,
+  FolderIcon,
+  HomeIcon,
+  ListIcon,
+  MetronomeIcon,
   MusicNoteIcon,
+  PencilIcon,
   PlayIcon,
   PlusIcon,
   RedoIcon,
+  SaveIcon,
   SlidersIcon,
   SparkleIcon,
   StopIcon,
@@ -522,6 +529,7 @@ export default function MusicCompositionStudio({
   const [mixerOpen, setMixerOpen] = useState(false);
   // Organização tipo Flat: fluxo de nova partitura e lista organizada.
   const [newScoreOpen, setNewScoreOpen] = useState(false);
+  const [homeOpen, setHomeOpen] = useState(false);
   const [scoreLibraryOpen, setScoreLibraryOpen] = useState(false);
   // Biblioteca local de trechos/padrões (neste aparelho, sem servidor).
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -545,14 +553,19 @@ export default function MusicCompositionStudio({
   // A partitura é a casa: o espaço sempre abre na pauta. O editor de
   // batidas é a ferramenta de trecho, a um toque na aba ao lado.
   const [editorTab, setEditorTab] = useState<"grade" | "pauta" | "acordes">("pauta");
-  const { leftOpen, rightOpen, toggleLeft, toggleRight, openRight } = useStudioPanels();
+  // Layout folha limpa: sem barras laterais fixas. Instrumentos,
+  // símbolos e detalhes moram em gavetas por cima da pauta.
+  const [instrumentsOpen, setInstrumentsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [palettesOpen, setPalettesOpen] = useState(false);
+  const [nameOpen, setNameOpen] = useState(false);
+  const openRight = () => setDetailsOpen(true);
   const [selectedStep, setSelectedStep] = useState(0);
   // Pincel do painel do Timbau: evento selecionado para pintar os
   // tempos (0 = borracha); null = sem pincel, clique cicla como antes.
   const [timbauBrush, setTimbauBrush] = useState<number | null>(null);
   const [writingTool, setWritingTool] = useState<WritingTool>(DEFAULT_WRITING_TOOL);
   const [timbauBrushSound, setTimbauBrushSound] = useState("open");
-  const [inspectorTab, setInspectorTab] = useState<"notacao" | "detalhes">("notacao");
   const [timbauDragHover, setTimbauDragHover] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
@@ -1882,7 +1895,6 @@ export default function MusicCompositionStudio({
       setScoreSelection(null);
       setBeatExcerpt(null);
       setEditorTab("pauta");
-      setInspectorTab("detalhes");
       openRight();
       setLibraryOpen(false);
       setMessage(`“${item.name}” aberto no destino Enviar estudo privado. Escolha os alunos em Detalhes e aperte “Enviar estudo privado”.${multiNote}`);
@@ -2192,11 +2204,7 @@ export default function MusicCompositionStudio({
   }
 
   function openNotationPalettes() {
-    setInspectorTab("notacao");
-    openRight();
-    window.setTimeout(() => {
-      document.querySelector("[data-notation-palettes='true']")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 60);
+    setPalettesOpen(true);
   }
 
   function describePreservedNote(note: TimbauStaffNote): string {
@@ -2495,8 +2503,11 @@ export default function MusicCompositionStudio({
           : {}),
     });
   }, [previewing, previewMode, mixer, selectedListenKey]);
-  function quickStart() {
-    if (!activeSection) return;
+  function quickStart(): boolean {
+    if (!activeSection) return false;
+    if (activeEntries.length > 0 && !window.confirm(
+      `Esta parte já tem ${activeEntries.length} instrumento(s). A Base pronta adiciona Surdo 1, caixa, Guira, baixo, guitarra e metais nesta parte, sem apagar o que já está aqui. Dá para desfazer com Ctrl+Z. Continuar?`,
+    )) return false;
     const voices: Voice[] = ["surdo", "caixa", "guira", "baixo", "guitarra", "metais"];
     updateSection((section) => {
       const tracks = { ...section.tracks };
@@ -2508,6 +2519,7 @@ export default function MusicCompositionStudio({
     });
     setMessage("Base pronta: Surdo 1, caixa, Guira, baixo, guitarra e metais nesta parte. Aperte o botão Arranjo completo e ajuste o que quiser.");
     setIsError(false);
+    return true;
   }
   useEffect(() => {
     const onScoreKey = (event: KeyboardEvent) => {
@@ -2569,6 +2581,24 @@ export default function MusicCompositionStudio({
       window.removeEventListener("keydown", onKey);
     };
   }, [mixerOpen]);
+  useEffect(() => {
+    if (!homeOpen && !instrumentsOpen && !detailsOpen && !palettesOpen && !nameOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setHomeOpen(false);
+      setInstrumentsOpen(false);
+      setDetailsOpen(false);
+      setPalettesOpen(false);
+      setNameOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [homeOpen, instrumentsOpen, detailsOpen, palettesOpen, nameOpen]);
   const laneEntries = arrangementEntries;
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
@@ -2593,35 +2623,38 @@ export default function MusicCompositionStudio({
   return <section className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
     {/* Menu azul: destino, nome, andamento, play e ação principal sempre
         visíveis. Todo o resto mora em dropdowns por assunto. */}
-    <div id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-3xl bg-tinta p-3 text-creme shadow-lg sm:p-4 ${transportCompact ? "studio-transport-compact" : ""}`}>
-      <div className="studio-transport-main flex flex-wrap items-center gap-x-3 gap-y-3">
-        <div className="studio-transport-heading min-w-0">
-          <h3 id="full-song-title" className="font-display text-xl leading-none sm:text-2xl">{destinationMeta.label}</h3>
-          <p className="studio-transport-meta mt-1 hidden sm:block text-[11px] text-creme/70">{destinationMeta.description} {arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}{previewing && previewSectionName ? ` · tocando ${previewSectionName}` : ""}</p>
-        </div>
+    <div id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-2xl bg-tinta p-2 text-creme shadow-lg sm:p-2.5 ${transportCompact ? "studio-transport-compact" : ""}`}>
+      <h3 id="full-song-title" className="sr-only">{destinationMeta.label}{title.trim() ? ` · ${title.trim()}` : ""}</h3>
+      {/* Menu azul enxuto: ícones com nomes pequenos, sem pílulas.
+          O nome abre um modalzinho; o resto mora nos menus e gavetas. */}
+      <div className="studio-transport-main flex flex-wrap items-stretch gap-1.5" aria-label="Menus do estúdio">
+        <button type="button" data-studio-home-button="true" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="studio-top-btn studio-top-btn-primary" title="Voltar para a tela inicial do estúdio: Base pronta, nova partitura, instrumentos e suas partituras">
+          <HomeIcon className="h-5 w-5" /><span className="studio-top-btn-label">Início</span>
+        </button>
         <StudioDestinationSelect
           value={destination}
           canUseAdminDestinations={canUseAdminDestinations}
           onChange={(next) => { stopPreview(); onDestinationChange?.(next); }}
         />
-        <label htmlFor="studio-document-title" className="studio-transport-name w-full min-w-0 flex-none sm:w-auto sm:min-w-44 sm:flex-1">
-          <span className="studio-transport-name-caption">{destinationMeta.titleLabel}</span>
-          <input id="studio-document-title" className="studio-transport-name-input" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Santo Pecado — abertura" />
-        </label>
-        <div className="studio-transport-bpm w-full text-[11px] font-bold text-creme/75 sm:w-36">
-          <label className="studio-transport-bpm-label flex items-center gap-2">BPM
-            <input className="studio-transport-bpm-number w-16 rounded-full bg-creme px-2 py-1 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
-          </label>
-          <input className="studio-transport-bpm-range mt-1 hidden w-full sm:block accent-[#F9834E]" type="range" min="40" max="220" value={bpm} onChange={(event) => setBpm(Number(event.target.value))} aria-label="Andamento em BPM" />
-        </div>
-        <div className="studio-transport-primary flex flex-wrap gap-2">
-          <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Arranjo completo</>)}</button>
-          <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="btn btn-creme disabled:opacity-60">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar alterações" : destinationMeta.actionLabel}</button>
-        </div>
-      </div>
-
-      <div className="studio-transport-menus mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [&>*]:shrink-0 sm:flex-wrap sm:overflow-visible sm:pb-0" aria-label="Menus do estúdio">
-        <StudioMenu label="Ouvir">
+        <button type="button" data-studio-name-button="true" onClick={() => setNameOpen(true)} aria-haspopup="dialog" className="studio-top-btn studio-top-name" title={`${destinationMeta.titleLabel}: ${title.trim() || "sem nome"}. Toque para editar.`}>
+          <span className="studio-top-name-caption">{destinationMeta.titleLabel}</span>
+          <span className="studio-top-name-title"><PencilIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px] opacity-70" />{title.trim() || "Sem nome"}</span>
+        </button>
+        <span className="studio-top-btn studio-top-bpm" title="Andamento em BPM">
+          <MetronomeIcon className="h-5 w-5" />
+          <input type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
+          <span className="studio-top-btn-label">BPM</span>
+        </span>
+        <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="studio-top-btn studio-top-btn-primary" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"} title="Ouvir o arranjo completo com todos os instrumentos">
+          {previewing && previewMode === "arrangement" ? <StopIcon className="h-5 w-5" /> : <PlayIcon className="h-5 w-5" />}
+          <span className="studio-top-btn-label">{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "Parar" : "Arranjo"}</span>
+        </button>
+        <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="studio-top-btn studio-top-btn-creme" title={destinationAction ? destinationAction.label : destinationMeta.actionLabel}>
+          <SaveIcon className="h-5 w-5" />
+          <span className="studio-top-btn-label">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}</span>
+        </button>
+        <span className="studio-top-divider" aria-hidden="true" />
+        <StudioMenu label="Ouvir" icon={<PlayIcon className="h-5 w-5" />}>
           <div className="studio-menu-section">
             <button type="button" data-studio-menu-close onClick={() => void playPreview("individual")} disabled={preparingPreview} className="studio-menu-action" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedLabel}`}>{previewing && previewMode === "individual" ? "Parar" : `Só ${selectedLabel}`}</button>
             <button type="button" data-studio-menu-close onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="studio-menu-action" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{previewing && previewMode === "selected" ? "Parar seleção" : `Só selecionados (${selectedListenVoices.length})`}</button>
@@ -2650,7 +2683,7 @@ export default function MusicCompositionStudio({
           </div>
         </StudioMenu>
 
-        <StudioMenu label="Arquivo">
+        <StudioMenu label="Arquivo" icon={<FolderIcon className="h-5 w-5" />}>
           <div className="studio-menu-section">
             <button type="button" data-studio-menu-close onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Título, instrumentos por categoria e configuração"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova partitura…</button>
             {showSavedSongs && <button type="button" data-studio-menu-close onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Buscar, abrir, duplicar ou apagar suas partituras salvas">Minhas partituras…</button>}
@@ -2664,9 +2697,9 @@ export default function MusicCompositionStudio({
           </div>
         </StudioMenu>
 
-        <StudioMenu label="Editar">
+        <StudioMenu label="Editar" icon={<PencilIcon className="h-5 w-5" />}>
           <div className="studio-menu-section">
-            <button type="button" data-studio-menu-close onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="studio-menu-action" title="Voltar ao início (Home)"><BackArrow className="mr-1 inline h-4 w-auto align-[-2px]" /> Início</button>
+            <button type="button" data-studio-menu-close onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="studio-menu-action" title="Voltar para a primeira parte (tecla Home)"><BackArrow className="mr-1 inline h-4 w-auto align-[-2px]" /> Primeira parte</button>
             <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-menu-action disabled:opacity-40" title="Desfazer (Ctrl+Z)"><UndoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Desfazer</button>
             <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-menu-action disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Refazer</button>
             <button type="button" data-studio-menu-close onClick={quickStart} className="studio-menu-action"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta nesta parte</button>
@@ -2675,7 +2708,7 @@ export default function MusicCompositionStudio({
           </div>
         </StudioMenu>
 
-        <StudioMenu label="Áudio" align="right">
+        <StudioMenu label="Áudio" icon={<SlidersIcon className="h-5 w-5" />} align="right">
           <div className="studio-menu-section">
             <label className="studio-menu-label">Fonte da prévia
               <select aria-label="Fonte de áudio da composição" className="input mt-1 !py-2 text-sm" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real" | "experimental")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option><option value="experimental">Experimentais</option></select>
@@ -2686,13 +2719,20 @@ export default function MusicCompositionStudio({
               <p className="studio-menu-title">Andamentos rápidos</p>
               <div className="flex gap-1.5">{[72, 92, 112].map((preset) => <button key={preset} type="button" onClick={() => setBpm(preset)} className={`min-h-9 rounded-full px-3 py-1 text-xs font-black ${bpm === preset ? "bg-sol text-creme" : "bg-areia text-tinta"}`}>{preset} BPM</button>)}</div>
             </div>
+            <label className="studio-menu-label">Andamento · {bpm} BPM
+              <input className="mt-1 w-full accent-[#F9834E]" type="range" min="40" max="220" value={bpm} onChange={(event) => setBpm(Number(event.target.value))} aria-label="Andamento em BPM" />
+            </label>
             <button type="button" data-studio-menu-close onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="studio-menu-action" title="Abrir o mixer: volume, reverb, pan L/R, mute e solo de cada naipe"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button>
           </div>
         </StudioMenu>
 
-        <span className="mx-1 hidden h-8 w-px bg-creme/25 sm:block" aria-hidden="true" />
-        <button type="button" onClick={toggleLeft} aria-expanded={leftOpen} aria-pressed={leftOpen} className="btn btn-creme" title={leftOpen ? "Recolher o painel de instrumentos" : "Expandir o painel de instrumentos"}>{leftOpen ? "◂ Instrumentos" : "▸ Instrumentos"}</button>
-        <button type="button" onClick={toggleRight} aria-expanded={rightOpen} aria-pressed={rightOpen} className="btn btn-creme" title={rightOpen ? "Recolher o painel de detalhes" : "Expandir o painel de detalhes"}>{rightOpen ? "Detalhes ▸" : "Detalhes ◂"}</button>
+        <span className="studio-top-divider" aria-hidden="true" />
+        <button type="button" data-studio-instruments-button="true" onClick={() => setInstrumentsOpen(true)} aria-haspopup="dialog" aria-expanded={instrumentsOpen} className="studio-top-btn" title="Estrutura e instrumentos: adicionar naipes, solo, ouvir, ocultar, volume e reverb">
+          <MusicNoteIcon className="h-5 w-5" /><span className="studio-top-btn-label">Instrumentos</span>
+        </button>
+        <button type="button" data-studio-details-button="true" onClick={() => setDetailsOpen(true)} aria-haspopup="dialog" aria-expanded={detailsOpen} className="studio-top-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas">
+          <ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Detalhes</span>
+        </button>
       </div>
 
       {previewing && <div className="studio-transport-progress mt-3 flex flex-wrap items-center gap-2" aria-label={`Reproduzindo ${previewSectionName}, passo ${previewStep + 1} de 16 do compasso`}>
@@ -2706,37 +2746,7 @@ export default function MusicCompositionStudio({
     <div className="studio-scroll-region" onScroll={handleStudioScroll}>
     {message && <p role={isError ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
-    {laneEntries.length > 0 && <details className="studio-lanes-details mt-4 rounded-3xl border border-tinta/10 bg-white">
-      <summary className="cursor-pointer rounded-3xl px-4 py-3 font-display text-lg text-lago">Mapa da música · trilhas × partes <span className="ml-1 align-middle text-xs font-sans font-bold text-tinta/55">abrir para mute, solo, volume e pan por trilha</span></summary>
-      <div className="studio-lanes overflow-x-auto p-3 pt-0" aria-label="Linha do tempo da música por naipe">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="flex flex-wrap items-center gap-2"><span className="text-[11px] text-tinta/55">Clique numa célula para editar. M = mudo, S = solo. Gire as rodinhas de volume e pan L/R de cada trilha, mesmo durante o play.</span><button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-sol !px-3 !py-1.5 text-xs" title="Abrir o mixer em janela separada"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button></span></div>
-      <div className="mt-2 space-y-2 sm:min-w-[640px] sm:space-y-1">
-        <div className="studio-lane-sections">{arrangement.sections.map((section, index) => <button key={section.id} type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} className={`truncate rounded-full px-2 py-1 text-[11px] font-black ${section.id === activeSectionId ? "bg-lago text-creme" : "bg-areia text-tinta"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`} style={{ flex: section.bars }}>{section.name} · {section.bars}c</button>)}</div>
-        {laneEntries.map((entry) => {
-          const own = mixer.tracks[entry.id] ?? DEFAULT_TRACK_MIXER;
-          return <div key={entry.id} className="studio-lane-row" data-track-id={entry.id}>
-            <div className="studio-lane-name flex items-center gap-1">
-              <span className="min-w-0 flex-1 truncate text-xs font-bold text-tinta">{entry.label}</span>
-              <button type="button" aria-pressed={own.mute} aria-label={`Mudo: ${entry.label}`} title="Mudo (mute)" onClick={() => updateMixer(entry.id, { mute: !own.mute })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.mute ? "bg-sol text-creme" : "bg-areia text-tinta/60"}`}>M</button>
-              <button type="button" aria-pressed={own.solo} aria-label={`Solo: ${entry.label}`} title="Solo" onClick={() => updateMixer(entry.id, { solo: !own.solo })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.solo ? "bg-lago text-creme" : "bg-areia text-tinta/60"}`}>S</button>
-              <TrackKnob label={`Volume de ${entry.label}`} shortLabel="Vol" value={own.volume} min={0} max={1.5} step={0.01} defaultValue={DEFAULT_TRACK_MIXER.volume} format={(value) => `${Math.round(value * 100)}%`} onChange={(volume) => updateMixer(entry.id, { volume })} accent="lago" />
-              <TrackKnob label={`Pan de ${entry.label} (L esquerda, R direita)`} shortLabel="Pan" value={own.pan} min={-1} max={1} step={0.01} defaultValue={0} format={panLabel} onChange={(pan) => updateMixer(entry.id, { pan })} accent="sol" bipolar />
-            </div>
-            <div className="studio-lane-cells">
-            {arrangement.sections.map((section, index) => {
-              const present = Boolean(section.tracks[entry.id]);
-              const label = sectionTrackEntries(section).find((item) => item.id === entry.id)?.label ?? entry.label;
-              return <button key={section.id} type="button" disabled={!present} onClick={() => { stopPreview(); setActiveSectionId(section.id); setSelectedTrackId(entry.id); setSelectedSlotId(section.tracks[entry.id]?.soundSlots[0]?.id ?? "sound-1"); }}
-                aria-label={`${label} em ${section.name}${present ? "" : " (não toca)"}`}
-                className={`h-7 rounded-full text-[10px] font-bold ${present ? selectedTrackId === entry.id && section.id === activeSectionId ? "bg-sol text-creme" : "bg-lago/85 text-creme" : "bg-areia/60 text-tinta/30"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}
-                style={{ flex: section.bars }}>{present ? <span className="inline-block h-2 w-2 rounded-full bg-current" /> : "—"}</button>;
-            })}
-            </div>
-          </div>;
-        })}
-      </div>
-      </div>
-    </details>}
+
 
     {mixerOpen && <div className="studio-mixer-backdrop" onClick={() => setMixerOpen(false)}>
       <div role="dialog" aria-modal="true" aria-label="Mixer" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>
@@ -2784,128 +2794,43 @@ export default function MusicCompositionStudio({
       </div>
     </div>}
 
-    <div className={`studio-grid mt-4 ${leftOpen ? "studio-grid-left" : "studio-grid-no-left"} ${rightOpen ? "studio-grid-right" : "studio-grid-no-right"}`}>
-      {/* Esquerda recolhível: estrutura + instrumentos */}
-      {leftOpen && <aside className="studio-rail min-w-0" aria-label="Partes e instrumentos">
-        <div className="studio-rail-card studio-rail-structure rounded-3xl border border-tinta/10 bg-white p-3">
-          <div className="studio-rail-card-header flex items-center justify-between gap-2">
-            <h4 className="font-display text-lg text-lago">Estrutura</h4>
-            <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40"><PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Parte</button>
-          </div>
-          <div className="studio-rail-list studio-rail-structure-list mt-2">
-            {arrangement.sections.map((section, index) => <div key={section.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${section.id === activeSectionId ? "border-lago bg-lago/5 ring-1 ring-lago/15" : "border-tinta/10 bg-areia/50"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}>
-              <span className="flex flex-col">
-                <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} title="Mover para cima" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25"><ChevronUpIcon className="h-3.5 w-3.5" /></button>
-                <button type="button" onClick={() => moveSection(section.id, 1)} disabled={index === arrangement.sections.length - 1} aria-label={`Mover ${section.name} para baixo`} title="Mover para baixo" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25"><ChevronDownIcon className="h-3.5 w-3.5" /></button>
-              </span>
-              <button type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} aria-pressed={section.id === activeSectionId} className="studio-rail-item flex min-w-0 flex-1 items-center gap-2 rounded-xl p-1 text-left">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sol text-xs font-black text-creme">{String(index + 1).padStart(2, "0")}</span>
-                <span className="min-w-0"><span className="block truncate text-sm font-bold text-tinta">{section.name}</span><span className="block text-[11px] text-tinta/55">{section.bars} compassos · {Object.keys(section.tracks).length} naipes</span></span>
-              </button>
-            </div>)}
-          </div>
-        </div>
+    {/* Canvas só pauta: barrinha fina de escrita à esquerda e a
+        folha em largura toda. Nada de barras laterais fixas. */}
+    <div className="studio-canvas mt-3">
+      {visibleTab === "pauta" && currentTrack && activeSection && <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
+          <NotationToolbar
+              tool={writingTool}
+              onTool={applyWritingTool}
+              onOpenPalettes={openNotationPalettes}
+              positionLabel={notationPositionLabel}
+          />
+      </div>}
 
-        <div className="studio-rail-card studio-rail-instruments rounded-3xl border border-tinta/10 bg-white p-3">
-          <div className="studio-rail-card-header">
-            <h4 className="font-display text-lg text-lago">Instrumentos{activeSection ? ` · ${activeSection.name}` : ""}</h4>
-            <p className="text-[11px] text-tinta/55">Toque num instrumento para editar a pauta dele. O ＋ inclui o naipe nesta parte; tocar de novo cria outra instância (ex.: Timbau 2).</p>
-          </div>
-          <div className="studio-rail-list studio-rail-instruments-list mt-2">
-            {instruments.map((instrument) => {
-              const instances = activeEntries.filter((entry) => entry.voice === instrument.id);
-              const inSection = instances.length > 0;
-              const selectedHere = selectedVoice === instrument.id;
-              return <div key={instrument.id} className={`flex shrink-0 items-start gap-1 rounded-2xl border p-1.5 lg:shrink ${selectedHere ? "border-lago bg-lago/5" : "border-tinta/10"} ${inSection ? "" : "opacity-60"}`}>
-                <div className="min-w-0 flex-1">
-                  <button type="button" aria-pressed={selectedHere} onClick={() => selectTrack(instances[0]?.id ?? instrument.id)} className="studio-rail-item w-full min-w-0 rounded-xl px-2 py-1 text-left">
-                    <span className="block truncate text-sm font-bold text-tinta">{instrument.name}</span>
-                    <span className="block text-[11px] text-tinta/55">{inSection ? instances.length > 1 ? `${instances.length} instâncias nesta parte` : "nesta parte" : instrument.family}</span>
-                  </button>
-                  {instances.length > 0 && <div className="instrument-instance-list px-2 pb-2" aria-label={`Instâncias de ${instrument.name} nesta parte`}>
-                    {instances.map((entry) => {
-                      const own = mixer.tracks[entry.id] ?? DEFAULT_TRACK_MIXER;
-                      const selected = selectedTrackId === entry.id;
-                      return <div key={entry.id} data-track-instance={entry.id}
-                        className={`instrument-instance ${selected ? "instrument-instance-selected" : ""} ${entry.track.hidden ? "instrument-instance-hidden" : ""}`}>
-                        <div className="flex min-w-0 items-center gap-1">
-                          <button
-                            type="button"
-                            data-track-chip={entry.id}
-                            aria-pressed={selected}
-                            onClick={() => selectTrack(entry.id)}
-                            className="min-w-0 flex-1 truncate rounded-full px-2 py-1 text-left text-[11px] font-black"
-                          >{entry.label}{selected ? " · editando" : ""}{entry.track.hidden ? " · pauta oculta" : ""}</button>
-                          <button type="button" aria-pressed={own.solo} aria-label={`Solo de ${entry.label}`} title="Solo"
-                            onClick={() => updateMixer(entry.id, { solo: !own.solo })}
-                            className={`instrument-mini-button ${own.solo ? "instrument-mini-active" : ""}`}>S</button>
-                          <button type="button" aria-pressed={own.mute} aria-label={own.mute ? `Ouvir ${entry.label}` : `Silenciar ${entry.label}`}
-                            title={own.mute ? "Ouvir" : "Silenciar (mute)"}
-                            onClick={() => updateMixer(entry.id, { mute: !own.mute })}
-                            className={`instrument-mini-button ${own.mute ? "instrument-mini-muted" : ""}`}>{own.mute ? "Ouvir" : "M"}</button>
-                          <button type="button" aria-pressed={Boolean(entry.track.hidden)}
-                            aria-label={entry.track.hidden ? `Mostrar pauta de ${entry.label}` : `Ocultar pauta de ${entry.label}`}
-                            title={entry.track.hidden ? "Mostrar pauta" : "Ocultar pauta (continua tocando)"}
-                            onClick={() => toggleTrackHidden(entry.id)}
-                            className="instrument-mini-button">{entry.track.hidden ? "Mostrar" : "Ocultar"}</button>
-                        </div>
-                        <div className="instrument-instance-sliders">
-                          <label>Volume {Math.round(own.volume * 100)}%
-                            <input type="range" min="0" max="1.5" step="0.01" value={own.volume}
-                              aria-label={`Volume de ${entry.label}`}
-                              onChange={(event) => updateMixer(entry.id, { volume: Number(event.target.value) })} />
-                          </label>
-                          <label>Reverb {Math.round((own.reverb ?? 0) * 100)}%
-                            <input type="range" min="0" max="1" step="0.01" value={own.reverb ?? 0}
-                              aria-label={`Reverb de ${entry.label}`}
-                              onChange={(event) => updateMixer(entry.id, { reverb: Number(event.target.value) })} />
-                          </label>
-                        </div>
-                        <details className="instrument-instance-menu">
-                          <summary aria-label={`Menu de ${entry.label}`}>Menu da instância</summary>
-                          <div className="mt-2 grid gap-2">
-                            <label className="text-[11px] font-extrabold text-tinta/60">Nome da instância
-                              <input className="input mt-1 !w-full !py-1.5 text-xs" defaultValue={entry.track.label ?? ""}
-                                placeholder={entry.label} maxLength={48}
-                                aria-label={`Renomear ${entry.label}`}
-                                onBlur={(event) => renameTrackInstance(entry.id, event.target.value)}
-                                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-                            </label>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button type="button" className="btn btn-creme !px-2.5 !py-1.5 text-[11px] font-extrabold"
-                                onClick={() => duplicateTrackInstance(entry.id)}>Duplicar</button>
-                              <button type="button" className="btn btn-creme !px-2.5 !py-1.5 text-[11px] font-extrabold text-sol-700"
-                                onClick={() => removeTrack(entry.id)}>Remover desta parte</button>
-                            </div>
-                          </div>
-                        </details>
-                      </div>;
-                    })}
-                  </div>}
-                </div>
-                <button type="button" aria-label={inSection ? `Adicionar outra instância de ${instrument.name} a esta parte` : `Adicionar ${instrument.name} a esta parte`} title={inSection ? "Adicionar outro igual (nova instância)" : "Adicionar naipe a esta parte"} onClick={() => addTrack(instrument.id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sol font-black text-creme">＋</button>
-              </div>;
-            })}
-          </div>
-          {activeVoices.length === 0 && <p className="mt-2 rounded-xl bg-areia p-3 text-xs text-tinta/60">Nenhum instrumento nesta parte ainda. Use o ＋ ao lado de um instrumento.</p>}
-        </div>
-      </aside>}
 
-      {/* Centro: editor com abas */}
-      <main className="min-w-0 rounded-3xl border border-tinta/10 bg-white p-3 sm:p-5" aria-label="Partitura e editor do instrumento selecionado">
+      <main className="min-w-0 rounded-2xl border border-tinta/10 bg-white p-2.5 sm:p-4" aria-label="Partitura e editor do instrumento selecionado">
         {activeSection ? <>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <span className="chip bg-lago text-creme">{activeSection.name}</span>
-              <h4 className="font-display mt-1 text-2xl text-lago">{selectedLabel}</h4>
-              <p className="text-xs text-tinta/55">{currentTrack ? <>Pauta de {selectedLabel} nesta parte; o trecho do editor de batidas tem {currentTrack.beatSteps} passos e se repete pelos {activeSection.bars} compassos.</> : <>{selectedLabel} ainda não está nesta parte.</>}</p>
-              {!currentTrack && <button type="button" onClick={() => addTrack(selectedVoice)} className="btn btn-sol mt-2 !px-4 !py-2 text-sm">＋ Adicionar {selectedInstrument?.name ?? selectedVoice} a esta parte</button>}
-            </div>
-            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Modo de edição">
-              {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-tab rounded-full px-4 py-2 text-sm font-bold ${visibleTab === item.key ? "bg-lago text-creme" : "bg-areia text-tinta"}`}>{item.label}</button>)}
-            </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="chip bg-lago text-creme">{activeSection.name}</span>
+            <h4 className="font-display text-xl leading-none text-lago">{selectedLabel}</h4>
+            {!currentTrack && <button type="button" onClick={() => addTrack(selectedVoice)} className="btn btn-sol !px-3 !py-1.5 text-xs">＋ Adicionar {selectedInstrument?.name ?? selectedVoice} a esta parte</button>}
+            <span className="bar-controls-stepper" role="group" aria-label="Compassos da parte na folha">
+              <button type="button" data-bars-minus="true" aria-label="Remover um compasso da parte" title="Remover compasso (avisa se houver conteúdo; Ctrl+Z desfaz)"
+                disabled={activeSection.bars <= 1} onClick={() => setSectionBars(activeSection.bars - 1)}>−</button>
+              <strong aria-live="polite" title="Compassos desta parte">{activeSection.bars} {activeSection.bars === 1 ? "compasso" : "compassos"}</strong>
+              <button type="button" data-bars-plus="true" aria-label="Adicionar um compasso à parte" title="Adicionar compasso à folha"
+                disabled={activeSection.bars >= Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))}
+                onClick={() => setSectionBars(activeSection.bars + 1)}>+</button>
+            </span>
+            {(currentTrack?.composition.pickupSteps ?? 0) > 0 && <span className="chip bg-sol-100 text-sol-700" data-pickup-chip="true">
+              Anacruse de {currentTrack!.composition.pickupSteps} {currentTrack!.composition.pickupSteps === 1 ? "passo" : "passos"} · {currentTrack!.composition.timeSignature}
+            </span>}
+            {hiddenEntries.length > 0 && <span className="text-[11px] font-bold text-sol-700">
+              {hiddenEntries.length} pauta(s) oculta(s), tocando: {hiddenEntries.map((entry) => entry.label).join(", ")}
+            </span>}
+            <span className="ml-auto flex flex-wrap gap-1" role="tablist" aria-label="Modo de edição">
+              {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-sheet-tab ${visibleTab === item.key ? "studio-sheet-tab-active" : ""}`}>{item.label}</button>)}
+            </span>
           </div>
-
           {currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && visibleTab === "grade" && (
             <div className="mt-4">
               <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">Acordes da parte</p>
@@ -2915,7 +2840,8 @@ export default function MusicCompositionStudio({
             </div>
           )}
 
-          {visibleTab === "grade" && currentTrack && <div className="mt-4">
+          {visibleTab === "grade" && currentTrack && <div className="mt-3">
+            <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura">← Voltar à pauta</button>
             {currentTrack.soundSlots.length > 0 ? <>
               {selectedVoice === "guira"
                 ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">{selectedLabel} · seco (1 tempo) + arrastado (2 tempos) + tercina (3 secos em 2 tempos)</span></p>
@@ -3027,30 +2953,7 @@ export default function MusicCompositionStudio({
           </div>}
 
           {visibleTab === "pauta" && <>
-            {currentTrack && <NotationToolbar
-              tool={writingTool}
-              onTool={applyWritingTool}
-              onOpenPalettes={openNotationPalettes}
-              positionLabel={notationPositionLabel}
-            />}
-            <div className="bar-controls mt-3" aria-label="Compassos da parte">
-              <span className="text-xs font-extrabold text-lago">Compassos de {activeSection.name}</span>
-              <span className="bar-controls-stepper">
-                <button type="button" aria-label="Remover um compasso da parte" title="Remover compasso (avisa se houver conteúdo; Ctrl+Z desfaz)"
-                  disabled={activeSection.bars <= 1} onClick={() => setSectionBars(activeSection.bars - 1)}>−</button>
-                <strong aria-live="polite">{activeSection.bars}</strong>
-                <button type="button" aria-label="Adicionar um compasso à parte" title="Adicionar compasso"
-                  disabled={activeSection.bars >= Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))}
-                  onClick={() => setSectionBars(activeSection.bars + 1)}>+</button>
-              </span>
-              <span className="text-[11px] font-semibold text-tinta/55">número do compasso aparece em cada pauta</span>
-              {(currentTrack?.composition.pickupSteps ?? 0) > 0 && <span className="chip bg-sol-100 text-sol-700" data-pickup-chip="true">
-                Anacruse de {currentTrack!.composition.pickupSteps} {currentTrack!.composition.pickupSteps === 1 ? "passo" : "passos"} · {currentTrack!.composition.timeSignature}
-              </span>}
-              {hiddenEntries.length > 0 && <span className="text-[11px] font-bold text-sol-700">
-                {hiddenEntries.length} pauta(s) oculta(s), tocando: {hiddenEntries.map((entry) => entry.label).join(", ")}
-              </span>}
-            </div>
+
             <div className="score-selection-toolbar mt-3" data-score-selection-toolbar="true" aria-label="Seleção de trecho da pauta">
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" aria-pressed={Boolean(activeScoreSelection)} onClick={toggleScoreSelection} className={`btn !px-3 !py-2 text-xs font-extrabold ${activeScoreSelection ? "btn-sol" : "btn-creme"}`}>
@@ -3069,7 +2972,7 @@ export default function MusicCompositionStudio({
                       {previewing && previewMode === "excerpt" ? <><StopIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Parar loop</> : <><PlayIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Tocar trecho em loop</>}
                     </button>
                   </span>
-                </> : <span className="text-[11px] font-semibold text-tinta/60">Selecione um trecho para copiar, colar, apagar, tocar em loop ou salvar na biblioteca — em um instrumento ou em vários, no mesmo tempo.</span>}
+                </> : <span className="text-[11px] font-semibold text-tinta/60">Copiar, colar, apagar, loop e biblioteca, em um ou vários instrumentos.</span>}
               </div>
               {activeScoreSelection && <>
                 <div className="score-selection-ruler-scroll mt-2">
@@ -3154,11 +3057,11 @@ export default function MusicCompositionStudio({
             <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
             {scoreEntries.length === 0 ? <div className="rounded-3xl bg-areia p-6 text-center">
               <h5 className="font-display text-xl text-lago">{hiddenEntries.length ? "Todas as pautas estão ocultas" : "A pauta está vazia nesta parte"}</h5>
-              <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Monte a base do bloco de uma vez ou abra Instrumentos e inclua os naipes com o ＋."}</p>
+              <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Monte a base do bloco de uma vez ou toque em Escolher instrumentos e inclua os naipes com o ＋."}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <button type="button" onClick={quickStart} className="btn btn-sol"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta</button>
                 <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="btn btn-creme"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova partitura…</button>
-                {!leftOpen && <button type="button" onClick={toggleLeft} className="btn btn-creme">Escolher instrumentos</button>}
+                <button type="button" onClick={() => setInstrumentsOpen(true)} aria-haspopup="dialog" className="btn btn-creme">Escolher instrumentos</button>
               </div>
             </div> : scoreEntries.map((entry) => {
               const track = entry.track;
@@ -3239,7 +3142,8 @@ export default function MusicCompositionStudio({
             />}
           </>}
 
-          {visibleTab === "acordes" && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-4">
+          {visibleTab === "acordes" && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-3">
+            <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme mb-3 !px-3 !py-1.5 text-xs font-extrabold" title="Fechar os acordes e voltar à folha da partitura">← Voltar à pauta</button>
             <ChordBuilder
               composition={currentTrack.composition}
               selectedStep={selectedStep}
@@ -3251,20 +3155,139 @@ export default function MusicCompositionStudio({
               voice={selectedVoice}
             />
           </div>}
-        </> : <div className="rounded-3xl bg-areia p-6"><h4 className="font-display text-xl text-lago">Escolha uma parte</h4><p className="mt-2 text-sm text-tinta/65">Abra o painel Instrumentos para escolher a parte e os naipes da partitura.</p></div>}
+        </> : <div className="rounded-3xl bg-areia p-6"><h4 className="font-display text-xl text-lago">Escolha uma parte</h4><p className="mt-2 text-sm text-tinta/65">Toque em Instrumentos, no menu azul, para escolher a parte e os naipes da partitura.</p></div>}
       </main>
+    </div>
 
-      {/* Direita recolhível: destino, parte e arquivos */}
-      {rightOpen && <aside className="studio-inspector min-w-0 space-y-4" aria-label="Notação e detalhes">
-        <div className="inspector-tabs" role="tablist" aria-label="Painel direito">
-          <button type="button" role="tab" aria-selected={inspectorTab === "notacao"}
-            onClick={() => setInspectorTab("notacao")}
-            className={inspectorTab === "notacao" ? "inspector-tab-active" : ""}>Notação</button>
-          <button type="button" role="tab" aria-selected={inspectorTab === "detalhes"}
-            onClick={() => setInspectorTab("detalhes")}
-            className={inspectorTab === "detalhes" ? "inspector-tab-active" : ""}>Detalhes</button>
+
+    {instrumentsOpen && <>
+      <div className="studio-drawer-backdrop" onClick={() => setInstrumentsOpen(false)} aria-hidden="true" />
+      <aside className="studio-drawer studio-drawer-left" role="dialog" aria-modal="true" aria-label="Estrutura e instrumentos" data-studio-drawer="instrumentos">
+        <div className="studio-drawer-head">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">Instrumentos</h4>
+            <p className="text-xs text-tinta/60">Estrutura da música e naipes desta parte, por cima da folha.</p>
+          </div>
+          <button type="button" onClick={() => setInstrumentsOpen(false)} aria-label="Fechar instrumentos e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
         </div>
-        {inspectorTab === "notacao" && currentTrack
+        <div className="grid gap-4">
+        <div className="studio-rail-card studio-rail-structure rounded-3xl border border-tinta/10 bg-white p-3">
+          <div className="studio-rail-card-header flex items-center justify-between gap-2">
+            <h4 className="font-display text-lg text-lago">Estrutura</h4>
+            <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40"><PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Parte</button>
+          </div>
+          <div className="mt-2 grid gap-2">
+            {arrangement.sections.map((section, index) => <div key={section.id} className={`flex shrink-0 items-center gap-1 rounded-2xl border p-1.5 lg:shrink ${section.id === activeSectionId ? "border-lago bg-lago/5 ring-1 ring-lago/15" : "border-tinta/10 bg-areia/50"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}>
+              <span className="flex flex-col">
+                <button type="button" onClick={() => moveSection(section.id, -1)} disabled={index === 0} aria-label={`Mover ${section.name} para cima`} title="Mover para cima" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25"><ChevronUpIcon className="h-3.5 w-3.5" /></button>
+                <button type="button" onClick={() => moveSection(section.id, 1)} disabled={index === arrangement.sections.length - 1} aria-label={`Mover ${section.name} para baixo`} title="Mover para baixo" className="rounded px-1 text-xs font-bold text-lago disabled:opacity-25"><ChevronDownIcon className="h-3.5 w-3.5" /></button>
+              </span>
+              <button type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} aria-pressed={section.id === activeSectionId} className="studio-rail-item flex min-w-0 flex-1 items-center gap-2 rounded-xl p-1 text-left">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sol text-xs font-black text-creme">{String(index + 1).padStart(2, "0")}</span>
+                <span className="min-w-0"><span className="block truncate text-sm font-bold text-tinta">{section.name}</span><span className="block text-[11px] text-tinta/55">{section.bars} compassos · {Object.keys(section.tracks).length} naipes</span></span>
+              </button>
+            </div>)}
+          </div>
+        </div>
+
+        <div className="studio-rail-card studio-rail-instruments rounded-3xl border border-tinta/10 bg-white p-3">
+          <div className="studio-rail-card-header">
+            <h4 className="font-display text-lg text-lago">Instrumentos{activeSection ? ` · ${activeSection.name}` : ""}</h4>
+            <p className="text-[11px] text-tinta/55">Toque num instrumento para editar a pauta dele. O ＋ inclui o naipe nesta parte; tocar de novo cria outra instância (ex.: Timbau 2).</p>
+          </div>
+          <div className="mt-2 grid gap-2">
+            {instruments.map((instrument) => {
+              const instances = activeEntries.filter((entry) => entry.voice === instrument.id);
+              const inSection = instances.length > 0;
+              const selectedHere = selectedVoice === instrument.id;
+              return <div key={instrument.id} className={`flex shrink-0 items-start gap-1 rounded-2xl border p-1.5 lg:shrink ${selectedHere ? "border-lago bg-lago/5" : "border-tinta/10"} ${inSection ? "" : "opacity-60"}`}>
+                <div className="min-w-0 flex-1">
+                  <button type="button" aria-pressed={selectedHere} onClick={() => selectTrack(instances[0]?.id ?? instrument.id)} className="studio-rail-item w-full min-w-0 rounded-xl px-2 py-1 text-left">
+                    <span className="block truncate text-sm font-bold text-tinta">{instrument.name}</span>
+                    <span className="block text-[11px] text-tinta/55">{inSection ? instances.length > 1 ? `${instances.length} instâncias nesta parte` : "nesta parte" : instrument.family}</span>
+                  </button>
+                  {instances.length > 0 && <div className="instrument-instance-list px-2 pb-2" aria-label={`Instâncias de ${instrument.name} nesta parte`}>
+                    {instances.map((entry) => {
+                      const own = mixer.tracks[entry.id] ?? DEFAULT_TRACK_MIXER;
+                      const selected = selectedTrackId === entry.id;
+                      return <div key={entry.id} data-track-instance={entry.id}
+                        className={`instrument-instance ${selected ? "instrument-instance-selected" : ""} ${entry.track.hidden ? "instrument-instance-hidden" : ""}`}>
+                        <div className="flex min-w-0 items-center gap-1">
+                          <button
+                            type="button"
+                            data-track-chip={entry.id}
+                            aria-pressed={selected}
+                            onClick={() => selectTrack(entry.id)}
+                            className="min-w-0 flex-1 truncate rounded-full px-2 py-1 text-left text-[11px] font-black"
+                          >{entry.label}{selected ? " · editando" : ""}{entry.track.hidden ? " · pauta oculta" : ""}</button>
+                          <button type="button" aria-pressed={own.solo} aria-label={`Solo de ${entry.label}`} title="Solo"
+                            onClick={() => updateMixer(entry.id, { solo: !own.solo })}
+                            className={`instrument-mini-button ${own.solo ? "instrument-mini-active" : ""}`}>S</button>
+                          <button type="button" aria-pressed={own.mute} aria-label={own.mute ? `Ouvir ${entry.label}` : `Silenciar ${entry.label}`}
+                            title={own.mute ? "Ouvir" : "Silenciar (mute)"}
+                            onClick={() => updateMixer(entry.id, { mute: !own.mute })}
+                            className={`instrument-mini-button ${own.mute ? "instrument-mini-muted" : ""}`}>{own.mute ? "Ouvir" : "M"}</button>
+                          <button type="button" aria-pressed={Boolean(entry.track.hidden)}
+                            aria-label={entry.track.hidden ? `Mostrar pauta de ${entry.label}` : `Ocultar pauta de ${entry.label}`}
+                            title={entry.track.hidden ? "Mostrar pauta" : "Ocultar pauta (continua tocando)"}
+                            onClick={() => toggleTrackHidden(entry.id)}
+                            className="instrument-mini-button">{entry.track.hidden ? "Mostrar" : "Ocultar"}</button>
+                        </div>
+                        <div className="instrument-instance-sliders">
+                          <label>Volume {Math.round(own.volume * 100)}%
+                            <input type="range" min="0" max="1.5" step="0.01" value={own.volume}
+                              aria-label={`Volume de ${entry.label}`}
+                              onChange={(event) => updateMixer(entry.id, { volume: Number(event.target.value) })} />
+                          </label>
+                          <label>Reverb {Math.round((own.reverb ?? 0) * 100)}%
+                            <input type="range" min="0" max="1" step="0.01" value={own.reverb ?? 0}
+                              aria-label={`Reverb de ${entry.label}`}
+                              onChange={(event) => updateMixer(entry.id, { reverb: Number(event.target.value) })} />
+                          </label>
+                        </div>
+                        <details className="instrument-instance-menu">
+                          <summary aria-label={`Menu de ${entry.label}`}>Menu da instância</summary>
+                          <div className="mt-2 grid gap-2">
+                            <label className="text-[11px] font-extrabold text-tinta/60">Nome da instância
+                              <input className="input mt-1 !w-full !py-1.5 text-xs" defaultValue={entry.track.label ?? ""}
+                                placeholder={entry.label} maxLength={48}
+                                aria-label={`Renomear ${entry.label}`}
+                                onBlur={(event) => renameTrackInstance(entry.id, event.target.value)}
+                                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+                            </label>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button type="button" className="btn btn-creme !px-2.5 !py-1.5 text-[11px] font-extrabold"
+                                onClick={() => duplicateTrackInstance(entry.id)}>Duplicar</button>
+                              <button type="button" className="btn btn-creme !px-2.5 !py-1.5 text-[11px] font-extrabold text-sol-700"
+                                onClick={() => removeTrack(entry.id)}>Remover desta parte</button>
+                            </div>
+                          </div>
+                        </details>
+                      </div>;
+                    })}
+                  </div>}
+                </div>
+                <button type="button" aria-label={inSection ? `Adicionar outra instância de ${instrument.name} a esta parte` : `Adicionar ${instrument.name} a esta parte`} title={inSection ? "Adicionar outro igual (nova instância)" : "Adicionar naipe a esta parte"} onClick={() => addTrack(instrument.id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sol font-black text-creme">＋</button>
+              </div>;
+            })}
+          </div>
+          {activeVoices.length === 0 && <p className="mt-2 rounded-xl bg-areia p-3 text-xs text-tinta/60">Nenhum instrumento nesta parte ainda. Use o ＋ ao lado de um instrumento.</p>}
+        </div>
+        </div>
+      </aside>
+    </>}
+
+    {palettesOpen && <>
+      <div className="studio-drawer-backdrop" onClick={() => setPalettesOpen(false)} aria-hidden="true" />
+      <aside className="studio-drawer studio-drawer-left studio-drawer-wide" role="dialog" aria-modal="true" aria-label="Símbolos de notação" data-studio-drawer="simbolos">
+        <div className="studio-drawer-head">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">Símbolos</h4>
+            <p className="text-xs text-tinta/60">Paletas de notação de {selectedLabel}, por cima da folha. Fechar volta à pauta.</p>
+          </div>
+          <button type="button" onClick={() => setPalettesOpen(false)} aria-label="Fechar símbolos e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+        </div>
+        {currentTrack
           ? <div className="rounded-3xl border border-tinta/10 bg-white p-4">
               <NotationPalettes
                 composition={currentTrack.composition}
@@ -3276,13 +3299,57 @@ export default function MusicCompositionStudio({
                 onMeta={(patch) => replaceComposition(normalizeComposition({ ...currentTrack.composition, ...patch }))}
               />
             </div>
-          : inspectorTab === "notacao"
-            ? <div className="rounded-3xl border border-tinta/10 bg-white p-4 text-sm text-tinta/65">
-                Adicione {selectedLabel} a esta parte para aplicar símbolos na pauta dele.
-              </div>
-            : null}
-        {inspectorTab === "detalhes" && destinationPanel?.(destinationContext)}
-        {inspectorTab === "detalhes" && activeSection && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+          : <div className="rounded-3xl border border-tinta/10 bg-white p-4 text-sm text-tinta/65">
+              Adicione {selectedLabel} a esta parte para aplicar símbolos na pauta dele.
+            </div>}
+
+      </aside>
+    </>}
+
+    {detailsOpen && <>
+      <div className="studio-drawer-backdrop" onClick={() => setDetailsOpen(false)} aria-hidden="true" />
+      <aside className="studio-drawer studio-drawer-right studio-drawer-wide" role="dialog" aria-modal="true" aria-label="Detalhes" data-studio-drawer="detalhes">
+        <div className="studio-drawer-head">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">Detalhes</h4>
+            <p className="text-xs text-tinta/60">{destinationMeta.label} · {arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}</p>
+          </div>
+          <button type="button" onClick={() => setDetailsOpen(false)} aria-label="Fechar detalhes e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+        </div>
+        <div className="grid gap-4">
+    {laneEntries.length > 0 && <details className="studio-lanes-details rounded-3xl border border-tinta/10 bg-white">
+      <summary className="cursor-pointer rounded-3xl px-4 py-3 font-display text-lg text-lago">Mapa da música · trilhas × partes <span className="ml-1 align-middle text-xs font-sans font-bold text-tinta/55">abrir para mute, solo, volume e pan por trilha</span></summary>
+      <div className="studio-lanes overflow-x-auto p-3 pt-0" aria-label="Linha do tempo da música por naipe">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-display text-lg text-lago">Música inteira · trilhas × partes</h4><span className="flex flex-wrap items-center gap-2"><span className="text-[11px] text-tinta/55">Clique numa célula para editar. M = mudo, S = solo. Gire as rodinhas de volume e pan L/R de cada trilha, mesmo durante o play.</span><button type="button" onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="btn btn-sol !px-3 !py-1.5 text-xs" title="Abrir o mixer em janela separada"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button></span></div>
+      <div className="mt-2 space-y-2 sm:min-w-[640px] sm:space-y-1">
+        <div className="studio-lane-sections">{arrangement.sections.map((section, index) => <button key={section.id} type="button" onClick={() => { stopPreview(); setActiveSectionId(section.id); }} className={`truncate rounded-full px-2 py-1 text-[11px] font-black ${section.id === activeSectionId ? "bg-lago text-creme" : "bg-areia text-tinta"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`} style={{ flex: section.bars }}>{section.name} · {section.bars}c</button>)}</div>
+        {laneEntries.map((entry) => {
+          const own = mixer.tracks[entry.id] ?? DEFAULT_TRACK_MIXER;
+          return <div key={entry.id} className="studio-lane-row" data-track-id={entry.id}>
+            <div className="studio-lane-name flex items-center gap-1">
+              <span className="min-w-0 flex-1 truncate text-xs font-bold text-tinta">{entry.label}</span>
+              <button type="button" aria-pressed={own.mute} aria-label={`Mudo: ${entry.label}`} title="Mudo (mute)" onClick={() => updateMixer(entry.id, { mute: !own.mute })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.mute ? "bg-sol text-creme" : "bg-areia text-tinta/60"}`}>M</button>
+              <button type="button" aria-pressed={own.solo} aria-label={`Solo: ${entry.label}`} title="Solo" onClick={() => updateMixer(entry.id, { solo: !own.solo })} className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${own.solo ? "bg-lago text-creme" : "bg-areia text-tinta/60"}`}>S</button>
+              <TrackKnob label={`Volume de ${entry.label}`} shortLabel="Vol" value={own.volume} min={0} max={1.5} step={0.01} defaultValue={DEFAULT_TRACK_MIXER.volume} format={(value) => `${Math.round(value * 100)}%`} onChange={(volume) => updateMixer(entry.id, { volume })} accent="lago" />
+              <TrackKnob label={`Pan de ${entry.label} (L esquerda, R direita)`} shortLabel="Pan" value={own.pan} min={-1} max={1} step={0.01} defaultValue={0} format={panLabel} onChange={(pan) => updateMixer(entry.id, { pan })} accent="sol" bipolar />
+            </div>
+            <div className="studio-lane-cells">
+            {arrangement.sections.map((section, index) => {
+              const present = Boolean(section.tracks[entry.id]);
+              const label = sectionTrackEntries(section).find((item) => item.id === entry.id)?.label ?? entry.label;
+              return <button key={section.id} type="button" disabled={!present} onClick={() => { stopPreview(); setActiveSectionId(section.id); setSelectedTrackId(entry.id); setSelectedSlotId(section.tracks[entry.id]?.soundSlots[0]?.id ?? "sound-1"); }}
+                aria-label={`${label} em ${section.name}${present ? "" : " (não toca)"}`}
+                className={`h-7 rounded-full text-[10px] font-bold ${present ? selectedTrackId === entry.id && section.id === activeSectionId ? "bg-sol text-creme" : "bg-lago/85 text-creme" : "bg-areia/60 text-tinta/30"} ${previewing && previewSection === index ? "ring-2 ring-sol" : ""}`}
+                style={{ flex: section.bars }}>{present ? <span className="inline-block h-2 w-2 rounded-full bg-current" /> : "—"}</button>;
+            })}
+            </div>
+          </div>;
+        })}
+      </div>
+      </div>
+    </details>}
+        {destinationPanel?.(destinationContext)}
+        {activeSection && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <span className="chip bg-sol-100 text-sol-700">Parte selecionada</span>
           <div className="mt-3 grid gap-3">
             <label className="field-label">Nome da parte<input className="input mt-1" value={activeSection.name} maxLength={48} onChange={(event) => updateSection((section) => ({ ...section, name: event.target.value }))} /></label>
@@ -3317,7 +3384,7 @@ export default function MusicCompositionStudio({
           </div>}
         </div>}
 
-        {inspectorTab === "detalhes" && showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+        {showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <h4 className="font-display text-xl text-lago">Minhas partituras</h4>
           <p className="text-xs text-tinta/55">Composições salvas na sua conta, separadas dos instrumentos públicos.</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -3337,12 +3404,84 @@ export default function MusicCompositionStudio({
               </div>
             : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma partitura salva ainda.</p>}
         </div>}
-        {inspectorTab === "detalhes" && showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+        {showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <div className="flex items-center justify-between gap-2"><div><h4 className="font-display text-xl text-lago">Composições salvas</h4><p className="text-xs text-tinta/55">Rascunhos privados do estúdio, separados dos arranjos públicos.</p></div><button type="button" onClick={() => void refreshSaved()} disabled={loading} className="text-xs font-bold text-lago underline">Atualizar</button></div>
           {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-3 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement })} aria-label={`Enviar ${song.title} para uma pessoa`} title="Enviar estudo em privado" className="shrink-0 rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme">Enviar</button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} title="Excluir composição" className="px-2 text-sm font-bold text-sol-700"><CloseIcon className="h-4 w-4" /></button></div>)}</div> : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
         </div>}
-      </aside>}
-    </div>
+        </div>
+      </aside>
+    </>}
+
+    {nameOpen && <div className="studio-mixer-backdrop" onClick={() => setNameOpen(false)}>
+      <div role="dialog" aria-modal="true" aria-label={destinationMeta.titleLabel} data-studio-name-dialog="true" className="studio-mixer-modal" style={{ width: "min(30rem, 100%)" }} onClick={(event) => event.stopPropagation()}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">{destinationMeta.titleLabel}</h4>
+            <p className="text-xs text-tinta/60">{destinationMeta.description} {arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)} · {bpm} BPM.</p>
+          </div>
+          <button type="button" onClick={() => setNameOpen(false)} aria-label="Fechar e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+        </div>
+        <label className="mt-4 block text-xs font-extrabold uppercase tracking-wide text-tinta/60">
+          {destinationMeta.titleLabel}
+          <input
+            id="studio-document-title"
+            value={title}
+            maxLength={100}
+            autoFocus
+            data-studio-name-input="true"
+            onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") setNameOpen(false); }}
+            placeholder="Ex.: Santo Pecado — abertura"
+            className="input mt-1 !py-2.5 normal-case tracking-normal"
+          />
+        </label>
+        <button type="button" onClick={() => setNameOpen(false)} className="btn btn-sol mt-4 w-full">Pronto, voltar à folha</button>
+      </div>
+    </div>}
+
+    {homeOpen && <div className="studio-mixer-backdrop" onClick={() => setHomeOpen(false)}>
+      <div role="dialog" aria-modal="true" aria-label="Tela inicial do estúdio" data-studio-home-dialog="true" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">Início do estúdio</h4>
+            <p className="text-xs leading-relaxed text-tinta/60">Você está em <strong>{destinationMeta.label}</strong>{title.trim() ? <> · “{title.trim()}”</> : null}. Escolha por onde começar, ou continue editando de onde parou, sem perder nada.</p>
+          </div>
+          <button type="button" onClick={() => setHomeOpen(false)} aria-label="Fechar a tela inicial e continuar editando" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+        </div>
+        <div className="mt-4 space-y-2">
+          <button type="button" data-studio-home-action="base-pronta" onClick={() => { if (quickStart()) setHomeOpen(false); }} className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
+            <SparkleIcon className="h-6 w-6 shrink-0 text-sol-700" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-extrabold text-tinta">Base pronta</span>
+              <span className="block text-xs font-semibold text-tinta/60">Surdo 1, caixa, Guira, baixo, guitarra e metais nesta parte, prontos para apertar o play e compor.</span>
+            </span>
+          </button>
+          <button type="button" data-studio-home-action="nova-partitura" onClick={() => { setHomeOpen(false); setNewScoreOpen(true); }} aria-haspopup="dialog" className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
+            <PlusIcon className="h-6 w-6 shrink-0 text-lago" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-extrabold text-tinta">Nova partitura…</span>
+              <span className="block text-xs font-semibold text-tinta/60">Título, instrumentos por categoria e configuração, começando do zero.</span>
+            </span>
+          </button>
+          <button type="button" data-studio-home-action="instrumentos" onClick={() => { setHomeOpen(false); setInstrumentsOpen(true); }} className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
+            <MusicNoteIcon className="h-6 w-6 shrink-0 text-lago" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-extrabold text-tinta">Escolher instrumentos</span>
+              <span className="block text-xs font-semibold text-tinta/60">Abre o painel de instrumentos para incluir os naipes um a um, com o ＋.</span>
+            </span>
+          </button>
+          {showSavedSongs && <button type="button" data-studio-home-action="minhas-partituras" onClick={() => { setHomeOpen(false); setScoreLibraryOpen(true); }} aria-haspopup="dialog" className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
+            <BookIcon className="h-6 w-6 shrink-0 text-lago" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-extrabold text-tinta">Minhas partituras…</span>
+              <span className="block text-xs font-semibold text-tinta/60">Buscar, abrir, duplicar ou apagar as partituras salvas na sua conta.</span>
+            </span>
+          </button>}
+        </div>
+        <button type="button" data-studio-home-action="continuar" autoFocus onClick={() => setHomeOpen(false)} className="btn btn-sol mt-4 w-full">Continuar editando</button>
+        <p className="mt-2 text-center text-[11px] leading-relaxed text-tinta/55">Continuar editando volta exatamente onde você estava, sem perder nada.</p>
+      </div>
+    </div>}
 
     {newScoreOpen && <NewScoreWizard
       destinationLabel={destinationMeta.label}
@@ -3484,6 +3623,8 @@ export default function MusicCompositionStudio({
     </div>}
 
     <div className="studio-mobile-bar flex-wrap" aria-label="Transporte rápido">
+      <button type="button" data-studio-home-button="mobile" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="btn btn-sol" aria-label="Voltar para a tela inicial do estúdio"><HomeIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Início</button>
+      <button type="button" data-studio-instruments-button="mobile" onClick={() => setInstrumentsOpen(true)} aria-haspopup="dialog" className="btn btn-creme" aria-label="Estrutura e instrumentos"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Instrumentos</button>
       <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedLabel}`}>{previewing && previewMode === "individual" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Naipe</>)}</button>
       <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Arranjo</>)}</button>
       <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{previewing && previewMode === "selected" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />{`Seleção (${selectedListenVoices.length})`}</>)}</button>
