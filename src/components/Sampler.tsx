@@ -6,7 +6,7 @@ import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from
 import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, TIMBAU_EVENT_DOUBLE_GHOST, TIMBAU_EVENT_GHOST, TIMBAU_EVENT_TRIPLET_GHOST, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
-import { chokeTimbauTails, pickRealNote, trackTimbauSource, type TimbauRinging } from "@/lib/music-preview";
+import { pickRealNote, shortenTimbauTails, trackTimbauSource, type TimbauRinging } from "@/lib/music-preview";
 
 type Ctx = AudioContext;
 type InstrumentConfig = { soundSlots: SoundSlot[]; composition: InstrumentComposition };
@@ -518,9 +518,10 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
               const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
               const onsetSeconds = bundledSampleOnsetSeconds(voice, slotId);
-              // Choke: a fantasma corta qualquer cauda do Timbau que
-              // ainda esteja soando quando ela entra.
-              if (isGhost) chokeTimbauTails(timbauRingingRef.current, at);
+              // Encurtamento: a fantasma deixa a sobra do open/slap
+              // só mais curta — 1 tick de decaimento depois que ela
+              // entra.
+              if (isGhost) shortenTimbauTails(timbauRingingRef.current, at, tickSeconds);
               const trackTimbauHit = (nodes: AudioScheduledSourceNode | AudioScheduledSourceNode[] | void, hitAt: number, durationSeconds: number | undefined) => {
                 const list = Array.isArray(nodes) ? nodes : nodes ? [nodes] : [];
                 for (const node of list) {

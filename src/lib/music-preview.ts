@@ -756,7 +756,7 @@ function triggerSynthVoice(
 
 /** Caudas do Timbau ainda soando: fonte → início e fim agendados.
  *  O fim é o fim audível (buffer inteiro ou duração cortada); serve
- *  para o choke da fantasma só cortar o que ainda estaria soando. */
+ *  para a fantasma só encurtar o que ainda estaria soando. */
 export type TimbauRinging = Map<AudioScheduledSourceNode, { startAt: number; endAt: number }>;
 
 /** Registra uma fonte do Timbau no mapa de caudas, com limpeza
@@ -772,19 +772,25 @@ export function trackTimbauSource(
   source.addEventListener("ended", () => ringing.delete(source), { once: true });
 }
 
-/** Choke da nota fantasma: corta ("muta") qualquer cauda do Timbau
- *  que ainda estaria soando no instante `when` — a fantasma cala a
- *  sobra do open/slap. Só entram fontes com início antes de `when`
- *  e fim depois de `when`; fontes já encerradas ou agendadas para
+/** Encurtamento da nota fantasma: quando uma fantasma entra, cada
+ *  cauda do Timbau que ainda estaria soando ganha só mais 1 tick
+ *  (`tailSeconds`) de decaimento — a sobra do open/slap fica mais
+ *  curta, sem ser cortada no instante. Só entram fontes com início
+ *  antes de `when` e fim depois de `when + tailSeconds`; fontes que
+ *  já terminariam antes disso ficam como estão, e as agendadas para
  *  depois de `when` (inclusive os hits da própria fantasma, criados
- *  depois do choke) não são tocadas. */
-export function chokeTimbauTails(ringing: TimbauRinging | undefined, when: number): void {
+ *  depois do encurtamento) não são tocadas. O fim encurtado é
+ *  guardado no mapa, para uma fantasma seguinte não estender a
+ *  cauda de volta. */
+export function shortenTimbauTails(ringing: TimbauRinging | undefined, when: number, tailSeconds: number): void {
   if (!ringing) return;
+  const newEnd = when + tailSeconds;
   for (const [source, span] of ringing) {
     if (span.endAt <= when + 1e-9) { ringing.delete(source); continue; }
+    if (span.endAt <= newEnd + 1e-9) continue;
     if (span.startAt >= when - 1e-9) continue;
-    try { source.stop(when); } catch { /* já encerrada */ }
-    ringing.delete(source);
+    try { source.stop(newEnd); } catch { /* já encerrada */ }
+    ringing.set(source, { startAt: span.startAt, endAt: newEnd });
   }
 }
 
@@ -796,10 +802,11 @@ export function chokeTimbauTails(ringing: TimbauRinging | undefined, when: numbe
  *  sem sobrinha. O duplo toca 2 ataques dentro de UM só passo (em
  *  `when` e em `when + 1,5 tick`). `tickSeconds` = duração de 1 tick
  *  (1/3 de passo). Sem sample (modo sintético), cai para a síntese
- *  do slot, como antes. Choke (dez/2026): quando uma nota fantasma
- *  entra (simples, tercina ou duplo), ela corta qualquer cauda do
- *  Timbau que ainda esteja soando — o open/slap soa inteiro até a
- *  fantasma calá-lo. */
+ *  do slot, como antes. Encurtamento (dez/2026): quando uma nota
+ *  fantasma entra (simples, tercina ou duplo), a sobra do open/slap
+ *  que ainda esteja soando fica só mais curta — ganha mais 1 tick
+ *  de decaimento depois que a fantasma entra, em vez de ser cortada
+ *  no instante. */
 function triggerTimbauEvent(
   ctx: AudioContext,
   when: number,
@@ -818,9 +825,10 @@ function triggerTimbauEvent(
   const sample = slot.source === "sample" ? bufferFor(slotId) : null;
   const onset = bundledSampleOnsetSeconds("timbau", slotId);
   const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
-  // Choke: a fantasma corta qualquer cauda do Timbau que ainda esteja
-  // soando quando ela entra (vale para simples, tercina e duplo).
-  if (isGhost) chokeTimbauTails(timbauRinging, when);
+  // Encurtamento: a fantasma deixa a sobra do open/slap só mais
+  // curta — 1 tick de decaimento depois que ela entra (vale para
+  // simples, tercina e duplo).
+  if (isGhost) shortenTimbauTails(timbauRinging, when, tickSeconds);
   const playHit = (at: number, durationSeconds: number | undefined, velocity: number) => {
     if (sample) {
       const node = triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, durationSeconds, false, undefined, onset, destination);
