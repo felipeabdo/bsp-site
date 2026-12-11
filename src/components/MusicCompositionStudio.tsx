@@ -14,6 +14,7 @@ import {
 } from "@/components/NotationTools";
 import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, useStudioPanels, type StudioDestination } from "@/components/StudioChrome";
 import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
+import StudioLibrary from "@/components/StudioLibrary";
 import { BackArrow } from "@/components/BackArrow";
 import {
   CheckIcon,
@@ -102,6 +103,17 @@ import {
   type ScoreSelection,
   type StaffClipboard,
 } from "@/lib/staff-selection";
+import {
+  applyPatternToTrack,
+  libraryItemArrangement,
+  libraryItemId,
+  libraryItemInstruments,
+  libraryItemSizeLabel,
+  loadStudioLibrary,
+  patternFromTrack,
+  saveStudioLibrary,
+  type LibraryItem,
+} from "@/lib/studio-library";
 
 type StudioInstrument = {
   id: Voice;
@@ -482,7 +494,7 @@ export default function MusicCompositionStudio({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"individual" | "arrangement" | "selected" | "excerpt" | null>(null);
+  const [previewMode, setPreviewMode] = useState<"individual" | "arrangement" | "selected" | "excerpt" | "library" | null>(null);
   // null = todos os naipes do arranjo selecionados para ouvir.
   const [listenSelection, setListenSelection] = useState<string[] | null>(null);
   // Trecho da pauta carregado no editor de batidas (base para as
@@ -511,6 +523,12 @@ export default function MusicCompositionStudio({
   // Organização tipo Flat: fluxo de nova partitura e lista organizada.
   const [newScoreOpen, setNewScoreOpen] = useState(false);
   const [scoreLibraryOpen, setScoreLibraryOpen] = useState(false);
+  // Biblioteca local de trechos/padrões (neste aparelho, sem servidor).
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
+  const [libraryPreviewId, setLibraryPreviewId] = useState<string | null>(null);
+  const [librarySave, setLibrarySave] = useState<{ kind: "trecho" | "padrao" } | null>(null);
+  const [librarySaveName, setLibrarySaveName] = useState("");
   const [duplicatingSongId, setDuplicatingSongId] = useState<number | null>(null);
   const [sharePayload, setSharePayload] = useState<{
     title: string;
@@ -562,7 +580,7 @@ export default function MusicCompositionStudio({
   const mixerRef = useRef<SongMixer>(DEFAULT_SONG_MIXER);
   const selectedListenVoicesRef = useRef<string[]>([]);
   const previewingRef = useRef(false);
-  const previewModeRef = useRef<"individual" | "arrangement" | "selected" | "excerpt" | null>(null);
+  const previewModeRef = useRef<"individual" | "arrangement" | "selected" | "excerpt" | "library" | null>(null);
   function pushLiveMix(nextMixer: SongMixer, nextSelectedTrackIds?: string[]) {
     if (!previewingRef.current) return;
     stopPreviewRef.current?.updateMix({
@@ -609,6 +627,9 @@ export default function MusicCompositionStudio({
     }, 400);
     return () => window.clearTimeout(timer);
   }, [title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId, editorTab, draftKey, persistDraft]);
+  useEffect(() => {
+    setLibraryItems(loadStudioLibrary());
+  }, []);
   // O destino (público/privado) acompanha o documento sem virar outra
   // fonte da verdade: ele só lê o snapshot para publicar/enviar.
   useEffect(() => {
@@ -806,6 +827,7 @@ export default function MusicCompositionStudio({
     stopPreviewRef.current = null;
     setPreviewing(false);
     setPreviewMode(null);
+    setLibraryPreviewId(null);
     setPreviewSection(-1);
     setPreviewStep(-1);
     setPreviewBar(-1);
@@ -1646,6 +1668,258 @@ export default function MusicCompositionStudio({
     }
   }
 
+  // ---- Biblioteca local de trechos e padrões (neste aparelho) ----
+  function updateLibraryItems(next: LibraryItem[]) {
+    setLibraryItems(next);
+    if (!saveStudioLibrary(next)) {
+      setMessage("Não consegui gravar a biblioteca neste aparelho (armazenamento local bloqueado ou cheio). Nada foi enviado ao servidor.");
+      setIsError(true);
+      return false;
+    }
+    return true;
+  }
+  function openLibrarySave(kind: "trecho" | "padrao") {
+    if (kind === "trecho") {
+      if (!activeSection || !activeScoreSelection?.trackIds.length) return;
+      const labels = scoreSelectionEntries.map((entry) => entry.label).join(" + ");
+      const steps = (activeScoreSelection.endTick - activeScoreSelection.startTick) / 3;
+      setLibrarySaveName(`${labels} · ${steps} passos`);
+    } else {
+      if (!currentTrack) return;
+      setLibrarySaveName(`${selectedLabel} · ${currentTrack.beatSteps} passos`);
+    }
+    setLibrarySave({ kind });
+  }
+  function confirmLibrarySave() {
+    const name = librarySaveName.trim();
+    if (!librarySave || !name) return;
+    let item: LibraryItem | null = null;
+    if (librarySave.kind === "trecho") {
+      if (!activeSection || !activeScoreSelection?.trackIds.length) return;
+      const excerpt = copyScoreSelection(activeSection, activeScoreSelection);
+      if (!excerpt) return;
+      const firstTrack = activeSection.tracks[activeScoreSelection.trackIds[0]];
+      item = {
+        id: libraryItemId(),
+        kind: "trecho",
+        name,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        bpm,
+        timeSignature: firstTrack?.composition.timeSignature ?? "4/4",
+        keySignature: firstTrack?.composition.keySignature ?? "C",
+        excerpt,
+      };
+    } else {
+      if (!currentTrack) return;
+      item = {
+        id: libraryItemId(),
+        kind: "padrao",
+        name,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        bpm,
+        timeSignature: currentTrack.composition.timeSignature ?? "4/4",
+        keySignature: currentTrack.composition.keySignature ?? "C",
+        pattern: patternFromTrack(currentTrack, selectedLabel),
+      };
+    }
+    if (updateLibraryItems([item, ...libraryItems])) {
+      setMessage(item.kind === "trecho"
+        ? `Trecho “${item.name}” salvo na biblioteca deste aparelho (${libraryItemInstruments(item)} · ${libraryItemSizeLabel(item)}). Sem banda nem armazenamento do servidor.`
+        : `Padrão “${item.name}” salvo na biblioteca deste aparelho (${libraryItemSizeLabel(item)}). Sem banda nem armazenamento do servidor.`);
+      setIsError(false);
+    }
+    setLibrarySave(null);
+    setLibraryOpen(true);
+  }
+  async function previewLibraryItem(item: LibraryItem) {
+    if (previewing && previewMode === "library" && libraryPreviewId === item.id) {
+      stopPreview();
+      return;
+    }
+    if (previewing) stopPreview();
+    const built = libraryItemArrangement(item);
+    try {
+      setPreparingPreview(true);
+      const stop = await startSongArrangementPreview({
+        arrangement: normalizeSongArrangement(built.arrangement),
+        bpm: item.bpm,
+        sourceMode,
+        loopMode: "none",
+        onlyTrackIds: built.trackIds,
+        excerpt: { sectionIndex: 0, startTick: 0, endTick: built.durationTicks },
+        onPosition: (sectionIndex, step, bar) => {
+          if (sectionIndex < 0) {
+            stopPreviewRef.current = null;
+            setPreviewing(false);
+            setPreviewMode(null);
+            setLibraryPreviewId(null);
+            setPreviewStep(-1);
+            setPreviewBar(-1);
+            return;
+          }
+          setPreviewStep(step);
+          setPreviewBar(bar ?? -1);
+        },
+      });
+      stopPreviewRef.current = stop;
+      setPreviewing(true);
+      setPreviewMode("library");
+      setLibraryPreviewId(item.id);
+      setMessage(`Ouvindo “${item.name}” em loop (${libraryItemInstruments(item)} · ${libraryItemSizeLabel(item)} · ${item.bpm} BPM), sem sair do editor.`);
+      setIsError(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível ouvir o item da biblioteca.");
+      setIsError(true);
+    } finally {
+      setPreparingPreview(false);
+    }
+  }
+  function insertLibraryItem(item: LibraryItem) {
+    if (!activeSection) return;
+    stopPreview();
+    if (item.kind === "padrao" && item.pattern) {
+      const pattern = item.pattern;
+      const targetEntry = currentTrack && selectedVoice === pattern.voice
+        ? activeEntries.find((entry) => entry.id === selectedTrackId)
+        : activeEntries.find((entry) => entry.voice === pattern.voice);
+      if (!targetEntry) {
+        const instrumentName = instruments.find((entry) => entry.id === pattern.voice)?.name ?? pattern.voice;
+        setMessage(`O padrão “${item.name}” é de ${instrumentName}, que ainda não está nesta parte. Adicione ${instrumentName} à parte (botão ＋ em Instrumentos) e carregue de novo — nada foi alterado.`);
+        setIsError(true);
+        return;
+      }
+      const nextTrack = applyPatternToTrack(targetEntry.track, pattern);
+      const nextArrangement = {
+        ...arrangement,
+        sections: arrangement.sections.map((section) => section.id === activeSection.id
+          ? { ...section, tracks: { ...section.tracks, [targetEntry.id]: nextTrack } }
+          : section),
+      };
+      if (!applyArrangementWithHistory(nextArrangement)) {
+        setMessage(`O editor de batidas de ${targetEntry.label} já está com o padrão “${item.name}”.`);
+        setIsError(false);
+        setLibraryOpen(false);
+        return;
+      }
+      if (beatExcerpt?.trackId === targetEntry.id) setBeatExcerpt(null);
+      setSelectedTrackId(targetEntry.id);
+      setSelectedSlotId(nextTrack.soundSlots[0]?.id ?? "sound-1");
+      setEditorTab("grade");
+      setLibraryOpen(false);
+      const staffWritten = targetEntry.voice === "timbau" && hasTimbauStaff(targetEntry.track.composition);
+      setMessage(`Padrão “${item.name}” carregado no editor de batidas de ${targetEntry.label} (${pattern.beatSteps} passos), substituindo os toques anteriores. Ctrl+Z desfaz.${staffWritten ? " Atenção: a pauta do Timbau está escrita e continua assumindo o som — use “Transpor pra pauta” para o padrão virar notação, ou limpe a pauta para a grade voltar a soar." : ""}`);
+      setIsError(false);
+      return;
+    }
+    if (!item.excerpt) return;
+    const excerpt = item.excerpt;
+    const destinationTrackIds = activeScoreSelection?.trackIds.length
+      ? activeScoreSelection.trackIds
+      : excerpt.tracks.map((track) => track.trackId).filter((trackId) => activeSection.tracks[trackId]);
+    const trackIds = destinationTrackIds.length
+      ? destinationTrackIds
+      : currentTrack ? [selectedTrackId] : activeEntries.length ? [activeEntries[0].id] : [];
+    if (!trackIds.length) {
+      setMessage("Esta parte ainda não tem instrumentos para receber o trecho. Adicione um naipe e tente de novo.");
+      setIsError(true);
+      return;
+    }
+    const startTick = activeScoreSelection?.trackIds.length ? activeScoreSelection.startTick : 0;
+    if (startTick + excerpt.durationTicks > activeSection.bars * 48) {
+      setMessage(`O trecho “${item.name}” (${excerpt.durationTicks / 3} passos) não cabe inteiro a partir da seleção, até o fim da parte. Arraste a seleção mais para o início ou aumente os compassos da parte — nada foi alterado.`);
+      setIsError(true);
+      return;
+    }
+    const result = pasteScoreSelection(activeSection, {
+      sectionId: activeSection.id,
+      startTick,
+      endTick: startTick + excerpt.durationTicks,
+      trackIds,
+    }, excerpt);
+    if (!result.changedTrackIds.length) {
+      setMessage(result.warnings.join(" ") || "Nada foi inserido.");
+      setIsError(true);
+      return;
+    }
+    const nextArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => section.id === activeSection.id ? result.section : section),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    setScoreSelection(result.pastedSelection);
+    setEditorTab("pauta");
+    setLibraryOpen(false);
+    const labels = result.changedTrackIds
+      .map((trackId) => activeEntries.find((entry) => entry.id === trackId)?.label ?? trackId)
+      .join(", ");
+    setMessage(`Trecho “${item.name}” inserido em ${labels} (${scoreSelectionLabel(result.pastedSelection)}), substituindo o que estava lá. Ctrl+Z desfaz.${result.warnings.length ? ` ${result.warnings.join(" ")}` : ""}`);
+    setIsError(false);
+  }
+  function sendLibraryItemToPerson(item: LibraryItem) {
+    stopPreview();
+    setLibraryOpen(false);
+    const built = libraryItemArrangement(item);
+    void openShareStudy({ title: item.name, bpm: item.bpm, arrangement: built.arrangement });
+  }
+  function sendLibraryItemPrivate(item: LibraryItem) {
+    if (!canUseAdminDestinations) return;
+    stopPreview();
+    const built = libraryItemArrangement(item);
+    const firstTrackId = built.trackIds[0];
+    const firstVoice = voiceFromTrackId(firstTrackId) ?? "surdo";
+    const multiNote = built.trackIds.length > 1
+      ? " O envio privado leva o instrumento selecionado; para mandar todos juntos, use “Enviar para uma pessoa” na biblioteca."
+      : "";
+    if (destination === "private") {
+      applyArrangementWithHistory(built.arrangement);
+      setTitle(item.name);
+      setBpm(item.bpm);
+      setActiveSectionId("parte-biblioteca");
+      setSelectedTrackId(firstTrackId);
+      setSelectedSlotId("sound-1");
+      setScoreSelection(null);
+      setBeatExcerpt(null);
+      setEditorTab("pauta");
+      setInspectorTab("detalhes");
+      openRight();
+      setLibraryOpen(false);
+      setMessage(`“${item.name}” aberto no destino Enviar estudo privado. Escolha os alunos em Detalhes e aperte “Enviar estudo privado”.${multiNote}`);
+      setIsError(false);
+      return;
+    }
+    // Trocar de destino remonta o compositor: o item viaja pelo
+    // rascunho local do destino privado, sem tocar o servidor.
+    saveStudioDraft("privado", {
+      title: item.name,
+      bpm: item.bpm,
+      arrangement: built.arrangement,
+      selectedSongId: null,
+      activeSectionId: "parte-biblioteca",
+      selectedVoice: firstVoice,
+      selectedTrackId: firstTrackId,
+      selectedSlotId: "sound-1",
+      editorTab: "pauta",
+    });
+    setLibraryOpen(false);
+    onDestinationChange?.("private");
+  }
+  function renameLibraryItem(item: LibraryItem, name: string) {
+    if (updateLibraryItems(libraryItems.map((entry) =>
+      entry.id === item.id ? { ...entry, name, updatedAt: Date.now() } : entry))) {
+      setMessage(`Renomeado para “${name}” na biblioteca deste aparelho.`);
+      setIsError(false);
+    }
+  }
+  function deleteLibraryItem(item: LibraryItem) {
+    if (libraryPreviewId === item.id) stopPreview();
+    if (updateLibraryItems(libraryItems.filter((entry) => entry.id !== item.id))) {
+      setMessage(`“${item.name}” apagado da biblioteca deste aparelho. A música atual não mudou.`);
+      setIsError(false);
+    }
+  }
+
   async function playPreview(mode: "individual" | "arrangement" | "selected") {
     if (previewing && previewMode === mode) { stopPreview(); return; }
     if (!arrangement.sections.length || totalBars < 1) return;
@@ -2380,6 +2654,7 @@ export default function MusicCompositionStudio({
           <div className="studio-menu-section">
             <button type="button" data-studio-menu-close onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Título, instrumentos por categoria e configuração"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova partitura…</button>
             {showSavedSongs && <button type="button" data-studio-menu-close onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Buscar, abrir, duplicar ou apagar suas partituras salvas">Minhas partituras…</button>}
+            <button type="button" data-studio-menu-close onClick={() => setLibraryOpen(true)} aria-haspopup="dialog" className="studio-menu-action" title="Trechos e padrões salvos neste aparelho, para reutilizar e mandar como exemplo">Biblioteca de trechos e padrões{libraryItems.length ? ` (${libraryItems.length})` : ""}…</button>
             {destination === "composition" && <a href={selectedSongId ? `/estudio/partes/${selectedSongId}` : undefined} target="_blank" rel="noreferrer" aria-disabled={!selectedSongId} title={selectedSongId ? "Abrir as partes por naipe para imprimir ou salvar em PDF" : "Salve a composição primeiro para gerar as partes"} className={`studio-menu-action ${!selectedSongId ? "pointer-events-none opacity-50" : ""}`}>Partes em PDF</a>}
             {destination === "composition" && showShare && <button type="button" data-studio-menu-close onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-menu-action" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar estudo para uma pessoa</button>}
             <button type="button" data-studio-menu-close onClick={exportMusicXml} className="studio-menu-action">Exportar MusicXML da parte</button>
@@ -2396,7 +2671,7 @@ export default function MusicCompositionStudio({
             <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-menu-action disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Refazer</button>
             <button type="button" data-studio-menu-close onClick={quickStart} className="studio-menu-action"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta nesta parte</button>
             <button type="button" data-studio-menu-close onClick={() => { setEditorTab("pauta"); if (!activeScoreSelection) toggleScoreSelection(); }} className="studio-menu-action">Selecionar trecho da pauta</button>
-            <p className="text-[11px] leading-relaxed text-tinta/60">A partitura é a casa. O editor de batidas edita o trecho de 16, 32 ou 64 passos da instância selecionada. Com um trecho selecionado na pauta: Ctrl+C copia, Ctrl+V cola, Del apaga e o botão de loop toca só o trecho. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer.</p>
+            <p className="text-[11px] leading-relaxed text-tinta/60">A partitura é a casa. O editor de batidas edita o trecho de 16, 32 ou 64 passos da instância selecionada. Com um trecho selecionado na pauta: Ctrl+C copia, Ctrl+V cola, Del apaga, o botão de loop toca só o trecho e “Salvar trecho” guarda na biblioteca deste aparelho. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer.</p>
           </div>
         </StudioMenu>
 
@@ -2659,6 +2934,10 @@ export default function MusicCompositionStudio({
                     {BEAT_STEP_OPTIONS.map((steps) => <button key={steps} type="button" data-beat-steps={steps} aria-pressed={currentTrack.beatSteps === steps} onClick={() => changeBeatSteps(steps)} className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${currentTrack.beatSteps === steps ? "bg-lago text-creme" : "text-tinta/70"}`}>{steps} passos</button>)}
                   </span>
                   <span className="text-[11px] text-tinta/55">vale só para {selectedLabel}; a pauta segue inteira</span>
+                  <span className="ml-auto flex flex-wrap gap-1.5">
+                    <button type="button" data-library-save-pattern="true" onClick={() => openLibrarySave("padrao")} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold" title={`Salvar o padrão atual de ${selectedLabel} (${currentTrack.beatSteps} passos) com nome, na biblioteca deste aparelho`}>Salvar padrão</button>
+                    <button type="button" onClick={() => setLibraryOpen(true)} aria-haspopup="dialog" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold" title="Abrir a biblioteca de trechos e padrões deste aparelho">Biblioteca{libraryItems.length ? ` (${libraryItems.length})` : ""}</button>
+                  </span>
                 </div>
                 {beatExcerpt && beatExcerpt.sectionId === activeSection.id && beatExcerpt.trackId === selectedTrackId && <div className="mt-3 rounded-2xl border border-sol/40 bg-sol-100 p-3" role="status" data-beat-excerpt="true">
                   <p className="text-sm font-extrabold text-sol-700">Trecho da pauta no editor: {beatExcerpt.steps} passos a partir do compasso {Math.floor(beatExcerpt.startTick / 48) + 1}, passo {Math.floor((beatExcerpt.startTick % 48) / 3) + 1}.</p>
@@ -2783,13 +3062,14 @@ export default function MusicCompositionStudio({
                   </span>
                   <span className="ml-auto flex flex-wrap gap-1.5">
                     <button type="button" onClick={copyScoreExcerpt} disabled={!activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold disabled:opacity-40" title="Copiar o trecho (Ctrl+C)">Copiar</button>
+                    <button type="button" data-library-save-excerpt="true" onClick={() => openLibrarySave("trecho")} disabled={!activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold disabled:opacity-40" title="Salvar este trecho com nome na biblioteca deste aparelho, para reutilizar e mandar como exemplo">Salvar trecho</button>
                     <button type="button" onClick={pasteScoreExcerpt} disabled={!scoreClipboard || !activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold disabled:opacity-40" title={scoreClipboard ? "Colar na seleção, substituindo o destino (Ctrl+V). Se a seleção ainda é a origem, cola logo depois, duplicando." : "Copie um trecho primeiro"}>Colar</button>
                     <button type="button" onClick={deleteScoreExcerpt} disabled={!activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold text-sol-700 disabled:opacity-40" title="Apagar o trecho nos instrumentos selecionados (Del). Dá para desfazer.">Apagar</button>
                     <button type="button" onClick={() => void playScoreExcerpt()} disabled={preparingPreview || !activeScoreSelection.trackIds.length} aria-pressed={previewing && previewMode === "excerpt"} className={`btn !px-3 !py-2 text-xs font-extrabold disabled:opacity-40 ${previewing && previewMode === "excerpt" ? "btn-sol" : "btn-creme"}`} title="Tocar só este trecho, em loop, nos instrumentos selecionados">
                       {previewing && previewMode === "excerpt" ? <><StopIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Parar loop</> : <><PlayIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Tocar trecho em loop</>}
                     </button>
                   </span>
-                </> : <span className="text-[11px] font-semibold text-tinta/60">Selecione um trecho para copiar, colar, apagar ou tocar em loop — em um instrumento ou em vários, no mesmo tempo.</span>}
+                </> : <span className="text-[11px] font-semibold text-tinta/60">Selecione um trecho para copiar, colar, apagar, tocar em loop ou salvar na biblioteca — em um instrumento ou em vários, no mesmo tempo.</span>}
               </div>
               {activeScoreSelection && <>
                 <div className="score-selection-ruler-scroll mt-2">
@@ -3105,6 +3385,57 @@ export default function MusicCompositionStudio({
         setMessage("Não foi possível atualizar a lista de partituras.");
         setIsError(true);
       })}
+    />}
+
+    {librarySave && <div className="studio-mixer-backdrop" onClick={() => setLibrarySave(null)}>
+      <div role="dialog" aria-modal="true" aria-label={librarySave.kind === "trecho" ? "Salvar trecho na biblioteca" : "Salvar padrão na biblioteca"} data-library-save-dialog="true" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h4 className="font-display text-2xl text-lago">{librarySave.kind === "trecho" ? "Salvar trecho" : "Salvar padrão"}</h4>
+            <p className="text-xs leading-relaxed text-tinta/60">
+              {librarySave.kind === "trecho"
+                ? <>Trecho de {scoreSelectionEntries.map((entry) => entry.label).join(", ")} · {activeScoreSelection ? scoreSelectionLabel(activeScoreSelection) : ""} · {bpm} BPM.</>
+                : <>Padrão atual de {selectedLabel} · {currentTrack?.beatSteps ?? 16} passos · {bpm} BPM.</>}
+              {" "}Fica salvo <strong>neste aparelho</strong>, sem banda nem armazenamento do servidor, para reutilizar e mandar como exemplo.
+            </p>
+          </div>
+          <button type="button" onClick={() => setLibrarySave(null)} aria-label="Cancelar salvar na biblioteca" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+        </div>
+        <label className="mt-4 block text-xs font-extrabold uppercase tracking-wide text-tinta/60">
+          Nome na biblioteca
+          <input
+            value={librarySaveName}
+            maxLength={80}
+            autoFocus
+            data-library-save-name="true"
+            onChange={(event) => setLibrarySaveName(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") confirmLibrarySave(); if (event.key === "Escape") setLibrarySave(null); }}
+            placeholder={librarySave.kind === "trecho" ? "Ex.: Virada do refrão — surdo e timbau" : "Ex.: Levada base do timbau"}
+            className="input mt-1 !py-2.5"
+          />
+        </label>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" data-library-save-confirm="true" disabled={!librarySaveName.trim()} onClick={confirmLibrarySave} className="btn btn-sol disabled:opacity-40">Salvar neste aparelho</button>
+          <button type="button" onClick={() => setLibrarySave(null)} className="btn btn-creme">Cancelar</button>
+        </div>
+      </div>
+    </div>}
+
+    {libraryOpen && <StudioLibrary
+      items={libraryItems}
+      previewingId={previewing && previewMode === "library" ? libraryPreviewId : null}
+      preparingPreview={preparingPreview}
+      canSendPrivateDestination={canUseAdminDestinations}
+      insertHint={activeScoreSelection?.trackIds.length
+        ? `Inserir trecho entra na seleção atual (${scoreSelectionLabel(activeScoreSelection)} · ${scoreSelectionEntries.map((entry) => entry.label).join(", ")}), substituindo o destino. Padrão carrega no editor de ${selectedLabel}.`
+        : `Inserir trecho entra no início da parte, nos instrumentos de origem. Padrão carrega no editor de ${selectedLabel}. Selecione um trecho na pauta para escolher posição e instrumentos.`}
+      onClose={() => setLibraryOpen(false)}
+      onPreview={(item) => void previewLibraryItem(item)}
+      onInsert={insertLibraryItem}
+      onSendToPerson={sendLibraryItemToPerson}
+      onSendPrivateDestination={sendLibraryItemPrivate}
+      onRename={renameLibraryItem}
+      onDelete={deleteLibraryItem}
     />}
 
     {sharePayload && <div className="studio-mixer-backdrop" onClick={() => shareSendingId === null && setSharePayload(null)}>

@@ -1,0 +1,376 @@
+import {
+  DEFAULT_SONG_MIXER,
+  EMPTY_COMPOSITION,
+  INSTRUMENTS,
+  normalizeBeatSteps,
+  normalizeComposition,
+  normalizeSoundSlots,
+  normalizeTimbauCells,
+  timbauEventsFromCells,
+  type BeatSteps,
+  type SongArrangement,
+  type SongTrack,
+  type SoundSlot,
+  type Voice,
+} from "./music";
+import type { StaffClipboard } from "./staff-selection";
+
+/**
+ * Biblioteca local do estúdio: trechos da pauta e padrões do editor
+ * de batidas salvos com nome neste aparelho (localStorage), para
+ * reutilizar em outras músicas/destinos e mandar como exemplo aos
+ * alunos. Nada aqui chama o servidor: salvar, ouvir e inserir são
+ * operações do aparelho; o servidor só entra no enviar de propósito.
+ */
+const STORAGE_KEY = "bsp:studio-library:v1";
+const MAX_ITEMS = 200;
+
+export type LibraryPatternSlot = {
+  id: string;
+  name: string;
+  pattern: number[];
+  scrapeSteps: number[];
+  guiraEvents?: number[];
+  guiraDurations?: number[];
+  timbauEvents?: number[];
+  timbauDurations?: number[];
+};
+
+export type LibraryPattern = {
+  voice: Voice;
+  label: string;
+  beatSteps: BeatSteps;
+  slots: LibraryPatternSlot[];
+};
+
+export type LibraryItem = {
+  id: string;
+  kind: "trecho" | "padrao";
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  bpm: number;
+  timeSignature: string;
+  keySignature: string;
+  /** Trecho da pauta (um ou vários instrumentos, mesmo intervalo). */
+  excerpt?: StaffClipboard;
+  /** Padrão do editor de batidas de um instrumento (16/32/64). */
+  pattern?: LibraryPattern;
+};
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export function libraryItemId(): string {
+  return `lib-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function numberArray(value: unknown, maxLength: number): number[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, maxLength).map((item) =>
+    typeof item === "number" && Number.isFinite(item) ? item : 0);
+}
+
+function sanitizeItem(raw: unknown): LibraryItem | null {
+  if (!isRecord(raw)) return null;
+  const kind = raw.kind === "padrao" ? "padrao" : raw.kind === "trecho" ? "trecho" : null;
+  if (!kind) return null;
+  const name = typeof raw.name === "string" && raw.name.trim()
+    ? raw.name.trim().slice(0, 80)
+    : kind === "trecho" ? "Trecho sem nome" : "Padrão sem nome";
+  const base: LibraryItem = {
+    id: typeof raw.id === "string" && raw.id ? raw.id.slice(0, 64) : libraryItemId(),
+    kind,
+    name,
+    createdAt: typeof raw.createdAt === "number" ? raw.createdAt : Date.now(),
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Date.now(),
+    bpm: typeof raw.bpm === "number" && Number.isFinite(raw.bpm)
+      ? Math.min(220, Math.max(40, Math.round(raw.bpm)))
+      : 92,
+    timeSignature: typeof raw.timeSignature === "string" ? raw.timeSignature.slice(0, 8) : "4/4",
+    keySignature: typeof raw.keySignature === "string" ? raw.keySignature.slice(0, 8) : "C",
+  };
+  if (kind === "trecho") {
+    const excerpt = raw.excerpt;
+    if (!isRecord(excerpt) || !Array.isArray(excerpt.tracks) || !excerpt.tracks.length) return null;
+    const durationTicks = typeof excerpt.durationTicks === "number" && excerpt.durationTicks > 0
+      ? Math.min(48 * 64, Math.round(excerpt.durationTicks / 3) * 3)
+      : 48;
+    // O trecho guardado é o mesmo formato do copiar/colar: colar de
+    // volta é o mesmo caminho, com os mesmos avisos de incompatibilidade.
+    base.excerpt = {
+      durationTicks,
+      sourceSectionId: typeof excerpt.sourceSectionId === "string" ? excerpt.sourceSectionId : "",
+      sourceStartTick: typeof excerpt.sourceStartTick === "number" ? excerpt.sourceStartTick : 0,
+      sourceTrackIds: Array.isArray(excerpt.sourceTrackIds)
+        ? excerpt.sourceTrackIds.filter((item): item is string => typeof item === "string").slice(0, 32)
+        : [],
+      tracks: clone(excerpt.tracks).slice(0, 32),
+    } as StaffClipboard;
+    return base;
+  }
+  const pattern = raw.pattern;
+  if (!isRecord(pattern) || !Array.isArray(pattern.slots) || !pattern.slots.length) return null;
+  const voice = INSTRUMENTS.find((item) => item.id === pattern.voice)?.id;
+  if (!voice) return null;
+  const beatSteps = normalizeBeatSteps(pattern.beatSteps);
+  base.pattern = {
+    voice,
+    label: typeof pattern.label === "string" && pattern.label.trim()
+      ? pattern.label.trim().slice(0, 48)
+      : INSTRUMENTS.find((item) => item.id === voice)?.name ?? voice,
+    beatSteps,
+    slots: pattern.slots.slice(0, 10).flatMap((slot, index) => {
+      if (!isRecord(slot)) return [];
+      return [{
+        id: typeof slot.id === "string" && slot.id ? slot.id.slice(0, 32) : `sound-${index + 1}`,
+        name: typeof slot.name === "string" ? slot.name.slice(0, 36) : `Som ${index + 1}`,
+        pattern: numberArray(slot.pattern, 64),
+        scrapeSteps: numberArray(slot.scrapeSteps, 64),
+        ...(Array.isArray(slot.guiraEvents) ? { guiraEvents: numberArray(slot.guiraEvents, 192) } : {}),
+        ...(Array.isArray(slot.guiraDurations) ? { guiraDurations: numberArray(slot.guiraDurations, 192) } : {}),
+        ...(Array.isArray(slot.timbauEvents) ? { timbauEvents: numberArray(slot.timbauEvents, 192) } : {}),
+        ...(Array.isArray(slot.timbauDurations) ? { timbauDurations: numberArray(slot.timbauDurations, 192) } : {}),
+      }];
+    }),
+  };
+  return base.pattern.slots.length ? base : null;
+}
+
+export function loadStudioLibrary(): LibraryItem[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(sanitizeItem)
+      .filter((item): item is LibraryItem => Boolean(item))
+      .slice(0, MAX_ITEMS)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
+  }
+}
+
+/** Grava a biblioteca no aparelho. Devolve false se o armazenamento
+ *  local estiver bloqueado/cheio (a tela avisa; nada vai ao servidor). */
+export function saveStudioLibrary(items: LibraryItem[]): boolean {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, MAX_ITEMS)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Padrão atual do editor de batidas de uma trilha, pronto para a biblioteca. */
+export function patternFromTrack(track: SongTrack, label: string): LibraryPattern {
+  return {
+    voice: track.voice,
+    label,
+    beatSteps: track.beatSteps,
+    slots: track.soundSlots.map((slot) => ({
+      id: slot.id,
+      name: slot.name,
+      pattern: [...slot.pattern],
+      scrapeSteps: [...(slot.scrapeSteps ?? [])],
+      ...(slot.guiraEvents ? { guiraEvents: [...slot.guiraEvents] } : {}),
+      ...(slot.guiraDurations ? { guiraDurations: [...slot.guiraDurations] } : {}),
+      ...(slot.timbauEvents ? { timbauEvents: [...slot.timbauEvents] } : {}),
+      ...(slot.timbauDurations ? { timbauDurations: [...slot.timbauDurations] } : {}),
+    })),
+  };
+}
+
+function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
+  const guiraEvents = Array(pattern.length * 3).fill(0);
+  const guiraDurations = Array(pattern.length * 3).fill(0);
+  pattern.forEach((value, index) => {
+    if (!value) return;
+    const scrape = scrapeSteps[index] ?? 0;
+    const event = scrape === 3 ? 3 : scrape > 0 ? 2 : 1;
+    guiraEvents[index * 3] = event;
+    guiraDurations[index * 3] = event === 1 ? 0.25 : 0.5;
+  });
+  return { guiraEvents, guiraDurations };
+}
+
+/**
+ * Carrega um padrão salvo numa trilha: o tamanho vira o do padrão e
+ * os toques substituem os atuais, mantendo timbre/fonte de cada tipo
+ * de som da instância de destino. A pauta não é apagada — no Timbau,
+ * se a pauta estiver escrita ela continua assumindo o som até
+ * "Transpor pra pauta" ou limpar a pauta (a tela avisa).
+ */
+export function applyPatternToTrack(track: SongTrack, pattern: LibraryPattern): SongTrack {
+  const beatSteps = pattern.beatSteps;
+  const instrument = INSTRUMENTS.find((item) => item.id === track.voice)!;
+  const soundSlots = track.soundSlots.map((slot, index) => {
+    const source = pattern.slots.find((item) => item.id === slot.id) ?? pattern.slots[index];
+    const next: SoundSlot = {
+      ...slot,
+      pattern: Array.from({ length: beatSteps }, (_, step) => source?.pattern[step] ?? 0),
+      scrapeSteps: Array.from({ length: beatSteps }, (_, step) => source?.scrapeSteps[step] ?? 0),
+      ...(track.voice === "guira"
+        ? { ...guiraEventsFromPattern(
+            Array.from({ length: beatSteps }, (_, step) => source?.pattern[step] ?? 0),
+            Array.from({ length: beatSteps }, (_, step) => source?.scrapeSteps[step] ?? 0),
+          ), guiraSubdivision: "straight" as const }
+        : {}),
+      ...(track.voice === "timbau"
+        ? timbauEventsFromCells(normalizeTimbauCells(
+            Array.from({ length: beatSteps }, (_, step) =>
+              source?.timbauEvents?.[step * 3] ?? source?.pattern[step] ?? 0),
+          ))
+        : {}),
+    };
+    if (track.voice === "timbau" && slot.id === "sound-1") {
+      next.pattern = normalizeTimbauCells(next.pattern);
+      next.scrapeSteps = next.pattern.map((event) => event >= 4 && event !== 7 && event !== 8 && event !== 9 ? 3 : 0);
+    }
+    return next;
+  });
+  return {
+    ...track,
+    beatSteps,
+    soundSlots: normalizeSoundSlots(soundSlots, instrument, beatSteps),
+  };
+}
+
+function defaultSlots(voice: Voice, beatSteps: BeatSteps): SoundSlot[] {
+  const instrument = INSTRUMENTS.find((item) => item.id === voice)!;
+  // Grade zerada: quem soa é o trecho/padrão salvo, nunca o padrão
+  // de fábrica do instrumento por baixo dele.
+  return normalizeSoundSlots(undefined, instrument, beatSteps).map((slot) => ({
+    ...slot,
+    pattern: Array(beatSteps).fill(0),
+    scrapeSteps: Array(beatSteps).fill(0),
+    ...(slot.guiraEvents ? { guiraEvents: Array(beatSteps * 3).fill(0), guiraDurations: Array(beatSteps * 3).fill(0) } : {}),
+    ...(slot.timbauEvents ? { timbauEvents: Array(beatSteps * 3).fill(0), timbauDurations: Array(beatSteps * 3).fill(0) } : {}),
+  }));
+}
+
+/**
+ * Monta um arranjo tocável/enviável a partir do item da biblioteca:
+ * uma parte com os instrumentos do trecho (ou o instrumento do
+ * padrão), no andamento e na fórmula de origem. Serve para ouvir em
+ * loop sem sair do editor e para o caminho de enviar como exemplo.
+ */
+export function libraryItemArrangement(item: LibraryItem): {
+  arrangement: SongArrangement;
+  durationTicks: number;
+  trackIds: string[];
+} {
+  if (item.kind === "padrao" && item.pattern) {
+    const { voice, label, beatSteps } = item.pattern;
+    const base: SongTrack = {
+      id: voice,
+      voice,
+      beatSteps,
+      soundSlots: defaultSlots(voice, beatSteps),
+      composition: normalizeComposition({
+        ...EMPTY_COMPOSITION,
+        timeSignature: item.timeSignature,
+        keySignature: item.keySignature,
+        trebleClef: voice === "timbau" ? "percussion" : EMPTY_COMPOSITION.trebleClef,
+      }),
+    };
+    const track = { ...applyPatternToTrack(base, item.pattern), label };
+    return {
+      arrangement: {
+        sections: [{ id: "parte-biblioteca", name: item.name, bars: beatSteps / 16, tracks: { [voice]: track } }],
+        mixer: clone(DEFAULT_SONG_MIXER),
+      },
+      durationTicks: beatSteps * 3,
+      trackIds: [voice],
+    };
+  }
+  const excerpt = item.excerpt!;
+  const bars = Math.max(1, Math.ceil(excerpt.durationTicks / 48));
+  const tracks: Record<string, SongTrack> = {};
+  for (const source of excerpt.tracks) {
+    const voice = source.voice;
+    const beatSteps = normalizeBeatSteps(Math.ceil(excerpt.durationTicks / 3));
+    if (source.kind === "timbau") {
+      tracks[source.trackId] = {
+        id: source.trackId,
+        voice,
+        label: source.label,
+        beatSteps,
+        soundSlots: defaultSlots(voice, beatSteps),
+        composition: normalizeComposition({
+          ...EMPTY_COMPOSITION,
+          timeSignature: item.timeSignature,
+          keySignature: item.keySignature,
+          trebleClef: "percussion",
+          timbauStaff: clone(source.notes),
+          timbauStaffBars: bars,
+          notationMarks: clone(source.notationMarks ?? []),
+        }),
+      };
+    } else {
+      const composition = clone(EMPTY_COMPOSITION) as unknown as Record<string, unknown>;
+      for (const [key, values] of Object.entries(source.composition)) {
+        composition[key] = Array.from({ length: 16 }, (_, step) =>
+          clone((values as unknown[])[step % Math.max(1, (values as unknown[]).length)]));
+      }
+      const base: SongTrack = {
+        id: source.trackId,
+        voice,
+        label: source.label,
+        beatSteps,
+        soundSlots: defaultSlots(voice, beatSteps),
+        composition: normalizeComposition({
+          ...(composition as typeof EMPTY_COMPOSITION),
+          timeSignature: item.timeSignature,
+          keySignature: item.keySignature,
+          notationMarks: clone(source.notationMarks ?? []),
+        }),
+      };
+      tracks[source.trackId] = applyPatternToTrack(base, {
+        voice,
+        label: source.label,
+        beatSteps,
+        slots: source.slots.map((slot) => ({
+          id: slot.id,
+          name: slot.id,
+          pattern: [...slot.pattern],
+          scrapeSteps: [...slot.scrapeSteps],
+          ...(slot.guiraEvents ? { guiraEvents: [...slot.guiraEvents] } : {}),
+          ...(slot.guiraDurations ? { guiraDurations: [...slot.guiraDurations] } : {}),
+          ...(slot.timbauEvents ? { timbauEvents: [...slot.timbauEvents] } : {}),
+          ...(slot.timbauDurations ? { timbauDurations: [...slot.timbauDurations] } : {}),
+        })),
+      });
+    }
+  }
+  return {
+    arrangement: {
+      sections: [{ id: "parte-biblioteca", name: item.name, bars, tracks }],
+      mixer: clone(DEFAULT_SONG_MIXER),
+    },
+    durationTicks: excerpt.durationTicks,
+    trackIds: Object.keys(tracks),
+  };
+}
+
+export function libraryItemInstruments(item: LibraryItem): string {
+  if (item.kind === "padrao") return item.pattern?.label ?? "Instrumento";
+  return item.excerpt?.tracks.map((track) => track.label).join(", ") ?? "";
+}
+
+export function libraryItemSizeLabel(item: LibraryItem): string {
+  if (item.kind === "padrao") {
+    const steps = item.pattern?.beatSteps ?? 16;
+    return `padrão de ${steps} passos · ${steps / 16} ${steps === 16 ? "compasso" : "compassos"}`;
+  }
+  const steps = Math.round((item.excerpt?.durationTicks ?? 48) / 3);
+  const bars = steps / 16;
+  return `trecho de ${steps} ${steps === 1 ? "passo" : "passos"}${Number.isInteger(bars) ? ` · ${bars} ${bars === 1 ? "compasso" : "compassos"}` : ""}`;
+}
