@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauCellEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -499,40 +500,23 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               }
             }
           } else if (voice === "timbau") {
-            // Grade única: 9 toques no slot mestre (open/slap/grave
-            // simples + tercinas + duplos dos 3). Os slots sound-2/sound-3
-            // são só fontes dos samples e não tocam por conta própria.
+            // Grade única: 27 tipos no slot mestre (open/slap/grave ×
+            // simples, duplo e 7 figuras de tercina). Os slots
+            // sound-2/sound-3 são só fontes dos samples e não tocam
+            // por conta própria. Todos os ataques soam inteiros
+            // (buffer inteiro, sem corte), nos ticks da figura.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
-            const event = master?.timbauEvents?.[currentStep * 3] ?? 0;
+            const event = master ? timbauCellEvent(master, currentStep) : 0;
             if (master && event > 0) {
               const slotId = timbauEventSlotId(event);
               const slot = config.soundSlots.find((item) => item.id === slotId) ?? master;
               const stepSeconds = 60 / bpmRef.current / 4;
               const tickSeconds = stepSeconds / 3;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
-              if (isTimbauDoubleEvent(event)) {
-                // Duplo: 2 ataques num só passo, os 2 inteiros
-                // (buffer inteiro, sem corte).
-                if (sample) {
-                  playSample(current, output, sample, at, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
-                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
-                } else {
-                  playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
-                  playSynthSlot(current, output, noiseSource, voice, slot, at + stepSeconds / 2, 1, currentStep);
-                }
-              } else if (isTimbauTripletEvent(event)) {
-                // Tercina: 3 ataques em 2 passos, os 3 inteiros
-                // (buffer inteiro, sem corte).
-                for (let hit = 0; hit < 3; hit++) {
-                  const hitAt = at + hit * 2 * tickSeconds;
-                  if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
-                  else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
-                }
-              } else if (sample) {
-                // Simples: cauda inteira (sobrinha).
-                playSample(current, output, sample, at, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
-              } else {
-                playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
+              for (const tick of timbauEventAttackTicks(event)) {
+                const hitAt = at + tick * tickSeconds;
+                if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
+                else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
               }
             }
           } else for (const sound of config.soundSlots) {
@@ -698,18 +682,21 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                   <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider opacity-80"><span className="truncate">{slot.name}</span><span>{slot.source === "sample" ? "Áudio real" : "Timbre BSP"}</span></div>
                   <div className="public-pattern-grid w-full min-w-0">{slot.pattern.map((value, index) => {
                     // Timbau, grade única: o pattern do mestre guarda o
-                    // código do evento (1 open, 2 slap, 3 grave,
-                    // 4/5/6 tercinas) — uma cor por som, tercina com anel.
-                    const event = inst.id === "timbau" ? (slot.timbauEvents?.[index * 3] ?? value) : value;
-                    const isTriplet = inst.id === "timbau" && event >= 4 && event <= 6;
-                    const isDouble = inst.id === "timbau" && event >= 7;
+                    // código do evento (0–27) — uma cor por som, tercina
+                    // com anel e o desenho da figura dentro da célula.
+                    const event = inst.id === "timbau" ? timbauCellEvent(slot, index) : value;
+                    const isTriplet = inst.id === "timbau" && isTimbauTripletEvent(event);
+                    const isDouble = inst.id === "timbau" && isTimbauDoubleEvent(event);
+                    const isContinuation = inst.id === "timbau" && index > 0 && isTimbauTripletEvent(timbauCellEvent(slot, index - 1));
+                    const soundIndex = timbauEventSoundIndex(event);
                     const color = inst.id === "timbau"
-                      ? event === 2 || event === 5 || event === 8 ? (dark ? "bg-sol" : "bg-sol-700")
-                      : event === 3 || event === 6 || event === 9 ? "bg-[#123F57]"
-                      : event >= 1 ? (dark ? "bg-creme/80" : "bg-lago")
-                      : dark ? "bg-creme/15" : "bg-tinta/10"
+                      ? isContinuation ? "bg-sol/60 text-creme"
+                      : event <= 0 ? (dark ? "bg-creme/15" : "bg-tinta/10")
+                      : soundIndex === 1 ? (dark ? "bg-sol text-[#431407]" : "bg-sol-700 text-creme")
+                      : soundIndex === 2 ? "bg-[#123F57] text-creme"
+                      : dark ? "bg-creme/80 text-tinta" : "bg-lago text-creme"
                       : value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10";
-                    return <span key={index} title={inst.id === "timbau" && isDouble ? "Duplo · 2 toques em 1 tempo" : inst.id === "timbau" && isTriplet ? "Tercina · 3 toques em 2 tempos" : undefined} className={`h-2.5 rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${isTriplet ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`} />;
+                    return <span key={index} title={inst.id === "timbau" ? (isContinuation ? "Continuação da tercina — sem som próprio" : event > 0 ? timbauEventLabel(event) : "Silêncio") : undefined} className={`${inst.id === "timbau" ? "flex h-8 items-center justify-center" : "h-2.5"} rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${isTriplet ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`}>{inst.id === "timbau" && event > 0 ? <TimbauPatternIcon event={event} className="timbau-public-icon" /> : null}</span>;
                   })}</div>
                 </div>
               ))}

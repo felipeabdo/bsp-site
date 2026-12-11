@@ -31,8 +31,9 @@ export async function GET() {
   const assignments = rows.map((row) => {
     const instrumentDefinition = instrumentForVoice(row.instrument);
     if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [] };
+    const maxPatternValue = instrumentDefinition.id === "timbau" ? 27 : 2;
     const legacyPattern = Array.isArray(row.pattern)
-      ? Array.from({ length: 16 }, (_, index) => row.pattern[index] === 1 || row.pattern[index] === 2 ? row.pattern[index] : 0)
+      ? Array.from({ length: 16 }, (_, index) => Number.isInteger(row.pattern[index]) && row.pattern[index] >= 0 && row.pattern[index] <= maxPatternValue ? row.pattern[index] : 0)
       : [...instrumentDefinition.pattern];
     const storedSlots = Array.isArray(row.soundSlots) && row.soundSlots.length
       ? normalizeSoundSlots(row.soundSlots, instrumentDefinition)
@@ -59,7 +60,10 @@ export async function POST(req: Request) {
   if (!audience) return json({ error: "Escolha Oficina BSP ou Profissional como público do envio." }, 400);
   if (!instrument || !INSTRUMENTS.some((item) => item.id === instrument)) return json({ error: "Escolha um instrumento válido." }, 400);
   if (!recipients.length) return json({ error: "Informe ao menos um ID de integrante." }, 400);
-  if (!Array.isArray(pattern) || pattern.length !== 16 || !pattern.every((value) => Number.isInteger(value) && [0, 1, 2].includes(value))) return json({ error: "A batida precisa ter 16 células válidas." }, 400);
+  // No Timbau o pattern guarda o código do evento (0–27); nas demais
+  // vozes, 0 silêncio, 1 toque, 2 acento.
+  const maxPatternValue = instrument === "timbau" ? 27 : 2;
+  if (!Array.isArray(pattern) || pattern.length !== 16 || !pattern.every((value) => Number.isInteger(value) && value >= 0 && value <= maxPatternValue)) return json({ error: "A batida precisa ter 16 células válidas." }, 400);
   if (bpm < 40 || bpm > 220) return json({ error: "O andamento deve estar entre 40 e 220 BPM." }, 400);
 
   const knownMembers = await db.select({ memberId: users.memberId }).from(users).where(inArray(users.memberId, recipients));

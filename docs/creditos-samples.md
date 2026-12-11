@@ -43,8 +43,8 @@ além de ±3 semitons a partir da gravação mais próxima.
   por ele.
 
 - Timbau (open, slap e grave): gravações reais do próprio Felipe,
-  embarcadas em `public/audio/timbau/` (`timbau-open.mp3`,
-  `timbau-slap.mp3` e `timbau-grave.mp3`).
+  embarcadas em `public/audio/timbau/` (`timbau-open-v2.mp3`,
+  `timbau-slap-v2.mp3` e `timbau-grave-v2.mp3`).
 
 Slap/pop de baixo e harmônicos ainda não têm gravação real licenciada
 confirmada neste pacote; por isso não são oferecidos como som real.

@@ -2995,3 +2995,87 @@ textarea.input {
   .dark .text-lago { color: #28799F !important; }
   .dark .text-creme { color: #F9F9EA !important; }
 }
+
+/* ---------- Timbau: painel de tipos de som (arrastar/pintar) ---------- */
+.timbau-sound-open { --timbau-sound: #28799F; --timbau-sound-ink: #14506E; }
+.timbau-sound-slap { --timbau-sound: #F9834E; --timbau-sound-ink: #9A3D12; }
+.timbau-sound-grave { --timbau-sound: #123F57; --timbau-sound-ink: #123F57; }
+.dark .timbau-sound-open { --timbau-sound: #8ACBDF; --timbau-sound-ink: #8ACBDF; }
+.dark .timbau-sound-slap { --timbau-sound: #F5A06F; --timbau-sound-ink: #F5A06F; }
+.dark .timbau-sound-grave { --timbau-sound: #7FC4DE; --timbau-sound-ink: #A8D8EA; }
+.timbau-palette {
+  margin-bottom: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--color-lago) 20%, transparent);
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, var(--color-lago) 6%, var(--color-creme));
+  padding: 0.75rem;
+}
+.timbau-palette-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.timbau-palette-title { font-weight: 900; color: var(--color-lago-800); line-height: 1.15; }
+.timbau-palette-hint { margin-top: 0.15rem; font-size: 0.78rem; font-weight: 700; line-height: 1.3; color: var(--color-tinta); opacity: 0.82; }
+.timbau-palette-tabs { display: none; }
+.timbau-palette-row { display: grid; grid-template-columns: 4rem minmax(0, 1fr); align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.timbau-palette-sound { display: flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; font-weight: 900; color: var(--timbau-sound-ink); }
+.timbau-palette-sound::before { content: ""; width: 0.65rem; height: 0.65rem; border-radius: 999px; background: var(--timbau-sound); flex: none; }
+.timbau-palette-items { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 0.4rem; }
+.timbau-palette-item,
+.timbau-palette-eraser {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.1rem;
+  min-width: 0; min-height: 3.5rem; padding: 0.3rem 0.15rem;
+  border: 1.5px solid color-mix(in srgb, var(--timbau-sound, #7A8B91) 42%, transparent);
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--timbau-sound, #7A8B91) 10%, var(--color-creme));
+  color: var(--timbau-sound-ink, #40565F);
+  font-size: 0.68rem; font-weight: 800; line-height: 1.1; text-align: center;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+  transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+.timbau-palette-eraser { --timbau-sound: #7A8B91; --timbau-sound-ink: #40565F; flex: none; min-width: 4.6rem; }
+.dark .timbau-palette-eraser { --timbau-sound: #9FB6BE; --timbau-sound-ink: #C7DCE3; }
+.timbau-palette-item:hover, .timbau-palette-eraser:hover { transform: translateY(-1px); }
+.timbau-palette-item:active, .timbau-palette-eraser:active { cursor: grabbing; transform: scale(0.97); }
+.timbau-palette-item.is-selected, .timbau-palette-eraser.is-selected {
+  background: color-mix(in srgb, var(--timbau-sound) 24%, var(--color-creme));
+  outline: 2.5px solid var(--timbau-sound); outline-offset: 1px;
+  box-shadow: 0 6px 16px rgba(14, 46, 62, 0.14);
+}
+.timbau-palette-item:focus-visible, .timbau-palette-eraser:focus-visible, .timbau-palette-tab:focus-visible {
+  outline: 3px solid var(--color-sol); outline-offset: 2px;
+}
+.timbau-palette-icon { width: 2.65rem; height: 1.85rem; color: var(--timbau-sound, currentColor); pointer-events: none; }
+.timbau-drag-ghost {
+  position: fixed; z-index: 90; pointer-events: none;
+  transform: translate(-50%, -118%);
+  display: flex; flex-direction: column; align-items: center; gap: 0.1rem;
+  padding: 0.4rem 0.65rem; border-radius: 1rem;
+  border: 2px solid var(--timbau-sound, #7A8B91);
+  background: var(--color-creme); color: var(--timbau-sound-ink, #40565F);
+  font-size: 0.7rem; font-weight: 900; line-height: 1.1; text-align: center;
+  box-shadow: 0 14px 34px rgba(14, 46, 62, 0.28);
+}
+/* Célula da grade com o desenho da figura colocada. */
+.timbau-cell-icon { width: min(2.55rem, 92%); height: auto; pointer-events: none; }
+.step-pad-drop { outline: 3px dashed var(--color-sol) !important; outline-offset: 2px; filter: brightness(1.07); transform: scale(1.03); }
+.timbau-public-icon { width: 2rem; height: 1.4rem; }
+.timbau-assignment-icon { width: 2.75rem; height: 1.9rem; }
+@media (max-width: 639.98px) {
+  .timbau-palette { padding: 0.65rem; }
+  .timbau-palette-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.65rem; }
+  .timbau-palette-tab {
+    min-height: 2.75rem; border-radius: 999px; padding: 0.5rem 0.4rem;
+    border: 1.5px solid color-mix(in srgb, var(--timbau-sound) 55%, transparent);
+    background: var(--color-creme); color: var(--timbau-sound-ink);
+    font-size: 0.9rem; font-weight: 900; touch-action: manipulation;
+  }
+  .timbau-palette-tab.is-active { background: var(--timbau-sound); color: #FFFFFF; }
+  .timbau-palette-tab.timbau-sound-slap.is-active { color: #431407; }
+  .dark .timbau-palette-tab.is-active { color: #0E2E3E; }
+  .timbau-palette-row { display: none; margin-top: 0.55rem; }
+  .timbau-palette-row.is-active { display: block; }
+  .timbau-palette-sound { display: none; }
+  .timbau-palette-items { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.45rem; }
+  .timbau-palette-item { min-height: 4rem; font-size: 0.75rem; }
+  .timbau-palette-icon { width: 3.25rem; height: 2.25rem; }
+  .timbau-palette-eraser { min-width: 4.2rem; min-height: 4rem; }
+  .timbau-cell-icon { width: min(3rem, 94%); }
+}

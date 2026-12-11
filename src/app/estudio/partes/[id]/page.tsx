@@ -4,7 +4,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicCompositions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { INSTRUMENTS, PERCUSSION_VOICES, normalizeSongArrangement, type Voice } from "@/lib/music";
+import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauTripletEvent, normalizeSongArrangement, timbauCellEvent, timbauEventLabel, timbauEventSoundIndex, type SoundSlot, type Voice } from "@/lib/music";
+import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { PrintButton } from "@/components/SettingsClient";
 
@@ -26,12 +27,31 @@ const TECHNIQUE_LABELS: Record<string, string> = {
   staccato: "staccato", strum: "rasgueado",
 };
 
-function PatternRow({ label, pattern, scrapeSteps }: { label: string; pattern: number[]; scrapeSteps?: number[] }) {
+function PatternRow({ label, pattern, scrapeSteps, timbauSlot }: { label: string; pattern: number[]; scrapeSteps?: number[]; timbauSlot?: SoundSlot }) {
   return (
     <div className="mt-1 flex items-center gap-2">
       <span className="w-28 shrink-0 truncate text-xs font-bold text-tinta/70">{label}</span>
       <div className="grid flex-1 grid-cols-16 gap-0.5">
         {pattern.map((value, index) => {
+          if (timbauSlot) {
+            // Timbau: desenho da figura na cor do som, com o nome da
+            // figura no título (simples, duplo, tercina cheia, com
+            // pausa ou só uma nota).
+            const event = timbauCellEvent(timbauSlot, index);
+            const isContinuation = index > 0 && isTimbauTripletEvent(timbauCellEvent(timbauSlot, index - 1));
+            const soundIndex = timbauEventSoundIndex(event);
+            const color = isContinuation
+              ? "bg-sol/60 text-creme"
+              : event <= 0 ? "bg-areia/60 text-tinta/35"
+              : soundIndex === 1 ? "bg-sol text-[#431407]"
+              : soundIndex === 2 ? "bg-[#123F57] text-creme"
+              : "bg-lago text-creme";
+            return (
+              <span key={index} title={`Passo ${index + 1}: ${isContinuation ? "continuação da tercina" : event > 0 ? timbauEventLabel(event) : "silêncio"}`} className={`flex h-7 items-center justify-center rounded text-xs font-black ${color} ${isTimbauTripletEvent(event) ? "ring-1 ring-sol" : ""}`}>
+                {event > 0 ? <TimbauPatternIcon event={event} className="h-5 w-7" /> : "·"}
+              </span>
+            );
+          }
           const scrape = scrapeSteps?.[index] ?? 0;
           const text = value === 0 ? "·" : scrape === 3 ? "T" : scrape === 2 ? "A" : value === 2 ? "◆" : "●";
           return (
@@ -98,10 +118,12 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                     )}
                     {isPercussion ? (
                       <div className="mt-2">
-                        {track.soundSlots.map((slot) => (
-                          <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
-                        ))}
-                        <p className="mt-2 text-[11px] text-tinta/55">● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia).</p>
+                        {voice === "timbau"
+                          ? (() => { const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0]; return master ? <PatternRow label="Timbau" pattern={master.pattern} timbauSlot={master} /> : null; })()
+                          : track.soundSlots.map((slot) => (
+                            <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
+                          ))}
+                        <p className="mt-2 text-[11px] text-tinta/55">{voice === "timbau" ? "Desenho da figura em cada passo: azul = open, laranja = slap, azul-petróleo escuro = grave; tercina com anel laranja ocupa 2 passos. Cada coluna é um passo (semicolcheia)." : "● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia)."}</p>
                       </div>
                     ) : (
                       <table className="mt-2 w-full border-collapse text-xs">

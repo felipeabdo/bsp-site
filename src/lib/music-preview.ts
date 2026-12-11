@@ -12,6 +12,7 @@ import {
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
   timbauCellEvent,
+  timbauEventAttackTicks,
   timbauEventSlotId,
   beatStartsFor,
   stepsPerBarFor,
@@ -748,12 +749,12 @@ function triggerSynthVoice(
 
 /** Toca um evento do Timbau (grade única) no instante `when`.
  *  Regra da "sobrinha" (dez/2026): open, slap e grave tocam o buffer
- *  inteiro, sem corte — simples, os 3 hits da tercina e os 2 do duplo,
- *  deixando soar até o final mesmo com as caudas sobrepostas. O duplo
- *  toca 2 ataques dentro de UM só passo (em `when` e em
- *  `when + 1,5 tick`). `tickSeconds` = duração de 1 tick (1/3 de
- *  passo). Sem sample (modo sintético), cai para a síntese do slot,
- *  como antes. */
+ *  inteiro, sem corte — simples, duplo, tercina cheia e variantes com
+ *  pausa/só uma nota, deixando soar até o final mesmo com as caudas
+ *  sobrepostas. Os ataques vêm de `timbauEventAttackTicks` (1 tick =
+ *  1/3 de passo): simples [0], duplo [0, 1,5], tercinas nas posições
+ *  0/2/4 que soam. Sem sample (modo sintético), cai para a síntese do
+ *  slot, como antes. */
 function triggerTimbauEvent(
   ctx: AudioContext,
   when: number,
@@ -774,20 +775,11 @@ function triggerTimbauEvent(
     if (sample) triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, undefined, false, undefined, onset, destination);
     else triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, undefined, activeSources, false, destination);
   };
-  if (isTimbauDoubleEvent(event)) {
-    // Duplo: 2 ataques num só passo (o passo seguinte fica livre),
-    // os 2 inteiros (buffer inteiro, sem corte).
-    playHit(when, 1);
-    playHit(when + tickSeconds * 1.5, 1);
-    return;
-  }
-  if (!isTimbauTripletEvent(event)) {
-    // Toque simples: cauda inteira (sobrinha).
-    playHit(when, simpleVelocity);
-    return;
-  }
-  for (let hit = 0; hit < 3; hit++) {
-    playHit(when + hit * 2 * tickSeconds, 1);
+  // Acento de início de tempo só no toque simples, como nas demais
+  // vozes de percussão; duplo e tercinas tocam sem acento.
+  const velocity = isTimbauDoubleEvent(event) || isTimbauTripletEvent(event) ? 1 : simpleVelocity;
+  for (const tick of timbauEventAttackTicks(event)) {
+    playHit(when + tick * tickSeconds, velocity);
   }
 }
 
