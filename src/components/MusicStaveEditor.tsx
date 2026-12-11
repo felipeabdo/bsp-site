@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
 import type { InstrumentComposition, NotationMark, NoteTechnique, StaffClef } from "@/lib/music";
-import { PERCUSSION_VOICES, TIME_SIGNATURES, beatStartsFor } from "@/lib/music";
+import { PERCUSSION_VOICES, TIME_SIGNATURES, beatStartsFor, hasWrittenStaff } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 import { CloseIcon, TieIcon } from "@/components/BspIcons";
 import TimbauStaffEditor from "@/components/TimbauStaffEditor";
@@ -104,7 +104,10 @@ const BOTTOM_NOTE: Record<StaffClef, { letter: string; octave: number }> = {
   bass: { letter: "G", octave: 2 },
   alto: { letter: "F", octave: 3 },
   tenor: { letter: "D", octave: 3 },
-  percussion: { letter: "C", octave: 4 },
+  // Linha de baixo = Fá 3, para a linha do meio ser Dó 4: o toque
+  // antigo (C4) continua no meio, e clicar acima/abaixo escreve
+  // alturas diferentes de verdade na pauta de percussão.
+  percussion: { letter: "F", octave: 3 },
 };
 const STAFF_TOP = 58;
 const STAFF_BOTTOM = 98;
@@ -114,8 +117,9 @@ const STEP_WIDTH = 62;
 const BASE_LEFT = 86;
 
 function noteForPosition(clef: StaffClef, position: number, accidental: string) {
-  // Na clave de percussão a altura não existe: todo toque é C4 (linha do meio).
-  if (clef === "percussion") return "C4";
+  // Na clave de percussão a posição também é altura: linha do meio
+  // = C4, acima soa mais agudo e abaixo mais grave (o som real do
+  // instrumento é transposto a partir da gravação; ver music-preview).
   const base = BOTTOM_NOTE[clef];
   const startIndex = base.octave * 7 + LETTERS.indexOf(base.letter);
   const absolute = startIndex + position;
@@ -125,8 +129,6 @@ function noteForPosition(clef: StaffClef, position: number, accidental: string) 
 }
 
 function positionForNote(clef: StaffClef, note: string) {
-  // Na clave de percussão todo toque fica na linha do meio.
-  if (clef === "percussion") return 4;
   const match = /^([A-G])([#b]{0,2})(-?\d{1,2})$/i.exec(note || "");
   if (!match) return null;
   const base = BOTTOM_NOTE[clef];
@@ -381,7 +383,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           <text key={`chord-${startStep + local}`} x={left + local * stepWidth + stepWidth / 2} y="30" textAnchor="middle" fontSize="14" fontWeight="800" fill="#F9834E">{chord}</text>
         ) : null)}
         {hovered && hovered.index >= startStep && hovered.index < startStep + stepCount && !notes[hovered.index] && (
-          <ellipse cx={left + (hovered.index - startStep) * stepWidth + stepWidth / 2} cy={noteY(clef === "percussion" ? 4 : hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * stepWidth + stepWidth / 2} ${noteY(clef === "percussion" ? 4 : hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
+          <ellipse cx={left + (hovered.index - startStep) * stepWidth + stepWidth / 2} cy={noteY(hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * stepWidth + stepWidth / 2} ${noteY(hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
         )}
 
         <text x={left + 10} y="18" fontSize="11" fontWeight="800" fill="#28799F">
@@ -562,6 +564,26 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   </div>;
 }
 
+/** Quem soa no play deste instrumento: a pauta escrita (com notas)
+ *  ou a grade colorida (pauta vazia). Vale para todos os
+ *  instrumentos; o Timbau tem o indicador próprio dele. */
+export function StaffSourceIndicator({ composition, className = "" }: {
+  composition: InstrumentComposition;
+  className?: string;
+}) {
+  const staffActive = hasWrittenStaff(composition);
+  return <span
+    data-staff-source={staffActive ? "pauta" : "grade"}
+    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold ${staffActive ? "bg-sol text-tinta" : "bg-lago text-creme"} ${className}`}
+    title={staffActive
+      ? "A pauta tem notas escritas: ela soa no play e a grade fica muda para não dobrar."
+      : "A pauta está vazia: quem soa no play é a grade colorida."}
+  >
+    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
+    Soando: {staffActive ? "pauta" : "grade"}
+  </span>;
+}
+
 export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null, writingTool, onAccidentalChange, onAuditionNote, onWriteRest, onApplyWriting, barCount = 1, timbauBrushDuration, onTimbauBrushDurationChange, timbauBrushSound, onTimbauBrushSoundChange }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
@@ -617,14 +639,14 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
     );
   }
   return <div>
-    <p className="mb-1 text-sm text-tinta/65">{isPercussion ? "A pauta de percussão fica alinhada aos 16 passos (cada coluna é uma semicolcheia). Clique num passo para inserir um toque na linha do meio; clique de novo na mesma nota para remover." : "As duas pautas ficam alinhadas aos 16 passos (cada coluna é uma semicolcheia). Escolha o acidente e clique na altura da nota; as cifras aparecem acima da pauta de cima."}</p>
+    <p className="mb-1 text-sm text-tinta/65">{isPercussion ? "A pauta de percussão fica alinhada aos 16 passos (cada coluna é uma semicolcheia). Clique na altura desejada para escrever: linha do meio é o som natural do instrumento, acima soa mais agudo e abaixo mais grave. Com notas na pauta, ela soa no play e a grade fica muda; clicar numa nota toca o som dela." : "As duas pautas ficam alinhadas aos 16 passos (cada coluna é uma semicolcheia). Escolha o acidente e clique na altura da nota; as cifras aparecem acima da pauta de cima. Com notas na pauta, ela soa no play e a grade fica muda."}</p>
     <div className="mb-2 flex flex-wrap items-center gap-3">
       {onMeta && <label className="flex items-center gap-2 text-xs font-semibold text-tinta/65">Fórmula de compasso
         <select aria-label="Fórmula de compasso" className="input !w-auto !py-1.5 !px-2 text-xs" value={timeSignature} onChange={(event) => onMeta({ timeSignature: event.target.value })}>
           {TIME_SIGNATURES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select>
       </label>}
-      {hasGrid && onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Copia os toques da grade para a pauta de percussão (um toque por passo, na linha do meio)">Importar ritmo da grade</button>}
+      {hasGrid && onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Copia os toques da grade para a pauta de percussão (um toque por passo, na linha do meio = som natural); a pauta passa a soar no play">Importar ritmo da grade</button>}
       <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
     </div>
     {isPercussion ? (

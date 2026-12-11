@@ -19,6 +19,7 @@ import {
   timbauEventSpanSteps,
   timbauNextAttackIntervalTicks,
   hasTimbauStaff,
+  hasWrittenStaff,
   timbauStaffAttackTicks,
   timbauStaffSoundingDurationTicks,
   TIMBAU_SOUNDS,
@@ -301,7 +302,13 @@ function triggerMelodicSample(
   const rate = Math.pow(2, semitones / 12);
   const duration = Math.max(0.03, durationSeconds);
   const source = ctx.createBufferSource();
-  source.buffer = buffer;
+  // Duração adaptada ao BPM a partir da gravação original: se o
+  // valor escrito (no andamento atual) pede mais tempo do que a
+  // gravação tem, a cauda é estendida com grãos da própria gravação
+  // — sem buraco seco e sem síntese disfarçada. Se a gravação já
+  // soa além do valor, o buffer original toca e o fade fecha no
+  // fim do valor escrito.
+  source.buffer = sustainedTimbauBuffer(ctx, buffer, 0, duration, rate);
   const technique = options?.technique ?? "none";
   if (options?.slideFromMidi !== undefined || technique === "slide") {
     const fromMidi = options?.slideFromMidi ?? midi - 2;
@@ -970,6 +977,107 @@ function triggerTimbauStaffNote(
   );
 }
 
+/** Altura central da pauta de percussão: linha do meio = C4 = som
+ *  natural do instrumento. Acima transpõe a gravação real para o
+ *  agudo, abaixo para o grave (teto de uma oitava para não
+ *  descaracterizar); instrumento com vários sons (slots) usa o som
+ *  cuja altura de referência está mais perto da nota escrita. */
+const PERCUSSION_STAFF_CENTER_MIDI = 60;
+
+/** Duração que soa de uma nota da pauta genérica, somando a cadeia
+ *  de ligaduras (mesma nota encostada com tie). */
+function writtenSoundingSteps(
+  notes: readonly string[],
+  durations: readonly number[],
+  ties: readonly boolean[],
+  step: number,
+): number {
+  let total = Math.max(1, durations[step] ?? 1);
+  let current = step;
+  while (ties[current] && current + 1 < 16 && notes[current + 1]?.trim() === notes[step]?.trim()) {
+    current += 1;
+    total += Math.max(1, durations[current] ?? 1);
+  }
+  return total;
+}
+
+/** Toca uma nota escrita na pauta de um instrumento de percussão.
+ *  Com gravação real (modo real), o som é a gravação do instrumento
+ *  transposta pela altura escrita e sustentada pela duração
+ *  escrita no BPM atual (cauda estendida da própria gravação,
+ *  sem buraco seco; sobra natural além do valor não é cortada).
+ *  Sem gravação (ex.: caixa), síntese honesta na altura e duração
+ *  escritas. Guira mantém os sons aprovados: valor de 1 passo =
+ *  seco, 2+ passos = arrasto, sem transpor a gravação. Timbau sem
+ *  pauta própria: altura escolhe grave/open/slap. */
+function triggerPercussionStaffNote(
+  ctx: AudioContext,
+  when: number,
+  voice: Voice,
+  slots: readonly SoundSlot[],
+  bufferFor: (slotId: string) => AudioBuffer | null | undefined,
+  midi: number,
+  durationSteps: number,
+  stepSeconds: number,
+  dynamic: number,
+  activeSources: Set<AudioScheduledSourceNode> | undefined,
+  destination: AudioNode | undefined,
+  gainScale: number,
+  useReal: boolean,
+): boolean {
+  const durationSeconds = Math.max(0.03, durationSteps * stepSeconds);
+  const velocity = dynamic >= 4 ? 2 : 1;
+  if (voice === "guira") {
+    const slotId = durationSteps >= 2 ? "sound-2" : "sound-1";
+    const slot = slots.find((item) => item.id === slotId) ?? slots[0];
+    const sample = slot ? bufferFor(slot.id) : null;
+    if (!slot || !sample) return false;
+    triggerSampleVoice(ctx, when, sample, slot, velocity, activeSources,
+      durationSeconds, false, undefined,
+      bundledSampleOnsetSeconds(voice, slot.id), destination, gainScale);
+    return true;
+  }
+  if (voice === "timbau") {
+    const sound = midi >= 65 ? "slap" : midi <= 55 ? "grave" : "open";
+    const slotId = TIMBAU_SOUNDS.find((item) => item.id === sound)?.slotId ?? "sound-1";
+    if (!bufferFor(slotId)) return false;
+    triggerTimbauStaffNote(ctx, when,
+      { tick: 0, durationTicks: Math.max(1, Math.round(durationSteps * 3)), sound, dynamic },
+      slots, bufferFor, stepSeconds / 3, activeSources ?? new Set(), destination,
+      null, Math.max(1, Math.round(durationSteps * 3)), { gainScale });
+    return true;
+  }
+  // Som mais próximo da altura escrita entre os slots com gravação.
+  const byPitchDistance = [...slots].sort((a, b) =>
+    Math.abs(frequencyToMidi(a.synth.pitch) - midi) - Math.abs(frequencyToMidi(b.synth.pitch) - midi));
+  if (useReal) {
+    for (const slot of byPitchDistance) {
+      if (slot.source !== "sample") continue;
+      const sample = bufferFor(slot.id);
+      if (!sample) continue;
+      const transpose = Math.min(12, Math.max(-12, midi - PERCUSSION_STAFF_CENTER_MIDI))
+        + slot.samplePlayback.pitchSemitones;
+      const rate = Math.pow(2, transpose / 12);
+      const onset = bundledSampleOnsetSeconds(voice, slot.id);
+      const sustained = sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, rate);
+      const extended = sustained !== sample;
+      triggerSampleVoice(ctx, when, sustained,
+        { ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: transpose } },
+        velocity, activeSources,
+        // Estendida: fecha com fade no fim do valor escrito.
+        // Natural mais longa que o valor: sobra cheia sem corte.
+        extended ? durationSeconds : undefined,
+        false, undefined, onset, destination, gainScale);
+      return true;
+    }
+  }
+  const slot = byPitchDistance[0] ?? slots[0];
+  if (!slot) return false;
+  triggerSynthVoice(ctx, when, slot.synth, velocity, midiToFrequency(midi),
+    undefined, durationSeconds, activeSources, true, destination, gainScale);
+  return true;
+}
+
 /** Audição de uma nota da pauta do Timbau ao clicar nela: toca a
  *  gravação real do som escrito, pela duração escrita (92 BPM de
  *  referência), sem dar play na música e sem síntese. */
@@ -1036,13 +1144,20 @@ export async function auditionStaffNote(options: {
     if (triggerRealNote(ctx, when, loaded, options.voice, midi, options.technique ?? "none",
       dynamic, durationSeconds, undefined, {})) return true;
   }
-  if (PERCUSSION_VOICES.has(options.voice) && slot.source === "sample") {
-    const sample = await loadPreviewSample(ctx, options.voice, slot.id);
-    if (sample) {
-      triggerSampleVoice(ctx, when, sample, slot, dynamic >= 4 ? 2 : 1, undefined,
-        durationSeconds, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id));
-      return true;
-    }
+  if (PERCUSSION_VOICES.has(options.voice)) {
+    // Clicar na nota toca o som dela: gravação real transposta pela
+    // altura escrita (Guira: seco/arrasto pelo valor), sustentada
+    // pela duração escrita; sem gravação, síntese honesta.
+    const buffers = new Map<string, AudioBuffer | null>();
+    await Promise.all(slots.map(async (item) => {
+      buffers.set(item.id, await loadPreviewSample(ctx, options.voice, item.id));
+    }));
+    const played = triggerPercussionStaffNote(ctx, when, options.voice, slots,
+      (slotId) => buffers.get(slotId), midi ?? PERCUSSION_STAFF_CENTER_MIDI,
+      Math.max(1, options.durationSteps ?? 2), 60 / 92 / 4,
+      dynamic, undefined, undefined, 1,
+      useReal || options.voice === "guira" || options.voice === "timbau");
+    if (played) return true;
     if (options.voice === "guira" || options.voice === "timbau") return false;
   }
   triggerSynthVoice(ctx, when, slot.synth, dynamic >= 4 ? 2 : 1,
@@ -1066,6 +1181,9 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const beatSeconds = 60 / bpm;
   const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 48;
   const timbauStaffActive = options.voice === "timbau" && hasTimbauStaff(comp);
+  // Pauta escrita (qualquer instrumento) assume o som: a grade fica
+  // muda para não dobrar. Pauta vazia: quem soa é a grade.
+  const staffActive = !timbauStaffActive && hasWrittenStaff(comp);
   const advancedTimbau = options.voice === "timbau"
     && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 48));
   const advanced = advancedGuira || advancedTimbau;
@@ -1097,7 +1215,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const useReal = usesRealSamples(sourceMode);
   const allowExperimental = allowsExperimental(sourceMode);
   const sampleBuffers = new Map<string, AudioBuffer | null>();
-  if (useReal || timbauStaffActive) {
+  if (useReal || timbauStaffActive || (staffActive && PERCUSSION_VOICES.has(options.voice))) {
     const loaded = await Promise.all(slots.map(async (slot) => [slot.id, await loadPreviewSample(ctx, options.voice, slot.id)] as const));
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
   }
@@ -1134,7 +1252,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       timbauStaffActive ? staffTicks : 48,
     );
     const when = baseWhen + effect.delayTicks * (beatSeconds / 12);
-    if (advancedGuira) {
+    if (advancedGuira && !staffActive) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
       const eventType = step % 3 === 0 ? master.guiraEvents?.[patternStep * 3] ?? 0 : 0;
       if (eventType > 0) {
@@ -1193,7 +1311,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           effect,
         );
       }
-    } else if (advancedTimbau) {
+    } else if (advancedTimbau && !staffActive) {
       const master = timbauMaster ?? slots[0];
       const event = step % 3 === 0 ? timbauCellEvent(master, patternStep) : 0;
       if (event > 0) {
@@ -1223,7 +1341,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
             trackDestination, sustainIntervals.map((interval) => interval * effect.durationScale), effect.gainScale);
         }
       }
-    } else {
+    } else if (!staffActive) {
       slots.forEach((slot, slotIdx) => {
         const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
         const velocity = pattern[patternStep] ?? 0;
@@ -1250,11 +1368,11 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       });
     }
 
-    // Fora a pauta própria do Timbau (tratada acima, com gravação
-    // real), a pauta de percussão é notação — o som é a grade. As
-    // notas C4 antigas não tocam para vozes de percussão, senão a
-    // síntese dobraria o sample real da grade.
-    if ((!advancedGuira && !advancedTimbau || step % 3 === 0) && !PERCUSSION_VOICES.has(options.voice)) {
+    // Pauta escrita soa no play para todos os instrumentos (a grade
+    // já ficou muda acima quando há algo escrito). Percussão: som
+    // real transposto pela altura escrita; melódicos: altura
+    // escrita no sample real. Duração = valor escrito no BPM atual.
+    if (!advancedGuira && !advancedTimbau || step % 3 === 0) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
     // sem slot compatível, cada nota cai para a síntese atual.
@@ -1293,30 +1411,43 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       }
     };
 
-    const trebleNote = comp.notes[compositionStep]?.trim();
-    if (trebleNote) {
-      const midi = noteToMidi(trebleNote);
-      const prevMidi = compositionStep > 0 ? noteToMidi(comp.notes[compositionStep - 1]?.trim() ?? "") : null;
-      const tied = compositionStep > 0 && comp.ties[compositionStep - 1] && prevMidi === midi;
-      if (midi !== null && !tied) {
-        playWrittenNote(midi, baseSynth, comp.techniques[compositionStep], prevMidi,
-          Math.max(stepSeconds * (comp.durations[compositionStep] ?? 1), stepSeconds * 1.2),
-          Math.min(5, (comp.dynamics[compositionStep] ?? 3) + (onBeatStart ? 1 : 0)), comp.techniqueAmounts[compositionStep] ?? 1);
+    const writtenStepSeconds = beatSeconds / 4;
+    const playStaffNote = (
+      note: string | undefined,
+      notes: string[],
+      durations: number[],
+      ties: boolean[],
+      techniques: NoteTechnique[],
+      dynamics: number[],
+      amounts: number[],
+      synth: SoundSlot["synth"],
+      minSteps: number,
+    ) => {
+      const trimmed = note?.trim();
+      if (!trimmed) return;
+      const midi = noteToMidi(trimmed);
+      const prevMidi = compositionStep > 0 ? noteToMidi(notes[compositionStep - 1]?.trim() ?? "") : null;
+      const tied = compositionStep > 0 && ties[compositionStep - 1] && prevMidi === midi;
+      if (midi === null || tied) return;
+      const soundingSteps = writtenSoundingSteps(notes, durations, ties, compositionStep);
+      const dynamic = Math.min(5, (dynamics[compositionStep] ?? 3) + (onBeatStart ? 1 : 0));
+      if (PERCUSSION_VOICES.has(options.voice)) {
+        triggerPercussionStaffNote(ctx, when, options.voice, slots,
+          (slotId) => sampleBuffers.get(slotId), midi,
+          soundingSteps * effect.durationScale, writtenStepSeconds,
+          effect.dynamic ?? dynamic, activeSources, trackDestination,
+          effect.gainScale, useReal || options.voice === "guira" || options.voice === "timbau");
+        return;
       }
-    }
-
-    const bassNote = comp.bassNotes[compositionStep]?.trim();
-    if (bassNote) {
-      const midi = noteToMidi(bassNote);
-      const prevMidi = compositionStep > 0 ? noteToMidi(comp.bassNotes[compositionStep - 1]?.trim() ?? "") : null;
-      const tied = compositionStep > 0 && comp.bassTies[compositionStep - 1] && prevMidi === midi;
-      if (midi !== null && !tied) {
-        playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
-          comp.bassTechniques[compositionStep], prevMidi,
-          Math.max(stepSeconds * (comp.bassDurations[compositionStep] ?? 1), stepSeconds * 1.4),
-          Math.min(5, (comp.bassDynamics[compositionStep] ?? 3) + (onBeatStart ? 1 : 0)), comp.bassTechniqueAmounts[compositionStep] ?? 1);
-      }
-    }
+      playWrittenNote(midi, synth, techniques[compositionStep], prevMidi,
+        Math.max(writtenStepSeconds * soundingSteps, writtenStepSeconds * minSteps),
+        dynamic, amounts[compositionStep] ?? 1);
+    };
+    playStaffNote(comp.notes[compositionStep], comp.notes, comp.durations, comp.ties,
+      comp.techniques, comp.dynamics, comp.techniqueAmounts, baseSynth, 1.2);
+    playStaffNote(comp.bassNotes[compositionStep], comp.bassNotes, comp.bassDurations, comp.bassTies,
+      comp.bassTechniques, comp.bassDynamics, comp.bassTechniqueAmounts,
+      { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) }, 1.4);
 
     const writtenChord = comp.chords[compositionStep]?.trim();
     const writtenVoicing = comp.chordVoicings[compositionStep] ?? [];
@@ -1328,7 +1459,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     }
     const strumVelocity = comp.guitarBase[compositionStep] ?? 0;
     const strumAccent = onBeatStart && strumVelocity === 1 ? 2 : strumVelocity;
-    if (strumVelocity > 0 && (activeChordSymbol || activeChordVoicing.length)) {
+    if (strumVelocity > 0 && (activeChordSymbol || activeChordVoicing.length) && !PERCUSSION_VOICES.has(options.voice)) {
       const chordMidis = voicingOrChordMidis(activeChordVoicing, activeChordSymbol, 3);
       if (chordMidis) {
         const gainScale = 1 / Math.sqrt(chordMidis.length);
@@ -1592,6 +1723,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const buffers = new Map<string, AudioBuffer | null>();
   if (useReal || sections.some((section) => sectionTrackEntries(section).some((entry) =>
     entry.voice === "guira"
+    || (PERCUSSION_VOICES.has(entry.voice) && hasWrittenStaff(normalizeComposition(entry.track.composition)))
     || (entry.voice === "timbau" && hasTimbauStaff(normalizeComposition(entry.track.composition)))))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
@@ -1644,6 +1776,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 48;
       const trackComp = normalizeComposition(track.composition);
       const timbauStaffActive = voice === "timbau" && hasTimbauStaff(trackComp);
+      // Pauta escrita assume o som desta instância; grade muda.
+      const staffActive = !timbauStaffActive && hasWrittenStaff(trackComp);
       const advancedTimbau = voice === "timbau"
         && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 48));
       // Passo dentro do compasso (pauta melódica) e passo dentro do
@@ -1659,7 +1793,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         timbauStaffActive ? timbauStaffTicks(trackComp) : 48,
       );
       const when = baseWhen + effect.delayTicks * tickSeconds;
-      if (advancedGuira) {
+      if (advancedGuira && !staffActive) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
         if (excerpt && timelineIndex === 0 && position.step % 3 === 0) {
           const previousStep = (patternStep - 1 + track.beatSteps) % track.beatSteps;
@@ -1752,7 +1886,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             effect,
           );
         }
-      } else if (advancedTimbau) {
+      } else if (advancedTimbau && !staffActive) {
         // Timbau, grade única: tercina expande nos ataques dela e o
         // duplo toca as duas colcheias do tempo inteiro aqui também.
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
@@ -1814,7 +1948,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
               trackDestination, sustainIntervals.map((interval) => interval * effect.durationScale), effect.gainScale);
           }
         }
-      } else {
+      } else if (!staffActive) {
         if (position.step % 3 !== 0) continue;
         for (const slot of slots) {
           const velocity = slot.pattern[patternStep] ?? 0;
@@ -1840,7 +1974,10 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         }
       }
 
-      if ((advancedGuira || advancedTimbau) && position.step % 3 !== 0) continue;
+      // Nota escrita é alinhada a passo: só dispara na fronteira do
+      // passo (sem isto, percussão genérica com pauta dispararia a
+      // mesma nota nos 3 ticks do passo).
+      if (position.step % 3 !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
       const composition = trackComp;
       // Sample melódico real (baixo/guitarra/metais) no modo "real";
@@ -1859,6 +1996,14 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       ) => {
         const effectiveDynamic = effect.dynamic ?? dynamic;
         const effectiveDuration = duration * effect.durationScale;
+        if (PERCUSSION_VOICES.has(voice)) {
+          triggerPercussionStaffNote(ctx, when, voice, slots,
+            (slotId) => buffers.get(`${voice}:${slotId}`), midi,
+            effectiveDuration / stepSeconds, stepSeconds,
+            effectiveDynamic, activeSources, trackDestination,
+            effect.gainScale, useReal || voice === "guira" || voice === "timbau");
+          return;
+        }
         if (useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
           triggerRealNote(ctx, when, realNotes, voice, midi, tech, effectiveDynamic, effectiveDuration, activeSources, {
             slideFromMidi: tech === "slide" && previous !== null ? previous : undefined,
@@ -1892,7 +2037,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           if (activeChords.get(chordKeySeed) && activeVoicings.get(chordKeySeed)?.length) break;
         }
       }
-      if (excerpt && timelineIndex === 0 && !PERCUSSION_VOICES.has(voice)) {
+      if (excerpt && timelineIndex === 0) {
         const playCrossing = (
           notes: string[],
           durations: number[],
@@ -1936,28 +2081,35 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
         );
       }
+      // Nota escrita soa para todos os instrumentos, na altura e
+      // duração escritas (ligaduras somam). Percussão usa a
+      // gravação real transposta; sem gravação, síntese honesta.
       const note = composition.notes[trackStep]?.trim();
-      // Percussão: fora a pauta própria do Timbau (acima, com gravação
-      // real), a pauta C4 antiga é notação e não toca.
-      if (note && !PERCUSSION_VOICES.has(voice)) {
+      if (note) {
         const midi = noteToMidi(note);
         const previous = trackStep > 0 ? noteToMidi(composition.notes[trackStep - 1]?.trim() ?? "") : null;
         const tied = trackStep > 0 && composition.ties[trackStep - 1] && previous === midi;
         if (midi !== null && !tied) {
+          const soundingSteps = writtenSoundingSteps(composition.notes, composition.durations, composition.ties, trackStep);
           playWrittenNote(midi, baseSynth, composition.techniques[trackStep], previous,
-            Math.max(stepSeconds * (composition.durations[trackStep] ?? 1), stepSeconds * 1.2),
+            PERCUSSION_VOICES.has(voice)
+              ? stepSeconds * soundingSteps
+              : Math.max(stepSeconds * soundingSteps, stepSeconds * 1.2),
             Math.min(5, (composition.dynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.techniqueAmounts[trackStep] ?? 1);
         }
       }
       const bassNote = composition.bassNotes[trackStep]?.trim();
-      if (bassNote && !PERCUSSION_VOICES.has(voice)) {
+      if (bassNote) {
         const midi = noteToMidi(bassNote);
         const previous = trackStep > 0 ? noteToMidi(composition.bassNotes[trackStep - 1]?.trim() ?? "") : null;
         const tied = trackStep > 0 && composition.bassTies[trackStep - 1] && previous === midi;
         if (midi !== null && !tied) {
+          const soundingSteps = writtenSoundingSteps(composition.bassNotes, composition.bassDurations, composition.bassTies, trackStep);
           playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
             composition.bassTechniques[trackStep], previous,
-            Math.max(stepSeconds * (composition.bassDurations[trackStep] ?? 1), stepSeconds * 1.4),
+            PERCUSSION_VOICES.has(voice)
+              ? stepSeconds * soundingSteps
+              : Math.max(stepSeconds * soundingSteps, stepSeconds * 1.4),
             Math.min(5, (composition.bassDynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.bassTechniqueAmounts[trackStep] ?? 1);
         }
       }

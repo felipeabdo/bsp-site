@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type UIEvent as ReactUIEvent, type WheelEvent as ReactWheelEvent } from "react";
-import MusicStaveEditor from "@/components/MusicStaveEditor";
+import MusicStaveEditor, { StaffSourceIndicator } from "@/components/MusicStaveEditor";
 import {
   DEFAULT_WRITING_TOOL,
   NotationPalettes,
@@ -2174,7 +2174,7 @@ export default function MusicCompositionStudio({
       if (next.tie !== writingTool.tie) {
         updateComposition(inBass ? "bassTies" : "ties", step, next.tie);
       }
-      if (next.accidental !== writingTool.accidental && !isPercussion) {
+      if (next.accidental !== writingTool.accidental) {
         const match = /^([A-G])([#b]{0,2})(-?\d{1,2})$/i.exec(note);
         if (match) {
           const accidentalText = next.accidental === "sharp" ? "#"
@@ -2367,10 +2367,10 @@ export default function MusicCompositionStudio({
     });
     replaceComposition(normalizeComposition({ ...currentTrack.composition, notes, durations, trebleClef: "percussion" }));
     setEditorTab("pauta");
-    if (currentTrack.beatSteps > 16) {
-      setMessage(`A pauta de percussão genérica guarda o primeiro compasso; os passos 17–${currentTrack.beatSteps} continuam na grade de ${selectedLabel}.`);
-      setIsError(false);
-    }
+    setMessage(currentTrack.beatSteps > 16
+      ? `Grade transposta pra pauta de ${selectedLabel} (linha do meio = som natural; clique acima/abaixo para alturas diferentes). A pauta guarda o primeiro compasso e passa a soar no play, com a grade muda; os passos 17–${currentTrack.beatSteps} continuam na grade.`
+      : `Grade de ${selectedLabel} transposta pra pauta (linha do meio = som natural; clique acima/abaixo para alturas diferentes). Agora quem soa no play é a pauta; apague as notas para a grade voltar.`);
+    setIsError(false);
   }
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
@@ -2852,7 +2852,9 @@ export default function MusicCompositionStudio({
                 {selectedVoice === "timbau" && <div className="mt-3"><TimbauPatternPanel gridId="composition-timbau" selectedEvent={timbauBrush} onSelectEvent={setTimbauBrush} onPlaceEvent={(event, index) => placeTimbauEvent(index, event)} onDragHover={setTimbauDragHover} /></div>}
                 {selectedVoice === "timbau" && <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={importGridToStaff} className="btn btn-sol !px-5 !py-2.5 text-sm font-extrabold" title="Converte o painel colorido em notação na pauta e abre a pauta">Transpor pra pauta</button>
-                  <TimbauSourceIndicator composition={currentTrack.composition} />
+                  {selectedVoice === "timbau"
+                    ? <TimbauSourceIndicator composition={currentTrack.composition} />
+                    : <StaffSourceIndicator composition={currentTrack.composition} />}
                 </div>}
                 <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Tamanho do editor de batidas">
                   <span className="text-xs font-extrabold text-tinta/60">Tamanho do trecho</span>
@@ -3079,7 +3081,9 @@ export default function MusicCompositionStudio({
                     <span className="font-display text-lg leading-none text-lago">{entry.label}</span>
                     <span className="ml-2 text-[11px] font-bold text-tinta/55">{isSelected ? "editando agora" : "toque para editar"} · editor de batidas {track.beatSteps} passos</span>
                   </button>
-                  {entry.voice === "timbau" && <TimbauSourceIndicator composition={track.composition} />}
+                  {entry.voice === "timbau"
+                    ? <TimbauSourceIndicator composition={track.composition} />
+                    : <StaffSourceIndicator composition={track.composition} />}
                 </div>
                 {isSelected ? <MusicStaveEditor
                     instrument={selectedVoice}

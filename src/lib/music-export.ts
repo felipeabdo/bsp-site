@@ -16,6 +16,7 @@ import {
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
   hasTimbauStaff,
+  hasWrittenStaff,
   timbauStaffSoundingDurationTicks,
   normalizeComposition,
   normalizeTimbauCells,
@@ -356,7 +357,9 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
     // Percussão exporta o trecho inteiro (16/32/64) ou a pauta
     // inteira do Timbau; melódicos seguem com o compasso de 16.
     const totalSteps = isPercussion
-      ? Math.max(track.beatSteps, item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) / 3 : 0)
+      ? item.id === "timbau" && hasTimbauStaff(comp)
+        ? Math.max(track.beatSteps, timbauStaffTicks(comp) / 3)
+        : hasWrittenStaff(comp) ? 16 : track.beatSteps
       : 16;
     const measureCount = Math.max(1, Math.ceil(totalSteps / stepsPerBar));
     const [tsTop, tsBottom] = (comp.timeSignature ?? "4/4").split("/");
@@ -437,6 +440,39 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
           cursor = Math.max(cursor, end);
         }
         if (cursor < barEndTick) out += timbauStaffRestXml(barEndTick - cursor);
+      } else if (isPercussion && hasWrittenStaff(comp)) {
+        // Pauta escrita de percussão: exporta o que soa (a grade não
+        // dobra), na altura escrita de cada nota.
+        let cursor = barStart;
+        const emitRestGap = (to: number) => {
+          for (const chunk of splitDuration(to - cursor)) out += restXml(chunk, unitsPerStep, 1);
+          cursor = Math.max(cursor, to);
+        };
+        for (let step = barStart; step < barEnd; step++) {
+          const note = comp.notes[step]?.trim() || comp.bassNotes[step]?.trim();
+          if (!note) continue;
+          const inBass = !comp.notes[step]?.trim();
+          const durations = inBass ? comp.bassDurations : comp.durations;
+          const ties = inBass ? comp.bassTies : comp.ties;
+          const notes = inBass ? comp.bassNotes : comp.notes;
+          if (step < cursor) continue;
+          emitRestGap(step);
+          const written = Math.max(1, durations[step] ?? 1);
+          const segment = Math.min(written, barEnd - step);
+          const match = /^([A-G])([#b]{0,2})(-?\d+)$/.exec(note);
+          const displayStep = match ? match[1] : "B";
+          const displayOctave = match ? match[3] : "4";
+          const tieStop = step > 0 && ties[step - 1] && notes[step - 1]?.trim() === note;
+          const tieStart = Boolean(ties[step] && notes[step + 1]?.trim() === note) || segment < written;
+          const tie = `${tieStop ? `<tie type="stop"/>` : ""}${tieStart ? `<tie type="start"/>` : ""}`;
+          const tied = tie ? `<notations>${tieStop ? `<tied type="stop"/>` : ""}${tieStart ? `<tied type="start"/>` : ""}${articulationsXml(notationArticulationsAtTick(comp.notationMarks, step * 3))}</notations>` : "";
+          for (const chunk of splitDuration(segment)) {
+            const meta = DURATION_TYPES[chunk] ?? { type: "16th", dots: 0 };
+            out += `<note><unpitched><display-step>${displayStep}</display-step><display-octave>${displayOctave}</display-octave></unpitched><duration>${chunk * unitsPerStep}</duration>${tie}<voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}<notehead>x</notehead><staff>1</staff>${tied}</note>`;
+          }
+          cursor = step + segment;
+        }
+        emitRestGap(barEnd);
       } else if (isPercussion) {
         // Grade de percussão: um toque por passo, na linha do meio.
         const slot = item.id === "timbau"
@@ -754,6 +790,26 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
           const velocity = note.sound === "slap" || (note.dynamic ?? 3) >= 4 ? 127 : 100;
           noteOn(note.tick * (ticksPerStep / 3), timbauStaffSoundingDurationTicks(comp.timbauStaff, note) * (ticksPerStep / 3), velocity);
         }
+      } else if (hasWrittenStaff(comp)) {
+        // Pauta escrita: note-ons nos passos/durações escritos, na
+        // nota GM do instrumento (a altura escrita transpõe o som
+        // no site; no MIDI de bateria a nota é o instrumento).
+        const emitWritten = (notes: string[], durations: number[], ties: boolean[], dynamics: number[]) => {
+          notes.forEach((note, step) => {
+            if (!note?.trim()) return;
+            const previous = step > 0 ? notes[step - 1]?.trim() : "";
+            if (step > 0 && ties[step - 1] && previous === note.trim()) return;
+            let sounding = Math.max(1, durations[step] ?? 1);
+            let cursor = step;
+            while (ties[cursor] && cursor + 1 < 16 && notes[cursor + 1]?.trim() === note.trim()) {
+              cursor += 1;
+              sounding += Math.max(1, durations[cursor] ?? 1);
+            }
+            noteOn(step * ticksPerStep, sounding * ticksPerStep, (dynamics[step] ?? 3) >= 4 ? 127 : 100);
+          });
+        };
+        emitWritten(comp.notes, comp.durations, comp.ties, comp.dynamics);
+        emitWritten(comp.bassNotes, comp.bassDurations, comp.bassTies, comp.bassDynamics);
       } else if (item.id === "timbau") {
         // Grade única: só o mestre (sound-1) tem eventos; as fontes
         // (sound-2/3) têm padrão zerado.
@@ -849,7 +905,8 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
       });
     }
     const cycleTicks = isPercussion
-      ? (item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) : track.beatSteps * 3)
+      ? (item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp)
+        : hasWrittenStaff(comp) ? 48 : track.beatSteps * 3)
       : 48;
     tracks.push(midiTrack(expandMidiRepeats(events, comp, cycleTicks, ticksPerStep / 3), item.name));
   }

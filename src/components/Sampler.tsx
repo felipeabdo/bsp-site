@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, beatStepsForLength, canonicalTrackId, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauNextAttackIntervalTicks, hasTimbauStaff, timbauStaffAttackTicks, timbauStaffBars, timbauStaffSoundingDurationTicks, trackInstanceNumber, voiceFromTrackId, TIMBAU_SOUNDS, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type BeatSteps, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, PERCUSSION_VOICES, beatStepsForLength, canonicalTrackId, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauEventSpanSteps, timbauNextAttackIntervalTicks, hasTimbauStaff, hasWrittenStaff, timbauStaffAttackTicks, timbauStaffBars, timbauStaffSoundingDurationTicks, trackInstanceNumber, voiceFromTrackId, TIMBAU_SOUNDS, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type BeatSteps, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { sustainedTimbauBuffer } from "@/lib/timbau-sustain";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import { TimbauSourceIndicator } from "@/components/TimbauStaffEditor";
@@ -119,7 +119,10 @@ function playMelodicSample(
   const root = sample.rootMidi;
   const semitones = midi - root;
   const source = ctx.createBufferSource();
-  source.buffer = sample.buffer;
+  // Duração do valor escrito no BPM atual, derivada da gravação:
+  // cauda estendida com grãos da própria gravação quando ela é
+  // mais curta que o valor (sem buraco seco).
+  source.buffer = sustainedTimbauBuffer(ctx, sample.buffer, 0, duration, Math.pow(2, semitones / 12));
   if (options?.slideFromMidi !== undefined) {
     const fromSemitones = options.slideFromMidi - root;
     source.playbackRate.setValueAtTime(Math.pow(2, fromSemitones / 12), at);
@@ -585,7 +588,9 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
           const localStep = globalStep % entry.cycleSteps;
           const patternStep = localStep % entry.beatSteps;
           const compositionStep = localStep % 16;
-          if (voice === "guira") {
+          // Pauta escrita assume o som no Sampler também: grade muda.
+          const staffActive = voice !== "timbau" && hasWrittenStaff(config.composition);
+          if (voice === "guira" && !staffActive) {
             // 3 toques, duração fixa: seco = 1 passo, arrasto = 2
             // passos, tercina = 3 secos em 2 passos (sem som na
             // continuação), no trecho de 16/32/64 desta instância.
@@ -644,7 +649,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 durationSeconds,
               );
             }
-          } else if (voice === "timbau") {
+          } else if (voice === "timbau" && !staffActive) {
             // Grade única: 27 tipos no slot mestre (open/slap/grave ×
             // simples, duplo de um tempo inteiro e 7 figuras de
             // tercina). Os slots sound-2/sound-3 são só fontes dos
@@ -674,7 +679,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, patternStep, Math.max(slot.synth.decay, Math.min(intervalSeconds, 3)));
               }
             }
-          } else for (const sound of config.soundSlots) {
+          } else if (!staffActive) for (const sound of config.soundSlots) {
             const velocity = sound.pattern[patternStep] ?? 0;
             if (!velocity) continue;
             const sample = sound.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${sound.id}`) : null;
@@ -695,15 +700,68 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             }
             else playSynthSlot(current, output, noiseSource, voice, sound, at, velocity, patternStep);
           }
-          const duration = Math.max(0.09, 60 / bpmRef.current / 4 * 0.9);
+          const stepSeconds = 60 / bpmRef.current / 4;
           const melodicSamples = melodicSamplesFor(voice, sampleBuffersRef.current);
           const prevStep = (compositionStep + 15) % 16;
-          const trebleNote = voice === "timbau" ? "" : config.composition.notes[compositionStep];
-          const bassNote = voice === "timbau" ? "" : config.composition.bassNotes[compositionStep];
-          if (trebleNote) playMelodyNote(current, output, voice, trebleNote, config.composition.techniques[compositionStep], at, duration, 1, melodicSamples, config.composition.notes[prevStep]);
-          if (bassNote) playMelodyNote(current, output, voice, bassNote, config.composition.bassTechniques[compositionStep], at, duration, 1, melodicSamples, config.composition.bassNotes[prevStep]);
-          const chord = voice === "timbau" ? "" : config.composition.chords[compositionStep];
-          const voicing = voice === "timbau" ? [] : config.composition.chordVoicings[compositionStep] ?? [];
+          const trebleNote = voice === "timbau" && hasTimbauStaff(config.composition) ? "" : config.composition.notes[compositionStep];
+          const bassNote = voice === "timbau" && hasTimbauStaff(config.composition) ? "" : config.composition.bassNotes[compositionStep];
+          // Nota escrita soa na altura e duração escritas (BPM atual):
+          // percussão com a gravação real transposta a partir do som
+          // natural (linha do meio = C4), sustentada pela cauda da
+          // própria gravação; sem gravação, síntese honesta.
+          const playWritten = (note: string, durations: number[], ties: boolean[], notes: string[], technique: string, prevNote: string) => {
+            const midi = noteToMidi(note);
+            if (midi === null) return;
+            const prevMidi = prevNote ? noteToMidi(prevNote) : null;
+            if (compositionStep > 0 && ties[compositionStep - 1] && prevMidi === midi) return;
+            let soundingSteps = Math.max(1, durations[compositionStep] ?? 1);
+            let cursor = compositionStep;
+            while (ties[cursor] && cursor + 1 < 16 && notes[cursor + 1]?.trim() === note.trim()) {
+              cursor += 1;
+              soundingSteps += Math.max(1, durations[cursor] ?? 1);
+            }
+            const duration = Math.max(0.09, soundingSteps * stepSeconds);
+            if (PERCUSSION_VOICES.has(voice)) {
+              if (voice === "guira") {
+                const slotId = soundingSteps >= 2 ? "sound-2" : "sound-1";
+                const slot = config.soundSlots.find((item) => item.id === slotId) ?? config.soundSlots[0];
+                const sample = slot ? sampleBuffersRef.current.get(`${voice}:${slot.id}`) : null;
+                if (slot && sample) playSample(current, output, sample, at, 1, slot, duration, bundledSampleOnsetSeconds(voice, slot.id));
+                return;
+              }
+              if (voice === "timbau") {
+                const sound = midi >= 65 ? "slap" : midi <= 55 ? "grave" : "open";
+                const slotId = TIMBAU_SOUNDS.find((item) => item.id === sound)?.slotId ?? "sound-1";
+                const slot = config.soundSlots.find((item) => item.id === slotId) ?? config.soundSlots[0];
+                const sample = slot ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
+                if (slot && sample) playSample(current, output, sample, at, 1, slot, duration, bundledSampleOnsetSeconds(voice, slotId), duration);
+                return;
+              }
+              const byPitch = [...config.soundSlots].sort((a, b) =>
+                Math.abs(frequencyToMidi(a.synth.pitch) - midi) - Math.abs(frequencyToMidi(b.synth.pitch) - midi));
+              for (const slot of byPitch) {
+                if (slot.source !== "sample") continue;
+                const sample = sampleBuffersRef.current.get(`${voice}:${slot.id}`);
+                if (!sample) continue;
+                const transpose = Math.min(12, Math.max(-12, midi - 60)) + slot.samplePlayback.pitchSemitones;
+                playSample(current, output, sample, at, 1,
+                  { ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: transpose } },
+                  undefined, bundledSampleOnsetSeconds(voice, slot.id), duration);
+                return;
+              }
+              const slot = byPitch[0] ?? config.soundSlots[0];
+              if (slot) playSynthSlot(current, output, noiseSource, voice,
+                { ...slot, synth: { ...slot.synth, pitch: midiToFrequency(midi) } },
+                at, 1, compositionStep, duration);
+              return;
+            }
+            playMelodyNote(current, output, voice, note, technique, at,
+              Math.max(duration, stepSeconds * 1.2), 1, melodicSamples, prevNote);
+          };
+          if (trebleNote) playWritten(trebleNote, config.composition.durations, config.composition.ties, config.composition.notes, config.composition.techniques[compositionStep], config.composition.notes[prevStep]);
+          if (bassNote) playWritten(bassNote, config.composition.bassDurations, config.composition.bassTies, config.composition.bassNotes, config.composition.bassTechniques[compositionStep], config.composition.bassNotes[prevStep]);
+          const chord = PERCUSSION_VOICES.has(voice) ? "" : config.composition.chords[compositionStep];
+          const voicing = PERCUSSION_VOICES.has(voice) ? [] : config.composition.chordVoicings[compositionStep] ?? [];
           if (voice === "baixo" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
           // Metais: acorde/abertura escrita vira stab no passo (como o baixo toca a fundamental).
           if (voice === "metais" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);

@@ -9,6 +9,7 @@ import {
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
   hasTimbauStaff,
+  PERCUSSION_VOICES,
   normalizeComposition,
   normalizeSoundSlots,
   timbauCellEvent,
@@ -231,7 +232,7 @@ export default function PrivateAssignments() {
                 ? <div className="mt-2"><TimbauStaffEditor composition={composition} readOnly currentStep={playing === assignment.id ? step : -1} /></div>
                 : <p className="mt-2 text-xs text-tinta/60">A pauta está vazia neste estudo; quem soa é a grade colorida acima.</p>}
             </div>}
-            {assignment.instrument !== "timbau" && composition.notes.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
+            {assignment.instrument !== "timbau" && composition.notes.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>{PERCUSSION_VOICES.has(assignment.instrument) ? "Pauta escrita (soa no play; grade muda)" : "Melodia · clave de sol"}:</strong> {composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
             {composition.bassNotes.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
             {composition.chords.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}
           </article>;

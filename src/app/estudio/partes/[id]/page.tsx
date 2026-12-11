@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicCompositions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, hasTimbauStaff, normalizeSongArrangement, sectionTrackEntries, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, timbauStaffBars, type SoundSlot } from "@/lib/music";
+import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, hasTimbauStaff, hasWrittenStaff, normalizeSongArrangement, sectionTrackEntries, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, timbauStaffBars, type SoundSlot } from "@/lib/music";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import TimbauStaffEditor from "@/components/TimbauStaffEditor";
 import { isMusicAdmin } from "@/lib/music-admin";
@@ -139,6 +139,17 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                           <>
                             {hasTimbauStaff(comp) && <TimbauStaffEditor composition={comp} readOnly />}
                             {(() => { const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0]; return master ? <PatternRow label={hasTimbauStaff(comp) ? "Grade (muda)" : entry.label} pattern={master.pattern} timbauSlot={master} /> : null; })()}
+                          </>
+                        ) : hasWrittenStaff(comp) ? (
+                          <>
+                            <p className="text-xs font-bold text-lago">Pauta escrita (soa no play; a grade fica muda)</p>
+                            <p className="mt-1 text-xs text-tinta/70">
+                              {comp.notes.map((note, index) => note ? `passo ${index + 1}: ${note} (${DURATION_LABELS[comp.durations[index] ?? 1] ?? `${comp.durations[index] ?? 1} passos`})` : null).filter(Boolean).join(" · ")
+                                || comp.bassNotes.map((note, index) => note ? `passo ${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}
+                            </p>
+                            {track.soundSlots.map((slot) => (
+                              <PatternRow key={slot.id} label={`${slot.name} (grade muda)`} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
+                            ))}
                           </>
                         ) : track.soundSlots.map((slot) => (
                           <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />

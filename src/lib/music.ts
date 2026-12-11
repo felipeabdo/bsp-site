@@ -894,6 +894,21 @@ export function hasTimbauStaff(composition: Pick<InstrumentComposition, "timbauS
   return Boolean(composition?.timbauStaff?.length);
 }
 
+/** A pauta genérica/melódica tem algo escrito (nota em qualquer
+ *  pauta ou pausa explícita)? Com algo escrito, quem soa no play é
+ *  a pauta — a grade do instrumento fica muda para não dobrar, como
+ *  já valia para a pauta própria do Timbau. Pauta vazia: soa a grade. */
+export function hasWrittenStaff(
+  composition: Pick<InstrumentComposition, "notes" | "bassNotes" | "notationMarks"> | null | undefined,
+): boolean {
+  if (!composition) return false;
+  return Boolean(
+    composition.notes?.some((note) => note?.trim())
+    || composition.bassNotes?.some((note) => note?.trim())
+    || (composition.notationMarks ?? []).some((mark) => mark.kind === "rest"),
+  );
+}
+
 /** Compassos escritos na pauta do Timbau (1–16), contando notas que
  *  passam do valor guardado para nada sumir na normalização. */
 export function timbauStaffBars(composition: Pick<InstrumentComposition, "timbauStaff" | "timbauStaffBars"> | null | undefined): number {

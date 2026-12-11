@@ -16,11 +16,15 @@
  * original toca inteiro, sem corte — a sobra cheia continua
  * sobreposta ao toque seguinte, como aprovado. Em pausa longa o
  * decaimento é mais lento, mas continua desvanecendo (nunca um tom
- * plano segurado); o teto de 3 s evita esticar a cauda por uma
- * pausa muito longa.
+ * plano segurado). O mesmo mecanismo sustenta qualquer nota escrita
+ * na pauta (percussão e melódicos com sample): a duração soada é o
+ * valor escrito no BPM atual — BPM menor estica, BPM maior encurta
+ * — derivada da gravação original, sem buraco seco quando o valor
+ * pede mais tempo do que a gravação tem. O teto de 6 s cobre uma
+ * semibreve a 40 BPM sem esticar a cauda além do razoável.
  */
 
-const MAX_SUSTAIN_SECONDS = 3;
+const MAX_SUSTAIN_SECONDS = 6;
 const sustainCache = new WeakMap<AudioBuffer, Map<string, AudioBuffer>>();
 
 /** Quanto tempo o toque deve soar: até o próximo, com teto. */
@@ -200,7 +204,7 @@ export function sustainedTimbauBuffer(
     }
   }
 
-  if (byKey.size >= 32) {
+  if (byKey.size >= 16) {
     const oldest = byKey.keys().next().value;
     if (oldest !== undefined) byKey.delete(oldest);
   }
