@@ -31,8 +31,10 @@ function EighthRest({ x }: { x: number }) {
 /**
  * Desenho de referência da figura do Timbau: o mesmo SVG aparece no
  * painel de escolha e dentro da célula da grade, para a associação
- * visual com a notação. Tercinas mostram as 3 posições (nota ou
- * pausa de colcheia), a barra ligando as hastes e o "3".
+ * visual com a notação. O duplo são duas colcheias espaçadas ligadas
+ * por uma barra só, preenchendo um tempo inteiro; tercinas mostram
+ * as 3 posições (nota ou pausa de colcheia), a barra ligando as
+ * hastes e o "3".
  */
 export function TimbauPatternIcon({ event, className = "" }: { event: number; className?: string }) {
   if (event <= 0) {
@@ -53,12 +55,13 @@ export function TimbauPatternIcon({ event, className = "" }: { event: number; cl
     );
   }
   if (pattern.kind === "double") {
+    // Duas colcheias espaçadas, uma barra só: os dois toques
+    // preenchem um tempo inteiro (4 passos).
     return (
       <svg viewBox="0 0 64 44" aria-hidden="true" className={className} focusable="false">
-        <NoteHead x={22} />
-        <NoteHead x={42} />
-        <rect x="26.7" y="10.5" width="20" height="4.2" rx="2.1" fill="currentColor" />
-        <rect x="26.7" y="17" width="20" height="4.2" rx="2.1" fill="currentColor" />
+        <NoteHead x={18} />
+        <NoteHead x={46} />
+        <rect x="22.7" y="10.5" width="28" height="4.6" rx="2.3" fill="currentColor" />
       </svg>
     );
   }

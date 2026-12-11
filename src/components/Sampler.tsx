@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauCellEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauNextAttackIntervalTicks, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { sustainedTimbauBuffer } from "@/lib/timbau-sustain";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
@@ -115,8 +116,9 @@ function playMelodicSample(
   source.stop(at + duration);
 }
 
-function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, slot: SoundSlot, at: number, velocity: number, step: number) {
-  const { pitch, decay, filterHz, noise: noisePercent } = slot.synth;
+function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, slot: SoundSlot, at: number, velocity: number, step: number, decayOverride?: number) {
+  const { pitch, filterHz, noise: noisePercent } = slot.synth;
+  const decay = decayOverride && decayOverride > 0 ? decayOverride : slot.synth.decay;
   const power = velocity === 2 ? 1 : 0.62;
   const hit = (frequency: number, level: number, seconds: number, type: OscillatorType = "sine", end?: number, cutoff = filterHz) => {
     const oscillator = ctx.createOscillator();
@@ -176,10 +178,16 @@ function playSynthSlot(ctx: Ctx, out: AudioNode, nb: AudioBuffer, voice: Voice, 
     noiseHit(0.025, 0.025, "bandpass", 1800);
   }
 }
-function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, velocity: number, slot: SoundSlot, maxDurationSeconds?: number, sampleOffsetSeconds = 0) {
+function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, velocity: number, slot: SoundSlot, maxDurationSeconds?: number, sampleOffsetSeconds = 0, sustainIntervalSeconds = 0) {
   const source = ctx.createBufferSource();
-  source.buffer = buffer;
-  source.playbackRate.setValueAtTime(Math.pow(2, slot.samplePlayback.pitchSemitones / 12), at);
+  const playbackRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+  // Timbau: o toque soa até o próximo entrar — cauda estendida com
+  // grãos da própria gravação quando ela acaba antes (sem corte da
+  // sobra cheia quando ela já soa além do próximo toque).
+  source.buffer = sustainIntervalSeconds > 0
+    ? sustainedTimbauBuffer(ctx, buffer, sampleOffsetSeconds, sustainIntervalSeconds, playbackRate)
+    : buffer;
+  source.playbackRate.setValueAtTime(playbackRate, at);
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(velocity === 2 ? 1 : 0.68, at);
   if (maxDurationSeconds && maxDurationSeconds > 0) {
@@ -191,7 +199,9 @@ function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, v
   // Pula o silêncio inicial do wav da Guira (seco: ~57 ms) para
   // o ataque cair no passo, sem o arrasto seguinte parecer adiantado.
   source.start(at, Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001)));
-  const stopAfter = maxDurationSeconds && maxDurationSeconds > 0 ? maxDurationSeconds : slot.samplePlayback.durationSeconds;
+  const stopAfter = sustainIntervalSeconds > 0
+    ? 0
+    : maxDurationSeconds && maxDurationSeconds > 0 ? maxDurationSeconds : slot.samplePlayback.durationSeconds;
   if (stopAfter > 0) source.stop(at + stopAfter);
 }
 
@@ -501,10 +511,11 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             }
           } else if (voice === "timbau") {
             // Grade única: 27 tipos no slot mestre (open/slap/grave ×
-            // simples, duplo e 7 figuras de tercina). Os slots
-            // sound-2/sound-3 são só fontes dos samples e não tocam
-            // por conta própria. Todos os ataques soam inteiros
-            // (buffer inteiro, sem corte), nos ticks da figura.
+            // simples, duplo de um tempo inteiro e 7 figuras de
+            // tercina). Os slots sound-2/sound-3 são só fontes dos
+            // samples e não tocam por conta própria. Cada ataque soa
+            // até o próximo entrar (cauda sustentada, sem buraco seco
+            // e sem cortar a sobra cheia), nos ticks da figura.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
             const event = master ? timbauCellEvent(master, currentStep) : 0;
             if (master && event > 0) {
@@ -513,10 +524,19 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const stepSeconds = 60 / bpmRef.current / 4;
               const tickSeconds = stepSeconds / 3;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
+              const attackTickList = timbauAttackTicks(
+                Array.from({ length: 16 }, (_, index) => timbauCellEvent(master, index)),
+              );
               for (const tick of timbauEventAttackTicks(event)) {
                 const hitAt = at + tick * tickSeconds;
-                if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
-                else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
+                const intervalTicks = timbauNextAttackIntervalTicks(
+                  attackTickList,
+                  currentStep * 3 + tick,
+                  48,
+                ) ?? 48;
+                const intervalSeconds = intervalTicks * tickSeconds;
+                if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId), intervalSeconds);
+                else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep, Math.max(slot.synth.decay, Math.min(intervalSeconds, 3)));
               }
             }
           } else for (const sound of config.soundSlots) {
@@ -687,7 +707,8 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                     const event = inst.id === "timbau" ? timbauCellEvent(slot, index) : value;
                     const isTriplet = inst.id === "timbau" && isTimbauTripletEvent(event);
                     const isDouble = inst.id === "timbau" && isTimbauDoubleEvent(event);
-                    const isContinuation = inst.id === "timbau" && index > 0 && isTimbauTripletEvent(timbauCellEvent(slot, index - 1));
+                    const continuationEvent = inst.id === "timbau" ? timbauContinuationEvent(slot, index) : 0;
+                    const isContinuation = continuationEvent > 0;
                     const soundIndex = timbauEventSoundIndex(event);
                     const color = inst.id === "timbau"
                       ? isContinuation ? "bg-sol/60 text-creme"
@@ -696,7 +717,7 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                       : soundIndex === 2 ? "bg-[#123F57] text-creme"
                       : dark ? "bg-creme/80 text-tinta" : "bg-lago text-creme"
                       : value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10";
-                    return <span key={index} title={inst.id === "timbau" ? (isContinuation ? "Continuação da tercina — sem som próprio" : event > 0 ? timbauEventLabel(event) : "Silêncio") : undefined} className={`${inst.id === "timbau" ? "flex h-8 items-center justify-center" : "h-2.5"} rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${isTriplet ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`}>{inst.id === "timbau" && event > 0 ? <TimbauPatternIcon event={event} className="timbau-public-icon" /> : null}</span>;
+                    return <span key={index} title={inst.id === "timbau" ? (isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "Continuação do duplo — sem som próprio" : "Continuação da tercina — sem som próprio") : event > 0 ? timbauEventLabel(event) : "Silêncio") : undefined} className={`${inst.id === "timbau" ? "flex h-8 items-center justify-center" : "h-2.5"} rounded-sm transition ${on && step === index ? "ring-2 ring-tinta" : ""} ${isTriplet ? "ring-1 ring-sol" : isDouble ? "ring-1 ring-tinta" : ""} ${color}`}>{inst.id === "timbau" && event > 0 ? <TimbauPatternIcon event={event} className="timbau-public-icon" /> : null}</span>;
                   })}</div>
                 </div>
               ))}

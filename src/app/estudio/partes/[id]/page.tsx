@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicCompositions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauTripletEvent, normalizeSongArrangement, timbauCellEvent, timbauEventLabel, timbauEventSoundIndex, type SoundSlot, type Voice } from "@/lib/music";
+import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, normalizeSongArrangement, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, type SoundSlot, type Voice } from "@/lib/music";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { PrintButton } from "@/components/SettingsClient";
@@ -38,7 +38,8 @@ function PatternRow({ label, pattern, scrapeSteps, timbauSlot }: { label: string
             // figura no título (simples, duplo, tercina cheia, com
             // pausa ou só uma nota).
             const event = timbauCellEvent(timbauSlot, index);
-            const isContinuation = index > 0 && isTimbauTripletEvent(timbauCellEvent(timbauSlot, index - 1));
+            const continuationEvent = timbauContinuationEvent(timbauSlot, index);
+            const isContinuation = continuationEvent > 0;
             const soundIndex = timbauEventSoundIndex(event);
             const color = isContinuation
               ? "bg-sol/60 text-creme"
@@ -47,7 +48,7 @@ function PatternRow({ label, pattern, scrapeSteps, timbauSlot }: { label: string
               : soundIndex === 2 ? "bg-[#123F57] text-creme"
               : "bg-lago text-creme";
             return (
-              <span key={index} title={`Passo ${index + 1}: ${isContinuation ? "continuação da tercina" : event > 0 ? timbauEventLabel(event) : "silêncio"}`} className={`flex h-7 items-center justify-center rounded text-xs font-black ${color} ${isTimbauTripletEvent(event) ? "ring-1 ring-sol" : ""}`}>
+              <span key={index} title={`Passo ${index + 1}: ${isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "continuação do duplo" : "continuação da tercina") : event > 0 ? timbauEventLabel(event) : "silêncio"}`} className={`flex h-7 items-center justify-center rounded text-xs font-black ${color} ${isTimbauTripletEvent(event) ? "ring-1 ring-sol" : ""}`}>
                 {event > 0 ? <TimbauPatternIcon event={event} className="h-5 w-7" /> : "·"}
               </span>
             );
@@ -123,7 +124,7 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                           : track.soundSlots.map((slot) => (
                             <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
                           ))}
-                        <p className="mt-2 text-[11px] text-tinta/55">{voice === "timbau" ? "Desenho da figura em cada passo: azul = open, laranja = slap, azul-petróleo escuro = grave; tercina com anel laranja ocupa 2 passos. Cada coluna é um passo (semicolcheia)." : "● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia)."}</p>
+                        <p className="mt-2 text-[11px] text-tinta/55">{voice === "timbau" ? "Desenho da figura em cada passo: azul = open, laranja = slap, azul-petróleo escuro = grave; tercina com anel laranja ocupa 2 passos e o duplo ocupa um tempo inteiro (4 passos). Cada coluna é um passo (semicolcheia)." : "● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia)."}</p>
                       </div>
                     ) : (
                       <table className="mt-2 w-full border-collapse text-xs">

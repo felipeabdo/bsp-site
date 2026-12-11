@@ -15,9 +15,11 @@ import {
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
   normalizeComposition,
+  normalizeTimbauCells,
   timbauCellEvent,
   timbauEventAttackTicks,
   timbauEventPattern,
+  timbauEventSpanSteps,
   timbauEventVelocity,
   stepsPerBarFor,
   type InstrumentComposition,
@@ -188,7 +190,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
     const mode = (comp.keySignature ?? "C").endsWith("m") ? `<mode>minor</mode>` : "";
     const staves = isPercussion ? 1 : 2;
     let out = `<part id="P${index + 1}">`;
-    let skipSteps = 0; // continuação de tercina que cruzou o compasso
+    let skipSteps = 0; // continuações de figura que cruzou o compasso
     for (let measure = 0; measure < measureCount; measure++) {
       const barStart = measure * stepsPerBar;
       const barEnd = Math.min(16, barStart + stepsPerBar);
@@ -203,9 +205,15 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
         const slot = item.id === "timbau"
           ? track.soundSlots.find((candidate) => candidate.id === "sound-1") ?? track.soundSlots[0]
           : track.soundSlots[0];
+        // Padrão antigo normalizado na exportação: duplo ocupa 4
+        // passos e limpa as continuações, mesmo se o dado salvo
+        // ainda traz células dentro da figura.
+        const timbauCells = item.id === "timbau" && slot
+          ? normalizeTimbauCells(Array.from({ length: 16 }, (_, cell) => timbauCellEvent(slot, cell)))
+          : null;
         for (let step = barStart; step < barEnd; step++) {
           if (skipSteps > 0) { skipSteps--; continue; }
-          const hit = item.id === "timbau" && slot ? timbauCellEvent(slot, step) : slot?.pattern[step] ?? 0;
+          const hit = timbauCells ? timbauCells[step] ?? 0 : slot?.pattern[step] ?? 0;
           if (hit > 0 && item.id === "timbau" && isTimbauTripletEvent(hit)) {
             // Figura de tercina do Timbau: 3 posições de semicolcheia
             // em tercina (2 unidades cada), nota nas posições que
@@ -222,12 +230,21 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
                 ? `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>2</duration><voice>1</voice><type>16th</type>${modification}<notehead>x</notehead>${tuplet}<staff>1</staff></note>`
                 : `<note><rest/><duration>2</duration><voice>1</voice><type>16th</type>${modification}${tuplet}<staff>1</staff></note>`;
             });
-            if (step + 1 < barEnd) step++;
-            else skipSteps = 1;
+            const continuations = timbauEventSpanSteps(hit) - 1;
+            const advance = Math.min(continuations, barEnd - step - 1);
+            step += advance;
+            skipSteps = continuations - advance;
+          } else if (hit > 0 && item.id === "timbau" && isTimbauDoubleEvent(hit)) {
+            // Duplo: duas colcheias espaçadas preenchendo um tempo
+            // inteiro (4 passos). Se cruzar o compasso, as
+            // continuações são puladas no compasso seguinte.
+            const eighth = `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${unitsPerStep * 2}</duration><voice>1</voice><type>eighth</type><notehead>x</notehead><staff>1</staff></note>`;
+            out += eighth + eighth;
+            const continuations = timbauEventSpanSteps(hit) - 1;
+            const advance = Math.min(continuations, barEnd - step - 1);
+            step += advance;
+            skipSteps = continuations - advance;
           } else if (hit > 0) {
-            // Simples e duplo do Timbau viram 1 nota de 1 passo — o
-            // duplo (2 ataques num só passo) não tem subdivisão de
-            // 32º na pauta; a grade é a referência dos 2 ataques.
             out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${unitsPerStep}</duration><voice>1</voice><type>16th</type><notehead>x</notehead><staff>1</staff></note>`;
           } else {
             out += restXml(1, unitsPerStep, 1);
@@ -339,17 +356,22 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
         // Grade única: só o mestre (sound-1) tem eventos; as fontes
         // (sound-2/3) têm padrão zerado.
         const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
+        const cells = master
+          ? normalizeTimbauCells(Array.from({ length: 16 }, (_, cell) => timbauCellEvent(master, cell)))
+          : Array(16).fill(0);
         for (let step = 0; step < 16; step++) {
-          const event = master ? timbauCellEvent(master, step) : 0;
+          const event = cells[step] ?? 0;
           if (event <= 0) continue;
           const tick = step * ticksPerStep;
           const velocity = timbauEventVelocity(event);
           // Note-ons nos ticks dos ataques da figura (simples [0],
-          // duplo [0, 1,5], tercinas nas posições 0/2/4 que soam),
-          // velocidade pelo som (slap 127, open/grave 100).
+          // duplo [0, 6] = duas colcheias num tempo inteiro,
+          // tercinas nas posições 0/2/4 que soam), velocidade pelo
+          // som (slap 127, open/grave 100). A duração de cada nota
+          // do duplo é uma colcheia: a segunda termina no fim do tempo.
           const length = isTimbauTripletEvent(event)
             ? Math.round(ticksPerStep * 2 / 3)
-            : isTimbauDoubleEvent(event) ? Math.round(ticksPerStep / 2) : ticksPerStep;
+            : isTimbauDoubleEvent(event) ? ticksPerStep * 2 : ticksPerStep;
           for (const attackTick of timbauEventAttackTicks(event)) {
             noteOn(tick + Math.round(attackTick * ticksPerStep / 3), length, velocity);
           }

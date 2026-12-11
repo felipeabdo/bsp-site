@@ -400,7 +400,7 @@ export type SoundSlot = {
   guiraDurations?: number[]; // fixo: seco 0,25, arrasto e tercina 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
   guiraSubdivision?: GuiraSubdivision;
   timbauEvents?: number[]; // 48 ticks por compasso; códigos 0–27 do Timbau (ver TIMBAU_PATTERNS abaixo; só index*3 é usado)
-  timbauDurations?: number[]; // fixo: simples e duplo 0,25, tercina 0,5 tempo de compasso (= 1 e 2 dos 16 passos)
+  timbauDurations?: number[]; // fixo: simples 0,25, tercina 0,5 e duplo 1 tempo de compasso (= 1, 2 e 4 dos 16 passos)
 };
 export type NoteTechnique =
   | "none" | "slide" | "hammer" | "pulloff" | "bend" | "vibrato"
@@ -528,15 +528,17 @@ export function createDefaultSoundSlot(instrument: Instrument, index = 0): Sound
 // 0 silêncio;
 // 1 open, 2 slap, 3 grave (simples, 1 passo);
 // 4 tercina-open, 5 tercina-slap, 6 tercina-grave (cheia);
-// 7 duplo-open, 8 duplo-slap, 9 duplo-grave (2 ataques em 1 passo);
+// 7 duplo-open, 8 duplo-slap, 9 duplo-grave (2 ataques espaçados);
 // 10–12 tercina com pausa na 1ª nota (open/slap/grave);
 // 13–15 tercina com pausa na 2ª nota;
 // 16–18 tercina com pausa na 3ª nota;
 // 19–21 tercina só com a 1ª nota; 22–24 só com a 2ª; 25–27 só com a 3ª.
 // Toda tercina ocupa 2 passos (posições nos ticks 0, 2 e 4 de 6); o
 // passo seguinte é continuação (sem som próprio, sem começar outro
-// toque) e no passo 16 nenhuma tercina cabe. O duplo toca 2 ataques
-// dentro de UM só passo (ticks 0 e 1,5); o passo seguinte fica livre.
+// toque) e no passo 16 nenhuma tercina cabe. O duplo ocupa um tempo
+// inteiro (4 passos/semicolcheias), com 2 ataques como duas colcheias
+// nos ticks 0 e 6 de 12; os 3 passos seguintes são continuação e ele
+// só cabe começando nos passos 1–13.
 export const TIMBAU_EVENT_OPEN = 1;
 export const TIMBAU_EVENT_SLAP = 2;
 export const TIMBAU_EVENT_GRAVE = 3;
@@ -562,7 +564,9 @@ export const TIMBAU_SOUNDS: { id: TimbauSoundId; label: string; slotId: string }
 
 /** Padrões do painel do Timbau, na ordem de exibição. `base` é o
  *  código do open; slap = base + 1 e grave = base + 2. `positions`
- *  marca quais posições da figura soam (tercina: 3 posições). */
+ *  marca quais posições da figura soam (tercina: 3 posições) e
+ *  `spanSteps` é a ocupação na grade de 16 passos: simples 1,
+ *  tercinas 2 e duplo 4 (um tempo inteiro). */
 export const TIMBAU_PATTERNS: {
   kind: TimbauPatternKind;
   label: string;
@@ -570,16 +574,17 @@ export const TIMBAU_PATTERNS: {
   base: number;
   attacks: number[];
   positions: boolean[];
+  spanSteps: number;
 }[] = [
-  { kind: "simple", label: "Simples", shortLabel: "Simples", base: 1, attacks: [0], positions: [true] },
-  { kind: "double", label: "Duplo", shortLabel: "Duplo", base: 7, attacks: [0, 1.5], positions: [true, true] },
-  { kind: "triplet", label: "Tercina cheia", shortLabel: "Tercina", base: 4, attacks: [0, 2, 4], positions: [true, true, true] },
-  { kind: "triplet-rest-1", label: "Tercina com pausa na 1ª nota", shortLabel: "Pausa na 1ª", base: 10, attacks: [2, 4], positions: [false, true, true] },
-  { kind: "triplet-rest-2", label: "Tercina com pausa na 2ª nota", shortLabel: "Pausa na 2ª", base: 13, attacks: [0, 4], positions: [true, false, true] },
-  { kind: "triplet-rest-3", label: "Tercina com pausa na 3ª nota", shortLabel: "Pausa na 3ª", base: 16, attacks: [0, 2], positions: [true, true, false] },
-  { kind: "triplet-only-1", label: "Tercina só com a 1ª nota", shortLabel: "Só a 1ª", base: 19, attacks: [0], positions: [true, false, false] },
-  { kind: "triplet-only-2", label: "Tercina só com a 2ª nota", shortLabel: "Só a 2ª", base: 22, attacks: [2], positions: [false, true, false] },
-  { kind: "triplet-only-3", label: "Tercina só com a 3ª nota", shortLabel: "Só a 3ª", base: 25, attacks: [4], positions: [false, false, true] },
+  { kind: "simple", label: "Simples", shortLabel: "Simples", base: 1, attacks: [0], positions: [true], spanSteps: 1 },
+  { kind: "double", label: "Duplo", shortLabel: "Duplo", base: 7, attacks: [0, 6], positions: [true, true], spanSteps: 4 },
+  { kind: "triplet", label: "Tercina cheia", shortLabel: "Tercina", base: 4, attacks: [0, 2, 4], positions: [true, true, true], spanSteps: 2 },
+  { kind: "triplet-rest-1", label: "Tercina com pausa na 1ª nota", shortLabel: "Pausa na 1ª", base: 10, attacks: [2, 4], positions: [false, true, true], spanSteps: 2 },
+  { kind: "triplet-rest-2", label: "Tercina com pausa na 2ª nota", shortLabel: "Pausa na 2ª", base: 13, attacks: [0, 4], positions: [true, false, true], spanSteps: 2 },
+  { kind: "triplet-rest-3", label: "Tercina com pausa na 3ª nota", shortLabel: "Pausa na 3ª", base: 16, attacks: [0, 2], positions: [true, true, false], spanSteps: 2 },
+  { kind: "triplet-only-1", label: "Tercina só com a 1ª nota", shortLabel: "Só a 1ª", base: 19, attacks: [0], positions: [true, false, false], spanSteps: 2 },
+  { kind: "triplet-only-2", label: "Tercina só com a 2ª nota", shortLabel: "Só a 2ª", base: 22, attacks: [2], positions: [false, true, false], spanSteps: 2 },
+  { kind: "triplet-only-3", label: "Tercina só com a 3ª nota", shortLabel: "Só a 3ª", base: 25, attacks: [4], positions: [false, false, true], spanSteps: 2 },
 ];
 
 export function isValidTimbauEvent(event: number): boolean {
@@ -604,9 +609,21 @@ export function timbauEventFor(soundIndex: number, kind: TimbauPatternKind): num
   const pattern = TIMBAU_PATTERNS.find((item) => item.kind === kind) ?? TIMBAU_PATTERNS[0];
   return pattern.base + Math.min(2, Math.max(0, soundIndex));
 }
-/** Ticks dos ataques dentro da célula (1 tick = 1/3 de passo). */
+/** Ticks dos ataques dentro da figura (1 tick = 1/3 de passo). */
 export function timbauEventAttackTicks(event: number): number[] {
   return isValidTimbauEvent(event) ? [...timbauEventPattern(event).attacks] : [];
+}
+/** Quantos dos 16 passos a figura ocupa (simples 1, tercina 2, duplo 4). */
+export function timbauEventSpanSteps(event: number): number {
+  return isValidTimbauEvent(event) ? timbauEventPattern(event).spanSteps : 0;
+}
+/** Duração da figura em tempos de compasso (1 passo = 0,25). */
+export function timbauEventDurationBeats(event: number): number {
+  return timbauEventSpanSteps(event) / 4;
+}
+/** A figura cabe começando neste passo (0–15)? */
+export function timbauEventFitsAt(event: number, index: number): boolean {
+  return event === 0 || (isValidTimbauEvent(event) && index >= 0 && index + timbauEventSpanSteps(event) <= 16);
 }
 /** Evento é tercina (cheia ou variante com pausa/só uma nota)? */
 export function isTimbauTripletEvent(event: number): boolean {
@@ -625,9 +642,30 @@ export function timbauCellEvent(slot: SoundSlot, index: number): number {
   const event = slot.timbauEvents?.[index * 3] ?? 0;
   return isValidTimbauEvent(event) ? event : 0;
 }
-/** A célula é continuação de uma tercina (o passo anterior é tercina)? */
+/** Passo onde começa a figura que cobre esta célula como continuação,
+ *  ou null se a célula não é continuação. Vale para a tercina (1
+ *  continuação) e para o duplo (3 continuações). */
+export function timbauContinuationStart(slot: SoundSlot, index: number): number | null {
+  if (index <= 0 || index > 15) return null;
+  for (let start = Math.max(0, index - 3); start < index; start++) {
+    const event = timbauCellEvent(slot, start);
+    if (event > 0 && start + timbauEventSpanSteps(event) > index) return start;
+  }
+  return null;
+}
+/** A célula é continuação de uma figura (tercina ou duplo)? */
+export function isTimbauContinuation(slot: SoundSlot, index: number): boolean {
+  return timbauContinuationStart(slot, index) !== null;
+}
+/** A célula é continuação de uma tercina? */
 export function isTimbauTripletContinuation(slot: SoundSlot, index: number): boolean {
-  return index > 0 && isTimbauTripletEvent(timbauCellEvent(slot, index - 1));
+  const start = timbauContinuationStart(slot, index);
+  return start !== null && isTimbauTripletEvent(timbauCellEvent(slot, start));
+}
+/** Evento da figura que cobre esta célula como continuação (0 se não cobre). */
+export function timbauContinuationEvent(slot: SoundSlot, index: number): number {
+  const start = timbauContinuationStart(slot, index);
+  return start === null ? 0 : timbauCellEvent(slot, start);
 }
 /** Nome do evento, para legendas e aria-labels. */
 export function timbauEventLabel(event: number): string {
@@ -658,26 +696,66 @@ export function timbauEventVelocity(event: number): number {
 export function timbauEventsFromCells(cells: number[]): { timbauEvents: number[]; timbauDurations: number[] } {
   const timbauEvents = Array(48).fill(0);
   const timbauDurations = Array(48).fill(0);
+  const normalized = normalizeTimbauCells(cells);
   for (let index = 0; index < 16; index++) {
-    const event = cells[index] ?? 0;
+    const event = normalized[index] ?? 0;
     if (!isValidTimbauEvent(event)) continue;
     timbauEvents[index * 3] = event;
-    timbauDurations[index * 3] = isTimbauTripletEvent(event) ? 0.5 : 0.25;
+    timbauDurations[index * 3] = timbauEventDurationBeats(event);
   }
   return { timbauEvents, timbauDurations };
 }
-/** Normaliza as 16 células do Timbau: a continuação de uma tercina
- *  não tem som próprio e nenhuma tercina cabe no passo 16 (vira o
- *  toque simples do mesmo som). */
-function normalizeTimbauCells(cells: number[]): number[] {
-  const out = cells.map((event) => isValidTimbauEvent(event) ? event : 0);
+/** Normaliza as 16 células do Timbau, da esquerda para a direita:
+ *  as continuações de uma figura não têm som próprio (tercina limpa
+ *  1 célula seguinte; o duplo, que agora ocupa um tempo inteiro,
+ *  limpa as 3 seguintes — é a migração dos padrões antigos, em que
+ *  o duplo ocupava 1 passo). Figura que não cabe no fim da grade
+ *  (tercina no passo 16; duplo nos passos 14–16) vira o toque
+ *  simples do mesmo som, preservando um toque. */
+export function normalizeTimbauCells(cells: number[]): number[] {
+  const out = Array.from({ length: 16 }, (_, index) => {
+    const event = cells[index] ?? 0;
+    return isValidTimbauEvent(event) ? event : 0;
+  });
+  let coveredUntil = 0;
   for (let index = 0; index < 16; index++) {
-    if (index > 0 && isTimbauTripletEvent(out[index - 1])) out[index] = 0;
-    if (index === 15 && isTimbauTripletEvent(out[index])) {
-      out[index] = timbauEventSoundIndex(out[index]) + 1;
+    if (index < coveredUntil) {
+      out[index] = 0;
+      continue;
     }
+    let event = out[index];
+    if (event > 0 && !timbauEventFitsAt(event, index)) {
+      event = timbauEventSoundIndex(event) + 1;
+      out[index] = event;
+    }
+    if (event > 0) coveredUntil = index + timbauEventSpanSteps(event);
   }
   return out;
+}
+/** Ticks absolutos (0–47) de todos os ataques do compasso, em ordem. */
+export function timbauAttackTicks(cells: number[]): number[] {
+  const normalized = normalizeTimbauCells(cells);
+  const ticks: number[] = [];
+  normalized.forEach((event, index) => {
+    for (const attack of timbauEventAttackTicks(event)) ticks.push(index * 3 + attack);
+  });
+  return ticks.sort((a, b) => a - b);
+}
+/** Intervalo, em ticks, do ataque em `currentTick` até o próximo
+ *  ataque da lista. Com `cycleTicks`, a lista se repete (loop do
+ *  compasso/arranjo) e o intervalo atravessa a fronteira; sem ciclo,
+ *  devolve null quando não há próximo ataque. */
+export function timbauNextAttackIntervalTicks(
+  attackTicks: readonly number[],
+  currentTick: number,
+  cycleTicks?: number,
+): number | null {
+  const next = attackTicks.find((tick) => tick > currentTick + 1e-9);
+  if (next !== undefined) return next - currentTick;
+  if (cycleTicks && cycleTicks > 0 && attackTicks.length) {
+    return attackTicks[0] + cycleTicks - currentTick;
+  }
+  return null;
 }
 /** Mescla os 3 padrões antigos do Timbau (um por slot) numa só grade
  *  de 16 células. Prioridade quando dois sons caem no mesmo passo:
@@ -799,11 +877,12 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument): Sou
               return isValidTimbauEvent(event) ? event : 0;
             })
           : Array(48).fill(0),
-        // Duração NÃO é configurável no Timbau: simples e duplo = 1
-        // passo (0,25 tempo de compasso), tercina = 2 passos (0,5).
+        // Duração NÃO é configurável no Timbau: simples = 1 passo
+        // (0,25 tempo de compasso), tercina = 2 passos (0,5) e
+        // duplo = 4 passos, um tempo inteiro (1).
         timbauDurations: Array.from({ length: 48 }, (_, i) => {
           const event = item.timbauEvents?.[i] ?? 0;
-          return isTimbauTripletEvent(event) ? 0.5 : isValidTimbauEvent(event) ? 0.25 : 0;
+          return timbauEventDurationBeats(event);
         }),
       } : {}),
       ...(instrument.id === "guira" ? {

@@ -11,6 +11,7 @@ import {
   normalizeComposition,
   normalizeSoundSlots,
   timbauCellEvent,
+  timbauContinuationEvent,
   timbauEventLabel,
   timbauEventSoundIndex,
   type InstrumentComposition,
@@ -146,10 +147,10 @@ export default function PrivateAssignments() {
   }
 
   function renderTimbauPattern(slot: SoundSlot, isPlaying: boolean) {
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · open, slap e grave · simples e duplo ocupam 1 tempo · tercinas (cheia, com pausa ou só uma nota) ocupam 2 tempos</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · open, slap e grave · simples ocupa 1 passo · tercinas (cheia, com pausa ou só uma nota) ocupam 2 passos · duplo ocupa um tempo inteiro (4 passos)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
       const event = timbauCellEvent(slot, index);
-      const prevEvent = index > 0 ? timbauCellEvent(slot, index - 1) : 0;
-      const isContinuation = isTimbauTripletEvent(prevEvent);
+      const continuationEvent = timbauContinuationEvent(slot, index);
+      const isContinuation = continuationEvent > 0;
       const isTriplet = isTimbauTripletEvent(event);
       const isDouble = isTimbauDoubleEvent(event);
       const soundIndex = timbauEventSoundIndex(event);
@@ -157,7 +158,7 @@ export default function PrivateAssignments() {
       const isGrave = soundIndex === 2;
       const active = isPlaying && step === index;
       const color = isSlap ? "bg-sol text-creme" : isGrave ? "bg-[#123F57] text-creme" : event > 0 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25";
-      const title = isContinuation ? "Continuação da tercina, sem som próprio" : event <= 0 ? "Silêncio" : isTriplet ? `${timbauEventLabel(event)} · figura de tercina em 2 tempos` : isDouble ? `${timbauEventLabel(event)} · 2 ataques em 1 tempo` : `${timbauEventLabel(event)} · 1 tempo`;
+      const title = isContinuation ? (isTimbauDoubleEvent(continuationEvent) ? "Continuação do duplo, sem som próprio" : "Continuação da tercina, sem som próprio") : event <= 0 ? "Silêncio" : isTriplet ? `${timbauEventLabel(event)} · figura de tercina em 2 passos` : isDouble ? `${timbauEventLabel(event)} · 2 ataques espaçados em um tempo inteiro (4 passos)` : `${timbauEventLabel(event)} · 1 passo`;
       return <div key={index} title={title} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${isTriplet ? "ring-2 ring-sol" : ""} ${isContinuation ? "bg-sol text-creme opacity-60" : color}`}><span>{STEP_NAMES[index]}</span>{event > 0 ? <TimbauPatternIcon event={event} className="timbau-assignment-icon" /> : null}</div>;
     })}</div></div>;
   }
