@@ -25,6 +25,10 @@ import {
   timbauEventSpanSteps,
   timbauEventVelocity,
   stepsPerBarFor,
+  notationArticulationsAtTick,
+  notationDynamicAtTick,
+  notationSwingDelayTicks,
+  type NotationMark,
   type InstrumentComposition,
   type SongSection,
   type Voice,
@@ -146,9 +150,23 @@ function harmonyXml(symbol: string): string {
   return `<harmony><root><root-step>${root}</root-step>${alterValue ? `<root-alter>${alterValue}</root-alter>` : ""}</root><kind text="${xmlEscape(symbol)}">${kind}</kind>${slash ? `<bass><bass-step>${slash[1][0]}</bass-step>${slash[1][1] === "#" ? "<bass-alter>1</bass-alter>" : slash[1][1] === "b" ? "<bass-alter>-1</bass-alter>" : ""}</bass>` : ""}</harmony>`;
 }
 
-function noteXml(note: XmlNote, divisions: number, opts: { tieStart?: boolean; tieStop?: boolean; durationSteps: number }): string {
+function articulationsXml(values: string[]): string {
+  if (!values.length) return "";
+  const map: Record<string, string> = {
+    accent: "<accent/>", staccato: "<staccato/>", tenuto: "<tenuto/>",
+    marcato: "<strong-accent/>", cesura: "<caesura/>", breath: "<breath-mark/>",
+  };
+  const articulations = values.map((value) => map[value] ?? "").join("");
+  const fermata = values.includes("fermata") ? "<fermata/>" : "";
+  return `${articulations ? `<articulations>${articulations}</articulations>` : ""}${fermata}`;
+}
+
+function noteXml(note: XmlNote, divisions: number, opts: {
+  tieStart?: boolean; tieStop?: boolean; durationSteps: number;
+  articulations?: string[]; beamXml?: string; triplet?: boolean; tupletXml?: string;
+}): string {
   const { type, dots } = DURATION_TYPES[opts.durationSteps] ?? { type: "16th", dots: 0 };
-  const duration = opts.durationSteps * divisions;
+  const duration = Math.round(opts.durationSteps * divisions * (opts.triplet ? 2 / 3 : 1));
   const tie = opts.tieStart && opts.tieStop
     ? `<tie type="stop"/><tie type="start"/>`
     : opts.tieStart ? `<tie type="start"/>` : opts.tieStop ? `<tie type="stop"/>` : "";
@@ -160,7 +178,11 @@ function noteXml(note: XmlNote, divisions: number, opts: { tieStart?: boolean; t
   const alterText = match?.[2] ?? "";
   const alter = alterText === "##" ? 2 : alterText === "#" ? 1 : alterText === "bb" ? -2 : alterText === "b" ? -1 : 0;
   const octave = Number(match?.[3] ?? 4);
-  return `<note><pitch><step>${stepLetter}</step>${alter ? `<alter>${alter}</alter>` : ""}<octave>${octave}</octave></pitch><duration>${duration}</duration>${tie}<voice>${note.staff}</voice><type>${type}</type>${dots ? "<dot/>".repeat(dots) : ""}${tied ? `<notations>${tied}</notations>` : ""}<staff>${note.staff}</staff></note>`;
+  const modification = opts.triplet
+    ? `<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>${type}</normal-type></time-modification>`
+    : "";
+  const notationInner = `${tied}${opts.tupletXml ?? ""}${articulationsXml(opts.articulations ?? [])}`;
+  return `<note><pitch><step>${stepLetter}</step>${alter ? `<alter>${alter}</alter>` : ""}<octave>${octave}</octave></pitch><duration>${duration}</duration>${tie}<voice>${note.staff}</voice><type>${type}</type>${dots ? "<dot/>".repeat(dots) : ""}${modification}<staff>${note.staff}</staff>${opts.beamXml ?? ""}${notationInner ? `<notations>${notationInner}</notations>` : ""}</note>`;
 }
 
 function restXml(durationSteps: number, divisions: number, staff: 1 | 2): string {
@@ -198,6 +220,116 @@ function timbauStaffRestXml(durationTicks: number): string {
     }
   }
   return out;
+}
+
+
+const DYNAMIC_SOUND: Record<string, number> = {
+  pp: 36, p: 52, mp: 68, mf: 84, f: 104, ff: 122, sf: 118, rf: 112, sfz: 122,
+};
+
+function directionXml(mark: NotationMark, offset: number): string {
+  const offsetXml = offset ? `<offset>${offset}</offset>` : "";
+  const staff = mark.staff === "bass" ? 2 : 1;
+  if (mark.kind === "dynamic") {
+    return `<direction placement="below"><direction-type><dynamics><${mark.value}/></dynamics></direction-type>${offsetXml}<staff>${staff}</staff><sound dynamics="${DYNAMIC_SOUND[mark.value] ?? 84}"/></direction>`;
+  }
+  if (mark.kind === "hairpin") {
+    return `<direction placement="below"><direction-type><wedge type="${mark.value}" number="1"/></direction-type>${offsetXml}<staff>${staff}</staff></direction>`;
+  }
+  if (mark.kind === "swing") {
+    const [, subdivision, percent] = /^swing-(8|16):(\d+)$/.exec(mark.value) ?? [];
+    const label = subdivision === "16" ? "semicolcheias" : "colcheias";
+    return `<direction placement="above"><direction-type><words>Swing de ${label} ${percent ?? 66}%</words></direction-type>${offsetXml}<staff>${staff}</staff></direction>`;
+  }
+  if (mark.kind === "rehearsal") {
+    return `<direction placement="above"><direction-type><rehearsal>${xmlEscape(mark.text || mark.value)}</rehearsal></direction-type>${offsetXml}<staff>${staff}</staff></direction>`;
+  }
+  if (mark.kind === "navigation") {
+    const words: Record<string, string> = {
+      segno: "", coda: "", "to-coda": "To Coda", fine: "Fine",
+      dc: "D.C.", ds: "D.S.", "dc-al-fine": "D.C. al Fine",
+      "ds-al-coda": "D.S. al Coda", "dc-al-coda": "D.C. al Coda",
+    };
+    const glyph = mark.value === "segno" ? "<segno/>" : mark.value === "coda" ? "<coda/>" : "";
+    const text = words[mark.value] ? `<words>${words[mark.value]}</words>` : "";
+    const sound = mark.value.startsWith("dc") ? `<sound dacapo="yes"/>`
+      : mark.value.startsWith("ds") ? `<sound dalsegno="yes"/>`
+      : mark.value === "fine" ? `<sound fine="yes"/>`
+      : mark.value === "to-coda" ? `<sound tocoda="yes"/>` : "";
+    return `<direction placement="above"><direction-type>${glyph}${text}</direction-type>${offsetXml}<staff>${staff}</staff>${sound}</direction>`;
+  }
+  if (mark.kind === "clef-change" || mark.kind === "key-change" || mark.kind === "time-change") {
+    const label = mark.kind === "clef-change" ? `Clave: ${mark.value.slice(5)}`
+      : mark.kind === "key-change" ? `Armadura: ${mark.value.slice(4)}`
+      : `Fórmula: ${mark.value.slice(5)}`;
+    return `<direction placement="above"><direction-type><words>${xmlEscape(label)}</words></direction-type>${offsetXml}<staff>${staff}</staff></direction>`;
+  }
+  return "";
+}
+
+/** Direções, trocas de atributo e barras de um compasso. */
+function measureMarksXml(
+  comp: InstrumentComposition,
+  measureStartTick: number,
+  measureEndTick: number,
+  isPercussion: boolean,
+): { before: string; after: string } {
+  const marks = comp.notationMarks ?? [];
+  let before = "";
+  let after = "";
+  for (const mark of marks) {
+    const endTick = mark.tick + (mark.durationTicks ?? 0);
+    if (mark.kind === "hairpin" && endTick > measureStartTick && endTick <= measureEndTick) {
+      before += `<direction placement="below"><direction-type><wedge type="stop" number="1"/></direction-type><offset>${endTick - measureStartTick}</offset><staff>${mark.staff === "bass" ? 2 : 1}</staff></direction>`;
+    }
+    if (mark.tick < measureStartTick || mark.tick >= measureEndTick) continue;
+    const offset = mark.tick - measureStartTick;
+    if (mark.kind === "clef-change" && offset === 0) {
+      const staffNumber = mark.staff === "bass" ? 2 : 1;
+      before += `<attributes>${clefXml(mark.value.slice(5)).replace("<clef>", `<clef number="${staffNumber}">`)}</attributes>`;
+    } else if (mark.kind === "key-change" && offset === 0) {
+      const key = mark.value.slice(4);
+      before += `<attributes><key><fifths>${fifthsForKey(key)}</fifths>${key.endsWith("m") ? "<mode>minor</mode>" : ""}</key></attributes>`;
+    } else if (mark.kind === "time-change" && offset === 0) {
+      const [top, bottom] = mark.value.slice(5).split("/");
+      before += `<attributes><time><beats>${top}</beats><beat-type>${bottom}</beat-type></time></attributes>`;
+    } else if (mark.kind === "ending") {
+      before += `<barline location="left"><ending number="${mark.value.slice(-1)}" type="start"/></barline>`;
+    } else if (mark.kind === "repeat" && mark.value === "repeat-start") {
+      before += `<barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>`;
+    } else if (["dynamic", "hairpin", "swing", "rehearsal", "navigation", "clef-change", "key-change", "time-change"].includes(mark.kind)) {
+      before += directionXml(mark, offset);
+    }
+    void isPercussion;
+  }
+  for (const mark of marks) {
+    const endTick = mark.tick + (mark.durationTicks ?? 0);
+    if (mark.kind === "ending" && endTick > measureStartTick && endTick <= measureEndTick) {
+      after += `<barline location="right"><ending number="${mark.value.slice(-1)}" type="stop"/></barline>`;
+    }
+    if (mark.kind !== "repeat") continue;
+    const atEnd = mark.tick === measureEndTick
+      || (mark.tick > measureStartTick && mark.tick < measureEndTick);
+    if (!atEnd) continue;
+    if (mark.value === "repeat-end") {
+      after += `<barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>`;
+    } else if (mark.value === "repeat-both") {
+      after += `<barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline><barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>`;
+    } else if (mark.value === "barline-final") {
+      after += `<barline location="right"><bar-style>light-heavy</bar-style></barline>`;
+    } else if (mark.value === "barline-double") {
+      after += `<barline location="right"><bar-style>light-light</bar-style></barline>`;
+    }
+  }
+  return { before, after };
+}
+
+function beamModeAt(marks: readonly NotationMark[], tick: number): string {
+  const active = marks
+    .filter((mark) => mark.kind === "beam" && tick >= mark.tick
+      && tick < mark.tick + Math.max(48, mark.durationTicks ?? 48))
+    .sort((a, b) => b.tick - a.tick)[0];
+  return active?.value.slice(5) ?? "auto";
 }
 
 /**
@@ -242,6 +374,8 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
         out += `<attributes><divisions>${divisions}</divisions><key><fifths>${fifths}</fifths>${mode}</key><time><beats>${tsTop}</beats><beat-type>${tsBottom}</beat-type></time><staves>${staves}</staves>${isPercussion ? clefXml("percussion") : `${clefXml(comp.trebleClef ?? "treble")}${clefXml(comp.bassClef ?? "bass")}`}</attributes>`;
         out += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>`;
       }
+      const measureMarks = measureMarksXml(comp, barStart * 3, Math.max(barStart * 3 + 1, barEnd * 3), isPercussion);
+      out += measureMarks.before;
       if (isPercussion && item.id === "timbau" && hasTimbauStaff(comp)) {
         // Pauta escrita do Timbau: exporta o que soa (a grade não
         // dobra). 1 tick da pauta = 1 unidade MusicXML (divisions=12).
@@ -277,8 +411,22 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
               const tieStop = start > note.tick || Boolean(note.tieStop);
               const tie = `${tieStop ? `<tie type="stop"/>` : ""}${tieStart ? `<tie type="start"/>` : ""}`;
               const tied = tie ? `<notations>${tieStop ? `<tied type="stop"/>` : ""}${tieStart ? `<tied type="start"/>` : ""}</notations>` : "";
-              const notations = tuplet && tied ? tuplet.replace("</notations>", `${tied.replace(/<\/?notations>/g, "")}</notations>`) : `${tuplet}${tied}`;
-              out += `<note><unpitched><display-step>${display[0]}</display-step><display-octave>${display[1]}</display-octave></unpitched><duration>${segmentTicks}</duration>${tie}<voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}${modification}<notehead>x</notehead>${notations}<staff>1</staff></note>`;
+              const articulationInner = articulationsXml(notationArticulationsAtTick(comp.notationMarks, note.tick, timbauStaffTicks(comp)));
+              const notationParts = `${tuplet.replace(/<\/?notations>/g, "")}${tied.replace(/<\/?notations>/g, "")}${articulationInner}`;
+              const notations = notationParts ? `<notations>${notationParts}</notations>` : "";
+              const beamXml = (() => {
+                if (note.durationTicks > 6 || beamModeAt(comp.notationMarks, note.tick) === "none") return "";
+                const groupSize = beamModeAt(comp.notationMarks, note.tick) === "measure" ? 48 : 12;
+                const groupStart = Math.floor(note.tick / groupSize) * groupSize;
+                const peers = comp.timbauStaff.filter((peer) => peer.sound !== "rest" && peer.durationTicks <= 6
+                  && peer.tick >= groupStart && peer.tick < groupStart + groupSize);
+                const index = peers.findIndex((peer) => peer.tick === note.tick);
+                if (peers.length < 2 || index < 0) return "";
+                const type = index === 0 ? "begin" : index === peers.length - 1 ? "end" : "continue";
+                const second = note.durationTicks <= 3 ? `<beam number="2">${type}</beam>` : "";
+                return `<beam number="1">${type}</beam>${second}`;
+              })();
+              out += `<note><unpitched><display-step>${display[0]}</display-step><display-octave>${display[1]}</display-octave></unpitched><duration>${segmentTicks}</duration>${tie}<voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}${modification}<notehead>x</notehead><staff>1</staff>${beamXml}${notations}</note>`;
             }
           }
           cursor = Math.max(cursor, end);
@@ -379,15 +527,66 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
             }
             cursor = to;
           };
-          for (const seg of segs) {
+          const tripletMarks = (comp.notationMarks ?? []).filter((mark) => mark.kind === "triplet");
+          const tripletOf = (seg: Segment) => tripletMarks.find((mark) => {
+            const writtenSpacing = Math.max(3, (mark.durationTicks ?? 12) / 2);
+            const tick = (barStart + seg.start) * 3;
+            return tick >= mark.tick && tick <= mark.tick + writtenSpacing * 2
+              && (tick - mark.tick) % writtenSpacing === 0;
+          });
+          for (let segIndex = 0; segIndex < segs.length; segIndex++) {
+            const seg = segs[segIndex];
+            const triplet = tripletOf(seg);
+            if (triplet) {
+              const writtenSpacing = Math.max(3, (triplet.durationTicks ?? 12) / 2);
+              const memberIndex = Math.round(((barStart + seg.start) * 3 - triplet.tick) / writtenSpacing);
+              if (memberIndex === 0) {
+                emitGap(seg.start);
+                cursor = seg.start;
+              }
+              emitHarmonyAt(seg.start);
+              const type = DURATION_TYPES[seg.durationSteps]?.type ?? "eighth";
+              const tupletXml = memberIndex === 0
+                ? `<tuplet type="start" bracket="yes"><tuplet-actual><tuplet-number>3</tuplet-number><tuplet-type>${type}</tuplet-type></tuplet-actual><tuplet-normal><tuplet-number>2</tuplet-number><tuplet-type>${type}</tuplet-type></tuplet-normal></tuplet>`
+                : memberIndex === 2 ? `<tuplet type="stop"/>` : "";
+              out += noteXml(seg.note, unitsPerStep, {
+                durationSteps: seg.durationSteps, tieStart: seg.tieStart, tieStop: seg.tieStop,
+                articulations: notationArticulationsAtTick(comp.notationMarks, (barStart + seg.start) * 3),
+                triplet: true, tupletXml,
+              });
+              if (memberIndex === 2) cursor = Math.min(barLength, seg.start + seg.durationSteps);
+              continue;
+            }
             emitGap(seg.start);
             emitHarmonyAt(seg.start);
-            out += noteXml(seg.note, unitsPerStep, { durationSteps: seg.durationSteps, tieStart: seg.tieStart, tieStop: seg.tieStop });
+            const beamXml = (() => {
+              if (seg.durationSteps > 2 || beamModeAt(comp.notationMarks, (barStart + seg.start) * 3) === "none") return "";
+              const mode = beamModeAt(comp.notationMarks, (barStart + seg.start) * 3);
+              const groupSteps = mode === "measure" ? barLength : 4;
+              const groupStart = Math.floor(seg.start / groupSteps) * groupSteps;
+              const peers = segs.filter((peer) => peer.durationSteps <= 2 && !tripletOf(peer)
+                && peer.start >= groupStart && peer.start < groupStart + groupSteps
+                && peer.start === (peersStart(peer, segs)));
+              function peersStart(peer: Segment, all: Segment[]) { return peer.start; }
+              const contiguous = peers.filter((peer, index) => index === 0
+                || peer.start === peers[index - 1].start + peers[index - 1].durationSteps);
+              const index = contiguous.findIndex((peer) => peer.start === seg.start);
+              if (contiguous.length < 2 || index < 0) return "";
+              const type = index === 0 ? "begin" : index === contiguous.length - 1 ? "end" : "continue";
+              const second = seg.durationSteps === 1 ? `<beam number="2">${type}</beam>` : "";
+              return `<beam number="1">${type}</beam>${second}`;
+            })();
+            out += noteXml(seg.note, unitsPerStep, {
+              durationSteps: seg.durationSteps, tieStart: seg.tieStart, tieStop: seg.tieStop,
+              articulations: notationArticulationsAtTick(comp.notationMarks, (barStart + seg.start) * 3),
+              beamXml,
+            });
             cursor = seg.start + seg.durationSteps;
           }
           emitGap(barLength);
         }
       }
+      out += measureMarks.after;
       out += `</measure>`;
     }
     out += `</part>`;
@@ -432,6 +631,89 @@ function midiTrack(events: MidiEvent[], name: string): Uint8Array {
   return out;
 }
 
+
+function midiVelocityFor(comp: InstrumentComposition, tick: number, cycleTicks: number, base: number): number {
+  const dynamic = notationDynamicAtTick(comp.notationMarks, tick, cycleTicks);
+  let velocity = dynamic === null ? base : Math.round(28 + dynamic * 19);
+  const articulations = notationArticulationsAtTick(comp.notationMarks, tick, cycleTicks);
+  if (articulations.includes("accent")) velocity += 14;
+  if (articulations.includes("marcato")) velocity += 20;
+  return Math.min(127, Math.max(1, velocity));
+}
+
+function midiDurationScale(comp: InstrumentComposition, tick: number, cycleTicks: number): number {
+  const articulations = notationArticulationsAtTick(comp.notationMarks, tick, cycleTicks);
+  let scale = 1;
+  if (articulations.includes("staccato")) scale *= 0.45;
+  if (articulations.includes("tenuto")) scale *= 1.15;
+  if (articulations.includes("fermata")) scale *= 1.8;
+  if (articulations.includes("cesura") || articulations.includes("breath")) scale *= 0.55;
+  return scale;
+}
+
+/** Expande repetições/casas/navegação nos eventos MIDI, por compasso. */
+function expandMidiRepeats(events: MidiEvent[], comp: InstrumentComposition, cycleTicks: number, ticksPerStudioTick: number): MidiEvent[] {
+  const marks = (comp.notationMarks ?? []).filter((mark) =>
+    mark.kind === "repeat" || mark.kind === "ending" || mark.kind === "navigation");
+  if (!marks.length) return events;
+  const barCount = Math.max(1, Math.ceil(cycleTicks / 48));
+  const marksAtBar = (bar: number) => marks.filter((mark) => {
+    const endLike = mark.value === "repeat-end" || mark.value === "repeat-both"
+      || mark.value === "barline-final" || mark.value === "fine" || mark.value === "to-coda"
+      || mark.value.startsWith("dc") || mark.value.startsWith("ds");
+    const markBar = endLike && mark.tick > 0 && mark.tick % 48 === 0
+      ? mark.tick / 48 - 1 : Math.floor(mark.tick / 48);
+    return markBar === bar;
+  });
+  const codaBar = Array.from({ length: barCount }, (_, bar) => bar)
+    .find((bar) => marksAtBar(bar).some((mark) => mark.value === "coda")) ?? -1;
+  const sequence: number[] = [];
+  let index = 0;
+  let repeatStart = 0;
+  let segno = 0;
+  let pass = 1;
+  let jumped = false;
+  let codaJumped = false;
+  const repeated = new Set<number>();
+  let guard = 0;
+  while (index >= 0 && index < barCount && guard < 512) {
+    guard++;
+    const barMarks = marksAtBar(index);
+    if (barMarks.some((mark) => mark.value === "repeat-start")) repeatStart = index;
+    if (barMarks.some((mark) => mark.value === "segno")) segno = index;
+    const ending = barMarks.find((mark) => mark.kind === "ending");
+    if (ending && Number(ending.value.slice(-1)) !== pass) { index++; continue; }
+    sequence.push(index);
+    if (jumped && barMarks.some((mark) => mark.value === "fine")) break;
+    if (jumped && !codaJumped && codaBar >= 0 && barMarks.some((mark) => mark.value === "to-coda")) {
+      codaJumped = true; index = codaBar; continue;
+    }
+    if (barMarks.some((mark) => mark.value === "repeat-end" || mark.value === "repeat-both") && !repeated.has(index)) {
+      repeated.add(index); pass++;
+      if (barMarks.some((mark) => mark.value === "repeat-both")) repeatStart = Math.min(barCount - 1, index + 1);
+      index = repeatStart; continue;
+    }
+    const jump = barMarks.find((mark) => mark.value.startsWith("dc") || mark.value.startsWith("ds"));
+    if (jump && !jumped) {
+      jumped = true; pass = Math.max(pass, 2);
+      index = jump.value.startsWith("ds") ? segno : 0; continue;
+    }
+    if (barMarks.some((mark) => mark.value === "barline-final")) break;
+    index++;
+  }
+  if (sequence.length === barCount && sequence.every((bar, i) => bar === i)) return events;
+  const barMidiTicks = 48 * ticksPerStudioTick;
+  const expanded: MidiEvent[] = [];
+  sequence.forEach((bar, outputBar) => {
+    for (const event of events) {
+      const eventBar = Math.floor(event.tick / barMidiTicks);
+      if (eventBar !== bar) continue;
+      expanded.push({ ...event, tick: event.tick + (outputBar - bar) * barMidiTicks });
+    }
+  });
+  return expanded;
+}
+
 export function sectionToMidi(section: SongSection, title: string, bpm: number): Uint8Array {
   const ppq = 480;
   const ticksPerStep = ppq / 4; // 1 passo = 1 semicolcheia
@@ -450,9 +732,14 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(item.id);
     if (isPercussion) {
       const drum = GM_DRUMS[item.id] ?? 38;
+      const cycleTicks = item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) : track.beatSteps * 3;
       const noteOn = (tick: number, length: number, velocity: number) => {
-        events.push({ tick, order: 1, bytes: [0x99, drum, velocity] });
-        events.push({ tick: tick + length, order: 0, bytes: [0x89, drum, 0] });
+        const studioTick = tick / (ticksPerStep / 3);
+        const delay = notationSwingDelayTicks(comp.notationMarks, studioTick, cycleTicks) * (ticksPerStep / 3);
+        const start = Math.round(tick + delay);
+        const scaledLength = Math.max(1, Math.round(length * midiDurationScale(comp, studioTick, cycleTicks)));
+        events.push({ tick: start, order: 1, bytes: [0x99, drum, midiVelocityFor(comp, studioTick, cycleTicks, velocity)] });
+        events.push({ tick: start + scaledLength, order: 0, bytes: [0x89, drum, 0] });
       };
       if (item.id === "timbau" && hasTimbauStaff(comp)) {
         // Pauta escrita: note-ons nos ticks/durações escritos,
@@ -514,9 +801,23 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     } else {
       const addNote = (midi: number, startStep: number, durationSteps: number, velocity = 100) => {
         if (midi < 0 || midi > 127) return;
-        const tick = startStep * ticksPerStep;
-        const length = Math.max(1, Math.round(durationSteps * ticksPerStep));
-        events.push({ tick, order: 1, bytes: [0x90, midi, velocity] });
+        const studioTick = startStep * 3;
+        const triplet = (comp.notationMarks ?? []).find((mark) => {
+          if (mark.kind !== "triplet") return false;
+          const spacing = Math.max(3, (mark.durationTicks ?? 12) / 2);
+          return studioTick >= mark.tick && studioTick <= mark.tick + spacing * 2
+            && (studioTick - mark.tick) % spacing === 0;
+        });
+        const tripletTick = triplet
+          ? triplet.tick + (studioTick - triplet.tick) * 2 / 3
+          : studioTick;
+        const delay = triplet ? 0 : notationSwingDelayTicks(comp.notationMarks, studioTick, 48);
+        const tick = Math.round((tripletTick + delay) * (ticksPerStep / 3));
+        const length = Math.max(1, Math.round(
+          durationSteps * ticksPerStep * (triplet ? 2 / 3 : 1)
+          * midiDurationScale(comp, studioTick, 48),
+        ));
+        events.push({ tick, order: 1, bytes: [0x90, midi, midiVelocityFor(comp, studioTick, 48, velocity)] });
         events.push({ tick: tick + length, order: 0, bytes: [0x80, midi, 0] });
       };
       comp.notes.forEach((note, step) => {
@@ -542,7 +843,10 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
         midis.forEach((midi) => addNote(midi, step, Math.min(length, 4)));
       });
     }
-    tracks.push(midiTrack(events, item.name));
+    const cycleTicks = isPercussion
+      ? (item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) : track.beatSteps * 3)
+      : 48;
+    tracks.push(midiTrack(expandMidiRepeats(events, comp, cycleTicks, ticksPerStep / 3), item.name));
   }
   const header = new Uint8Array(14);
   header.set([0x4d, 0x54, 0x68, 0x64], 0); // "MThd"
@@ -593,6 +897,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
   const durations: number[] = Array(16).fill(1);
   const bassDurations: number[] = Array(16).fill(1);
   const chords: string[] = Array(16).fill("");
+  const notationMarks: NotationMark[] = [];
   let keySignature = "C";
   let timeSignature = "4/4";
   let trebleClef = "treble";
@@ -603,6 +908,8 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
   const measures = [...part.querySelectorAll(":scope > measure")];
   if (!measures.length) return null;
   const stepOf = (divs: number) => Math.round((divs * 4) / divisions);
+  const tickOf = (divs: number) => Math.round((divs * 12) / divisions);
+  let measureIndex = 0;
   for (const measure of measures) {
     const attributes = measure.querySelector(":scope > attributes");
     if (attributes) {
@@ -612,14 +919,20 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
       const mode = attributes.querySelector(":scope > key > mode")?.textContent;
       if (fifths !== undefined && fifths !== null && fifths !== "") {
         const base = KEY_BY_FIFTHS[Number(fifths)] ?? "C";
-        keySignature = mode === "minor" ? `${base}m` : base;
+        const nextKey = mode === "minor" ? `${base}m` : base;
+        if (measureIndex > 0 && nextKey !== keySignature) {
+          notationMarks.push({ id: `import-key-${globalOffset}`, kind: "key-change", value: `key:${nextKey}`, tick: globalOffset * 3 });
+        }
+        keySignature = nextKey;
       }
       const beats = attributes.querySelector(":scope > time > beats")?.textContent;
       const beatType = attributes.querySelector(":scope > time > beat-type")?.textContent;
       if (beats && beatType) {
         const candidate = `${beats}/${beatType}`;
-        const known = ["2/4", "3/4", "4/4", "6/8", "12/8"];
-        if (known.includes(candidate)) {
+        if (/^\d{1,2}\/(2|4|8|16)$/.test(candidate)) {
+          if (measureIndex > 0 && candidate !== timeSignature) {
+            notationMarks.push({ id: `import-time-${globalOffset}`, kind: "time-change", value: `time:${candidate}`, tick: globalOffset * 3 });
+          }
           timeSignature = candidate;
           currentStepsPerBar = stepsPerBarFor(candidate);
         }
@@ -629,14 +942,96 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
         const sign = clef.querySelector("sign")?.textContent ?? "G";
         const line = clef.querySelector("line")?.textContent ?? "2";
         const number = clef.getAttribute("number");
-        if (number === "2") bassClef = clefFor(sign, line);
-        else trebleClef = clefFor(sign, line);
+        const nextClef = clefFor(sign, line);
+        if (measureIndex > 0) {
+          notationMarks.push({
+            id: `import-clef-${globalOffset}-${number ?? "1"}`,
+            kind: "clef-change", value: `clef:${nextClef}`, tick: globalOffset * 3,
+            staff: number === "2" ? "bass" : "treble",
+          });
+        }
+        if (number === "2") bassClef = nextClef;
+        else trebleClef = nextClef;
       });
     }
     // Notas, cifras, backup e forward do compasso, na ordem do arquivo.
     let cursor = 0; // em divisões, desde o início do compasso
     for (const child of [...measure.children]) {
-      if (child.tagName === "harmony") {
+      if (child.tagName === "direction") {
+        const offset = Number(child.querySelector(":scope > offset")?.textContent ?? 0);
+        const tick = globalOffset * 3 + tickOf(cursor + offset);
+        const staffNumber = Number(child.querySelector(":scope > staff")?.textContent ?? 1);
+        const staff = staffNumber === 2 ? "bass" as const : "treble" as const;
+        const dynamics = child.querySelector("direction-type > dynamics");
+        if (dynamics?.firstElementChild) {
+          const value = dynamics.firstElementChild.tagName.toLowerCase();
+          if (["pp", "p", "mp", "mf", "f", "ff", "sf", "rf", "sfz"].includes(value)) {
+            notationMarks.push({ id: `import-dynamic-${tick}-${value}`, kind: "dynamic", value, tick, staff });
+          }
+        }
+        const wedge = child.querySelector("direction-type > wedge");
+        if (wedge) {
+          const type = wedge.getAttribute("type");
+          if (type === "crescendo" || type === "diminuendo") {
+            notationMarks.push({ id: `import-hairpin-${tick}`, kind: "hairpin", value: type, tick, durationTicks: 48, staff });
+          } else if (type === "stop") {
+            const open = [...notationMarks].reverse().find((mark) => mark.kind === "hairpin" && mark.tick <= tick);
+            if (open) open.durationTicks = Math.max(3, tick - open.tick);
+          }
+        }
+        const rehearsal = child.querySelector("direction-type > rehearsal")?.textContent?.trim();
+        if (rehearsal) {
+          notationMarks.push({ id: `import-rehearsal-${tick}`, kind: "rehearsal", value: rehearsal.slice(0, 4), text: rehearsal, tick, staff });
+        }
+        if (child.querySelector("direction-type > segno")) {
+          notationMarks.push({ id: `import-segno-${tick}`, kind: "navigation", value: "segno", tick, staff });
+        }
+        if (child.querySelector("direction-type > coda")) {
+          notationMarks.push({ id: `import-coda-${tick}`, kind: "navigation", value: "coda", tick, staff });
+        }
+        const words = child.querySelector("direction-type > words")?.textContent?.trim() ?? "";
+        const swing = /swing.*?(colcheias|semicolcheias).*?(\d+)%/i.exec(words);
+        if (swing) {
+          notationMarks.push({
+            id: `import-swing-${tick}`, kind: "swing",
+            value: `swing-${swing[1].toLowerCase().startsWith("semi") ? "16" : "8"}:${swing[2]}`,
+            tick, durationTicks: 48, staff,
+          });
+        } else if (/^D\.C\. al Fine/i.test(words)) {
+          notationMarks.push({ id: `import-dc-${tick}`, kind: "navigation", value: "dc-al-fine", tick, staff });
+        } else if (/^D\.S\. al Coda/i.test(words)) {
+          notationMarks.push({ id: `import-ds-${tick}`, kind: "navigation", value: "ds-al-coda", tick, staff });
+        } else if (/^D\.C\./i.test(words)) {
+          notationMarks.push({ id: `import-dc-${tick}`, kind: "navigation", value: "dc", tick, staff });
+        } else if (/^D\.S\./i.test(words)) {
+          notationMarks.push({ id: `import-ds-${tick}`, kind: "navigation", value: "ds", tick, staff });
+        } else if (/^To Coda/i.test(words)) {
+          notationMarks.push({ id: `import-tocoda-${tick}`, kind: "navigation", value: "to-coda", tick, staff });
+        } else if (/^Fine/i.test(words)) {
+          notationMarks.push({ id: `import-fine-${tick}`, kind: "navigation", value: "fine", tick, staff });
+        }
+      } else if (child.tagName === "barline") {
+        const location = child.getAttribute("location") ?? "right";
+        const tick = location === "left" ? globalOffset * 3 : (globalOffset + currentStepsPerBar) * 3;
+        const repeat = child.querySelector("repeat")?.getAttribute("direction");
+        const ending = child.querySelector("ending");
+        if (ending && ending.getAttribute("type") === "start") {
+          const number = ending.getAttribute("number") ?? "1";
+          notationMarks.push({
+            id: `import-ending-${tick}-${number}`, kind: "ending",
+            value: `ending-${number}`, tick: globalOffset * 3, durationTicks: currentStepsPerBar * 3,
+          });
+        }
+        if (repeat === "forward") {
+          notationMarks.push({ id: `import-repeat-start-${tick}`, kind: "repeat", value: "repeat-start", tick: globalOffset * 3 });
+        } else if (repeat === "backward") {
+          notationMarks.push({ id: `import-repeat-end-${tick}`, kind: "repeat", value: "repeat-end", tick });
+        } else if (child.querySelector("bar-style")?.textContent === "light-heavy" && location === "right") {
+          notationMarks.push({ id: `import-final-${tick}`, kind: "repeat", value: "barline-final", tick });
+        } else if (child.querySelector("bar-style")?.textContent === "light-light") {
+          notationMarks.push({ id: `import-double-${tick}`, kind: "repeat", value: "barline-double", tick });
+        }
+      } else if (child.tagName === "harmony") {
         const rootStep = child.querySelector("root > root-step")?.textContent ?? "";
         if (rootStep) {
           const rootAlter = Number(child.querySelector("root > root-alter")?.textContent ?? 0);
@@ -665,6 +1060,34 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
             else { notes[step] = name; durations[step] = durSteps; }
           }
         }
+        if (!isGrace && !isChord) {
+          const tick = globalOffset * 3 + tickOf(cursor);
+          const staffName = staff === 2 ? "bass" as const : "treble" as const;
+          const articulationMap: Record<string, string> = {
+            accent: "accent", staccato: "staccato", tenuto: "tenuto",
+            "strong-accent": "marcato", caesura: "cesura", "breath-mark": "breath",
+          };
+          child.querySelectorAll("notations > articulations > *").forEach((node) => {
+            const value = articulationMap[node.tagName.toLowerCase()];
+            if (value) notationMarks.push({ id: `import-art-${tick}-${value}`, kind: "articulation", value, tick, staff: staffName });
+          });
+          if (child.querySelector("notations > fermata")) {
+            notationMarks.push({ id: `import-fermata-${tick}`, kind: "articulation", value: "fermata", tick, staff: staffName });
+          }
+          const tuplet = child.querySelector("notations > tuplet");
+          if (tuplet?.getAttribute("type") === "start") {
+            notationMarks.push({
+              id: `import-triplet-${tick}`, kind: "triplet", value: "triplet", tick,
+              durationTicks: Math.max(6, tickOf(duration) * 3), staff: staffName,
+            });
+          }
+          if (isRest && duration > 0) {
+            notationMarks.push({
+              id: `import-rest-${tick}`, kind: "rest", value: "rest", tick,
+              durationTicks: Math.max(1, tickOf(duration)), staff: staffName,
+            });
+          }
+        }
         if (!isGrace) cursor += duration;
       } else if (child.tagName === "backup") {
         cursor -= Number(child.querySelector("duration")?.textContent ?? 0);
@@ -673,11 +1096,12 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
       }
     }
     globalOffset += currentStepsPerBar;
-    if (globalOffset >= 16) break;
+    measureIndex++;
+    if (globalOffset >= 16 && measureIndex >= 4) break;
   }
-  if (!notes.some(Boolean) && !bassNotes.some(Boolean) && !chords.some(Boolean)) return null;
+  if (!notes.some(Boolean) && !bassNotes.some(Boolean) && !chords.some(Boolean) && !notationMarks.length) return null;
   return {
-    notes, bassNotes, durations, bassDurations, chords,
+    notes, bassNotes, durations, bassDurations, chords, notationMarks,
     keySignature, timeSignature, trebleClef: trebleClef as InstrumentComposition["trebleClef"],
     bassClef: bassClef as InstrumentComposition["bassClef"],
   };

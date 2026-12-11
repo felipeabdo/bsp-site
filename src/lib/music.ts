@@ -424,30 +424,231 @@ export const NOTE_TECHNIQUES: NoteTechnique[] = [
 
 export type StaffClef = "treble" | "bass" | "alto" | "tenor" | "percussion";
 
-/** Fórmulas de compasso que a pauta desenha (a grade continua com 16 passos). */
+/** Fórmulas de compasso rápidas da pauta. A paleta também aceita
+ *  fórmula personalizável (unidade de compasso / unidade de tempo);
+ *  a grade e a reprodução seguem quantizadas em 16 passos por
+ *  compasso de referência, com o agrupamento da fórmula desenhado. */
 export const TIME_SIGNATURES = [
   { value: "2/4", label: "2/4 — dois tempos" },
   { value: "3/4", label: "3/4 — três tempos (valsa)" },
   { value: "4/4", label: "4/4 — quatro tempos" },
+  { value: "5/4", label: "5/4 — cinco tempos" },
   { value: "6/8", label: "6/8 — dois tempos ternários" },
+  { value: "7/8", label: "7/8 — sete colcheias" },
+  { value: "9/8", label: "9/8 — três tempos ternários" },
   { value: "12/8", label: "12/8 — quatro tempos ternários" },
 ] as const;
 
-/** Passos (semicolcheias) por compasso para cada fórmula. */
-export function stepsPerBarFor(timeSignature: string): number {
-  const [top, bottom] = timeSignature.split("/").map(Number);
-  if (bottom === 8) return (top || 6) * 2;
-  return (top || 4) * 4;
+export function isValidTimeSignature(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{1,2})\/(2|4|8|16)$/.exec(value.trim());
+  if (!match) return false;
+  const top = Number(match[1]);
+  return top >= 1 && top <= 16;
 }
 
-/** Inícios de tempo (passos) da fórmula: 6/8 e 12/8 agrupam em 6 passos. */
-export function beatStartsFor(timeSignature: string): number[] {
+/** Passos (semicolcheias) por compasso para cada fórmula. */
+export function stepsPerBarFor(timeSignature: string): number {
+  if (!isValidTimeSignature(timeSignature)) return 16;
   const [top, bottom] = timeSignature.split("/").map(Number);
-  if (bottom === 8) {
-    const beats = top === 12 ? 4 : top === 6 ? 2 : 1;
-    return Array.from({ length: beats }, (_, i) => i * 6);
+  return Math.max(1, Math.round(top * 16 / bottom));
+}
+
+/** Inícios de tempo (passos) da fórmula. Em /8 ternário agrupa de
+ *  3 colcheias; em /16 agrupa de 4 semicolcheias; nos demais, cada
+ *  unidade de tempo começa um grupo. */
+export function beatStartsFor(timeSignature: string): number[] {
+  if (!isValidTimeSignature(timeSignature)) return [0, 4, 8, 12];
+  const [top, bottom] = timeSignature.split("/").map(Number);
+  const stepsPerBar = stepsPerBarFor(timeSignature);
+  const group = bottom === 8 && top % 3 === 0 ? 6
+    : bottom === 16 ? 4
+    : Math.max(1, Math.round(16 / bottom));
+  return Array.from({ length: Math.ceil(stepsPerBar / group) }, (_, i) => i * group)
+    .filter((step) => step < stepsPerBar);
+}
+
+/**
+ * Símbolos de notação escritos na pauta (paletas tipo Flat.io).
+ * `tick` usa a mesma régua do resto do estúdio: 48 ticks por
+ * compasso, 3 por passo. Na pauta genérica/melódica (1 compasso
+ * repetindo) o tick fica dentro do compasso; no Timbau pode apontar
+ * para qualquer compasso escrito. `durationTicks` é o alcance de
+ * símbolos de trecho (hairpin, casa, swing, agrupamento, pausa).
+ * O que é só notação (clave/armadura no meio, marca de ensaio) é
+ * desenhado e exportado sem fingir mudança de som; dinâmica,
+ * articulação, swing e repetições também valem na reprodução.
+ */
+export type NotationMarkKind =
+  | "articulation" | "dynamic" | "hairpin" | "swing" | "beam"
+  | "repeat" | "ending" | "navigation" | "rehearsal"
+  | "clef-change" | "key-change" | "time-change" | "rest" | "triplet";
+
+export type NotationMark = {
+  id: string;
+  kind: NotationMarkKind;
+  /** Ex.: accent, pp, crescendo, swing-16:60, repeat-end, ending-1,
+   *  segno, clef:bass, key:G, time:7/8, beam:beat. */
+  value: string;
+  tick: number;
+  durationTicks?: number;
+  staff?: "treble" | "bass" | "percussion";
+  text?: string;
+};
+
+export const NOTATION_MARK_KINDS: NotationMarkKind[] = [
+  "articulation", "dynamic", "hairpin", "swing", "beam",
+  "repeat", "ending", "navigation", "rehearsal",
+  "clef-change", "key-change", "time-change", "rest", "triplet",
+];
+
+const NOTATION_MARK_VALUES: Record<NotationMarkKind, RegExp> = {
+  articulation: /^(accent|staccato|tenuto|marcato|fermata|cesura|breath)$/,
+  dynamic: /^(pp|p|mp|mf|f|ff|sf|rf|sfz)$/,
+  hairpin: /^(crescendo|diminuendo)$/,
+  swing: /^swing-(8|16):(50|55|60|66|75)$/,
+  beam: /^beam:(auto|beat|measure|none)$/,
+  repeat: /^(repeat-start|repeat-end|repeat-both|barline-final|barline-double)$/,
+  ending: /^ending-[123]$/,
+  navigation: /^(segno|coda|to-coda|fine|dc|ds|dc-al-fine|ds-al-coda|dc-al-coda)$/,
+  rehearsal: /^[A-Za-z0-9]{1,4}$/,
+  "clef-change": /^clef:(treble|bass|alto|tenor|percussion)$/,
+  "key-change": /^key:[A-G][#b]?m?$/,
+  "time-change": /^time:\d{1,2}\/(2|4|8|16)$/,
+  rest: /^rest$/,
+  triplet: /^triplet$/,
+};
+
+export function normalizeNotationMarks(value: unknown): NotationMark[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const marks: NotationMark[] = [];
+  for (const entry of value.slice(0, 256)) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<NotationMark>;
+    if (!item.kind || !NOTATION_MARK_KINDS.includes(item.kind)) continue;
+    const markValue = typeof item.value === "string" ? item.value.trim().slice(0, 32) : "";
+    if (!NOTATION_MARK_VALUES[item.kind].test(markValue)) continue;
+    if (item.kind === "time-change" && !isValidTimeSignature(markValue.slice(5))) continue;
+    const tick = typeof item.tick === "number" && Number.isFinite(item.tick)
+      ? Math.min(48 * 64, Math.max(0, Math.round(item.tick)))
+      : 0;
+    const durationTicks = typeof item.durationTicks === "number" && Number.isFinite(item.durationTicks)
+      ? Math.min(48 * 64, Math.max(1, Math.round(item.durationTicks)))
+      : undefined;
+    const staff = item.staff === "treble" || item.staff === "bass" || item.staff === "percussion"
+      ? item.staff : undefined;
+    const id = typeof item.id === "string" && /^[a-zA-Z0-9_-]{1,48}$/.test(item.id)
+      ? item.id
+      : `mark-${item.kind}-${tick}-${markValue}`.replace(/[^a-zA-Z0-9_-]/g, "-");
+    const dedupe = `${item.kind}:${markValue}:${tick}:${staff ?? ""}`;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    marks.push({
+      id,
+      kind: item.kind,
+      value: markValue,
+      tick,
+      ...(durationTicks ? { durationTicks } : {}),
+      ...(staff ? { staff } : {}),
+      ...(typeof item.text === "string" && item.text.trim() ? { text: item.text.trim().slice(0, 24) } : {}),
+    });
   }
-  return Array.from({ length: top || 4 }, (_, i) => i * 4);
+  return marks.sort((a, b) => a.tick - b.tick || a.kind.localeCompare(b.kind));
+}
+
+/** Dinâmica escrita (pp…ff) como número contínuo 1–5,5. */
+export const NOTATION_DYNAMIC_LEVEL: Record<string, number> = {
+  pp: 1, p: 2, mp: 2.5, mf: 3, f: 4, ff: 5, sf: 4.6, rf: 4.4, sfz: 4.8,
+};
+
+/**
+ * Dinâmica efetiva num tick: a última marca pp…ff até ali, com
+ * crescendo/diminuendo interpolando até a próxima dinâmica (ou um
+ * nível acima/abaixo no fim do hairpin). sf/rf/sfz são acento no
+ * ponto e voltam à dinâmica anterior logo depois. Sem marca,
+ * devolve null e quem chama usa a dinâmica da nota.
+ */
+export function notationDynamicAtTick(
+  marks: readonly NotationMark[] | undefined,
+  tick: number,
+  cycleTicks = 48,
+): number | null {
+  if (!marks?.length) return null;
+  const localTick = cycleTicks > 0 ? ((tick % cycleTicks) + cycleTicks) % cycleTicks : tick;
+  const dynamics = marks
+    .filter((mark) => mark.kind === "dynamic")
+    .map((mark) => ({ ...mark, tick: cycleTicks > 0 ? mark.tick % cycleTicks : mark.tick }))
+    .sort((a, b) => a.tick - b.tick);
+  const hairpins = marks
+    .filter((mark) => mark.kind === "hairpin")
+    .map((mark) => ({ ...mark, tick: cycleTicks > 0 ? mark.tick % cycleTicks : mark.tick }));
+  let level: number | null = null;
+  for (const mark of dynamics) {
+    if (mark.tick > localTick) break;
+    if (mark.value === "sf" || mark.value === "rf" || mark.value === "sfz") {
+      if (localTick - mark.tick <= 2) level = NOTATION_DYNAMIC_LEVEL[mark.value];
+    } else {
+      level = NOTATION_DYNAMIC_LEVEL[mark.value] ?? level;
+    }
+  }
+  for (const hairpin of hairpins) {
+    const duration = Math.max(3, hairpin.durationTicks ?? 48);
+    if (localTick < hairpin.tick || localTick > hairpin.tick + duration) continue;
+    const start = level ?? 3;
+    const next = dynamics.find((mark) => mark.tick > hairpin.tick
+      && mark.value !== "sf" && mark.value !== "rf" && mark.value !== "sfz");
+    const end = next && next.tick <= hairpin.tick + duration + 3
+      ? NOTATION_DYNAMIC_LEVEL[next.value] ?? start
+      : Math.min(5, Math.max(1, start + (hairpin.value === "crescendo" ? 1 : -1)));
+    const ratio = Math.min(1, Math.max(0, (localTick - hairpin.tick) / duration));
+    level = start + (end - start) * ratio;
+  }
+  return level;
+}
+
+export function notationArticulationsAtTick(
+  marks: readonly NotationMark[] | undefined,
+  tick: number,
+  cycleTicks = 48,
+): string[] {
+  if (!marks?.length) return [];
+  const localTick = cycleTicks > 0 ? ((tick % cycleTicks) + cycleTicks) % cycleTicks : tick;
+  return marks
+    .filter((mark) => mark.kind === "articulation"
+      && (cycleTicks > 0 ? mark.tick % cycleTicks : mark.tick) === localTick)
+    .map((mark) => mark.value);
+}
+
+/**
+ * Atraso de swing, em ticks, para um ataque neste tick. Swing de
+ * colcheias atrasa a segunda colcheia do tempo; swing de
+ * semicolcheias atrasa as semicolcheias ímpares. 50% = reto.
+ */
+export function notationSwingDelayTicks(
+  marks: readonly NotationMark[] | undefined,
+  tick: number,
+  cycleTicks = 48,
+): number {
+  if (!marks?.length) return 0;
+  const localTick = cycleTicks > 0 ? ((tick % cycleTicks) + cycleTicks) % cycleTicks : tick;
+  const active = marks
+    .filter((mark) => mark.kind === "swing")
+    .map((mark) => ({ ...mark, tick: cycleTicks > 0 ? mark.tick % cycleTicks : mark.tick }))
+    .filter((mark) => localTick >= mark.tick
+      && localTick < mark.tick + Math.max(48, mark.durationTicks ?? cycleTicks))
+    .sort((a, b) => b.tick - a.tick)[0];
+  if (!active) return 0;
+  const match = /^swing-(8|16):(\d+)$/.exec(active.value);
+  if (!match) return 0;
+  const percent = Number(match[2]);
+  if (percent <= 50) return 0;
+  if (match[1] === "8") {
+    // Segunda colcheia do tempo (tick 6, 18, 30…): o par de colcheias
+    // tem 12 ticks; a primeira ocupa percent% dele.
+    return localTick % 12 === 6 ? (percent / 100) * 12 - 6 : 0;
+  }
+  return localTick % 6 === 3 ? (percent / 100) * 6 - 3 : 0;
 }
 
 /** Vozes de percussão: o ritmo da grade pode virar notação na pauta. */
@@ -481,6 +682,8 @@ export type InstrumentComposition = {
    *  (timbauStaffBars), enquanto o editor de batidas é só uma janela. */
   timbauStaff: TimbauStaffNote[];
   timbauStaffBars: number;
+  /** Símbolos das paletas de notação escritos nesta pauta. */
+  notationMarks: NotationMark[];
 };
 
 export const EMPTY_COMPOSITION: InstrumentComposition = {
@@ -505,6 +708,7 @@ export const EMPTY_COMPOSITION: InstrumentComposition = {
   timeSignature: "4/4",
   timbauStaff: [],
   timbauStaffBars: 1,
+  notationMarks: [],
 };
 
 const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
@@ -1101,9 +1305,8 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     : "C";
   const clef = (value: unknown, fallback: StaffClef): StaffClef =>
     value === "treble" || value === "bass" || value === "alto" || value === "tenor" || value === "percussion" ? value : fallback;
-  const timeSignature = typeof data.timeSignature === "string"
-    && TIME_SIGNATURES.some((item) => item.value === data.timeSignature)
-    ? data.timeSignature
+  const timeSignature = isValidTimeSignature(data.timeSignature)
+    ? data.timeSignature.trim()
     : "4/4";
   const chordVoicings = Array.isArray(data.chordVoicings)
     ? Array.from({ length: 16 }, (_, i) => {
@@ -1142,6 +1345,7 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
       timbauStaff: normalizeTimbauStaff(data.timbauStaff),
       timbauStaffBars: typeof data.timbauStaffBars === "number" ? data.timbauStaffBars : 1,
     }),
+    notationMarks: normalizeNotationMarks(data.notationMarks),
   };
 }
 
@@ -1386,6 +1590,8 @@ export type SongTrack = {
   beatSteps: BeatSteps;
   soundSlots: SoundSlot[];
   composition: InstrumentComposition;
+  /** Pauta oculta na partitura (continua tocando; não é mute). */
+  hidden?: boolean;
 };
 
 export type SongSection = {
@@ -1395,9 +1601,9 @@ export type SongSection = {
   tracks: Record<string, SongTrack>;
 };
 
-export type TrackMixer = { volume: number; pan: number; mute: boolean; solo: boolean };
+export type TrackMixer = { volume: number; pan: number; mute: boolean; solo: boolean; reverb: number };
 export type SongMixer = { masterVolume: number; tracks: Record<string, TrackMixer> };
-export const DEFAULT_TRACK_MIXER: TrackMixer = { volume: 0.85, pan: 0, mute: false, solo: false };
+export const DEFAULT_TRACK_MIXER: TrackMixer = { volume: 0.85, pan: 0, mute: false, solo: false, reverb: 0 };
 export const DEFAULT_SONG_MIXER: SongMixer = { masterVolume: 0.9, tracks: {} };
 
 /** Número da instância num id de trilha ("timbau" = 1, "timbau#2" = 2). */
@@ -1524,6 +1730,8 @@ export function normalizeSongMixer(value: unknown): SongMixer {
       pan: typeof item.pan === "number" && Number.isFinite(item.pan) ? Math.min(1, Math.max(-1, item.pan)) : 0,
       mute: item.mute === true,
       solo: item.solo === true,
+      reverb: typeof item.reverb === "number" && Number.isFinite(item.reverb)
+        ? Math.min(1, Math.max(0, item.reverb)) : 0,
     };
   }
   return {
@@ -1587,6 +1795,7 @@ export function normalizeSongArrangement(value: unknown): SongArrangement {
         beatSteps,
         soundSlots: normalizeSoundSlots(track.soundSlots, instrument, beatSteps),
         composition: normalizeComposition(track.composition),
+        ...(track.hidden === true ? { hidden: true } : {}),
       };
     }
     const rawId = typeof section.id === "string" && /^[a-zA-Z0-9_-]{1,48}$/.test(section.id)

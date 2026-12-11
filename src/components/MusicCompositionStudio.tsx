@@ -2,6 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type UIEvent as ReactUIEvent, type WheelEvent as ReactWheelEvent } from "react";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
+import {
+  DEFAULT_WRITING_TOOL,
+  NotationPalettes,
+  NotationToolbar,
+  notationMarkLabel,
+  writingDurationSteps,
+  writingDurationTicks,
+  type NotationMarkInput,
+  type WritingTool,
+} from "@/components/NotationTools";
 import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, useStudioPanels, type StudioDestination } from "@/components/StudioChrome";
 import { BackArrow } from "@/components/BackArrow";
 import {
@@ -35,6 +45,7 @@ import {
   nextDuplicateTrackId,
   normalizeBeatSteps,
   normalizeComposition,
+  normalizeNotationMarks,
   normalizeSongArrangement,
   normalizeSoundSlots,
   sectionTrackEntries,
@@ -68,6 +79,7 @@ import {
   PERCUSSION_VOICES,
   type BeatSteps,
   type InstrumentComposition,
+  type NotationMark,
   type SongArrangement,
   type SongMixer,
   type SongSection,
@@ -77,7 +89,7 @@ import {
   type TrackMixer,
   type Voice,
 } from "@/lib/music";
-import { outOfRangeNotes, startSongArrangementPreview, type MusicPreviewHandle } from "@/lib/music-preview";
+import { auditionStaffNote, outOfRangeNotes, startSongArrangementPreview, type MusicPreviewHandle } from "@/lib/music-preview";
 import { musicXmlToComposition, sectionToMidi, sectionToMusicXml } from "@/lib/music-export";
 import { loadStudioDraft, saveStudioDraft } from "@/lib/studio-draft";
 import {
@@ -515,6 +527,9 @@ export default function MusicCompositionStudio({
   // Pincel do painel do Timbau: evento selecionado para pintar os
   // tempos (0 = borracha); null = sem pincel, clique cicla como antes.
   const [timbauBrush, setTimbauBrush] = useState<number | null>(null);
+  const [writingTool, setWritingTool] = useState<WritingTool>(DEFAULT_WRITING_TOOL);
+  const [timbauBrushSound, setTimbauBrushSound] = useState("open");
+  const [inspectorTab, setInspectorTab] = useState<"notacao" | "detalhes">("notacao");
   const [timbauDragHover, setTimbauDragHover] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
@@ -860,12 +875,138 @@ export default function MusicCompositionStudio({
   }
 
   function removeTrack(trackId: string) {
-    updateSection((section) => {
-      const tracks = { ...section.tracks };
-      delete tracks[trackId];
-      return { ...section, tracks };
-    });
+    if (!activeSection) return;
+    const label = activeEntries.find((entry) => entry.id === trackId)?.label ?? trackId;
+    const nextArrangement: SongArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => {
+        if (section.id !== activeSection.id) return section;
+        const tracks = { ...section.tracks };
+        delete tracks[trackId];
+        return { ...section, tracks };
+      }),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    if (selectedTrackId === trackId) {
+      const next = activeEntries.find((entry) => entry.id !== trackId && !entry.track.hidden)
+        ?? activeEntries.find((entry) => entry.id !== trackId);
+      if (next) selectTrack(next.id);
+    }
     if (beatExcerpt?.trackId === trackId) setBeatExcerpt(null);
+    setMessage(`${label} removido desta parte. Ctrl+Z desfaz.`);
+    setIsError(false);
+  }
+
+  function duplicateTrackInstance(trackId: string) {
+    if (!activeSection) return;
+    const source = activeSection.tracks[trackId];
+    if (!source) return;
+    const nextId = nextDuplicateTrackId(arrangement, source.voice);
+    const sourceLabel = activeEntries.find((entry) => entry.id === trackId)?.label ?? trackId;
+    const copy: SongTrack = {
+      ...cloneTrack(source),
+      id: nextId,
+      hidden: false,
+      label: `${sourceLabel} · cópia`,
+    };
+    const nextArrangement: SongArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => section.id === activeSection.id
+        ? { ...section, tracks: { ...section.tracks, [nextId]: copy } }
+        : section),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    setSelectedTrackId(nextId);
+    setSelectedSlotId(copy.soundSlots[0]?.id ?? "sound-1");
+    setMessage(`${copy.label} criado como instância independente. Ctrl+Z desfaz.`);
+    setIsError(false);
+  }
+
+  function renameTrackInstance(trackId: string, label: string) {
+    const clean = label.trim().slice(0, 48);
+    updateSection((section) => {
+      const track = section.tracks[trackId];
+      if (!track) return section;
+      return {
+        ...section,
+        tracks: { ...section.tracks, [trackId]: { ...track, label: clean || undefined } },
+      };
+    });
+  }
+
+  function toggleTrackHidden(trackId: string) {
+    if (!activeSection) return;
+    const track = activeSection.tracks[trackId];
+    if (!track) return;
+    const hiding = !track.hidden;
+    const nextArrangement: SongArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => section.id === activeSection.id
+        ? { ...section, tracks: { ...section.tracks, [trackId]: { ...track, hidden: hiding } } }
+        : section),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    if (hiding && selectedTrackId === trackId) {
+      const next = activeEntries.find((entry) => entry.id !== trackId && !entry.track.hidden);
+      if (next) selectTrack(next.id);
+    }
+    const label = activeEntries.find((entry) => entry.id === trackId)?.label ?? trackId;
+    setMessage(hiding
+      ? `Pauta de ${label} oculta na partitura. Ela continua tocando; mostre de novo no painel de instrumentos.`
+      : `Pauta de ${label} visível de novo.`);
+    setIsError(false);
+  }
+
+  function setSectionBars(nextBarsRaw: number) {
+    if (!activeSection) return;
+    const maxBars = Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)));
+    const nextBars = Math.min(maxBars, Math.max(1, Math.round(nextBarsRaw) || 1));
+    if (nextBars === activeSection.bars) return;
+    const cutoffTick = nextBars * 48;
+    const contentBeyond = nextBars < activeSection.bars && activeEntries.some((entry) => {
+      const comp = entry.track.composition;
+      return (comp.timbauStaff ?? []).some((note) => note.tick >= cutoffTick)
+        || (comp.notationMarks ?? []).some((mark) => mark.tick > cutoffTick
+          || (mark.tick === cutoffTick && !["repeat-end", "repeat-both", "barline-final"].includes(mark.value)));
+    });
+    if (contentBeyond && !window.confirm(
+      `Reduzir ${activeSection.name} para ${nextBars} ${nextBars === 1 ? "compasso" : "compassos"} apaga notas e símbolos depois do compasso ${nextBars}. Dá para desfazer com Ctrl+Z. Continuar?`,
+    )) return;
+    const nextArrangement: SongArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => {
+        if (section.id !== activeSection.id) return section;
+        const tracks = Object.fromEntries(Object.entries(section.tracks).map(([trackId, track]) => {
+          if (!track) return [trackId, track];
+          const comp = track.composition;
+          const marks = nextBars < section.bars
+            ? (comp.notationMarks ?? []).filter((mark) => mark.tick <= cutoffTick)
+            : comp.notationMarks;
+          if (track.voice !== "timbau") {
+            return [trackId, { ...track, composition: normalizeComposition({ ...comp, notationMarks: marks }) }];
+          }
+          const staffBars = timbauStaffBars(comp);
+          const nextStaffBars = nextBars > section.bars && staffBars === section.bars
+            ? nextBars
+            : Math.min(staffBars, nextBars);
+          return [trackId, {
+            ...track,
+            composition: normalizeComposition({
+              ...comp,
+              notationMarks: marks,
+              timbauStaffBars: Math.max(1, nextStaffBars),
+              timbauStaff: (comp.timbauStaff ?? []).filter((note) => note.tick < cutoffTick),
+            }),
+          }];
+        })) as SongSection["tracks"];
+        return { ...section, bars: nextBars, tracks };
+      }),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    setMessage(nextBars > activeSection.bars
+      ? `Compasso adicionado: ${activeSection.name} agora tem ${nextBars} compassos.`
+      : `${activeSection.name} agora tem ${nextBars} ${nextBars === 1 ? "compasso" : "compassos"}. Ctrl+Z desfaz.`);
+    setIsError(false);
   }
 
   function updateTrack(update: (track: SongTrack) => SongTrack) {
@@ -1459,6 +1600,211 @@ export default function MusicCompositionStudio({
     updateTrack((track) => ({ ...track, composition: next }));
   }
 
+  const notationSelection = activeScoreSelection?.trackIds.includes(selectedTrackId)
+    ? activeScoreSelection
+    : null;
+  const notationTick = notationSelection
+    ? notationSelection.startTick
+    : selectedVoice === "timbau"
+      ? Math.max(0, selectedStep) * 3
+      : (selectedStep % 16) * 3;
+  const notationRangeTicks = notationSelection
+    ? Math.max(3, notationSelection.endTick - notationSelection.startTick)
+    : 48;
+  const notationPositionLabel = `${selectedLabel} · compasso ${Math.floor(notationTick / 48) + 1}, passo ${Math.floor((notationTick % 48) / 3) + 1}${notationSelection ? ` · trecho de ${notationRangeTicks / 3} passos` : ""}`;
+
+  function updateNotationMarks(update: (marks: NotationMark[]) => NotationMark[]) {
+    updateTrack((track) => ({
+      ...track,
+      composition: normalizeComposition({
+        ...track.composition,
+        notationMarks: normalizeNotationMarks(update(track.composition.notationMarks ?? [])),
+      }),
+    }));
+  }
+
+  function toggleNotationMark(input: NotationMarkInput) {
+    if (!currentTrack) return;
+    let tick = notationTick;
+    if (["repeat-end", "repeat-both", "barline-final"].includes(input.value) && tick === 0) tick = 48;
+    const staff = selectedVoice === "timbau" ? "percussion" as const : input.staff;
+    const existing = (currentTrack.composition.notationMarks ?? []).find((mark) =>
+      mark.kind === input.kind && mark.value === input.value && mark.tick === tick
+      && (mark.staff ?? staff) === staff);
+    if (existing) {
+      updateNotationMarks((marks) => marks.filter((mark) => mark.id !== existing.id));
+      setMessage(`${notationMarkLabel(existing)} removido.`);
+      setIsError(false);
+      return;
+    }
+    const mark: NotationMark = {
+      id: `mark-${input.kind}-${tick}-${input.value}-${Date.now().toString(36)}`,
+      kind: input.kind,
+      value: input.value,
+      tick,
+      durationTicks: input.durationTicks,
+      staff,
+      text: input.text,
+    };
+    updateNotationMarks((marks) => {
+      const replaceKinds: NotationMark["kind"][] = ["dynamic", "beam", "swing", "clef-change", "key-change", "time-change"];
+      const kept = replaceKinds.includes(input.kind)
+        ? marks.filter((item) => !(item.kind === input.kind && item.tick === tick && (item.staff ?? staff) === staff))
+        : marks;
+      return [...kept, mark];
+    });
+    setMessage(`${notationMarkLabel(mark)} aplicado em ${selectedLabel}. Fica salvo no rascunho local; nada foi enviado ao servidor.`);
+    setIsError(false);
+  }
+
+  function removeNotationMark(mark: NotationMark) {
+    updateNotationMarks((marks) => marks.filter((item) => item.id !== mark.id));
+    setMessage(`${notationMarkLabel(mark)} removido.`);
+    setIsError(false);
+  }
+
+  function writeRest(step: number, staff: "treble" | "bass" | "percussion") {
+    const tick = (step % 16) * 3;
+    const durationTicks = writingDurationTicks(writingTool);
+    updateNotationMarks((marks) => [
+      ...marks.filter((mark) => !(mark.kind === "rest" && mark.tick === tick && (mark.staff ?? staff) === staff)),
+      {
+        id: `rest-${tick}-${staff}`,
+        kind: "rest" as const,
+        value: "rest",
+        tick,
+        durationTicks,
+        staff,
+      },
+    ]);
+  }
+
+  function applyWritingToStep(step: number, staff: "treble" | "bass" | "percussion") {
+    if (!currentTrack || selectedVoice === "timbau") return;
+    const index = step % 16;
+    const durationSteps = writingTool.triplet ? writingTool.durationSteps : writingDurationSteps(writingTool);
+    updateTrack((track) => {
+      const comp = { ...track.composition };
+      const inBass = staff === "bass";
+      const durations = [...(inBass ? comp.bassDurations : comp.durations)];
+      durations[index] = durationSteps;
+      if (inBass) comp.bassDurations = durations; else comp.durations = durations;
+      const ties = [...(inBass ? comp.bassTies : comp.ties)];
+      ties[index] = writingTool.tie;
+      if (inBass) comp.bassTies = ties; else comp.ties = ties;
+      comp.notationMarks = normalizeNotationMarks((comp.notationMarks ?? []).filter((mark) =>
+        !(mark.kind === "rest" && mark.tick === index * 3 && (mark.staff ?? staff) === staff)));
+      return { ...track, composition: normalizeComposition(comp) };
+    });
+  }
+
+  function applyWritingTool(next: WritingTool) {
+    setWritingTool(next);
+    if (!currentTrack) return;
+    if (selectedVoice === "timbau") {
+      if (next.rest) setTimbauBrushSound("rest");
+      else if (timbauBrushSound === "rest") setTimbauBrushSound("open");
+      if (next.tie !== writingTool.tie) {
+        const tick = Math.max(0, selectedStep) * 3;
+        updateTrack((track) => {
+          const notes = [...(track.composition.timbauStaff ?? [])];
+          const index = notes.findIndex((note) => note.tick === tick && note.sound !== "rest");
+          if (index < 0) return track;
+          const note = notes[index];
+          const followingIndex = notes.findIndex((item) =>
+            item.tick === note.tick + note.durationTicks && item.sound === note.sound);
+          if (followingIndex < 0) return track;
+          notes[index] = { ...note, tieStart: next.tie || undefined };
+          notes[followingIndex] = { ...notes[followingIndex], tieStop: next.tie || undefined };
+          return {
+            ...track,
+            composition: normalizeComposition({ ...track.composition, timbauStaff: notes }),
+          };
+        });
+      }
+      return;
+    }
+    const step = selectedStep % 16;
+    const comp = currentTrack.composition;
+    const inBass = Boolean(comp.bassNotes[step]) && !comp.notes[step];
+    const staff = isPercussion ? "percussion" as const : inBass ? "bass" as const : "treble" as const;
+    if (next.rest && !writingTool.rest) {
+      updateComposition(inBass ? "bassNotes" : "notes", step, "");
+      const tick = step * 3;
+      const durationTicks = writingDurationTicks(next);
+      updateNotationMarks((marks) => [
+        ...marks.filter((mark) => !(mark.kind === "rest" && mark.tick === tick && (mark.staff ?? staff) === staff)),
+        { id: `rest-${tick}-${staff}`, kind: "rest" as const, value: "rest", tick, durationTicks, staff },
+      ]);
+      return;
+    }
+    if (!next.rest && writingTool.rest) {
+      updateNotationMarks((marks) => marks.filter((mark) =>
+        !(mark.kind === "rest" && mark.tick === step * 3 && (mark.staff ?? staff) === staff)));
+    }
+    if (next.triplet !== writingTool.triplet) {
+      const tick = step * 3;
+      if (next.triplet) {
+        updateNotationMarks((marks) => [
+          ...marks.filter((mark) => !(mark.kind === "triplet" && mark.tick === tick)),
+          {
+            id: `triplet-${tick}-${staff}`,
+            kind: "triplet" as const,
+            value: "triplet",
+            tick,
+            durationTicks: next.durationSteps * 6,
+            staff,
+          },
+        ]);
+      } else {
+        updateNotationMarks((marks) => marks.filter((mark) =>
+          !(mark.kind === "triplet" && mark.tick === tick)));
+      }
+    }
+    const note = inBass ? comp.bassNotes[step] : comp.notes[step];
+    if (note) {
+      const durationSteps = next.triplet ? next.durationSteps : writingDurationSteps(next);
+      updateComposition(inBass ? "bassDurations" : "durations", step, durationSteps);
+      if (next.tie !== writingTool.tie) {
+        updateComposition(inBass ? "bassTies" : "ties", step, next.tie);
+      }
+      if (next.accidental !== writingTool.accidental && !isPercussion) {
+        const match = /^([A-G])([#b]{0,2})(-?\d{1,2})$/i.exec(note);
+        if (match) {
+          const accidentalText = next.accidental === "sharp" ? "#"
+            : next.accidental === "flat" ? "b"
+            : next.accidental === "doubleSharp" ? "##"
+            : next.accidental === "doubleFlat" ? "bb" : "";
+          updateComposition(inBass ? "bassNotes" : "notes", step, `${match[1].toUpperCase()}${accidentalText}${match[3]}`);
+        }
+      }
+    }
+  }
+
+  function auditionWrittenNote(step: number, note: string, staff: "treble" | "bass" | "percussion") {
+    if (!currentTrack || selectedVoice === "timbau" || !note) return;
+    const comp = currentTrack.composition;
+    const index = step % 16;
+    const inBass = staff === "bass";
+    void auditionStaffNote({
+      voice: selectedVoice,
+      note,
+      durationSteps: (inBass ? comp.bassDurations : comp.durations)[index] ?? writingDurationSteps(writingTool),
+      dynamic: (inBass ? comp.bassDynamics : comp.dynamics)[index] ?? 3,
+      technique: (inBass ? comp.bassTechniques : comp.techniques)[index] ?? "none",
+      sourceMode,
+      soundSlots: currentTrack.soundSlots,
+    }).catch(() => {});
+  }
+
+  function openNotationPalettes() {
+    setInspectorTab("notacao");
+    openRight();
+    window.setTimeout(() => {
+      document.querySelector("[data-notation-palettes='true']")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }
+
   function describePreservedNote(note: TimbauStaffNote): string {
     const sound = note.sound === "rest" ? "pausa" : note.sound;
     const bar = Math.floor(note.tick / 48) + 1;
@@ -1838,7 +2184,8 @@ export default function MusicCompositionStudio({
     ...(selectedVoice === "baixo" || selectedVoice === "guitarra" ? [{ key: "acordes" as const, label: "Acordes" }] : []),
   ];
   const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : "pauta";
-  const scoreEntries = activeEntries;
+  const scoreEntries = activeEntries.filter((entry) => !entry.track.hidden);
+  const hiddenEntries = activeEntries.filter((entry) => entry.track.hidden);
   const destinationContext: StudioDestinationPanelContext = {
     snapshot: { title, bpm, arrangement, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId },
     replaceTrack,
@@ -1917,7 +2264,7 @@ export default function MusicCompositionStudio({
             <button type="button" data-studio-menu-close onClick={exportMusicXml} className="studio-menu-action">Exportar MusicXML da parte</button>
             <button type="button" data-studio-menu-close onClick={exportMidi} className="studio-menu-action">Exportar MIDI da parte</button>
             <button type="button" data-studio-menu-close onClick={() => importFileRef.current?.click()} className="studio-menu-action">Importar MusicXML</button>
-            <p className="text-[11px] leading-relaxed text-tinta/60">MusicXML leva notas, cifras, claves, armadura e fórmula; MIDI leva notas e acordes. A importação traz a primeira parte do arquivo para o naipe selecionado.</p>
+            <p className="text-[11px] leading-relaxed text-tinta/60">MusicXML leva notas, cifras, claves, armadura, fórmula, dinâmicas, articulações, repetições e casas; MIDI leva notas, acordes, dinâmica, swing e repetições expandidas. A importação traz a primeira parte e os símbolos principais para o naipe selecionado.</p>
           </div>
         </StudioMenu>
 
@@ -1943,7 +2290,7 @@ export default function MusicCompositionStudio({
               <p className="studio-menu-title">Andamentos rápidos</p>
               <div className="flex gap-1.5">{[72, 92, 112].map((preset) => <button key={preset} type="button" onClick={() => setBpm(preset)} className={`min-h-9 rounded-full px-3 py-1 text-xs font-black ${bpm === preset ? "bg-sol text-creme" : "bg-areia text-tinta"}`}>{preset} BPM</button>)}</div>
             </div>
-            <button type="button" data-studio-menu-close onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="studio-menu-action" title="Abrir o mixer: volume, pan L/R, mute e solo de cada naipe"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button>
+            <button type="button" data-studio-menu-close onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="studio-menu-action" title="Abrir o mixer: volume, reverb, pan L/R, mute e solo de cada naipe"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button>
           </div>
         </StudioMenu>
 
@@ -2000,7 +2347,7 @@ export default function MusicCompositionStudio({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h4 className="font-display text-2xl text-lago">Mixer</h4>
-            <p className="text-xs text-tinta/55">Ajuste fino de cada naipe, salvo com a composição e sincronizado com as rodinhas das trilhas. Solo isola; mudo silencia. Tudo regulável durante a reprodução, sem parar.</p>
+            <p className="text-xs text-tinta/55">Ajuste fino de cada naipe, salvo com a composição e sincronizado com o painel de instrumentos. Solo isola; mudo silencia; reverb é a sala gerada no aparelho. Tudo regulável durante a reprodução, sem parar.</p>
           </div>
           <button ref={mixerCloseRef} type="button" onClick={() => setMixerOpen(false)} aria-label="Fechar o mixer" title="Fechar (Esc)" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
         </div>
@@ -2018,6 +2365,10 @@ export default function MusicCompositionStudio({
               </div>
               <label className="studio-mixer-fader-label">Volume · {Math.round(own.volume * 100)}%
                 <input className="studio-mixer-fader accent-[#28799F]" type="range" min="0" max="1.5" step="0.01" value={own.volume} onChange={(event) => updateMixer(instrument.id, { volume: Number(event.target.value) })} aria-label={`Volume de ${instrument.name}`} />
+              </label>
+              <label className="block text-[11px] font-bold text-tinta/60">Reverb · {Math.round((own.reverb ?? 0) * 100)}%
+                <input className="w-full accent-[#28799F]" type="range" min="0" max="1" step="0.01" value={own.reverb ?? 0} onChange={(event) => updateMixer(instrument.id, { reverb: Number(event.target.value) })} aria-label={`Reverb de ${instrument.name}`} />
+                <span className="flex justify-between text-[10px] font-black text-tinta/45" aria-hidden="true"><span>seco</span><span>sala</span></span>
               </label>
               <label className="block text-[11px] font-bold text-tinta/60">Pan · {panLabel(own.pan)}
                 <input className="w-full accent-[#F9834E]" type="range" min="-1" max="1" step="0.05" value={own.pan} onChange={(event) => updateMixer(instrument.id, { pan: Number(event.target.value) })} aria-label={`Pan de ${instrument.name} (L esquerda, R direita)`} />
@@ -2075,15 +2426,65 @@ export default function MusicCompositionStudio({
                     <span className="block truncate text-sm font-bold text-tinta">{instrument.name}</span>
                     <span className="block text-[11px] text-tinta/55">{inSection ? instances.length > 1 ? `${instances.length} instâncias nesta parte` : "nesta parte" : instrument.family}</span>
                   </button>
-                  {instances.length > 0 && <div className="flex flex-wrap gap-1 px-2 pb-1" aria-label={`Instâncias de ${instrument.name} nesta parte`}>
-                    {instances.map((entry) => <button
-                      key={entry.id}
-                      type="button"
-                      data-track-chip={entry.id}
-                      aria-pressed={selectedTrackId === entry.id}
-                      onClick={() => selectTrack(entry.id)}
-                      className={`min-h-8 rounded-full px-2.5 py-1 text-[11px] font-black ${selectedTrackId === entry.id ? "bg-sol text-creme" : "bg-areia text-tinta/70"}`}
-                    >{entry.label}{selectedTrackId === entry.id ? " · editando" : ""}</button>)}
+                  {instances.length > 0 && <div className="instrument-instance-list px-2 pb-2" aria-label={`Instâncias de ${instrument.name} nesta parte`}>
+                    {instances.map((entry) => {
+                      const own = mixer.tracks[entry.id] ?? DEFAULT_TRACK_MIXER;
+                      const selected = selectedTrackId === entry.id;
+                      return <div key={entry.id} data-track-instance={entry.id}
+                        className={`instrument-instance ${selected ? "instrument-instance-selected" : ""} ${entry.track.hidden ? "instrument-instance-hidden" : ""}`}>
+                        <div className="flex min-w-0 items-center gap-1">
+                          <button
+                            type="button"
+                            data-track-chip={entry.id}
+                            aria-pressed={selected}
+                            onClick={() => selectTrack(entry.id)}
+                            className="min-w-0 flex-1 truncate rounded-full px-2 py-1 text-left text-[11px] font-black"
+                          >{entry.label}{selected ? " · editando" : ""}{entry.track.hidden ? " · pauta oculta" : ""}</button>
+                          <button type="button" aria-pressed={own.solo} aria-label={`Solo de ${entry.label}`} title="Solo"
+                            onClick={() => updateMixer(entry.id, { solo: !own.solo })}
+                            className={`instrument-mini-button ${own.solo ? "instrument-mini-active" : ""}`}>S</button>
+                          <button type="button" aria-pressed={own.mute} aria-label={own.mute ? `Ouvir ${entry.label}` : `Silenciar ${entry.label}`}
+                            title={own.mute ? "Ouvir" : "Silenciar (mute)"}
+                            onClick={() => updateMixer(entry.id, { mute: !own.mute })}
+                            className={`instrument-mini-button ${own.mute ? "instrument-mini-muted" : ""}`}>{own.mute ? "Ouvir" : "M"}</button>
+                          <button type="button" aria-pressed={Boolean(entry.track.hidden)}
+                            aria-label={entry.track.hidden ? `Mostrar pauta de ${entry.label}` : `Ocultar pauta de ${entry.label}`}
+                            title={entry.track.hidden ? "Mostrar pauta" : "Ocultar pauta (continua tocando)"}
+                            onClick={() => toggleTrackHidden(entry.id)}
+                            className="instrument-mini-button">{entry.track.hidden ? "Mostrar" : "Ocultar"}</button>
+                        </div>
+                        <div className="instrument-instance-sliders">
+                          <label>Volume {Math.round(own.volume * 100)}%
+                            <input type="range" min="0" max="1.5" step="0.01" value={own.volume}
+                              aria-label={`Volume de ${entry.label}`}
+                              onChange={(event) => updateMixer(entry.id, { volume: Number(event.target.value) })} />
+                          </label>
+                          <label>Reverb {Math.round((own.reverb ?? 0) * 100)}%
+                            <input type="range" min="0" max="1" step="0.01" value={own.reverb ?? 0}
+                              aria-label={`Reverb de ${entry.label}`}
+                              onChange={(event) => updateMixer(entry.id, { reverb: Number(event.target.value) })} />
+                          </label>
+                        </div>
+                        <details className="instrument-instance-menu">
+                          <summary aria-label={`Menu de ${entry.label}`}>Menu da instância</summary>
+                          <div className="mt-2 grid gap-2">
+                            <label className="text-[11px] font-extrabold text-tinta/60">Nome da instância
+                              <input className="input mt-1 !w-full !py-1.5 text-xs" defaultValue={entry.track.label ?? ""}
+                                placeholder={entry.label} maxLength={48}
+                                aria-label={`Renomear ${entry.label}`}
+                                onBlur={(event) => renameTrackInstance(entry.id, event.target.value)}
+                                onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+                            </label>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button type="button" className="btn btn-creme !px-2.5 !py-1.5 text-[11px] font-extrabold"
+                                onClick={() => duplicateTrackInstance(entry.id)}>Duplicar</button>
+                              <button type="button" className="btn btn-creme !px-2.5 !py-1.5 text-[11px] font-extrabold text-sol-700"
+                                onClick={() => removeTrack(entry.id)}>Remover desta parte</button>
+                            </div>
+                          </div>
+                        </details>
+                      </div>;
+                    })}
                   </div>}
                 </div>
                 <button type="button" aria-label={inSection ? `Adicionar outra instância de ${instrument.name} a esta parte` : `Adicionar ${instrument.name} a esta parte`} title={inSection ? "Adicionar outro igual (nova instância)" : "Adicionar naipe a esta parte"} onClick={() => addTrack(instrument.id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sol font-black text-creme">＋</button>
@@ -2226,6 +2627,27 @@ export default function MusicCompositionStudio({
           </div>}
 
           {visibleTab === "pauta" && <>
+            {currentTrack && <NotationToolbar
+              tool={writingTool}
+              onTool={applyWritingTool}
+              onOpenPalettes={openNotationPalettes}
+              positionLabel={notationPositionLabel}
+            />}
+            <div className="bar-controls mt-3" aria-label="Compassos da parte">
+              <span className="text-xs font-extrabold text-lago">Compassos de {activeSection.name}</span>
+              <span className="bar-controls-stepper">
+                <button type="button" aria-label="Remover um compasso da parte" title="Remover compasso (avisa se houver conteúdo; Ctrl+Z desfaz)"
+                  disabled={activeSection.bars <= 1} onClick={() => setSectionBars(activeSection.bars - 1)}>−</button>
+                <strong aria-live="polite">{activeSection.bars}</strong>
+                <button type="button" aria-label="Adicionar um compasso à parte" title="Adicionar compasso"
+                  disabled={activeSection.bars >= Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))}
+                  onClick={() => setSectionBars(activeSection.bars + 1)}>+</button>
+              </span>
+              <span className="text-[11px] font-semibold text-tinta/55">número do compasso aparece em cada pauta</span>
+              {hiddenEntries.length > 0 && <span className="text-[11px] font-bold text-sol-700">
+                {hiddenEntries.length} pauta(s) oculta(s), tocando: {hiddenEntries.map((entry) => entry.label).join(", ")}
+              </span>}
+            </div>
             <div className="score-selection-toolbar mt-3" data-score-selection-toolbar="true" aria-label="Seleção de trecho da pauta">
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" aria-pressed={Boolean(activeScoreSelection)} onClick={toggleScoreSelection} className={`btn !px-3 !py-2 text-xs font-extrabold ${activeScoreSelection ? "btn-sol" : "btn-creme"}`}>
@@ -2327,8 +2749,8 @@ export default function MusicCompositionStudio({
             </div>
             <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
             {scoreEntries.length === 0 ? <div className="rounded-3xl bg-areia p-6 text-center">
-              <h5 className="font-display text-xl text-lago">A pauta está vazia nesta parte</h5>
-              <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">Monte a base do bloco de uma vez ou abra Instrumentos e inclua os naipes com o ＋.</p>
+              <h5 className="font-display text-xl text-lago">{hiddenEntries.length ? "Todas as pautas estão ocultas" : "A pauta está vazia nesta parte"}</h5>
+              <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Monte a base do bloco de uma vez ou abra Instrumentos e inclua os naipes com o ＋."}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <button type="button" onClick={quickStart} className="btn btn-sol"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta</button>
                 {!leftOpen && <button type="button" onClick={toggleLeft} className="btn btn-creme">Escolher instrumentos</button>}
@@ -2367,8 +2789,37 @@ export default function MusicCompositionStudio({
                     onTimbauSelectionChange={setStaffSelection}
                     onSendTimbauSelectionToBeatEditor={sendStaffExcerptToBeatEditor}
                     scoreSelection={entryScoreSelection}
+                    writingTool={writingTool}
+                    onAccidentalChange={(accidental) => applyWritingTool({ ...writingTool, accidental })}
+                    onAuditionNote={auditionWrittenNote}
+                    onWriteRest={writeRest}
+                    onApplyWriting={applyWritingToStep}
+                    barCount={activeSection.bars}
+                    timbauBrushDuration={writingDurationTicks(writingTool)}
+                    onTimbauBrushDurationChange={(durationTicks) => {
+                      const byTicks: Record<number, WritingTool> = {
+                        48: { ...writingTool, durationSteps: 16, dotted: false, triplet: false },
+                        36: { ...writingTool, durationSteps: 8, dotted: true, triplet: false },
+                        24: { ...writingTool, durationSteps: 8, dotted: false, triplet: false },
+                        18: { ...writingTool, durationSteps: 4, dotted: true, triplet: false },
+                        16: { ...writingTool, durationSteps: 8, dotted: false, triplet: true },
+                        12: { ...writingTool, durationSteps: 4, dotted: false, triplet: false },
+                        9: { ...writingTool, durationSteps: 2, dotted: true, triplet: false },
+                        8: { ...writingTool, durationSteps: 4, dotted: false, triplet: true },
+                        6: { ...writingTool, durationSteps: 2, dotted: false, triplet: false },
+                        4: { ...writingTool, durationSteps: 2, dotted: false, triplet: true },
+                        3: { ...writingTool, durationSteps: 1, dotted: false, triplet: false },
+                        2: { ...writingTool, durationSteps: 1, dotted: false, triplet: true },
+                      };
+                      if (byTicks[durationTicks]) setWritingTool(byTicks[durationTicks]);
+                    }}
+                    timbauBrushSound={writingTool.rest ? "rest" : timbauBrushSound}
+                    onTimbauBrushSoundChange={(sound) => {
+                      setTimbauBrushSound(sound);
+                      setWritingTool((tool) => ({ ...tool, rest: sound === "rest" }));
+                    }}
                   />
-                : <MusicStaveEditor instrument={entry.voice} composition={track.composition} onChange={() => undefined} currentStep={editorStep} compact scoreSelection={entryScoreSelection} />}
+                : <MusicStaveEditor instrument={entry.voice} composition={track.composition} onChange={() => undefined} currentStep={editorStep} compact scoreSelection={entryScoreSelection} barCount={activeSection.bars} />}
               </section>;
             })}
             </div>
@@ -2390,13 +2841,38 @@ export default function MusicCompositionStudio({
       </main>
 
       {/* Direita recolhível: destino, parte e arquivos */}
-      {rightOpen && <aside className="studio-inspector min-w-0 space-y-4" aria-label="Detalhes">
-        {destinationPanel?.(destinationContext)}
-        {activeSection && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+      {rightOpen && <aside className="studio-inspector min-w-0 space-y-4" aria-label="Notação e detalhes">
+        <div className="inspector-tabs" role="tablist" aria-label="Painel direito">
+          <button type="button" role="tab" aria-selected={inspectorTab === "notacao"}
+            onClick={() => setInspectorTab("notacao")}
+            className={inspectorTab === "notacao" ? "inspector-tab-active" : ""}>Notação</button>
+          <button type="button" role="tab" aria-selected={inspectorTab === "detalhes"}
+            onClick={() => setInspectorTab("detalhes")}
+            className={inspectorTab === "detalhes" ? "inspector-tab-active" : ""}>Detalhes</button>
+        </div>
+        {inspectorTab === "notacao" && currentTrack
+          ? <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+              <NotationPalettes
+                composition={currentTrack.composition}
+                currentTick={notationTick}
+                rangeTicks={notationRangeTicks}
+                positionLabel={notationPositionLabel}
+                onToggleMark={toggleNotationMark}
+                onRemoveMark={removeNotationMark}
+                onMeta={(patch) => replaceComposition(normalizeComposition({ ...currentTrack.composition, ...patch }))}
+              />
+            </div>
+          : inspectorTab === "notacao"
+            ? <div className="rounded-3xl border border-tinta/10 bg-white p-4 text-sm text-tinta/65">
+                Adicione {selectedLabel} a esta parte para aplicar símbolos na pauta dele.
+              </div>
+            : null}
+        {inspectorTab === "detalhes" && destinationPanel?.(destinationContext)}
+        {inspectorTab === "detalhes" && activeSection && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <span className="chip bg-sol-100 text-sol-700">Parte selecionada</span>
           <div className="mt-3 grid gap-3">
             <label className="field-label">Nome da parte<input className="input mt-1" value={activeSection.name} maxLength={48} onChange={(event) => updateSection((section) => ({ ...section, name: event.target.value }))} /></label>
-            <label className="field-label">Compassos<input className="input mt-1" type="number" min={1} max={Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))} value={activeSection.bars} onChange={(event) => updateSection((section) => ({ ...section, bars: Math.min(Math.min(64, Math.max(1, 256 - (totalBars - section.bars))), Math.max(1, Number(event.target.value) || 1)) }))} /></label>
+            <label className="field-label">Compassos<input className="input mt-1" type="number" min={1} max={Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))} value={activeSection.bars} onChange={(event) => setSectionBars(Number(event.target.value) || 1)} /></label>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" onClick={duplicateSection} className="btn btn-creme">Duplicar parte</button>
@@ -2410,7 +2886,7 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={() => importFileRef.current?.click()} className="btn btn-creme">Importar MusicXML</button>
             </div>
             <input ref={importFileRef} type="file" accept=".musicxml,.xml" className="hidden" aria-label="Importar arquivo MusicXML" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importMusicXmlFile(file); event.target.value = ""; }} />
-            <p className="mt-2 text-xs text-tinta/65">MusicXML leva notas, cifras, claves, armadura e fórmula; MIDI leva notas e acordes. A importação traz a primeira parte do arquivo para o naipe selecionado.</p>
+            <p className="mt-2 text-xs text-tinta/65">MusicXML leva notas, cifras, claves, armadura, fórmula, dinâmicas, articulações, repetições e casas; MIDI leva notas, acordes, dinâmica, swing e repetições expandidas. A importação traz a primeira parte e os símbolos principais para o naipe selecionado.</p>
           </div>
           {currentTrack && <div className="mt-4 border-t border-tinta/10 pt-3">
             <p className="text-sm font-bold text-lago">{selectedLabel} · passo {selectedStep + 1}</p>
@@ -2427,7 +2903,7 @@ export default function MusicCompositionStudio({
           </div>}
         </div>}
 
-        {showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+        {inspectorTab === "detalhes" && showSavedSongs && <div className="rounded-3xl border border-tinta/10 bg-white p-4">
           <div className="flex items-center justify-between gap-2"><div><h4 className="font-display text-xl text-lago">Composições salvas</h4><p className="text-xs text-tinta/55">Rascunhos privados do estúdio, separados dos arranjos públicos.</p></div><button type="button" onClick={() => void refreshSaved()} disabled={loading} className="text-xs font-bold text-lago underline">Atualizar</button></div>
           {loading ? <p className="mt-4 text-sm text-tinta/55">Carregando…</p> : savedSongs.length ? <div className="mt-3 space-y-2">{savedSongs.map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}><button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-bold text-tinta">{song.title}</span><span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes</span></button><button type="button" onClick={() => void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement })} aria-label={`Enviar ${song.title} para uma pessoa`} title="Enviar estudo em privado" className="shrink-0 rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme">Enviar</button><button type="button" onClick={() => void deleteSong(song)} aria-label={`Excluir ${song.title}`} title="Excluir composição" className="px-2 text-sm font-bold text-sol-700"><CloseIcon className="h-4 w-4" /></button></div>)}</div> : <p className="mt-3 rounded-xl bg-areia p-4 text-sm text-tinta/55">Nenhuma composição salva ainda.</p>}
         </div>}

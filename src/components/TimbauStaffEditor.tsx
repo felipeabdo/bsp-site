@@ -10,13 +10,18 @@ import {
   timbauStaffDurationLabel,
   timbauStaffFromLegacyComposition,
   timbauStaffTicks,
+  notationArticulationsAtTick,
+  notationDynamicAtTick,
   type InstrumentComposition,
+  type NotationMark,
+  type StaffClef,
   type TimbauStaffNote,
   type TimbauStaffSound,
 } from "@/lib/music";
 import { CloseIcon } from "@/components/BspIcons";
 import { auditionTimbauStaffNote } from "@/lib/music-preview";
 import { timbauStaffSoundingDurationTicks } from "@/lib/music";
+import type { WritingTool } from "@/components/NotationTools";
 
 const SOUND_META: Record<TimbauStaffSound, { label: string; position: string; color: string; y: number }> = {
   slap: { label: "Slap", position: "linha de cima", color: "#F9834E", y: 58 },
@@ -102,7 +107,7 @@ function RestGlyph({ x, durationTicks, color }: { x: number; durationTicks: numb
   </g>;
 }
 
-export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false, selection, onSelectionChange, onSendSelectionToBeatEditor, scoreSelection = null }: {
+export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false, selection, onSelectionChange, onSendSelectionToBeatEditor, scoreSelection = null, barCount, brushDuration: controlledBrushDuration, onBrushDurationChange, brushSound: controlledBrushSound, onBrushSoundChange, writingTool }: {
   composition: InstrumentComposition;
   onReplaceComposition?: (next: InstrumentComposition) => void;
   currentStep?: number;
@@ -117,6 +122,12 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
    *  ticks absolutos da parte; azul-petróleo para não confundir com
    *  a seleção laranja do editor de batidas. */
   scoreSelection?: { startTick: number; endTick: number } | null;
+  barCount?: number;
+  brushDuration?: number;
+  onBrushDurationChange?: (durationTicks: number) => void;
+  brushSound?: string;
+  onBrushSoundChange?: (sound: string) => void;
+  writingTool?: WritingTool;
 }) {
   const mobile = useIsMobileStudio();
   const staffBars = timbauStaffBars(composition);
@@ -131,8 +142,18 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   );
   const notes = explicitNotes.length ? explicitNotes : legacyNotes;
   const staffActive = explicitNotes.length > 0;
-  const [brushSound, setBrushSound] = useState<TimbauStaffSound>("open");
-  const [brushDuration, setBrushDuration] = useState(6);
+  const [internalBrushSound, setInternalBrushSound] = useState<TimbauStaffSound>("open");
+  const [internalBrushDuration, setInternalBrushDuration] = useState(6);
+  const brushSound = (controlledBrushSound as TimbauStaffSound | undefined) ?? internalBrushSound;
+  const brushDuration = controlledBrushDuration ?? internalBrushDuration;
+  const setBrushSound = (sound: TimbauStaffSound) => {
+    setInternalBrushSound(sound);
+    onBrushSoundChange?.(sound);
+  };
+  const setBrushDuration = (durationTicks: number) => {
+    setInternalBrushDuration(durationTicks);
+    onBrushDurationChange?.(durationTicks);
+  };
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [cursorTick, setCursorTick] = useState(0);
   const [message, setMessage] = useState("");
@@ -188,7 +209,22 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
 
   function audition(note: TimbauStaffNote) {
     if (note.sound === "rest") return;
-    void auditionTimbauStaffNote(note, timbauStaffSoundingDurationTicks(notes, note)).catch(() => {});
+    const marks = composition.notationMarks ?? [];
+    const dynamic = notationDynamicAtTick(marks, note.tick, totalTicks);
+    const articulations = notationArticulationsAtTick(marks, note.tick, totalTicks);
+    let gainScale = 1;
+    let durationScale = 1;
+    if (articulations.includes("accent")) gainScale *= 1.28;
+    if (articulations.includes("marcato")) gainScale *= 1.42;
+    if (articulations.includes("staccato")) durationScale *= 0.45;
+    if (articulations.includes("tenuto")) durationScale *= 1.15;
+    if (articulations.includes("fermata")) durationScale *= 1.8;
+    if (articulations.includes("cesura") || articulations.includes("breath")) durationScale *= 0.55;
+    void auditionTimbauStaffNote(
+      note,
+      timbauStaffSoundingDurationTicks(notes, note),
+      { gainScale, durationScale, dynamic: dynamic ?? undefined },
+    ).catch(() => {});
   }
 
   function commit(nextNotes: TimbauStaffNote[], nextMessage = "") {
@@ -213,8 +249,19 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       triplet: duration?.triplet,
       dynamic: 3,
     };
+    let placed = replaceOverlaps(notes, next, totalTicks);
+    if (writingTool?.tie && sound !== "rest") {
+      const following = placed.find((note) => note.tick === safeTick + durationTicks && note.sound === sound);
+      if (following) {
+        placed = placed.map((note) => noteKey(note) === noteKey(next)
+          ? { ...note, tieStart: true }
+          : noteKey(note) === noteKey(following)
+            ? { ...note, tieStop: true }
+            : note);
+      }
+    }
     commit(
-      replaceOverlaps(notes, next, totalTicks),
+      placed,
       `${SOUND_META[sound].label} · ${timbauStaffDurationLabel(durationTicks)} no passo ${Math.floor(safeTick / 3) + 1}. A pauta assumiu o som.`,
     );
     setSelectedKey(noteKey(next));
@@ -703,7 +750,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             />
           )}
           <text x={svgWidth - 12} y={24} textAnchor="end" fontSize={11} fontWeight={800} fill="#28799F">
-            Compasso {barNumber}{staffBars > 1 ? ` de ${staffBars}` : ""}
+            Compasso {barNumber} de {Math.max(staffBars, barCount ?? staffBars)}
           </text>
           {currentStep >= 0 && currentStep * 3 >= startTick && currentStep * 3 < startTick + ticksPerWindow && (
             <rect x={left + (currentStep * 3 - startTick) * tickWidth + 1} y={36} width={tickWidth * 3 - 2} height={90} rx={6} fill="#F9834E" fillOpacity={0.16} pointerEvents="none" />
@@ -724,8 +771,8 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             <line x1={mobile ? 16 : 34} x2={mobile ? 16 : 34} y1={58} y2={98} />
           </g>
           <text x={mobile ? 2 : 18} y={24} fontSize={11} fontWeight={800} fill="#28799F">PERCUSSÃO</text>
-          <text x={left - 28} y={72} fontSize={17} fontWeight={800} fill="#28799F" fontFamily="serif">4</text>
-          <text x={left - 28} y={96} fontSize={17} fontWeight={800} fill="#28799F" fontFamily="serif">4</text>
+          <text x={left - 28} y={72} fontSize={17} fontWeight={800} fill="#28799F" fontFamily="serif">{(composition.timeSignature ?? "4/4").split("/")[0]}</text>
+          <text x={left - 28} y={96} fontSize={17} fontWeight={800} fill="#28799F" fontFamily="serif">{(composition.timeSignature ?? "4/4").split("/")[1]}</text>
           {(["slap", "open", "grave"] as const).map((sound) => (
             <text key={sound} x={left - 42} y={SOUND_META[sound].y + 4} textAnchor="end" fontSize={mobile ? 9 : 11} fontWeight={900} fill={SOUND_META[sound].color}>
               {SOUND_META[sound].label}
@@ -740,6 +787,84 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               <path d={`M ${x1} 34 L ${x1} 28 L ${x2} 28 L ${x2} 34`} fill="none" stroke="#B34A12" strokeWidth={1.6} />
               <text x={(x1 + x2) / 2} y={24} textAnchor="middle" fontSize={13} fontWeight={900} fill="#B34A12">3</text>
             </g>;
+          })}
+
+          {(composition.notationMarks ?? []).map((mark: NotationMark) => {
+            if (mark.staff && mark.staff !== "percussion") return null;
+            const endLike = mark.value === "repeat-end" || mark.value === "repeat-both" || mark.value === "barline-final";
+            const inWindow = mark.tick >= startTick && mark.tick < startTick + ticksPerWindow;
+            const endInWindow = endLike && mark.tick === startTick + ticksPerWindow;
+            if (!inWindow && !endInWindow) return null;
+            const x = left + (mark.tick - startTick) * tickWidth + 12;
+            const duration = mark.durationTicks ?? 48;
+            const endX = Math.min(left + ticksPerWindow * tickWidth, x + duration * tickWidth);
+            const glyphs: Record<string, string> = {
+              accent: ">", staccato: "·", tenuto: "—", marcato: "^",
+              fermata: "𝄐", cesura: "//", breath: "ʼ",
+            };
+            if (mark.kind === "articulation") {
+              const note = notes.find((item) => item.tick === mark.tick);
+              const y = note ? SOUND_META[note.sound].y : 78;
+              return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={Math.max(24, y - 42)}
+                textAnchor="middle" fontSize={mark.value === "fermata" ? 22 : 16} fontWeight={900} fill="#B34A12">{glyphs[mark.value] ?? ""}</text>;
+            }
+            if (mark.kind === "dynamic") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={132}
+              textAnchor="middle" fontSize={13} fontStyle="italic" fontWeight={900} fill="#28799F">{mark.value}</text>;
+            if (mark.kind === "hairpin") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#28799F" strokeWidth={1.5}>
+              {mark.value === "crescendo"
+                ? <><line x1={x} x2={endX} y1={128} y2={121} /><line x1={x} x2={endX} y1={128} y2={135} /></>
+                : <><line x1={x} x2={endX} y1={121} y2={128} /><line x1={x} x2={endX} y1={135} y2={128} /></>}
+            </g>;
+            if (mark.kind === "swing") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={24}
+              fontSize={11} fontWeight={900} fill="#B34A12">Swing {mark.value.split(":")[1]}%</text>;
+            if (mark.kind === "rehearsal") return <g key={mark.id} data-notation-mark={mark.kind}>
+              <rect x={x - 13} y={8} width={26} height={20} fill="#F9F9EA" stroke="#28799F" strokeWidth={1.6} />
+              <text x={x} y={23} textAnchor="middle" fontSize={12} fontWeight={900} fill="#173D4E">{mark.text || mark.value}</text>
+            </g>;
+            if (mark.kind === "navigation") {
+              const label = mark.value === "segno" ? "𝄋" : mark.value === "coda" ? "𝄌"
+                : mark.value === "to-coda" ? "To Coda" : mark.value === "fine" ? "Fine"
+                : mark.value.replace("dc", "D.C.").replace("ds", "D.S.").replace("-al-", " al ");
+              return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={24} textAnchor="middle"
+                fontSize={label.length > 2 ? 11 : 20} fontWeight={900} fill="#173D4E">{label}</text>;
+            }
+            if (mark.kind === "ending") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#28799F" strokeWidth={1.6}>
+              <path d={`M ${x - 12} 42 V 30 H ${endX} ${mark.value === "ending-1" ? "" : "V 42"}`} fill="none" />
+              <text x={x - 4} y={25} fontSize={12} fontWeight={900} fill="#173D4E" stroke="none">{mark.value.slice(-1)}ª</text>
+            </g>;
+            if (mark.kind === "repeat") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#173D4E">
+              {(mark.value === "repeat-start" || mark.value === "repeat-both") && <>
+                <line x1={x - 12} x2={x - 12} y1={58} y2={98} strokeWidth={3.4} />
+                <line x1={x - 6} x2={x - 6} y1={58} y2={98} strokeWidth={1.4} />
+                <circle cx={x + 1} cy={73} r={2.4} fill="#173D4E" stroke="none" />
+                <circle cx={x + 1} cy={83} r={2.4} fill="#173D4E" stroke="none" />
+              </>}
+              {(mark.value === "repeat-end" || mark.value === "repeat-both") && <>
+                <circle cx={x - 25} cy={73} r={2.4} fill="#173D4E" stroke="none" />
+                <circle cx={x - 25} cy={83} r={2.4} fill="#173D4E" stroke="none" />
+                <line x1={x - 18} x2={x - 18} y1={58} y2={98} strokeWidth={1.4} />
+                <line x1={x - 12} x2={x - 12} y1={58} y2={98} strokeWidth={3.4} />
+              </>}
+              {mark.value === "barline-double" && <>
+                <line x1={x - 15} x2={x - 15} y1={58} y2={98} strokeWidth={1.4} />
+                <line x1={x - 9} x2={x - 9} y1={58} y2={98} strokeWidth={1.4} />
+              </>}
+              {mark.value === "barline-final" && <>
+                <line x1={x - 18} x2={x - 18} y1={58} y2={98} strokeWidth={1.4} />
+                <line x1={x - 12} x2={x - 12} y1={58} y2={98} strokeWidth={3.4} />
+              </>}
+            </g>;
+            if (mark.kind === "clef-change") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={104}
+              textAnchor="middle" fontSize={38} fill="#B34A12" fontFamily="serif">
+              {({ treble: "𝄞", bass: "𝄢", alto: "𝄡", tenor: "𝄡", percussion: "𝄥" } as Record<StaffClef, string>)[mark.value.slice(5) as StaffClef] ?? ""}
+            </text>;
+            if (mark.kind === "key-change") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={24}
+              textAnchor="middle" fontSize={11} fontWeight={900} fill="#B34A12">♯♭ {mark.value.slice(4)}</text>;
+            if (mark.kind === "time-change") return <g key={mark.id} data-notation-mark={mark.kind} fill="#B34A12" fontFamily="serif" fontWeight={900}>
+              <text x={x} y={72} textAnchor="middle" fontSize={17}>{mark.value.slice(5).split("/")[0]}</text>
+              <text x={x} y={96} textAnchor="middle" fontSize={17}>{mark.value.slice(5).split("/")[1]}</text>
+            </g>;
+            return null;
           })}
           {windowNotes.map((note) => {
             const meta = SOUND_META[note.sound];
@@ -778,6 +903,37 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               <text x={x} y={116} textAnchor="middle" fontSize={9} fontWeight={800} fill={meta.color}>{meta.label}</text>
             </g>;
           })}
+
+          {(() => {
+            const beamMark = [...(composition.notationMarks ?? [])].reverse().find((mark) => mark.kind === "beam");
+            const mode = beamMark?.value.slice(5) ?? "auto";
+            if (mode === "none") return null;
+            const groups: TimbauStaffNote[][] = [];
+            let group: TimbauStaffNote[] = [];
+            const flush = () => { if (group.length > 1) groups.push(group); group = []; };
+            for (const note of windowNotes.filter((item) => item.tick >= startTick).sort((a, b) => a.tick - b.tick)) {
+              const eligible = note.sound !== "rest" && note.durationTicks <= 6 && !note.triplet;
+              if (!eligible) { flush(); continue; }
+              const previous = group[group.length - 1];
+              const sameBeat = mode === "measure" || (previous && Math.floor(previous.tick / 12) === Math.floor(note.tick / 12));
+              if (group.length && (!sameBeat || note.tick !== previous.tick + previous.durationTicks)) flush();
+              group.push(note);
+            }
+            flush();
+            return groups.map((indices, groupIndex) => {
+              const points = indices.map((note) => {
+                const x = left + (note.tick - startTick) * tickWidth
+                  + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2)) + 7;
+                return { note, x, y: SOUND_META[note.sound].y - 30 };
+              });
+              const second = points.filter((point) => point.note.durationTicks <= 3);
+              return <g key={`timbau-beam-${groupIndex}`} data-notation-beam={mode} stroke="#173D4E" strokeWidth={4}>
+                <line x1={points[0].x} x2={points[points.length - 1].x} y1={points[0].y} y2={points[points.length - 1].y} />
+                {second.length > 1 && <line x1={second[0].x} x2={second[second.length - 1].x}
+                  y1={second[0].y + 6} y2={second[second.length - 1].y + 6} strokeWidth={3} />}
+              </g>;
+            });
+          })()}
           {Array.from({ length: ticksPerWindow / 3 }).map((_, local) => {
             const step = startTick / 3 + local;
             return <g key={step}>

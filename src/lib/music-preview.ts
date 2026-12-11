@@ -35,6 +35,10 @@ import {
   voiceFromTrackId,
   type SongArrangement,
   type SongSection,
+  type NotationMark,
+  notationArticulationsAtTick,
+  notationDynamicAtTick,
+  notationSwingDelayTicks,
 } from "./music";
 import {
   MULTISAMPLES,
@@ -205,6 +209,7 @@ function triggerSampleVoice(
   baseDurationSeconds?: number,
   sampleOffsetSeconds = 0,
   destination?: AudioNode,
+  gainScale = 1,
 ) {
   const source = ctx.createBufferSource();
   const gain = ctx.createGain();
@@ -225,7 +230,7 @@ function triggerSampleVoice(
     source.loopEnd = buffer.duration;
   }
 
-  const level = velocity === 2 ? 0.92 : 0.62;
+  const level = (velocity === 2 ? 0.92 : 0.62) * Math.max(0, gainScale);
   gain.gain.setValueAtTime(level, when);
   if (safeDuration > 0 && durationOverrideSeconds !== undefined) {
     const fade = Math.min(0.045, safeDuration * 0.15);
@@ -471,6 +476,23 @@ function collectCompositionRequests(voice: Voice, comp: InstrumentComposition) {
     const midi = note?.trim() ? noteToMidi(note.trim()) : null;
     if (midi !== null) push(midi, comp.bassTechniques[i] ?? "none", comp.bassDynamics?.[i] ?? 3);
   });
+  const markedLevels = new Set<number>();
+  for (const mark of comp.notationMarks ?? []) {
+    if (mark.kind === "dynamic") {
+      const level = { pp: 1, p: 2, mp: 3, mf: 3, f: 4, ff: 5, sf: 5, rf: 4, sfz: 5 }[mark.value];
+      if (level) markedLevels.add(level);
+    }
+    if (mark.kind === "hairpin") { markedLevels.add(2); markedLevels.add(4); }
+  }
+  if (markedLevels.size) {
+    const written = [...comp.notes, ...comp.bassNotes];
+    written.forEach((note, i) => {
+      const midi = note?.trim() ? noteToMidi(note.trim()) : null;
+      if (midi === null) return;
+      const technique = i < 16 ? comp.techniques[i] ?? "none" : comp.bassTechniques[i - 16] ?? "none";
+      markedLevels.forEach((level) => requests.push({ voice, midi, technique, dynamic: level }));
+    });
+  }
   comp.chords.forEach((chord, i) => {
     const midis = voicingOrChordMidis(comp.chordVoicings?.[i], chord?.trim() ?? "", 3) ?? [];
     midis.forEach((midi) => push(midi, "none", 3));
@@ -501,6 +523,50 @@ function gridSampleRequests(voice: Voice, slots: SoundSlot[]): { voice: Voice; m
 
 const DYNAMIC_GAIN = [0, 0.32, 0.5, 0.72, 0.92, 1.05];
 
+function dynamicGain(level: number): number {
+  const clamped = Math.min(5, Math.max(1, level));
+  const lower = Math.floor(clamped);
+  const upper = Math.min(5, lower + 1);
+  return DYNAMIC_GAIN[lower] + (DYNAMIC_GAIN[upper] - DYNAMIC_GAIN[lower]) * (clamped - lower);
+}
+
+type NotationEffect = {
+  dynamic: number | null;
+  articulations: string[];
+  gainScale: number;
+  durationScale: number;
+  delayTicks: number;
+};
+
+/** Efeito sonoro dos símbolos da pauta num tick: dinâmica escrita
+ *  (com hairpin interpolando), articulação e swing. Sem símbolo,
+ *  tudo neutro — o som aprovado não muda. */
+function notationEffect(
+  marks: readonly NotationMark[] | undefined,
+  tick: number,
+  cycleTicks = 48,
+): NotationEffect {
+  const dynamic = notationDynamicAtTick(marks, tick, cycleTicks);
+  const articulations = notationArticulationsAtTick(marks, tick, cycleTicks);
+  let gainScale = dynamic === null ? 1 : dynamicGain(dynamic) / DYNAMIC_GAIN[3];
+  let durationScale = 1;
+  for (const articulation of articulations) {
+    if (articulation === "accent") gainScale *= 1.28;
+    if (articulation === "marcato") gainScale *= 1.42;
+    if (articulation === "staccato") durationScale *= 0.45;
+    if (articulation === "tenuto") durationScale *= 1.15;
+    if (articulation === "fermata") durationScale *= 1.8;
+    if (articulation === "cesura" || articulation === "breath") durationScale *= 0.55;
+  }
+  return {
+    dynamic,
+    articulations,
+    gainScale,
+    durationScale,
+    delayTicks: notationSwingDelayTicks(marks, tick, cycleTicks),
+  };
+}
+
 function triggerRealNote(
   ctx: AudioContext,
   when: number,
@@ -526,7 +592,7 @@ function triggerRealNote(
       activeSources, {
         slideFromMidi: options?.slideFromMidi,
         hammer: softAttack && pick.entry.articulation === "normal",
-        gainScale: (options?.gainScale ?? 1) * sectionScale * (DYNAMIC_GAIN[dynamic] ?? 0.72) / 0.72
+        gainScale: (options?.gainScale ?? 1) * sectionScale * dynamicGain(dynamic) / 0.72
           * (technique === "ghost" ? 0.8 : 1) * (technique === "pulloff" ? 0.78 : 1),
         destination: options?.destination,
         technique,
@@ -597,9 +663,33 @@ function createMixerRouting(
   const channels = new Map<string, {
     gain: GainNode;
     panner: StereoPannerNode | null;
+    reverbSend: GainNode;
     targetGain: number;
     targetPan: number;
+    targetReverb: number;
   }>();
+  // Reverberação gerada no aparelho (resposta ao impulso sintética,
+  // decaimento exponencial): nenhum arquivo, nenhum servidor. O
+  // envio é por instrumento/instância e vale ao vivo no mixer.
+  const convolver = ctx.createConvolver();
+  {
+    const seconds = 1.9;
+    const length = Math.floor(ctx.sampleRate * seconds);
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+    let seed = 22222;
+    const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 1073741824 - 1; };
+    for (let channel = 0; channel < 2; channel++) {
+      const data = impulse.getChannelData(channel);
+      for (let i = 0; i < length; i++) {
+        data[i] = random() * Math.pow(1 - i / length, 2.6);
+      }
+    }
+    convolver.buffer = impulse;
+  }
+  const reverbReturn = ctx.createGain();
+  reverbReturn.gain.value = 0.9;
+  convolver.connect(reverbReturn);
+  reverbReturn.connect(master);
 
   const audibleGain = (trackId: string): number => {
     if (allowedTrackIds && !allowedTrackIds.has(trackId)) return 0;
@@ -634,6 +724,11 @@ function createMixerRouting(
         channel.targetPan = targetPan;
         smoothParam(channel.panner.pan, targetPan);
       }
+      const targetReverb = (mixer.tracks[trackId] ?? DEFAULT_TRACK_MIXER).reverb;
+      if (Math.abs(targetReverb - channel.targetReverb) > 1e-6) {
+        channel.targetReverb = targetReverb;
+        smoothParam(channel.reverbSend.gain, targetReverb * 0.85);
+      }
     }
   };
 
@@ -663,7 +758,11 @@ function createMixerRouting(
       node = panner;
     }
     node.connect(master);
-    channels.set(trackId, { gain, panner, targetGain: gain.gain.value, targetPan: own.pan });
+    const reverbSend = ctx.createGain();
+    reverbSend.gain.value = own.reverb * 0.85;
+    node.connect(reverbSend);
+    reverbSend.connect(convolver);
+    channels.set(trackId, { gain, panner, reverbSend, targetGain: gain.gain.value, targetPan: own.pan, targetReverb: own.reverb });
     return gain;
   };
 
@@ -671,8 +770,11 @@ function createMixerRouting(
     for (const channel of channels.values()) {
       try { channel.gain.disconnect(); } catch { /* já desconectado */ }
       try { channel.panner?.disconnect(); } catch { /* já desconectado */ }
+      try { channel.reverbSend.disconnect(); } catch { /* já desconectado */ }
     }
     channels.clear();
+    try { convolver.disconnect(); } catch { /* já desconectado */ }
+    try { reverbReturn.disconnect(); } catch { /* já desconectado */ }
     try { master.disconnect(); } catch { /* já desconectado */ }
   };
 
@@ -690,10 +792,11 @@ function triggerSynthVoice(
   activeSources?: Set<AudioScheduledSourceNode>,
   sustain = false,
   destination?: AudioNode,
+  gainScale = 1,
 ) {
   const baseFreq = overrideFreq ?? synth.pitch;
   const decay = durationOverride ?? synth.decay;
-  const gainLevel = velocity === 2 ? 0.55 : 0.34;
+  const gainLevel = (velocity === 2 ? 0.55 : 0.34) * Math.max(0, gainScale);
   const noiseMix = Math.min(100, Math.max(0, synth.noise)) / 100;
   const toneMix = 1 - noiseMix * 0.7;
 
@@ -793,6 +896,7 @@ function triggerTimbauEvent(
   simpleVelocity = 1,
   destination?: AudioNode,
   sustainIntervalsSeconds: readonly number[] = [],
+  gainScale = 1,
 ): void {
   const slotId = timbauEventSlotId(event);
   const slot = slotFor(slotId);
@@ -803,12 +907,12 @@ function triggerTimbauEvent(
     if (sample) {
       const playbackRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
       const sustained = sustainedTimbauBuffer(ctx, sample, onset, intervalSeconds, playbackRate);
-      triggerSampleVoice(ctx, at, sustained, slot, velocity, activeSources, undefined, false, undefined, onset, destination);
+      triggerSampleVoice(ctx, at, sustained, slot, velocity, activeSources, undefined, false, undefined, onset, destination, gainScale);
     } else {
       const decay = intervalSeconds > 0
         ? Math.max(slot.synth.decay, Math.min(intervalSeconds, 3))
         : undefined;
-      triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, decay, activeSources, false, destination);
+      triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, decay, activeSources, false, destination, gainScale);
     }
   };
   // Acento de início de tempo só no toque simples, como nas demais
@@ -835,6 +939,7 @@ function triggerTimbauStaffNote(
   destination?: AudioNode,
   nextAttackIntervalTicks?: number | null,
   soundingDurationTicks?: number,
+  effect?: { gainScale?: number; durationScale?: number; dynamic?: number | null },
 ): void {
   if (note.sound === "rest" || note.tieStop) return;
   const slotId = TIMBAU_SOUNDS.find((sound) => sound.id === note.sound)?.slotId ?? "sound-1";
@@ -845,7 +950,7 @@ function triggerTimbauStaffNote(
   const durationTicks = nextAttackIntervalTicks && nextAttackIntervalTicks > 0
     ? Math.min(writtenTicks, nextAttackIntervalTicks)
     : writtenTicks;
-  const durationSeconds = Math.max(0.01, durationTicks * tickSeconds);
+  const durationSeconds = Math.max(0.01, durationTicks * tickSeconds * (effect?.durationScale ?? 1));
   const onset = bundledSampleOnsetSeconds("timbau", slotId);
   const playbackRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
   const sustained = sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, playbackRate);
@@ -854,20 +959,25 @@ function triggerTimbauStaffNote(
     when,
     sustained,
     slot,
-    (note.dynamic ?? 3) >= 4 ? 2 : 1,
+    (effect?.dynamic ?? note.dynamic ?? 3) >= 4 ? 2 : 1,
     activeSources,
     durationSeconds,
     false,
     undefined,
     onset,
     destination,
+    effect?.gainScale ?? 1,
   );
 }
 
 /** Audição de uma nota da pauta do Timbau ao clicar nela: toca a
  *  gravação real do som escrito, pela duração escrita (92 BPM de
  *  referência), sem dar play na música e sem síntese. */
-export async function auditionTimbauStaffNote(note: TimbauStaffNote, soundingDurationTicks?: number): Promise<void> {
+export async function auditionTimbauStaffNote(
+  note: TimbauStaffNote,
+  soundingDurationTicks?: number,
+  effect?: { gainScale?: number; durationScale?: number; dynamic?: number },
+): Promise<void> {
   if (note.sound === "rest") return;
   const ctx = getAudioContext();
   if (ctx.state === "suspended") await ctx.resume();
@@ -876,7 +986,7 @@ export async function auditionTimbauStaffNote(note: TimbauStaffNote, soundingDur
   if (!sample) return;
   const instrument = INSTRUMENTS.find((item) => item.id === "timbau") ?? INSTRUMENTS[0];
   const slot = createDefaultSoundSlot(instrument);
-  const durationSeconds = Math.max(0.05, (soundingDurationTicks ?? note.durationTicks) * (60 / 92 / 12));
+  const durationSeconds = Math.max(0.05, (soundingDurationTicks ?? note.durationTicks) * (60 / 92 / 12) * (effect?.durationScale ?? 1));
   const onset = bundledSampleOnsetSeconds("timbau", slotId);
   const sustained = sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, 1);
   triggerSampleVoice(
@@ -884,13 +994,61 @@ export async function auditionTimbauStaffNote(note: TimbauStaffNote, soundingDur
     ctx.currentTime + 0.01,
     sustained,
     slot,
-    (note.dynamic ?? 3) >= 4 ? 2 : 1,
+    (effect?.dynamic ?? note.dynamic ?? 3) >= 4 ? 2 : 1,
     undefined,
     durationSeconds,
     false,
     undefined,
     onset,
+    undefined,
+    effect?.gainScale ?? 1,
   );
+}
+
+
+/** Audição de uma nota da pauta genérica/melódica/percussão ao
+ *  clicar nela: sample real quando existe (multisample melódico ou
+ *  gravação do slot), senão a síntese atual do instrumento — a
+ *  mesma que a reprodução usaria, sem fingir gravação. */
+export async function auditionStaffNote(options: {
+  voice: Voice;
+  note?: string;
+  durationSteps?: number;
+  dynamic?: number;
+  technique?: NoteTechnique;
+  sourceMode?: SourceMode;
+  soundSlots?: SoundSlot[];
+}): Promise<boolean> {
+  const ctx = getAudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const instrument = INSTRUMENTS.find((item) => item.id === options.voice) ?? INSTRUMENTS[0];
+  const slots = options.soundSlots?.length ? options.soundSlots : [createDefaultSoundSlot(instrument)];
+  const slot = slots[0];
+  const when = ctx.currentTime + 0.02;
+  const durationSeconds = Math.max(0.12, (options.durationSteps ?? 2) * (60 / 92 / 4));
+  const dynamic = options.dynamic ?? 3;
+  const midi = options.note ? noteToMidi(options.note) : null;
+  const useReal = usesRealSamples(options.sourceMode ?? "real");
+  if (midi !== null && useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+    const loaded = await loadRealNotes(ctx, [{
+      voice: options.voice, midi, technique: options.technique ?? "none", dynamic: Math.round(dynamic),
+    }], allowsExperimental(options.sourceMode));
+    if (triggerRealNote(ctx, when, loaded, options.voice, midi, options.technique ?? "none",
+      dynamic, durationSeconds, undefined, {})) return true;
+  }
+  if (PERCUSSION_VOICES.has(options.voice) && slot.source === "sample") {
+    const sample = await loadPreviewSample(ctx, options.voice, slot.id);
+    if (sample) {
+      triggerSampleVoice(ctx, when, sample, slot, dynamic >= 4 ? 2 : 1, undefined,
+        durationSeconds, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id));
+      return true;
+    }
+    if (options.voice === "guira" || options.voice === "timbau") return false;
+  }
+  triggerSynthVoice(ctx, when, slot.synth, dynamic >= 4 ? 2 : 1,
+    midi !== null ? midiToFrequency(midi) : undefined, undefined,
+    Math.max(slot.synth.decay, durationSeconds * 0.8));
+  return true;
 }
 
 export async function startMusicPreview(options: MusicPreviewOptions): Promise<MusicPreviewHandle> {
@@ -963,13 +1121,19 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   let timerId: ReturnType<typeof setInterval> | null = null;
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
-  function scheduleStep(step: number, when: number, absoluteStep = 0) {
+  function scheduleStep(step: number, baseWhen: number, absoluteStep = 0) {
     const compositionStep = (advanced ? Math.floor(step / 3) : step) % 16;
     const patternStep = (advanced ? Math.floor(step / 3) : step) % patternSteps;
     // Acento de tempo: o início de cada tempo da fórmula soa um pouco
     // mais forte. A Guira fica fora — o som aprovado dela não se mexe.
     const onBeatStart = options.voice !== "guira"
       && beatStartsFor(comp.timeSignature ?? "4/4").includes(compositionStep % stepsPerBarFor(comp.timeSignature ?? "4/4"));
+    const effect = notationEffect(
+      comp.notationMarks,
+      timbauStaffActive ? step % staffTicks : compositionStep * 3,
+      timbauStaffActive ? staffTicks : 48,
+    );
+    const when = baseWhen + effect.delayTicks * (beatSeconds / 12);
     if (advancedGuira) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
       const eventType = step % 3 === 0 ? master.guiraEvents?.[patternStep * 3] ?? 0 : 0;
@@ -1000,10 +1164,10 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
               const hitSeconds = beatSeconds / 12;
               for (let hit = 0; hit < 3; hit++) {
                 const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
-                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination);
+                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, duration * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
               }
             } else {
-              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination);
+              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
             }
           }
         }
@@ -1026,6 +1190,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           trackDestination,
           nextInterval,
           timbauStaffSoundingDurationTicks(comp.timbauStaff, note),
+          effect,
         );
       }
     } else if (advancedTimbau) {
@@ -1055,33 +1220,33 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           // demais vozes de percussão; duplo e tercinas sem acento.
           triggerTimbauEvent(ctx, when, event, slotFor, bufferFor, stepSeconds, activeSources,
             onBeatStart && !isTimbauDoubleEvent(event) && !isTimbauTripletEvent(event) ? 2 : 1,
-            trackDestination, sustainIntervals);
+            trackDestination, sustainIntervals.map((interval) => interval * effect.durationScale), effect.gainScale);
         }
       }
     } else {
       slots.forEach((slot, slotIdx) => {
         const pattern = slotIdx === 0 && options.patternOverride ? options.patternOverride : slot.pattern;
         const velocity = pattern[patternStep] ?? 0;
-        const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
+        const accentVelocity = (onBeatStart || effect.articulations.includes("accent") || effect.articulations.includes("marcato") || (effect.dynamic ?? 3) >= 4) && velocity === 1 ? 2 : velocity;
         const isGuira = options.voice === "guira";
         const isScrape = isGuira && (slot.scrapeSteps?.[patternStep] ?? 0) > 0 && patternStep < patternSteps - 1;
         const activeKey = isGuira ? "guira" : slot.id;
         const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
         if (when + 1e-9 < activeUntil || velocity <= 0) return;
         // Guira: seco dura exatamente 1 passo, arrasto exatamente 2.
-        const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
+        const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) * effect.durationScale : undefined;
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination);
+        if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination, effect.gainScale);
         else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
           // Grade de voz melódica no modo real: sample real da raiz
           // mais próxima do pitch do synth do slot; sem sample no
           // alcance, cai para a síntese atual.
-          const played = triggerRealNote(ctx, when, realNotes, options.voice, frequencyToMidi(slot.synth.pitch), "none", accentVelocity === 2 ? 4 : 3, slot.synth.decay, activeSources, { destination: trackDestination });
-          if (!played) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+          const played = triggerRealNote(ctx, when, realNotes, options.voice, frequencyToMidi(slot.synth.pitch), "none", effect.dynamic ?? (accentVelocity === 2 ? 4 : 3), slot.synth.decay * effect.durationScale, activeSources, { destination: trackDestination, gainScale: effect.gainScale });
+          if (!played) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination, effect.gainScale);
         }
-        else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+        else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination, effect.gainScale);
       });
     }
 
@@ -1105,24 +1270,26 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       dynamic = 3,
       techniqueAmount = 1,
     ) => {
-      const velocity = dynamic >= 4 ? 2 : 1;
+      const effectiveDynamic = effect.dynamic ?? dynamic;
+      const effectiveDuration = duration * effect.durationScale;
+      const velocity = effectiveDynamic >= 4 ? 2 : 1;
       if (useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
-        triggerRealNote(ctx, when, realNotes, options.voice, midi, tech, dynamic, duration, activeSources, {
+        triggerRealNote(ctx, when, realNotes, options.voice, midi, tech, effectiveDynamic, effectiveDuration, activeSources, {
           slideFromMidi: tech === "slide" && prevMidi !== null ? prevMidi : undefined,
-          techniqueAmount, destination: trackDestination,
+          techniqueAmount, destination: trackDestination, gainScale: effect.gainScale,
         });
         return;
       }
       const pick = melodicPick(midi);
       if (pick) {
-        triggerMelodicSample(ctx, when, pick, midi, velocity, duration, activeSources, {
+        triggerMelodicSample(ctx, when, pick, midi, velocity, effectiveDuration, activeSources, {
           slideFromMidi: tech === "slide" && prevMidi !== null ? prevMidi : undefined,
-          hammer: tech === "hammer", destination: trackDestination, technique: tech, techniqueAmount,
+          hammer: tech === "hammer", destination: trackDestination, technique: tech, techniqueAmount, gainScale: effect.gainScale,
         });
       } else {
         triggerSynthVoice(ctx, when, synth, velocity, midiToFrequency(midi),
           tech === "slide" && prevMidi !== null ? midiToFrequency(prevMidi) : undefined,
-          duration, activeSources, false, trackDestination);
+          effectiveDuration, activeSources, false, trackDestination, effect.gainScale);
       }
     };
 
@@ -1182,7 +1349,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
 
     }
 
-    const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
+    const delayMs = Math.max(0, (baseWhen - ctx.currentTime) * 1000);
     const uiTimer = setTimeout(() => {
       if (!stopped) {
         if (advancedGuira || advancedTimbau) options.onStep?.(Math.floor(step / 3));
@@ -1306,13 +1473,84 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       timeline.push({ sectionIndex: excerpt.sectionIndex, step: tick % 48, bar: Math.floor(tick / 48) });
     }
   } else {
+    const bars: { sectionIndex: number; bar: number }[] = [];
     sections.forEach((section, sectionIndex) => {
       if (options.loopMode === "section" && sectionIndex !== startSection) return;
       if ((!options.loopMode || options.loopMode === "none") && sectionIndex < startSection) return;
-      for (let bar = 0; bar < Math.min(64, Math.max(1, section.bars)); bar++) {
-        for (let step = 0; step < 48; step++) timeline.push({ sectionIndex, step, bar });
-      }
+      for (let bar = 0; bar < Math.min(64, Math.max(1, section.bars)); bar++) bars.push({ sectionIndex, bar });
     });
+    // Repetições, casas e navegação (segno/coda/D.C./D.S./fine)
+    // escritos em qualquer pauta valem para a partitura inteira.
+    // O trecho em loop ignora a navegação global de propósito.
+    const marksAtBar = (index: number) => {
+      const item = bars[index];
+      if (!item) return [] as NotationMark[];
+      const section = sections[item.sectionIndex];
+      const marks: NotationMark[] = [];
+      for (const entry of sectionTrackEntries(section)) {
+        for (const mark of normalizeComposition(entry.track.composition).notationMarks) {
+          if (mark.kind !== "repeat" && mark.kind !== "ending" && mark.kind !== "navigation") continue;
+          const endLike = mark.value === "repeat-end" || mark.value === "repeat-both"
+            || mark.value === "barline-final" || mark.value === "fine" || mark.value === "to-coda"
+            || mark.value.startsWith("dc") || mark.value.startsWith("ds");
+          const markBar = endLike && mark.tick > 0 && mark.tick % 48 === 0
+            ? mark.tick / 48 - 1
+            : Math.floor(mark.tick / 48);
+          if (markBar === item.bar) marks.push(mark);
+        }
+      }
+      return marks;
+    };
+    const hasMark = (index: number, values: string[]) =>
+      marksAtBar(index).some((mark) => values.includes(mark.value));
+    const codaIndex = bars.findIndex((_, index) => hasMark(index, ["coda"]));
+    let index = 0;
+    let repeatStart = 0;
+    let segnoIndex = 0;
+    let pass = 1;
+    let jumped = false;
+    let codaJumped = false;
+    const repeatedEnds = new Set<number>();
+    let guard = 0;
+    while (index >= 0 && index < bars.length && guard < 4096) {
+      guard++;
+      const marks = marksAtBar(index);
+      if (marks.some((mark) => mark.value === "repeat-start" || mark.value === "repeat-both") && index !== repeatStart) {
+        // repeat-both na barra anterior também abre a próxima repetição;
+        // o início explícito neste compasso manda.
+        if (marks.some((mark) => mark.value === "repeat-start")) repeatStart = index;
+      }
+      if (marks.some((mark) => mark.value === "segno")) segnoIndex = index;
+      const ending = marks.find((mark) => mark.kind === "ending");
+      if (ending) {
+        const endingNumber = Number(ending.value.slice(-1)) || 1;
+        if (endingNumber !== pass) { index++; continue; }
+      }
+      for (let step = 0; step < 48; step++) timeline.push({ ...bars[index], step });
+      if (jumped && marks.some((mark) => mark.value === "fine")) break;
+      if (jumped && !codaJumped && codaIndex >= 0 && marks.some((mark) => mark.value === "to-coda")) {
+        codaJumped = true;
+        index = codaIndex;
+        continue;
+      }
+      if (marks.some((mark) => mark.value === "repeat-end" || mark.value === "repeat-both")
+        && !repeatedEnds.has(index)) {
+        repeatedEnds.add(index);
+        pass++;
+        if (marks.some((mark) => mark.value === "repeat-both")) repeatStart = Math.min(bars.length - 1, index + 1);
+        index = repeatStart;
+        continue;
+      }
+      const jump = marks.find((mark) => mark.value.startsWith("dc") || mark.value.startsWith("ds"));
+      if (jump && !jumped) {
+        jumped = true;
+        pass = Math.max(pass, 2);
+        index = jump.value.startsWith("ds") ? segnoIndex : 0;
+        continue;
+      }
+      if (marks.some((mark) => mark.value === "barline-final")) break;
+      index++;
+    }
   }
 
   const initialAllowedTrackIds = options.onlyTrackIds ? new Set<string>(options.onlyTrackIds) : null;
@@ -1394,7 +1632,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const activeChords = new Map<string, string>();
   const activeVoicings = new Map<string, string[]>();
 
-  function schedulePosition(position: { sectionIndex: number; step: number; bar: number }, when: number, timelineIndex = 0) {
+  function schedulePosition(position: { sectionIndex: number; step: number; bar: number }, baseWhen: number, timelineIndex = 0) {
     const section = sections[position.sectionIndex];
     for (const entry of sectionTrackEntries(section)) {
       const { id: trackId, voice, track } = entry;
@@ -1415,6 +1653,12 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const staffTick = (position.bar * 48 + position.step) % timbauStaffTicks(trackComp);
       const onBeatStart = voice !== "guira"
         && beatStartsFor(trackComp.timeSignature ?? "4/4").includes(trackStep % stepsPerBarFor(trackComp.timeSignature ?? "4/4"));
+      const effect = notationEffect(
+        trackComp.notationMarks,
+        timbauStaffActive ? staffTick : position.step,
+        timbauStaffActive ? timbauStaffTicks(trackComp) : 48,
+      );
+      const when = baseWhen + effect.delayTicks * tickSeconds;
       if (advancedGuira) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
         if (excerpt && timelineIndex === 0 && position.step % 3 === 0) {
@@ -1424,11 +1668,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             const slot = slots.find((item) => item.id === (previousEvent === 2 ? "sound-2" : "sound-1")) ?? master;
             const sample = slot.source === "sample" ? buffers.get(`guira:${slot.id}`) : null;
             if (sample && previousEvent === 2) {
-              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, beatSeconds * 0.25, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, beatSeconds * 0.25 * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
             } else if (sample) {
               // Tercina começada no passo anterior: falta o 3º seco,
               // 1 tick depois do início do trecho.
-              triggerSampleVoice(ctx, when + tickSeconds, sample, slot, 1, activeSources, beatSeconds / 6, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+              triggerSampleVoice(ctx, when + tickSeconds, sample, slot, 1, activeSources, beatSeconds / 6 * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
             }
           }
         }
@@ -1449,10 +1693,10 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
               const hitSeconds = beatSeconds / 12;
               for (let hit = 0; hit < 3; hit++) {
                 const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
-                triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, activeSources, duration, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+                triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, activeSources, duration * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
               }
             } else if (sample) {
-              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
+              triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
             }
           }
         }
@@ -1482,6 +1726,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
               trackDestination,
               Math.min(nextInterval ?? timeline.length, timeline.length),
               remaining,
+              effect,
             );
             break;
           }
@@ -1504,6 +1749,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             trackDestination,
             nextInterval === null ? null : Math.min(nextInterval, Math.max(0, timeline.length - timelineIndex)),
             timbauStaffSoundingDurationTicks(trackComp.timbauStaff, note),
+            effect,
           );
         }
       } else if (advancedTimbau) {
@@ -1534,7 +1780,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
                 activeSources,
                 1,
                 trackDestination,
-                [Math.min(timeline.length - offsetTicks, 12) * tickSeconds],
+                [Math.min(timeline.length - offsetTicks, 12) * tickSeconds * effect.durationScale],
+                effect.gainScale,
               );
             }
             break;
@@ -1564,32 +1811,32 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             });
             triggerTimbauEvent(ctx, when, event, slotFor, bufferFor, tickSeconds, activeSources,
               onBeatStart && !isTimbauDoubleEvent(event) && !isTimbauTripletEvent(event) ? 2 : 1,
-              trackDestination, sustainIntervals);
+              trackDestination, sustainIntervals.map((interval) => interval * effect.durationScale), effect.gainScale);
           }
         }
       } else {
         if (position.step % 3 !== 0) continue;
         for (const slot of slots) {
           const velocity = slot.pattern[patternStep] ?? 0;
-          const accentVelocity = onBeatStart && velocity === 1 ? 2 : velocity;
+          const accentVelocity = (onBeatStart || effect.articulations.includes("accent") || effect.articulations.includes("marcato") || (effect.dynamic ?? 3) >= 4) && velocity === 1 ? 2 : velocity;
           const isGuira = voice === "guira";
           const isScrape = isGuira && (slot.scrapeSteps?.[patternStep] ?? 0) > 0 && patternStep < track.beatSteps - 1;
           const scrapeKey = `${voice}:${isScrape ? "sound-2" : slot.id}`;
           const activeKey = `${trackId}:guira`;
           const activeUntil = isGuira ? activeUntilBySlot.get(activeKey) ?? -1 : -1;
           if (!velocity || when + 1e-9 < activeUntil) continue;
-          const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) : undefined;
+          const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) * effect.durationScale : undefined;
           if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
-          if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination);
+          if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination, effect.gainScale);
           else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
             // Grade de voz melódica no modo real: sample real da raiz
             // mais próxima do pitch do synth do slot; sem sample no
             // alcance, cai para a síntese atual.
-            const played = triggerRealNote(ctx, when, realNotes, voice, frequencyToMidi(slot.synth.pitch), "none", accentVelocity === 2 ? 4 : 3, slot.synth.decay, activeSources, { destination: trackDestination });
+            const played = triggerRealNote(ctx, when, realNotes, voice, frequencyToMidi(slot.synth.pitch), "none", effect.dynamic ?? (accentVelocity === 2 ? 4 : 3), slot.synth.decay * effect.durationScale, activeSources, { destination: trackDestination, gainScale: effect.gainScale });
             if (!played) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
           }
-          else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination);
+          else if (!isGuira) triggerSynthVoice(ctx, when, slot.synth, accentVelocity, undefined, undefined, scrapeDuration, activeSources, isScrape, trackDestination, effect.gainScale);
         }
       }
 
@@ -1610,24 +1857,26 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         dynamic = 3,
         techniqueAmount = 1,
       ) => {
+        const effectiveDynamic = effect.dynamic ?? dynamic;
+        const effectiveDuration = duration * effect.durationScale;
         if (useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
-          triggerRealNote(ctx, when, realNotes, voice, midi, tech, dynamic, duration, activeSources, {
+          triggerRealNote(ctx, when, realNotes, voice, midi, tech, effectiveDynamic, effectiveDuration, activeSources, {
             slideFromMidi: tech === "slide" && previous !== null ? previous : undefined,
-            techniqueAmount, destination: trackDestination,
+            techniqueAmount, destination: trackDestination, gainScale: effect.gainScale,
           });
           return;
         }
-        const velocity = dynamic >= 4 ? 2 : 1;
+        const velocity = effectiveDynamic >= 4 ? 2 : 1;
         const pick = melodicPick(midi);
         if (pick) {
-          triggerMelodicSample(ctx, when, pick, midi, velocity, duration, activeSources, {
+          triggerMelodicSample(ctx, when, pick, midi, velocity, effectiveDuration, activeSources, {
             slideFromMidi: tech === "slide" && previous !== null ? previous : undefined,
-            hammer: tech === "hammer", destination: trackDestination, technique: tech, techniqueAmount,
+            hammer: tech === "hammer", destination: trackDestination, technique: tech, techniqueAmount, gainScale: effect.gainScale,
           });
         } else {
           triggerSynthVoice(ctx, when, synth, velocity, midiToFrequency(midi),
             tech === "slide" && previous !== null ? midiToFrequency(previous) : undefined,
-            duration, activeSources, false, trackDestination);
+            effectiveDuration, activeSources, false, trackDestination, effect.gainScale);
         }
       };
       if (excerpt && timelineIndex === 0 && excerpt.startTick % 48 !== 0) {
@@ -1733,13 +1982,13 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             const at = when + index * 0.03;
           const duration = Math.max(0.2, stepSeconds * 1.6);
           if (useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
-            triggerRealNote(ctx, at, realNotes, voice, midi, "strum", (strumVelocity === 2 || onBeatStart) ? 4 : 3,
-              duration, activeSources, { gainScale, destination: trackDestination });
+            triggerRealNote(ctx, at, realNotes, voice, midi, "strum", effect.dynamic ?? ((strumVelocity === 2 || onBeatStart) ? 4 : 3),
+              duration * effect.durationScale, activeSources, { gainScale: gainScale * effect.gainScale, destination: trackDestination });
             return;
           }
           const pick = melodicPick(midi);
-          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumAccent, duration, activeSources, { gainScale, destination: trackDestination });
-          else triggerSynthVoice(ctx, at, baseSynth, strumAccent, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+          if (pick) triggerMelodicSample(ctx, at, pick, midi, strumAccent, duration * effect.durationScale, activeSources, { gainScale: gainScale * effect.gainScale, destination: trackDestination });
+          else triggerSynthVoice(ctx, at, baseSynth, strumAccent, midiToFrequency(midi), undefined, duration * effect.durationScale, activeSources, false, trackDestination, effect.gainScale);
         });
         }
       } else if (voice === "baixo" && chord) {
@@ -1747,16 +1996,16 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         notes?.slice(0, 1).forEach((midi) => {
           const duration = Math.max(0.25, stepSeconds * 1.8);
           if (useReal) {
-            triggerRealNote(ctx, when, realNotes, voice, midi, "none", onBeatStart ? 4 : 3, duration, activeSources, { destination: trackDestination });
+            triggerRealNote(ctx, when, realNotes, voice, midi, "none", effect.dynamic ?? (onBeatStart ? 4 : 3), duration * effect.durationScale, activeSources, { destination: trackDestination, gainScale: effect.gainScale });
             return;
           }
           const pick = melodicPick(midi);
-          if (pick) triggerMelodicSample(ctx, when, pick, midi, onBeatStart ? 2 : 1, duration, activeSources, { destination: trackDestination });
-          else triggerSynthVoice(ctx, when, baseSynth, onBeatStart ? 2 : 1, midiToFrequency(midi), undefined, duration, activeSources, false, trackDestination);
+          if (pick) triggerMelodicSample(ctx, when, pick, midi, onBeatStart ? 2 : 1, duration * effect.durationScale, activeSources, { destination: trackDestination, gainScale: effect.gainScale });
+          else triggerSynthVoice(ctx, when, baseSynth, onBeatStart ? 2 : 1, midiToFrequency(midi), undefined, duration * effect.durationScale, activeSources, false, trackDestination, effect.gainScale);
         });
       }
     }
-    const delay = Math.max(0, (when - ctx.currentTime) * 1000);
+    const delay = Math.max(0, (baseWhen - ctx.currentTime) * 1000);
     const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, Math.floor(position.step / 3), position.bar); }, delay);
     uiTimers.push(ui);
   }

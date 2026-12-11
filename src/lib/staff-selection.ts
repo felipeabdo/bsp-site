@@ -8,6 +8,7 @@ import {
   timbauStaffFromGridCells,
   timbauStaffTicks,
   type InstrumentComposition,
+  type NotationMark,
   type SongSection,
   type SongTrack,
   type SoundSlot,
@@ -53,6 +54,7 @@ export type StaffClipboardTrack =
       voice: Voice;
       label: string;
       notes: TimbauStaffNote[];
+      notationMarks: NotationMark[];
     }
   | {
       kind: "generic";
@@ -60,6 +62,7 @@ export type StaffClipboardTrack =
       voice: Voice;
       label: string;
       composition: GenericCompositionSlice;
+      notationMarks: NotationMark[];
       slots: GenericSlotSlice[];
     };
 
@@ -85,6 +88,35 @@ const COMPOSITION_KEYS = [
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** Marcas de notação que começam dentro do intervalo, já relativas
+ *  ao início dele. Marcas de trecho que cruzam a borda entram com a
+ *  duração cortada; as que começam antes não são copiadas pela metade. */
+function clipNotationMarks(marks: readonly NotationMark[], startTick: number, endTick: number): NotationMark[] {
+  return marks.flatMap((mark) => {
+    if (mark.tick < startTick || mark.tick >= endTick) return [];
+    const durationTicks = mark.durationTicks
+      ? Math.max(1, Math.min(mark.durationTicks, endTick - mark.tick))
+      : undefined;
+    return [{ ...clone(mark), tick: mark.tick - startTick, ...(durationTicks ? { durationTicks } : {}) }];
+  });
+}
+
+function removeNotationMarks(marks: readonly NotationMark[], startTick: number, endTick: number): NotationMark[] {
+  return marks.filter((mark) => mark.tick < startTick || mark.tick >= endTick).map((mark) => clone(mark));
+}
+
+function pasteNotationMarks(
+  marks: readonly NotationMark[],
+  copied: readonly NotationMark[],
+  startTick: number,
+  endTick: number,
+): NotationMark[] {
+  return [
+    ...removeNotationMarks(marks, startTick, endTick),
+    ...copied.map((mark) => ({ ...clone(mark), tick: mark.tick + startTick })),
+  ];
 }
 
 export function clampScoreSelection(
@@ -329,7 +361,7 @@ function copyGenericTrack(
       timbauDurations: eventSlice(slot.timbauDurations),
     } satisfies GenericSlotSlice;
   });
-  return { kind: "generic", trackId: track.id, voice: track.voice, label, composition: slice, slots };
+  return { kind: "generic", trackId: track.id, voice: track.voice, label, composition: slice, notationMarks: clipNotationMarks(composition.notationMarks, selection.startTick, selection.endTick), slots };
 }
 
 export function copyScoreSelection(
@@ -354,6 +386,11 @@ export function copyScoreSelection(
           label: entry.label,
           notes: clipTimbauNotes(
             timbauOccurrenceNotes(entry.track, section.bars),
+            selection.startTick,
+            selection.endTick,
+          ),
+          notationMarks: clipNotationMarks(
+            normalizeComposition(entry.track.composition).notationMarks,
             selection.startTick,
             selection.endTick,
           ),
@@ -415,6 +452,7 @@ function deleteGenericInterval(track: SongTrack, selection: ScoreSelection): Son
     composition.ties[startStep - 1] = false;
     composition.bassTies[startStep - 1] = false;
   }
+  composition.notationMarks = removeNotationMarks(composition.notationMarks, selection.startTick, selection.endTick);
   const soundSlots = track.soundSlots.map((slot) => {
     const pattern = [...slot.pattern];
     const scrapeSteps = [...(slot.scrapeSteps ?? [])];
@@ -464,7 +502,14 @@ export function deleteScoreSelection(
         selection.endTick,
         materialized.totalTicks,
       );
-      tracks[entry.id] = withTimbauNotes(materialized.track, notes, materialized.totalTicks);
+      const deleted = withTimbauNotes(materialized.track, notes, materialized.totalTicks);
+      tracks[entry.id] = {
+        ...deleted,
+        composition: normalizeComposition({
+          ...deleted.composition,
+          notationMarks: removeNotationMarks(deleted.composition.notationMarks, selection.startTick, selection.endTick),
+        }),
+      };
       changedTrackIds.push(entry.id);
     } else if (!genericEditable(selection)) {
       warnings.push(genericLimitWarning(entry.label));
@@ -499,6 +544,12 @@ function pasteGenericInterval(
   }
   composition.ties[startStep + durationSteps - 1] = false;
   composition.bassTies[startStep + durationSteps - 1] = false;
+  composition.notationMarks = pasteNotationMarks(
+    composition.notationMarks,
+    source.notationMarks ?? [],
+    selection.startTick,
+    selection.endTick,
+  );
 
   const soundSlots = track.soundSlots.map((slot, slotIndex) => {
     const sourceSlot = source.slots.find((item) => item.id === slot.id) ?? source.slots[slotIndex];
@@ -577,11 +628,23 @@ export function pasteScoreSelection(
         materialized.totalTicks,
       );
       const pasted = source.notes.map((note) => ({ ...clone(note), tick: note.tick + destination.startTick }));
-      tracks[entry.id] = withTimbauNotes(
+      const pastedTrack = withTimbauNotes(
         materialized.track,
         [...outside, ...pasted],
         materialized.totalTicks,
       );
+      tracks[entry.id] = {
+        ...pastedTrack,
+        composition: normalizeComposition({
+          ...pastedTrack.composition,
+          notationMarks: pasteNotationMarks(
+            pastedTrack.composition.notationMarks,
+            source.notationMarks ?? [],
+            destination.startTick,
+            destination.endTick,
+          ),
+        }),
+      };
       changedTrackIds.push(entry.id);
       return;
     }

@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent } from "react";
-import type { InstrumentComposition, NoteTechnique, StaffClef } from "@/lib/music";
+import type { InstrumentComposition, NotationMark, NoteTechnique, StaffClef } from "@/lib/music";
 import { PERCUSSION_VOICES, TIME_SIGNATURES, beatStartsFor } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 import { CloseIcon, TieIcon } from "@/components/BspIcons";
 import TimbauStaffEditor from "@/components/TimbauStaffEditor";
+import { writingDurationSteps, type WritingTool } from "@/components/NotationTools";
 
 type Props = {
   instrument: string;
@@ -34,6 +35,16 @@ type Props = {
    *  ticks absolutos da parte. Na pauta genérica/melódica, que guarda
    *  1 compasso repetindo, o trecho aparece em cada repetição. */
   scoreSelection?: { startTick: number; endTick: number } | null;
+  writingTool?: WritingTool;
+  onAccidentalChange?: (accidental: string) => void;
+  onAuditionNote?: (step: number, note: string, staff: "treble" | "bass" | "percussion") => void;
+  onWriteRest?: (step: number, staff: "treble" | "bass" | "percussion") => void;
+  onApplyWriting?: (step: number, staff: "treble" | "bass" | "percussion") => void;
+  barCount?: number;
+  timbauBrushDuration?: number;
+  onTimbauBrushDurationChange?: (durationTicks: number) => void;
+  timbauBrushSound?: string;
+  onTimbauBrushSoundChange?: (sound: string) => void;
 };
 
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
@@ -145,7 +156,7 @@ function useIsMobileStudio() {
   );
 }
 
-function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false, scoreSelection = null }: {
+function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false, scoreSelection = null, marks = [], staffName = "treble", barCount = 1, writingTool, onAuditionNote, onWriteRest, onApplyWriting }: {
   clef: StaffClef;
   timeSignature: string;
   onClef?: (clef: StaffClef) => void;
@@ -169,6 +180,13 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   mobile: boolean;
   compactView?: boolean;
   scoreSelection?: { startTick: number; endTick: number } | null;
+  marks?: NotationMark[];
+  staffName?: "treble" | "bass" | "percussion";
+  barCount?: number;
+  writingTool?: WritingTool;
+  onAuditionNote?: (step: number, note: string, staff: "treble" | "bass" | "percussion") => void;
+  onWriteRest?: (step: number, staff: "treble" | "bass" | "percussion") => void;
+  onApplyWriting?: (step: number, staff: "treble" | "bass" | "percussion") => void;
 }) {
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   const [hovered, setHovered] = useState<{ index: number; position: number } | null>(null);
@@ -190,6 +208,11 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   const tsWidth = (compact ? 20 : 26) + ((tsTop?.length ?? 1) > 1 ? 8 : 0);
   const left = baseLeft + keyAccidentals.length * keySpacing + tsWidth; // clave + armadura + fórmula
   const svgWidth = left + STEP_WIDTH * stepCount + 14;
+  const staffMarks = marks.filter((mark) => !mark.staff || mark.staff === staffName);
+  const beamMode = (() => {
+    const beam = [...staffMarks].reverse().find((mark) => mark.kind === "beam");
+    return beam?.value.slice(5) ?? "auto";
+  })();
 
   function pointerCell(event: MouseEvent<SVGSVGElement>, startStep: number) {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -205,8 +228,19 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     const cell = pointerCell(event, startStep);
     if (!cell || cell.y < 34 || cell.y > 126) return;
     onSelectStep?.(cell.index);
+    if (writingTool?.rest) {
+      onNote(cell.index, "");
+      onWriteRest?.(cell.index, staffName);
+      return;
+    }
     const next = noteForPosition(clef, cell.position, accidental);
-    onNote(cell.index, notes[cell.index] === next ? "" : next);
+    if (notes[cell.index] === next) {
+      onAuditionNote?.(cell.index, next, staffName);
+      return;
+    }
+    onNote(cell.index, next);
+    onApplyWriting?.(cell.index, staffName);
+    onAuditionNote?.(cell.index, next, staffName);
   }
 
   // Teclado na pauta focada: ←/→ muda o passo, ↑/↓ muda a altura
@@ -235,7 +269,16 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
       const position = kbPosition ?? positionForNote(clef, notes[step]) ?? 4;
       const next = noteForPosition(clef, position, accidental);
       onSelectStep?.(step);
-      onNote(step, notes[step] === next ? "" : next);
+      if (writingTool?.rest) {
+        onNote(step, "");
+        onWriteRest?.(step, staffName);
+      } else if (notes[step] === next) {
+        onAuditionNote?.(step, next, staffName);
+      } else {
+        onNote(step, next);
+        onApplyWriting?.(step, staffName);
+        onAuditionNote?.(step, next, staffName);
+      }
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
@@ -246,7 +289,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
 
   return <div className={compactView ? "studio-stave-compact" : "mt-4 rounded-2xl border border-tinta/10 bg-white p-3 sm:p-4"}>
     {!compactView && <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0"><p className="text-sm font-bold text-lago">{label}</p><p className="text-xs text-tinta/55">Clique na altura desejada para inserir; clique de novo na mesma nota para remover. Pelo teclado, com a pauta focada: ←/→ muda o passo, ↑/↓ muda a altura, Enter insere ou remove, Delete apaga.</p></div>
+      <div className="min-w-0"><p className="text-sm font-bold text-lago">{label}</p><p className="text-xs text-tinta/55">Clique na altura desejada para escrever com o valor da barra superior; clicar numa nota toca o som dela. Pelo teclado, com a pauta focada: ←/→ muda o passo, ↑/↓ muda a altura, Enter escreve ou toca, Delete apaga.</p></div>
       {onClef && <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-tinta/65">Clave
         <select aria-label={`Clave para ${label}`} className="input !w-auto max-w-full !py-1.5 !px-2 text-xs" value={clef} onChange={(event) => onClef(event.target.value as StaffClef)}>
           {CLEF_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -259,7 +302,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
       </label>}
     </div>}
     {windows.map((startStep) => <div key={startStep} className={compactView ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
-      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role={compactView ? "img" : "group"} tabIndex={compactView ? -1 : 0} aria-label={compactView ? `${label}, fórmula ${timeSignature}` : `Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para inserir notas; pelo teclado, setas mudam o passo e a altura, Enter insere ou remove, Delete apaga.`} onClick={compactView ? undefined : (event) => handleStaffClick(event, startStep)} onKeyDown={compactView ? undefined : (event) => handleStaffKeyDown(event, startStep)} onMouseMove={compactView ? undefined : (event) => setHovered(pointerCell(event, startStep))} onMouseLeave={compactView ? undefined : () => setHovered(null)} className={`studio-stave-svg block select-none touch-manipulation ${compactView ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}>
+      <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role={compactView ? "img" : "group"} tabIndex={compactView ? -1 : 0} aria-label={compactView ? `${label}, fórmula ${timeSignature}` : `Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para escrever notas ou tocar uma nota existente; pelo teclado, setas mudam o passo e a altura, Enter escreve ou toca, Delete apaga.`} onClick={compactView ? undefined : (event) => handleStaffClick(event, startStep)} onKeyDown={compactView ? undefined : (event) => handleStaffKeyDown(event, startStep)} onMouseMove={compactView ? undefined : (event) => setHovered(pointerCell(event, startStep))} onMouseLeave={compactView ? undefined : () => setHovered(null)} className={`studio-stave-svg block select-none touch-manipulation ${compactView ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}>
         <rect x={left} y="42" width={STEP_WIDTH * stepCount} height="78" rx="8" fill="#F9F9EA" />
         {scoreSelection ? Array.from(
           { length: Math.ceil(scoreSelection.endTick / 48) + 1 },
@@ -317,6 +360,100 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
         {hovered && hovered.index >= startStep && hovered.index < startStep + stepCount && !notes[hovered.index] && (
           <ellipse cx={left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} cy={noteY(clef === "percussion" ? 4 : hovered.position)} rx="7.5" ry="5.4" transform={`rotate(-18 ${left + (hovered.index - startStep) * STEP_WIDTH + STEP_WIDTH / 2} ${noteY(clef === "percussion" ? 4 : hovered.position)})`} fill="#28799F" fillOpacity="0.28" pointerEvents="none" />
         )}
+
+        <text x={left} y="18" fontSize="11" fontWeight="800" fill="#28799F">
+          {barCount > 1 ? `Compasso 1 de ${barCount} · repete` : "Compasso 1"}
+        </text>
+        {staffMarks.map((mark) => {
+          const localTick = mark.tick % 48;
+          const rangeStart = startStep * 3;
+          const rangeEnd = (startStep + stepCount) * 3;
+          const endLike = mark.value === "repeat-end" || mark.value === "repeat-both" || mark.value === "barline-final";
+          if (!(localTick >= rangeStart && localTick < rangeEnd) && !(endLike && rangeEnd >= 48)) return null;
+          const x = endLike && localTick === 0 && mark.tick > 0
+            ? svgWidth - 14
+            : left + ((localTick / 3) - startStep) * STEP_WIDTH + STEP_WIDTH / 2;
+          const duration = mark.durationTicks ?? 48;
+          const endX = Math.min(svgWidth - 12, x + (duration / 3) * STEP_WIDTH);
+          const articulationGlyph: Record<string, string> = {
+            accent: ">", staccato: "·", tenuto: "—", marcato: "^",
+            fermata: "𝄐", cesura: "//", breath: "ʼ",
+          };
+          if (mark.kind === "articulation") {
+            const step = Math.floor(localTick / 3);
+            const pos = positionForNote(clef, notes[step]) ?? 4;
+            return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={Math.max(24, noteY(pos) - 42)}
+              textAnchor="middle" fontSize={mark.value === "fermata" ? 22 : 16} fontWeight="900" fill="#B34A12">{articulationGlyph[mark.value] ?? ""}</text>;
+          }
+          if (mark.kind === "dynamic") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="132"
+            textAnchor="middle" fontSize="13" fontStyle="italic" fontWeight="900" fill="#28799F">{mark.value}</text>;
+          if (mark.kind === "hairpin") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#28799F" strokeWidth="1.5">
+            {mark.value === "crescendo"
+              ? <><line x1={x} x2={endX} y1="128" y2="121" /><line x1={x} x2={endX} y1="128" y2="135" /></>
+              : <><line x1={x} x2={endX} y1="121" y2="128" /><line x1={x} x2={endX} y1="135" y2="128" /></>}
+          </g>;
+          if (mark.kind === "swing") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="24"
+            fontSize="11" fontWeight="900" fill="#B34A12">Swing {mark.value.split(":")[1]}%</text>;
+          if (mark.kind === "rehearsal") return <g key={mark.id} data-notation-mark={mark.kind}>
+            <rect x={x - 13} y="8" width="26" height="20" fill="#F9F9EA" stroke="#28799F" strokeWidth="1.6" />
+            <text x={x} y="23" textAnchor="middle" fontSize="12" fontWeight="900" fill="#173D4E">{mark.text || mark.value}</text>
+          </g>;
+          if (mark.kind === "navigation") {
+            const label = mark.value === "segno" ? "𝄋" : mark.value === "coda" ? "𝄌"
+              : mark.value === "to-coda" ? "To Coda" : mark.value === "fine" ? "Fine"
+              : mark.value.replace("dc", "D.C.").replace("ds", "D.S.").replace("-al-", " al ");
+            return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="24"
+              textAnchor="middle" fontSize={label.length > 2 ? 11 : 20} fontWeight="900" fill="#173D4E">{label}</text>;
+          }
+          if (mark.kind === "ending") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#28799F" strokeWidth="1.6">
+            <path d={`M ${x - STEP_WIDTH / 2} 42 V 30 H ${endX} ${mark.value === "ending-1" ? "" : "V 42"}`} fill="none" />
+            <text x={x - STEP_WIDTH / 2 + 8} y="25" fontSize="12" fontWeight="900" fill="#173D4E" stroke="none">{mark.value.slice(-1)}ª</text>
+          </g>;
+          if (mark.kind === "repeat") return <g key={mark.id} data-notation-mark={mark.kind} stroke="#173D4E">
+            {(mark.value === "repeat-start" || mark.value === "repeat-both") && <>
+              <line x1={x - STEP_WIDTH / 2} x2={x - STEP_WIDTH / 2} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="3.4" />
+              <line x1={x - STEP_WIDTH / 2 + 6} x2={x - STEP_WIDTH / 2 + 6} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
+              <circle cx={x - STEP_WIDTH / 2 + 13} cy="73" r="2.4" fill="#173D4E" stroke="none" />
+              <circle cx={x - STEP_WIDTH / 2 + 13} cy="83" r="2.4" fill="#173D4E" stroke="none" />
+            </>}
+            {(mark.value === "repeat-end" || mark.value === "repeat-both") && <>
+              <circle cx={x - 13} cy="73" r="2.4" fill="#173D4E" stroke="none" />
+              <circle cx={x - 13} cy="83" r="2.4" fill="#173D4E" stroke="none" />
+              <line x1={x - 6} x2={x - 6} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
+              <line x1={x} x2={x} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="3.4" />
+            </>}
+            {mark.value === "barline-double" && <>
+              <line x1={x - 3} x2={x - 3} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
+              <line x1={x + 3} x2={x + 3} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
+            </>}
+            {mark.value === "barline-final" && <>
+              <line x1={x - 6} x2={x - 6} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="1.4" />
+              <line x1={x} x2={x} y1={STAFF_TOP} y2={STAFF_BOTTOM} strokeWidth="3.4" />
+            </>}
+          </g>;
+          if (mark.kind === "clef-change") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="104"
+            textAnchor="middle" fontSize="42" fill="#B34A12" fontFamily="serif">{CLEF_META[mark.value.slice(5) as StaffClef]?.glyph ?? ""}</text>;
+          if (mark.kind === "key-change") return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="24"
+            textAnchor="middle" fontSize="11" fontWeight="900" fill="#B34A12">♯♭ {mark.value.slice(4)}</text>;
+          if (mark.kind === "time-change") return <g key={mark.id} data-notation-mark={mark.kind} fill="#B34A12" fontFamily="serif" fontWeight="900">
+            <text x={x} y={STAFF_TOP + 14} textAnchor="middle" fontSize="17">{mark.value.slice(5).split("/")[0]}</text>
+            <text x={x} y={STAFF_BOTTOM - 2} textAnchor="middle" fontSize="17">{mark.value.slice(5).split("/")[1]}</text>
+          </g>;
+          if (mark.kind === "rest") {
+            const glyph = duration >= 48 ? "𝄻" : duration >= 24 ? "𝄼" : duration >= 12 ? "𝄽" : duration >= 6 ? "𝄾" : "𝄿";
+            return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="92" textAnchor="middle"
+              fontSize="30" fill="#28799F" fontFamily="serif">{glyph}{[36, 18, 9].includes(duration) ? " ." : ""}</text>;
+          }
+          if (mark.kind === "triplet") {
+            const spacing = Math.max(3, duration / 2);
+            const lastX = Math.min(svgWidth - 12, x + ((spacing * 2) / 3) * STEP_WIDTH);
+            return <g key={mark.id} data-notation-mark={mark.kind} stroke="#B34A12" strokeWidth="1.5">
+              <path d={`M ${x} 42 V 32 H ${lastX} V 42`} fill="none" />
+              <text x={(x + lastX) / 2} y="28" textAnchor="middle" fontSize="13" fontWeight="900" fill="#B34A12" stroke="none">3</text>
+            </g>;
+          }
+          return null;
+        })}
         {notes.slice(startStep, startStep + stepCount).map((note, local) => {
           const index = startStep + local;
           if (!note) return null;
@@ -337,6 +474,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             {ledgerPositions.map((ledgerPos) => <line key={ledgerPos} x1={x - 14} x2={x + 14} y1={noteY(ledgerPos)} y2={noteY(ledgerPos)} stroke="#28799F" strokeWidth="1.3" />)}
             {accidentalText && <text x={x - 16} y={y + 5} textAnchor="end" fontSize="19" fill="#F9834E" fontFamily="serif">{accidentalText}</text>}
             <ellipse cx={x} cy={y} rx="7.5" ry="5.4" transform={`rotate(-18 ${x} ${y})`} fill={(durations[index] ?? 1) >= 8 ? "#FFFFFF" : playing ? "#173D4E" : "#F9834E"} stroke="#28799F" strokeWidth="1.4" />
+            {[3, 6, 12].includes(durations[index] ?? 1) && <circle cx={x + 14} cy={y} r="2.2" fill="#173D4E" />}
             {ties[index] && index < 15 && <path d={`M ${x + 8} ${y - 8} Q ${Math.min(x + STEP_WIDTH / 2, svgWidth - 18)} ${y - 18} ${Math.min(x + STEP_WIDTH - 8, svgWidth - 14)} ${y - 8}`} fill="none" stroke="#28799F" strokeWidth="1.6" />}
             {techniques[index] && techniques[index] !== "none" && <text x={x} y={y - 36} textAnchor="middle" fontSize="13" fontWeight="900" fill="#B34A12">{techniqueOptions.find((option) => option.value === techniques[index])?.symbol ?? ""}</text>}
             {(dynamics[index] ?? 3) !== 3 && <text x={x} y="126" textAnchor="middle" fontSize="11" fontStyle="italic" fontWeight="800" fill="#28799F">{DYNAMIC_LABELS[dynamics[index] ?? 3]}</text>}
@@ -344,6 +482,43 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             <text x={x} y={y + (stemUp ? 20 : -14)} textAnchor="middle" fontSize="10" fontWeight="700" fill="#28799F">{note}</text>
           </g>;
         })}
+
+        {beamMode !== "none" && (() => {
+          const groups: number[][] = [];
+          let group: number[] = [];
+          const flush = () => { if (group.length > 1) groups.push(group); group = []; };
+          for (let index = startStep; index < startStep + stepCount; index++) {
+            const pos = positionForNote(clef, notes[index]);
+            const eligible = Boolean(notes[index]) && pos !== null && (durations[index] ?? 1) <= 2;
+            if (!eligible) { flush(); continue; }
+            const previous = group[group.length - 1];
+            const sameBeat = beamMode === "measure"
+              || (previous !== undefined && Math.floor(previous / 4) === Math.floor(index / 4));
+            const sameStem = previous === undefined
+              || ((positionForNote(clef, notes[previous]) ?? 4) < 4) === ((pos ?? 4) < 4);
+            if (group.length && (!sameBeat || !sameStem || index !== previous + (durations[previous] ?? 1))) flush();
+            group.push(index);
+          }
+          flush();
+          return groups.map((indices, groupIndex) => {
+            const points = indices.map((index) => {
+              const pos = positionForNote(clef, notes[index]) ?? 4;
+              const x = left + (index - startStep) * STEP_WIDTH + STEP_WIDTH / 2;
+              const y = noteY(pos);
+              const stemUp = pos < 4;
+              return { index, stemUp, x: stemUp ? x + 7 : x - 7, y: stemUp ? y - 29 : y + 29 };
+            });
+            const first = points[0];
+            const last = points[points.length - 1];
+            const second = points.filter((point) => (durations[point.index] ?? 1) === 1);
+            return <g key={`beam-${groupIndex}`} data-notation-beam={beamMode} stroke="#173D4E" strokeWidth="4">
+              <line x1={first.x} x2={last.x} y1={first.y} y2={last.y} />
+              {second.length > 1 && <line x1={second[0].x} x2={second[second.length - 1].x}
+                y1={second[0].y + (second[0].stemUp ? 6 : -6)}
+                y2={second[second.length - 1].y + (second[0].stemUp ? 6 : -6)} strokeWidth="3" />}
+            </g>;
+          });
+        })()}
         {Array.from({ length: stepCount }).map((_, local) => { const index = startStep + local; return <g key={`step-${index}`}>
           <text x={left + local * STEP_WIDTH + STEP_WIDTH / 2} y="139" textAnchor="middle" fontSize="11" fill={currentStep === index ? "#F9834E" : "#28799F"} fontWeight="800">{STEP_LABELS[index]}</text>
           <text x={left + local * STEP_WIDTH + STEP_WIDTH / 2} y="150" textAnchor="middle" fontSize="9" fill="#28799F" fillOpacity="0.6">{index + 1}</text>
@@ -354,7 +529,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
       {notes.map((note, index) => <div key={index} className={`min-w-0 rounded-lg p-1.5 text-center ${selectedStep === index ? "bg-lago/10 ring-1 ring-lago/40" : "bg-areia"} ${currentStep === index ? "ring-2 ring-sol" : ""}`}>
         <span className="block text-[10px] font-bold text-tinta/45">{index + 1}</span>
         {note && <button type="button" aria-label={`Apagar nota do passo ${index + 1}`} title="Apagar nota" onClick={() => onNote(index, "")} className="float-right -mt-4 px-1 text-xs font-bold text-sol-700 sm:hidden"><CloseIcon className="h-4 w-4" /></button>}
-        <button type="button" onClick={() => onSelectStep?.(index)} aria-label={`Selecionar passo ${index + 1}${note ? `, nota ${note}` : ", sem nota"}`} aria-pressed={selectedStep === index} className="block min-h-10 w-full truncate text-sm font-bold text-lago sm:min-h-5 sm:text-xs">{note || "—"}</button>
+        <button type="button" onClick={() => { onSelectStep?.(index); if (note) onAuditionNote?.(index, note, staffName); }} aria-label={`Selecionar passo ${index + 1}${note ? `, nota ${note}` : ", sem nota"}`} aria-pressed={selectedStep === index} className="block min-h-10 w-full truncate text-sm font-bold text-lago sm:min-h-5 sm:text-xs">{note || "—"}</button>
         <div className="mt-1 hidden items-center justify-center gap-1 sm:flex">
           {note && <button type="button" aria-label={`Apagar nota do passo ${index + 1}`} title="Apagar nota" onClick={() => onNote(index, "")} className="text-[10px] font-bold text-sol-700"><CloseIcon className="h-3.5 w-3.5" /></button>}
           {note && <select aria-label={`Técnica da nota ${index + 1}`} title={techniqueOptions.find((option) => option.value === techniques[index])?.hint} className="max-w-full rounded-full border border-tinta/15 bg-white px-1 py-0.5 text-[9px]" value={techniques[index] ?? "none"} onChange={(event) => onTechnique(index, event.target.value as InstrumentComposition["techniques"][number])}>{techniqueOptions.map((option) => <option key={option.value} value={option.value}>{option.symbol ? `${option.symbol} ` : ""}{option.label}</option>)}</select>}
@@ -364,7 +539,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   </div>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null, writingTool, onAccidentalChange, onAuditionNote, onWriteRest, onApplyWriting, barCount = 1, timbauBrushDuration, onTimbauBrushDurationChange, timbauBrushSound, onTimbauBrushSoundChange }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
@@ -372,7 +547,13 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const bassClef = composition.bassClef ?? "bass";
   const timeSignature = composition.timeSignature ?? "4/4";
   const mobile = useIsMobileStudio();
-  const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact, scoreSelection };
+  const accidental = writingTool?.accidental ?? trebleAccidental;
+  const setAccidental = (value: string) => {
+    setTrebleAccidental(value);
+    setBassAccidental(value);
+    onAccidentalChange?.(value);
+  };
+  const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact, scoreSelection, marks: composition.notationMarks ?? [], barCount, writingTool, onAuditionNote, onWriteRest, onApplyWriting };
   const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(instrument);
   const hasGrid = Boolean(isPercussion && gridPattern && gridPattern.some((step) => step > 0));
   const step = Math.min(15, Math.max(0, selectedStep));
@@ -386,7 +567,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const hasNote = Boolean(composition.notes[step] || composition.bassNotes[step]);
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   if (instrument === "timbau" && compact) {
-    return <TimbauStaffEditor composition={composition} currentStep={currentStep} selectedStep={-1} readOnly compact selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} />;
+    return <TimbauStaffEditor composition={composition} currentStep={currentStep} selectedStep={-1} readOnly compact selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} barCount={barCount} />;
   }
   if (instrument === "timbau") {
     return <div>
@@ -399,16 +580,16 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         {onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-sol !px-4 !py-2 text-sm font-extrabold" title="Converte o painel colorido da grade em notação na pauta e abre a pauta">Transpor pra pauta</button>}
         <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
       </div>
-      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} />
+      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} barCount={barCount} brushDuration={timbauBrushDuration} onBrushDurationChange={onTimbauBrushDurationChange} brushSound={timbauBrushSound} onBrushSoundChange={onTimbauBrushSoundChange} writingTool={writingTool} />
     </div>;
   }
   if (compact) {
     return isPercussion ? (
-      <Staff clef="percussion" label="Pauta de percussão" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} onNote={() => undefined} onTechnique={() => undefined} accidental={trebleAccidental} setAccidental={setTrebleAccidental} hideAccidental {...shared} />
+      <Staff clef="percussion" label="Pauta de percussão" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} onNote={() => undefined} onTechnique={() => undefined} accidental={accidental} setAccidental={setAccidental} staffName={isPercussion ? "percussion" : "treble"} hideAccidental {...shared} />
     ) : (
       <div className="space-y-1">
-        <Staff clef={trebleClef} label="Pauta de cima" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} chords={composition.chords} onNote={() => undefined} onTechnique={() => undefined} accidental={trebleAccidental} setAccidental={setTrebleAccidental} {...shared} />
-        <Staff clef={bassClef} label="Pauta de baixo" notes={composition.bassNotes} techniques={composition.bassTechniques} durations={composition.bassDurations} ties={composition.bassTies} dynamics={composition.bassDynamics} onNote={() => undefined} onTechnique={() => undefined} accidental={bassAccidental} setAccidental={setBassAccidental} {...shared} />
+        <Staff clef={trebleClef} label="Pauta de cima" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} chords={composition.chords} onNote={() => undefined} onTechnique={() => undefined} accidental={accidental} setAccidental={setAccidental} staffName={isPercussion ? "percussion" : "treble"} {...shared} />
+        <Staff clef={bassClef} label="Pauta de baixo" notes={composition.bassNotes} techniques={composition.bassTechniques} durations={composition.bassDurations} ties={composition.bassTies} dynamics={composition.bassDynamics} onNote={() => undefined} onTechnique={() => undefined} accidental={accidental} setAccidental={setAccidental} staffName="bass" {...shared} />
       </div>
     );
   }
@@ -424,11 +605,11 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
       <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
     </div>
     {isPercussion ? (
-      <Staff clef="percussion" label="Pauta de percussão" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={trebleAccidental} setAccidental={setTrebleAccidental} hideAccidental {...shared} />
+      <Staff clef="percussion" label="Pauta de percussão" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={accidental} setAccidental={setAccidental} staffName={isPercussion ? "percussion" : "treble"} hideAccidental {...shared} />
     ) : (
       <>
-        <Staff clef={trebleClef} label="Pauta de cima" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} chords={composition.chords} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={trebleAccidental} setAccidental={setTrebleAccidental} onClef={onMeta ? (clef) => onMeta({ trebleClef: clef }) : undefined} {...shared} />
-        <Staff clef={bassClef} label="Pauta de baixo" notes={composition.bassNotes} techniques={composition.bassTechniques} durations={composition.bassDurations} ties={composition.bassTies} dynamics={composition.bassDynamics} onNote={(index, value) => onChange("bassNotes", index, value)} onTechnique={(index, value) => onChange("bassTechniques", index, value)} accidental={bassAccidental} setAccidental={setBassAccidental} onClef={onMeta ? (clef) => onMeta({ bassClef: clef }) : undefined} {...shared} />
+        <Staff clef={trebleClef} label="Pauta de cima" notes={composition.notes} techniques={composition.techniques} durations={composition.durations} ties={composition.ties} dynamics={composition.dynamics} chords={composition.chords} onNote={(index, value) => onChange("notes", index, value)} onTechnique={(index, value) => onChange("techniques", index, value)} accidental={accidental} setAccidental={setAccidental} staffName={isPercussion ? "percussion" : "treble"} onClef={onMeta ? (clef) => onMeta({ trebleClef: clef }) : undefined} {...shared} />
+        <Staff clef={bassClef} label="Pauta de baixo" notes={composition.bassNotes} techniques={composition.bassTechniques} durations={composition.bassDurations} ties={composition.bassTies} dynamics={composition.bassDynamics} onNote={(index, value) => onChange("bassNotes", index, value)} onTechnique={(index, value) => onChange("bassTechniques", index, value)} accidental={accidental} setAccidental={setAccidental} staffName="bass" onClef={onMeta ? (clef) => onMeta({ bassClef: clef }) : undefined} {...shared} />
       </>
     )}
     <div className="mt-3 rounded-2xl bg-areia/70 p-3" aria-label="Detalhes da nota selecionada">
@@ -458,6 +639,6 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         <span className="text-[11px] text-tinta/55">Sem nota no passo, ele é uma pausa.<span className="hidden sm:inline"> A técnica fica no seletor sob cada nota.</span></span>
       </div>
     </div>
-    <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-tinta/60"><span>• Clique novamente na mesma posição para remover a nota.</span><span>• Acidentes: natural, sustenido, bemol e dobrados.</span><span>• A armadura segue a tonalidade escolhida no inspetor.</span><span>• Troque a clave de cada pauta no seletor ao lado de “Acidente”.</span>{hasGrid && <span>• “Importar ritmo da grade” copia os toques para a pauta de percussão.</span>}</div>
+    <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-tinta/60"><span>• Clicar numa nota toca o som dela; Delete ou o × apaga.</span><span>• Acidentes: natural, sustenido, bemol e dobrados.</span><span>• A armadura segue a tonalidade escolhida no inspetor.</span><span>• Troque a clave de cada pauta no seletor ao lado de “Acidente”.</span>{hasGrid && <span>• “Importar ritmo da grade” copia os toques para a pauta de percussão.</span>}</div>
   </div>;
 }
