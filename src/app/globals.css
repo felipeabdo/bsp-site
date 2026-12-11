@@ -2462,6 +2462,97 @@ textarea.input {
 .dark .studio-menu-label, .dark .studio-menu-action { color: #F2EFE3; }
 .dark .studio-menu-section + .studio-menu-section { border-top-color: rgba(140, 200, 220, 0.22); }
 .studio-score-stack { display: grid; gap: 0.85rem; }
+/* Seleção de trecho da partitura: régua de tempo da parte + faixa
+   azul-petróleo tracejada, distinta da seleção laranja do editor de
+   batidas. Tudo local, sem poluir a pauta quando nada está selecionado. */
+.score-selection-toolbar {
+  border: 1px solid rgba(40, 121, 159, 0.28);
+  border-radius: 1.25rem;
+  background: rgba(40, 121, 159, 0.06);
+  padding: 0.75rem;
+}
+.dark .score-selection-toolbar {
+  border-color: rgba(140, 200, 220, 0.28);
+  background: rgba(140, 200, 220, 0.07);
+}
+.score-selection-ruler-scroll { overflow-x: auto; padding-bottom: 0.25rem; }
+.score-selection-ruler {
+  position: relative;
+  height: 3rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(40, 121, 159, 0.35);
+  background:
+    repeating-linear-gradient(to right, rgba(40, 121, 159, 0.14) 0 1px, transparent 1px calc(100% / 16)),
+    #F9F9EA;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.score-selection-ruler:focus-visible {
+  outline: 3px solid #F9834E;
+  outline-offset: 2px;
+}
+.dark .score-selection-ruler { background-color: #0F2C3E; }
+.score-selection-ruler-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid rgba(40, 121, 159, 0.45);
+  pointer-events: none;
+}
+.score-selection-ruler-bar:first-child { border-left: none; }
+.score-selection-ruler-bar-label {
+  position: absolute;
+  top: 0.3rem;
+  left: 0.45rem;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #28799F;
+  white-space: nowrap;
+}
+.dark .score-selection-ruler-bar-label { color: #8ACBDF; }
+.score-selection-ruler-range {
+  position: absolute;
+  top: 0.35rem;
+  bottom: 0.35rem;
+  min-width: 0.6rem;
+  border-radius: 0.65rem;
+  border: 2px dashed #173D4E;
+  background: rgba(40, 121, 159, 0.28);
+  pointer-events: none;
+}
+.dark .score-selection-ruler-range {
+  border-color: #8ACBDF;
+  background: rgba(140, 200, 220, 0.30);
+}
+.score-selection-ruler-handle {
+  position: absolute;
+  top: 50%;
+  width: 0.55rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: #173D4E;
+  transform: translateY(-50%);
+}
+.dark .score-selection-ruler-handle { background: #8ACBDF; }
+.score-selection-ruler-handle-start { left: -0.3rem; }
+.score-selection-ruler-handle-end { right: -0.3rem; }
+.score-selection-step-button {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: #F1EAD8;
+  color: #173D4E;
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1;
+}
+.dark .score-selection-step-button { background: #14344A; color: #F2EFE3; }
+
 .studio-score-staff {
   min-width: 0;
   border: 1px solid rgba(40, 121, 159, 0.16);

@@ -30,6 +30,10 @@ type Props = {
   timbauSelection?: { startTick: number; steps: 16 | 32 | 64 } | null;
   onTimbauSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
   onSendTimbauSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
+  /** Seleção do trecho da partitura (copiar/colar/apagar/loop), em
+   *  ticks absolutos da parte. Na pauta genérica/melódica, que guarda
+   *  1 compasso repetindo, o trecho aparece em cada repetição. */
+  scoreSelection?: { startTick: number; endTick: number } | null;
 };
 
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
@@ -141,7 +145,7 @@ function useIsMobileStudio() {
   );
 }
 
-function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false }: {
+function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false, scoreSelection = null }: {
   clef: StaffClef;
   timeSignature: string;
   onClef?: (clef: StaffClef) => void;
@@ -164,6 +168,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   instrument: string;
   mobile: boolean;
   compactView?: boolean;
+  scoreSelection?: { startTick: number; endTick: number } | null;
 }) {
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   const [hovered, setHovered] = useState<{ index: number; position: number } | null>(null);
@@ -256,6 +261,30 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     {windows.map((startStep) => <div key={startStep} className={compactView ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
       <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role={compactView ? "img" : "group"} tabIndex={compactView ? -1 : 0} aria-label={compactView ? `${label}, fórmula ${timeSignature}` : `Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para inserir notas; pelo teclado, setas mudam o passo e a altura, Enter insere ou remove, Delete apaga.`} onClick={compactView ? undefined : (event) => handleStaffClick(event, startStep)} onKeyDown={compactView ? undefined : (event) => handleStaffKeyDown(event, startStep)} onMouseMove={compactView ? undefined : (event) => setHovered(pointerCell(event, startStep))} onMouseLeave={compactView ? undefined : () => setHovered(null)} className={`studio-stave-svg block select-none touch-manipulation ${compactView ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}>
         <rect x={left} y="42" width={STEP_WIDTH * stepCount} height="78" rx="8" fill="#F9F9EA" />
+        {scoreSelection ? Array.from(
+          { length: Math.ceil(scoreSelection.endTick / 48) + 1 },
+          (_, cycle) => {
+            const cycleStart = cycle * 48;
+            const from = Math.max(startStep * 3, scoreSelection.startTick - cycleStart);
+            const to = Math.min((startStep + stepCount) * 3, scoreSelection.endTick - cycleStart);
+            if (to <= from) return null;
+            return <rect
+              key={`score-selection-${cycle}`}
+              data-score-selection="true"
+              x={left + ((from / 3) - startStep) * STEP_WIDTH}
+              y="34"
+              width={((to - from) / 3) * STEP_WIDTH}
+              height="94"
+              rx="6"
+              fill="#28799F"
+              fillOpacity="0.18"
+              stroke="#173D4E"
+              strokeWidth="2.2"
+              strokeDasharray="7 4"
+              pointerEvents="none"
+            />;
+          },
+        ) : null}
         {currentStep >= startStep && currentStep < startStep + stepCount && <rect x={left + (currentStep - startStep) * STEP_WIDTH + 1} y="36" width={STEP_WIDTH - 2} height="90" rx="6" fill="#F9834E" fillOpacity="0.16" pointerEvents="none" />}
         {!compactView && selectedStep >= startStep && selectedStep < startStep + stepCount && <rect x={left + (selectedStep - startStep) * STEP_WIDTH + 1} y="42" width={STEP_WIDTH - 2} height="78" fill="none" stroke="#28799F" strokeOpacity="0.55" strokeWidth="1.6" strokeDasharray="4 3" pointerEvents="none" />}
         {Array.from({ length: stepCount + 1 }).map((_, index) => <line key={`v-${index}`} x1={left + index * STEP_WIDTH} x2={left + index * STEP_WIDTH} y1="43" y2="120" stroke="#28799F" strokeOpacity={beatStarts.includes(startStep + index) ? 0.32 : 0.09} strokeWidth={beatStarts.includes(startStep + index) ? 1.8 : 1} />)}
@@ -335,7 +364,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   </div>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
@@ -343,7 +372,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const bassClef = composition.bassClef ?? "bass";
   const timeSignature = composition.timeSignature ?? "4/4";
   const mobile = useIsMobileStudio();
-  const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact };
+  const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact, scoreSelection };
   const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(instrument);
   const hasGrid = Boolean(isPercussion && gridPattern && gridPattern.some((step) => step > 0));
   const step = Math.min(15, Math.max(0, selectedStep));
@@ -357,7 +386,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const hasNote = Boolean(composition.notes[step] || composition.bassNotes[step]);
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
   if (instrument === "timbau" && compact) {
-    return <TimbauStaffEditor composition={composition} currentStep={currentStep} selectedStep={-1} readOnly compact selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} />;
+    return <TimbauStaffEditor composition={composition} currentStep={currentStep} selectedStep={-1} readOnly compact selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} />;
   }
   if (instrument === "timbau") {
     return <div>
@@ -370,7 +399,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         {onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-sol !px-4 !py-2 text-sm font-extrabold" title="Converte o painel colorido da grade em notação na pauta e abre a pauta">Transpor pra pauta</button>}
         <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
       </div>
-      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} />
+      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} />
     </div>;
   }
   if (compact) {

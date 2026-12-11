@@ -1,0 +1,601 @@
+import {
+  hasTimbauStaff,
+  normalizeComposition,
+  normalizeTimbauStaff,
+  sectionTrackEntries,
+  timbauCellEvent,
+  timbauStaffBars,
+  timbauStaffFromGridCells,
+  timbauStaffTicks,
+  type InstrumentComposition,
+  type SongSection,
+  type SongTrack,
+  type SoundSlot,
+  type TimbauStaffNote,
+  type Voice,
+} from "./music";
+
+/**
+ * Seleção de trecho da partitura: um intervalo de tempo da parte
+ * ativa (ticks; 48 por compasso, 3 por passo) atravessando um ou
+ * vários instrumentos/instâncias. Todos os instrumentos incluídos
+ * compartilham exatamente o mesmo intervalo, para copiar, apagar e
+ * tocar em loop sincronizados.
+ */
+export type ScoreSelection = {
+  sectionId: string;
+  startTick: number;
+  endTick: number;
+  trackIds: string[];
+};
+
+type GenericCompositionSlice = Pick<
+  InstrumentComposition,
+  | "notes" | "bassNotes" | "techniques" | "bassTechniques"
+  | "techniqueAmounts" | "bassTechniqueAmounts" | "durations" | "bassDurations"
+  | "ties" | "bassTies" | "dynamics" | "bassDynamics" | "chords" | "guitarBase" | "chordVoicings"
+>;
+
+type GenericSlotSlice = {
+  id: string;
+  pattern: number[];
+  scrapeSteps: number[];
+  guiraEvents?: number[];
+  guiraDurations?: number[];
+  timbauEvents?: number[];
+  timbauDurations?: number[];
+};
+
+export type StaffClipboardTrack =
+  | {
+      kind: "timbau";
+      trackId: string;
+      voice: Voice;
+      label: string;
+      notes: TimbauStaffNote[];
+    }
+  | {
+      kind: "generic";
+      trackId: string;
+      voice: Voice;
+      label: string;
+      composition: GenericCompositionSlice;
+      slots: GenericSlotSlice[];
+    };
+
+export type StaffClipboard = {
+  durationTicks: number;
+  sourceSectionId: string;
+  sourceStartTick: number;
+  sourceTrackIds: string[];
+  tracks: StaffClipboardTrack[];
+};
+
+export type StaffOperationResult = {
+  section: SongSection;
+  changedTrackIds: string[];
+  warnings: string[];
+};
+
+const COMPOSITION_KEYS = [
+  "notes", "bassNotes", "techniques", "bassTechniques",
+  "techniqueAmounts", "bassTechniqueAmounts", "durations", "bassDurations",
+  "ties", "bassTies", "dynamics", "bassDynamics", "chords", "guitarBase", "chordVoicings",
+] as const;
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export function clampScoreSelection(
+  selection: ScoreSelection,
+  section: SongSection,
+): ScoreSelection {
+  const totalTicks = Math.max(48, section.bars * 48);
+  const startTick = Math.max(0, Math.min(totalTicks - 3, Math.floor(selection.startTick / 3) * 3));
+  const endTick = Math.max(startTick + 3, Math.min(totalTicks, Math.ceil(selection.endTick / 3) * 3));
+  const present = new Set(sectionTrackEntries(section).map((entry) => entry.id));
+  return {
+    sectionId: section.id,
+    startTick,
+    endTick,
+    trackIds: [...new Set(selection.trackIds)].filter((trackId) => present.has(trackId)),
+  };
+}
+
+export function scoreSelectionLabel(selection: ScoreSelection): string {
+  const startStep = selection.startTick / 3;
+  const endStep = selection.endTick / 3;
+  const steps = endStep - startStep;
+  const bar = Math.floor(startStep / 16) + 1;
+  const stepInBar = (startStep % 16) + 1;
+  return `compasso ${bar}, passo ${stepInBar} · ${steps} ${steps === 1 ? "passo" : "passos"}`;
+}
+
+/** Decompõe um segmento de nota do Timbau em valores que a pauta
+ *  escreve. Segmentos de 1 tick (pedaço de tercina cortado pela
+ *  borda da seleção) não têm valor escrito e são descartados. */
+function decomposeTimbauSegment(
+  note: TimbauStaffNote,
+  segmentStart: number,
+  segmentEnd: number,
+  offset: number,
+): TimbauStaffNote[] {
+  let remaining = segmentEnd - segmentStart;
+  if (remaining < 2) return [];
+  const durations = [48, 36, 24, 18, 16, 12, 9, 8, 6, 4, 3, 2];
+  const pieces: { tick: number; durationTicks: number }[] = [];
+  let cursor = segmentStart;
+  while (remaining >= 2) {
+    const duration = durations.find((item) => item <= remaining && remaining - item !== 1) ?? 2;
+    pieces.push({ tick: cursor - offset, durationTicks: duration });
+    cursor += duration;
+    remaining -= duration;
+  }
+  return pieces.map((piece, index) => ({
+    tick: piece.tick,
+    durationTicks: piece.durationTicks,
+    sound: note.sound,
+    triplet: [2, 4, 8, 16].includes(piece.durationTicks) ? true : undefined,
+    dynamic: note.dynamic ?? 3,
+    tieStart: note.sound !== "rest" && (index < pieces.length - 1
+      || (segmentEnd === note.tick + note.durationTicks && Boolean(note.tieStart))),
+    tieStop: note.sound !== "rest" && (index > 0
+      || (segmentStart === note.tick && Boolean(note.tieStop))),
+  }));
+}
+
+function clipTimbauNotes(
+  notes: readonly TimbauStaffNote[],
+  startTick: number,
+  endTick: number,
+  offset = startTick,
+): TimbauStaffNote[] {
+  const clipped = notes.flatMap((note) => {
+    const segmentStart = Math.max(startTick, note.tick);
+    const segmentEnd = Math.min(endTick, note.tick + note.durationTicks);
+    if (segmentEnd <= segmentStart) return [];
+    return decomposeTimbauSegment(note, segmentStart, segmentEnd, offset);
+  });
+  return normalizeTimbauStaff(clipped, Math.max(48, endTick - offset));
+}
+
+function removeTimbauInterval(
+  notes: readonly TimbauStaffNote[],
+  startTick: number,
+  endTick: number,
+  totalTicks: number,
+): TimbauStaffNote[] {
+  const kept = notes.flatMap((note) => {
+    const noteEnd = note.tick + note.durationTicks;
+    if (noteEnd <= startTick || note.tick >= endTick) return [clone(note)];
+    return [
+      ...decomposeTimbauSegment(note, note.tick, Math.min(noteEnd, startTick), 0),
+      ...decomposeTimbauSegment(note, Math.max(note.tick, endTick), noteEnd, 0),
+    ];
+  });
+  return normalizeTimbauStaff(kept, totalTicks);
+}
+
+/** Notas que de fato soam num Timbau ao longo da parte: pauta
+ *  escrita repetida pelo ciclo dela, ou grade materializada compasso
+ *  a compasso quando a pauta está vazia. */
+function timbauOccurrenceNotes(track: SongTrack, sectionBars: number): TimbauStaffNote[] {
+  const composition = normalizeComposition(track.composition);
+  const sectionTicks = sectionBars * 48;
+  if (hasTimbauStaff(composition)) {
+    const cycleTicks = timbauStaffTicks(composition);
+    const notes: TimbauStaffNote[] = [];
+    for (let cycleStart = 0; cycleStart < sectionTicks; cycleStart += cycleTicks) {
+      for (const note of composition.timbauStaff) {
+        const tick = cycleStart + note.tick;
+        if (tick < sectionTicks) notes.push({ ...clone(note), tick });
+      }
+    }
+    return normalizeTimbauStaff(notes, Math.max(48, sectionTicks));
+  }
+  const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
+  const cells = Array.from(
+    { length: track.beatSteps },
+    (_, index) => master ? timbauCellEvent(master, index) : 0,
+  );
+  const notes: TimbauStaffNote[] = [];
+  for (let bar = 0; bar < sectionBars; bar++) {
+    const barCells = Array.from(
+      { length: 16 },
+      (_, index) => cells[(bar * 16 + index) % track.beatSteps] ?? 0,
+    );
+    notes.push(...timbauStaffFromGridCells(barCells, bar * 48));
+  }
+  return normalizeTimbauStaff(notes, Math.max(48, sectionTicks));
+}
+
+function clearTimbauGrid(track: SongTrack): SoundSlot[] {
+  return track.soundSlots.map((slot) => ({
+    ...slot,
+    pattern: Array(track.beatSteps).fill(0),
+    scrapeSteps: Array(track.beatSteps).fill(0),
+    timbauEvents: Array(track.beatSteps * 3).fill(0),
+    timbauDurations: Array(track.beatSteps * 3).fill(0),
+  }));
+}
+
+/** Materializa a pauta do Timbau ao longo da parte para editar um
+ *  trecho sem a grade antiga ressuscitar fora dele. */
+function materializeTimbauTrack(
+  track: SongTrack,
+  sectionBars: number,
+  endTick: number,
+): { track: SongTrack; notes: TimbauStaffNote[]; totalTicks: number } {
+  const bars = Math.min(16, Math.max(sectionBars, Math.ceil(endTick / 48), timbauStaffBars(track.composition)));
+  const totalTicks = bars * 48;
+  const notes = timbauOccurrenceNotes(track, bars);
+  return {
+    totalTicks,
+    notes,
+    track: {
+      ...clone(track),
+      composition: normalizeComposition({
+        ...track.composition,
+        notes: Array(16).fill(""),
+        durations: Array(16).fill(1),
+        timbauStaff: notes,
+        timbauStaffBars: bars,
+        trebleClef: "percussion",
+      }),
+    },
+  };
+}
+
+function withTimbauNotes(
+  track: SongTrack,
+  notes: TimbauStaffNote[],
+  totalTicks: number,
+): SongTrack {
+  const normalized = normalizeTimbauStaff(notes, totalTicks);
+  return {
+    ...track,
+    // Pauta esvaziada pelo apagar/colar não pode fazer a grade antiga
+    // voltar a soar: silêncio escrito é silêncio.
+    soundSlots: normalized.length ? track.soundSlots : clearTimbauGrid(track),
+    composition: normalizeComposition({
+      ...track.composition,
+      timbauStaff: normalized,
+      timbauStaffBars: Math.min(16, Math.max(1, totalTicks / 48)),
+      trebleClef: "percussion",
+    }),
+  };
+}
+
+function genericLimitWarning(label: string): string {
+  return `${label}: a pauta melódica/genérica ainda guarda 1 compasso repetindo, então copiar vale para ouvir o trecho, mas apagar/colar só entra no compasso 1 e com até 16 passos. Nada foi alterado nesse instrumento.`;
+}
+
+function genericEditable(selection: ScoreSelection): boolean {
+  return selection.startTick < 48 && selection.endTick <= 48;
+}
+
+function copyGenericTrack(
+  track: SongTrack,
+  label: string,
+  selection: ScoreSelection,
+): StaffClipboardTrack {
+  const durationTicks = selection.endTick - selection.startTick;
+  const durationSteps = durationTicks / 3;
+  const startStep = selection.startTick / 3;
+  const composition = normalizeComposition(track.composition);
+  const slice = {} as GenericCompositionSlice;
+  for (const key of COMPOSITION_KEYS) {
+    const source = composition[key] as unknown[];
+    (slice as Record<string, unknown[]>)[key] = Array.from(
+      { length: durationSteps },
+      (_, offset) => clone(source[(startStep + offset) % 16]),
+    );
+  }
+  // Cifra ativa vinda de antes do trecho acompanha a cópia, para o
+  // trecho colado soar com o acorde certo desde o primeiro passo.
+  if (!slice.chords[0]) {
+    for (let back = 1; back <= 16; back++) {
+      const chord = composition.chords[((startStep - back) % 16 + 16) % 16];
+      if (chord) { slice.chords[0] = chord; break; }
+    }
+  }
+  if (!slice.chordVoicings[0]?.length) {
+    for (let back = 1; back <= 16; back++) {
+      const voicing = composition.chordVoicings[((startStep - back) % 16 + 16) % 16];
+      if (voicing?.length) { slice.chordVoicings[0] = clone(voicing); break; }
+    }
+  }
+  const slots = track.soundSlots.map((slot) => {
+    const eventSlice = (events?: number[]) => events
+      ? Array.from(
+          { length: durationTicks },
+          (_, offset) => events[(selection.startTick + offset) % (track.beatSteps * 3)] ?? 0,
+        )
+      : undefined;
+    return {
+      id: slot.id,
+      pattern: Array.from(
+        { length: durationSteps },
+        (_, offset) => slot.pattern[(startStep + offset) % track.beatSteps] ?? 0,
+      ),
+      scrapeSteps: Array.from(
+        { length: durationSteps },
+        (_, offset) => slot.scrapeSteps?.[(startStep + offset) % track.beatSteps] ?? 0,
+      ),
+      guiraEvents: eventSlice(slot.guiraEvents),
+      guiraDurations: eventSlice(slot.guiraDurations),
+      timbauEvents: eventSlice(slot.timbauEvents),
+      timbauDurations: eventSlice(slot.timbauDurations),
+    } satisfies GenericSlotSlice;
+  });
+  return { kind: "generic", trackId: track.id, voice: track.voice, label, composition: slice, slots };
+}
+
+export function copyScoreSelection(
+  section: SongSection,
+  selectionInput: ScoreSelection,
+): StaffClipboard | null {
+  const selection = clampScoreSelection(selectionInput, section);
+  if (!selection.trackIds.length) return null;
+  const entries = sectionTrackEntries(section).filter((entry) => selection.trackIds.includes(entry.id));
+  // Mantém a ordem escolhida na tela, não só a ordem da partitura.
+  entries.sort((a, b) => selection.trackIds.indexOf(a.id) - selection.trackIds.indexOf(b.id));
+  return {
+    durationTicks: selection.endTick - selection.startTick,
+    sourceSectionId: section.id,
+    sourceStartTick: selection.startTick,
+    sourceTrackIds: [...selection.trackIds],
+    tracks: entries.map((entry) => entry.voice === "timbau"
+      ? {
+          kind: "timbau" as const,
+          trackId: entry.id,
+          voice: entry.voice,
+          label: entry.label,
+          notes: clipTimbauNotes(
+            timbauOccurrenceNotes(entry.track, section.bars),
+            selection.startTick,
+            selection.endTick,
+          ),
+        }
+      : copyGenericTrack(entry.track, entry.label, selection)),
+  };
+}
+
+function rebuildGuiraSlot(slot: SoundSlot, beatSteps: number): SoundSlot {
+  if (slot.id !== "sound-1") {
+    return {
+      ...slot,
+      pattern: Array(beatSteps).fill(0),
+      scrapeSteps: Array(beatSteps).fill(0),
+      guiraEvents: Array(beatSteps * 3).fill(0),
+      guiraDurations: Array(beatSteps * 3).fill(0),
+    };
+  }
+  const pattern = Array.from({ length: beatSteps }, (_, index) => slot.pattern[index] ?? 0);
+  const scrapeSteps = Array.from({ length: beatSteps }, (_, index) => {
+    const scrape = slot.scrapeSteps?.[index] ?? 0;
+    if (!pattern[index] || scrape <= 0 || index >= beatSteps - 1) return 0;
+    return scrape === 3 ? 3 : 2;
+  });
+  for (let index = 1; index < beatSteps; index++) {
+    if (pattern[index - 1] && scrapeSteps[index - 1] > 0) {
+      pattern[index] = 0;
+      scrapeSteps[index] = 0;
+    }
+  }
+  const guiraEvents = Array(beatSteps * 3).fill(0);
+  const guiraDurations = Array(beatSteps * 3).fill(0);
+  pattern.forEach((value, index) => {
+    if (!value) return;
+    const event = scrapeSteps[index] === 3 ? 3 : scrapeSteps[index] > 0 ? 2 : 1;
+    guiraEvents[index * 3] = event;
+    guiraDurations[index * 3] = event === 1 ? 0.25 : 0.5;
+  });
+  return { ...slot, pattern, scrapeSteps, guiraEvents, guiraDurations, guiraSubdivision: "straight" };
+}
+
+function deleteGenericInterval(track: SongTrack, selection: ScoreSelection): SongTrack {
+  const startStep = selection.startTick / 3;
+  const endStep = selection.endTick / 3;
+  const composition = clone(normalizeComposition(track.composition));
+  for (const key of COMPOSITION_KEYS) {
+    const values = composition[key] as unknown[];
+    for (let step = startStep; step < endStep; step++) {
+      values[step] = key === "notes" || key === "bassNotes" || key === "chords" ? ""
+        : key === "techniques" || key === "bassTechniques" ? "none"
+        : key === "techniqueAmounts" || key === "bassTechniqueAmounts" || key === "durations" || key === "bassDurations" ? 1
+        : key === "ties" || key === "bassTies" ? false
+        : key === "dynamics" || key === "bassDynamics" ? 3
+        : key === "chordVoicings" ? []
+        : 0;
+    }
+  }
+  if (startStep > 0) {
+    composition.ties[startStep - 1] = false;
+    composition.bassTies[startStep - 1] = false;
+  }
+  const soundSlots = track.soundSlots.map((slot) => {
+    const pattern = [...slot.pattern];
+    const scrapeSteps = [...(slot.scrapeSteps ?? [])];
+    for (let step = 0; step < track.beatSteps; step++) {
+      const span = track.voice === "guira" && pattern[step] && (scrapeSteps[step] ?? 0) > 0 ? 2 : 1;
+      if (step < endStep && step + span > startStep) {
+        pattern[step] = 0;
+        scrapeSteps[step] = 0;
+      }
+    }
+    const clearEvents = (events?: number[]) => events?.map(
+      (value, tick) => tick >= selection.startTick && tick < selection.endTick ? 0 : value,
+    );
+    const next: SoundSlot = {
+      ...slot,
+      pattern,
+      scrapeSteps,
+      guiraEvents: clearEvents(slot.guiraEvents),
+      guiraDurations: clearEvents(slot.guiraDurations),
+      timbauEvents: clearEvents(slot.timbauEvents),
+      timbauDurations: clearEvents(slot.timbauDurations),
+    };
+    return track.voice === "guira" ? rebuildGuiraSlot(next, track.beatSteps) : next;
+  });
+  return { ...clone(track), composition: normalizeComposition(composition), soundSlots };
+}
+
+export function deleteScoreSelection(
+  section: SongSection,
+  selectionInput: ScoreSelection,
+): StaffOperationResult {
+  const selection = clampScoreSelection(selectionInput, section);
+  const tracks = { ...section.tracks };
+  const changedTrackIds: string[] = [];
+  const warnings: string[] = [];
+  for (const entry of sectionTrackEntries(section)) {
+    if (!selection.trackIds.includes(entry.id)) continue;
+    if (entry.voice === "timbau") {
+      if (selection.endTick > 48 * 16) {
+        warnings.push(`${entry.label}: a pauta do Timbau guarda até 16 compassos; o trecho além disso não foi apagado.`);
+        continue;
+      }
+      const materialized = materializeTimbauTrack(entry.track, section.bars, selection.endTick);
+      const notes = removeTimbauInterval(
+        materialized.notes,
+        selection.startTick,
+        selection.endTick,
+        materialized.totalTicks,
+      );
+      tracks[entry.id] = withTimbauNotes(materialized.track, notes, materialized.totalTicks);
+      changedTrackIds.push(entry.id);
+    } else if (!genericEditable(selection)) {
+      warnings.push(genericLimitWarning(entry.label));
+    } else {
+      tracks[entry.id] = deleteGenericInterval(entry.track, selection);
+      changedTrackIds.push(entry.id);
+    }
+  }
+  return { section: { ...section, tracks }, changedTrackIds, warnings };
+}
+
+function pasteGenericInterval(
+  track: SongTrack,
+  source: Extract<StaffClipboardTrack, { kind: "generic" }>,
+  selection: ScoreSelection,
+): SongTrack {
+  const startStep = selection.startTick / 3;
+  const durationSteps = (selection.endTick - selection.startTick) / 3;
+  const composition = clone(normalizeComposition(track.composition));
+  for (const key of COMPOSITION_KEYS) {
+    const values = composition[key] as unknown[];
+    const sourceValues = source.composition[key] as unknown[];
+    for (let offset = 0; offset < durationSteps; offset++) {
+      values[startStep + offset] = clone(sourceValues[offset]);
+    }
+  }
+  // Ligadura só dentro do trecho colado: nada liga para fora dele
+  // sem a pessoa escrever isso depois.
+  if (startStep > 0) {
+    composition.ties[startStep - 1] = false;
+    composition.bassTies[startStep - 1] = false;
+  }
+  composition.ties[startStep + durationSteps - 1] = false;
+  composition.bassTies[startStep + durationSteps - 1] = false;
+
+  const soundSlots = track.soundSlots.map((slot, slotIndex) => {
+    const sourceSlot = source.slots.find((item) => item.id === slot.id) ?? source.slots[slotIndex];
+    const pattern = [...slot.pattern];
+    const scrapeSteps = [...(slot.scrapeSteps ?? [])];
+    for (let offset = 0; offset < durationSteps; offset++) {
+      pattern[startStep + offset] = sourceSlot?.pattern[offset] ?? 0;
+      scrapeSteps[startStep + offset] = sourceSlot?.scrapeSteps[offset] ?? 0;
+    }
+    const writeEvents = (events: number[] | undefined, sourceEvents: number[] | undefined) => {
+      if (!events && !sourceEvents) return undefined;
+      const next = events ? [...events] : Array(track.beatSteps * 3).fill(0);
+      for (let offset = 0; offset < selection.endTick - selection.startTick; offset++) {
+        next[selection.startTick + offset] = sourceEvents?.[offset] ?? 0;
+      }
+      return next;
+    };
+    const next: SoundSlot = {
+      ...slot,
+      pattern,
+      scrapeSteps,
+      guiraEvents: writeEvents(slot.guiraEvents, sourceSlot?.guiraEvents),
+      guiraDurations: writeEvents(slot.guiraDurations, sourceSlot?.guiraDurations),
+      timbauEvents: writeEvents(slot.timbauEvents, sourceSlot?.timbauEvents),
+      timbauDurations: writeEvents(slot.timbauDurations, sourceSlot?.timbauDurations),
+    };
+    return track.voice === "guira" ? rebuildGuiraSlot(next, track.beatSteps) : next;
+  });
+  return { ...clone(track), composition: normalizeComposition(composition), soundSlots };
+}
+
+export function pasteScoreSelection(
+  section: SongSection,
+  destinationInput: ScoreSelection,
+  clipboard: StaffClipboard,
+): StaffOperationResult & { pastedSelection: ScoreSelection } {
+  const destination = clampScoreSelection({
+    ...destinationInput,
+    endTick: destinationInput.startTick + clipboard.durationTicks,
+  }, section);
+  const tracks = { ...section.tracks };
+  const changedTrackIds: string[] = [];
+  const warnings: string[] = [];
+  if (destination.endTick - destination.startTick < clipboard.durationTicks) {
+    warnings.push("O trecho copiado não cabe inteiro até o fim da parte; cole mais para o início ou aumente os compassos da parte.");
+    return { section, changedTrackIds, warnings, pastedSelection: destination };
+  }
+  if (clipboard.tracks.length !== destination.trackIds.length) {
+    warnings.push(
+      `A cópia tem ${clipboard.tracks.length} instrumento(s) e o destino tem ${destination.trackIds.length}: colei na ordem escolhida, até onde deu.`,
+    );
+  }
+  const entries = sectionTrackEntries(section);
+  destination.trackIds.forEach((trackId, index) => {
+    const source = clipboard.tracks[index];
+    const entry = entries.find((item) => item.id === trackId);
+    if (!source || !entry) return;
+    if (source.kind === "timbau" && entry.voice !== "timbau") {
+      warnings.push(`${source.label} → ${entry.label}: trecho de Timbau só cola em Timbau; esse destino ficou como estava.`);
+      return;
+    }
+    if (source.kind === "generic" && entry.voice === "timbau") {
+      warnings.push(`${source.label} → ${entry.label}: trecho de outro instrumento não cola na pauta do Timbau; esse destino ficou como estava.`);
+      return;
+    }
+    if (source.kind === "timbau") {
+      if (destination.endTick > 48 * 16) {
+        warnings.push(`${entry.label}: a pauta do Timbau guarda até 16 compassos; nada foi colado além disso.`);
+        return;
+      }
+      const materialized = materializeTimbauTrack(entry.track, section.bars, destination.endTick);
+      const outside = removeTimbauInterval(
+        materialized.notes,
+        destination.startTick,
+        destination.endTick,
+        materialized.totalTicks,
+      );
+      const pasted = source.notes.map((note) => ({ ...clone(note), tick: note.tick + destination.startTick }));
+      tracks[entry.id] = withTimbauNotes(
+        materialized.track,
+        [...outside, ...pasted],
+        materialized.totalTicks,
+      );
+      changedTrackIds.push(entry.id);
+      return;
+    }
+    if (!genericEditable(destination)) {
+      warnings.push(genericLimitWarning(entry.label));
+      return;
+    }
+    tracks[entry.id] = pasteGenericInterval(entry.track, source, destination);
+    changedTrackIds.push(entry.id);
+  });
+  return {
+    section: { ...section, tracks },
+    changedTrackIds,
+    warnings,
+    pastedSelection: destination,
+  };
+}

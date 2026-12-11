@@ -80,6 +80,15 @@ import {
 import { outOfRangeNotes, startSongArrangementPreview, type MusicPreviewHandle } from "@/lib/music-preview";
 import { musicXmlToComposition, sectionToMidi, sectionToMusicXml } from "@/lib/music-export";
 import { loadStudioDraft, saveStudioDraft } from "@/lib/studio-draft";
+import {
+  clampScoreSelection,
+  copyScoreSelection,
+  deleteScoreSelection,
+  pasteScoreSelection,
+  scoreSelectionLabel,
+  type ScoreSelection,
+  type StaffClipboard,
+} from "@/lib/staff-selection";
 
 type StudioInstrument = {
   id: Voice;
@@ -460,7 +469,7 @@ export default function MusicCompositionStudio({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"individual" | "arrangement" | "selected" | null>(null);
+  const [previewMode, setPreviewMode] = useState<"individual" | "arrangement" | "selected" | "excerpt" | null>(null);
   // null = todos os naipes do arranjo selecionados para ouvir.
   const [listenSelection, setListenSelection] = useState<string[] | null>(null);
   // Trecho da pauta carregado no editor de batidas (base para as
@@ -475,6 +484,11 @@ export default function MusicCompositionStudio({
     warnings: string[];
   } | null>(null);
   const [staffSelection, setStaffSelection] = useState<{ startTick: number; steps: BeatSteps } | null>(null);
+  // Seleção de trecho da partitura (etapa de edição): intervalo de
+  // tempo + instrumentos/instâncias incluídos, tudo local.
+  const [scoreSelection, setScoreSelection] = useState<ScoreSelection | null>(null);
+  const [scoreClipboard, setScoreClipboard] = useState<StaffClipboard | null>(null);
+  const scoreDragRef = useRef<{ anchorStep: number } | null>(null);
   const [preparingPreview, setPreparingPreview] = useState(false);
   const [previewSection, setPreviewSection] = useState(-1);
   const [previewStep, setPreviewStep] = useState(-1);
@@ -528,7 +542,7 @@ export default function MusicCompositionStudio({
   const mixerRef = useRef<SongMixer>(DEFAULT_SONG_MIXER);
   const selectedListenVoicesRef = useRef<string[]>([]);
   const previewingRef = useRef(false);
-  const previewModeRef = useRef<"individual" | "arrangement" | "selected" | null>(null);
+  const previewModeRef = useRef<"individual" | "arrangement" | "selected" | "excerpt" | null>(null);
   function pushLiveMix(nextMixer: SongMixer, nextSelectedTrackIds?: string[]) {
     if (!previewingRef.current) return;
     stopPreviewRef.current?.updateMix({
@@ -597,6 +611,23 @@ export default function MusicCompositionStudio({
     }, 700);
     return () => window.clearTimeout(timer);
   }, [title, bpm, arrangement]);
+  /** Registra anterior e posterior na hora, sem esperar o debounce
+   *  de 700 ms: Del/colar seguidos de Ctrl+Z desfazem a operação,
+   *  não um estado mais antigo. */
+  function applyArrangementWithHistory(nextArrangement: SongArrangement): boolean {
+    const before = JSON.stringify({ title, bpm, arrangement });
+    const after = JSON.stringify({ title, bpm, arrangement: nextArrangement });
+    if (before === after) return false;
+    const history = historyRef.current;
+    if (history.past[history.past.length - 1] !== before) {
+      history.past = [...history.past.slice(-48), before];
+    }
+    history.past = [...history.past.slice(-49), after];
+    history.future = [];
+    setHistoryCounts({ past: history.past.length, future: 0 });
+    setArrangement(nextArrangement);
+    return true;
+  }
   function restoreSnapshot(snapshot: string) {
     const data = JSON.parse(snapshot) as { title: string; bpm: number; arrangement: SongArrangement };
     historyRef.current.restoring = true;
@@ -632,6 +663,14 @@ export default function MusicCompositionStudio({
       currentTrack ?? { id: selectedTrackId, voice: selectedVoice, beatSteps: 16, soundSlots: [], composition: normalizeComposition(EMPTY_COMPOSITION) },
       activeEntries.map((entry) => entry.track),
     );
+  const activeScoreSelection = scoreSelection && activeSection && scoreSelection.sectionId === activeSection.id
+    ? clampScoreSelection(scoreSelection, activeSection)
+    : null;
+  const scoreSelectionEntries = activeScoreSelection
+    ? activeScoreSelection.trackIds
+        .map((trackId) => activeEntries.find((entry) => entry.id === trackId))
+        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+    : [];
   const currentSlot = currentTrack?.soundSlots.find((slot) => slot.id === selectedSlotId) ?? currentTrack?.soundSlots[0] ?? null;
   // O Guira tem 2 slots no banco (sound-1 seco, sound-2 arrastado),
   // mas um só painel de 16 passos: os dois toques vivem no slot mestre
@@ -1143,6 +1182,209 @@ export default function MusicCompositionStudio({
     }
   }
 
+  function stopScoreLoop() {
+    if (previewModeRef.current === "excerpt") stopPreview();
+  }
+  function updateScoreSelection(next: ScoreSelection | null) {
+    stopScoreLoop();
+    setScoreSelection(next && activeSection ? clampScoreSelection(next, activeSection) : next);
+  }
+  function toggleScoreSelection() {
+    if (!activeSection || !activeEntries.length) return;
+    if (activeScoreSelection) {
+      updateScoreSelection(null);
+      setMessage("Seleção de trecho limpa. Nada foi alterado na música.");
+      setIsError(false);
+      return;
+    }
+    const startStep = Math.min(activeSection.bars * 16 - 1, Math.max(0, selectedStep));
+    const trackIds = activeEntries.some((entry) => entry.id === selectedTrackId)
+      ? [selectedTrackId]
+      : [activeEntries[0].id];
+    setEditorTab("pauta");
+    updateScoreSelection({
+      sectionId: activeSection.id,
+      startTick: startStep * 3,
+      endTick: Math.min(activeSection.bars * 48, startStep * 3 + 48),
+      trackIds,
+    });
+    setMessage("Trecho selecionado na pauta. Arraste na régua para ajustar o tempo e toque nos instrumentos para incluir vários no mesmo trecho.");
+    setIsError(false);
+  }
+  function toggleScoreTrack(trackId: string) {
+    if (!activeSection) return;
+    if (!activeScoreSelection) {
+      const startStep = Math.min(activeSection.bars * 16 - 1, Math.max(0, selectedStep));
+      updateScoreSelection({
+        sectionId: activeSection.id,
+        startTick: startStep * 3,
+        endTick: Math.min(activeSection.bars * 48, startStep * 3 + 48),
+        trackIds: [trackId],
+      });
+      return;
+    }
+    const trackIds = activeScoreSelection.trackIds.includes(trackId)
+      ? activeScoreSelection.trackIds.filter((item) => item !== trackId)
+      : [...activeScoreSelection.trackIds, trackId];
+    updateScoreSelection({ ...activeScoreSelection, trackIds });
+  }
+  function adjustScoreSelection(edge: "start" | "end", deltaSteps: number) {
+    if (!activeScoreSelection || !activeSection) return;
+    const totalTicks = activeSection.bars * 48;
+    const next = { ...activeScoreSelection };
+    if (edge === "start") {
+      next.startTick = Math.max(0, Math.min(next.endTick - 3, next.startTick + deltaSteps * 3));
+    } else {
+      next.endTick = Math.max(next.startTick + 3, Math.min(totalTicks, next.endTick + deltaSteps * 3));
+    }
+    updateScoreSelection(next);
+  }
+  function scoreRulerStep(event: ReactPointerEvent<HTMLDivElement>): number {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const totalSteps = Math.max(1, (activeSection?.bars ?? 1) * 16);
+    const ratio = bounds.width ? (event.clientX - bounds.left) / bounds.width : 0;
+    return Math.max(0, Math.min(totalSteps - 1, Math.floor(ratio * totalSteps)));
+  }
+  function handleScoreRulerPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!activeSection || !activeEntries.length) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const step = scoreRulerStep(event);
+    scoreDragRef.current = { anchorStep: step };
+    const trackIds = activeScoreSelection?.trackIds.length
+      ? activeScoreSelection.trackIds
+      : activeEntries.some((entry) => entry.id === selectedTrackId)
+        ? [selectedTrackId]
+        : [activeEntries[0].id];
+    updateScoreSelection({
+      sectionId: activeSection.id,
+      startTick: step * 3,
+      endTick: (step + 1) * 3,
+      trackIds,
+    });
+  }
+  function handleScoreRulerPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!scoreDragRef.current || !activeSection || !activeScoreSelection) return;
+    const step = scoreRulerStep(event);
+    const anchor = scoreDragRef.current.anchorStep;
+    updateScoreSelection({
+      ...activeScoreSelection,
+      startTick: Math.min(anchor, step) * 3,
+      endTick: (Math.max(anchor, step) + 1) * 3,
+    });
+  }
+  function handleScoreRulerPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    scoreDragRef.current = null;
+    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* já solto */ }
+  }
+  function copyScoreExcerpt() {
+    if (!activeSection || !activeScoreSelection?.trackIds.length) return;
+    const clipboard = copyScoreSelection(activeSection, activeScoreSelection);
+    if (!clipboard) return;
+    setScoreClipboard(clipboard);
+    const labels = clipboard.tracks.map((track) => track.label).join(", ");
+    setMessage(`Trecho copiado (${scoreSelectionLabel(activeScoreSelection)} · ${labels}). Arraste a seleção para onde quer colar — inclusive em outros instrumentos — e aperte Colar ou Ctrl+V. Colar substitui o que estiver no destino e dá para desfazer.`);
+    setIsError(false);
+  }
+  function pasteScoreExcerpt() {
+    if (!activeSection || !activeScoreSelection?.trackIds.length || !scoreClipboard) return;
+    stopScoreLoop();
+    const sameAsSource = scoreClipboard.sourceSectionId === activeSection.id
+      && scoreClipboard.sourceStartTick === activeScoreSelection.startTick
+      && scoreClipboard.sourceTrackIds.join(",") === activeScoreSelection.trackIds.join(",");
+    const destinationStart = sameAsSource ? activeScoreSelection.endTick : activeScoreSelection.startTick;
+    if (destinationStart + scoreClipboard.durationTicks > activeSection.bars * 48) {
+      setMessage(sameAsSource
+        ? "O trecho copiado não cabe logo depois da seleção, até o fim da parte. Arraste a seleção para o destino ou aumente os compassos da parte."
+        : "O trecho copiado não cabe inteiro a partir da seleção, até o fim da parte. Cole mais para o início ou aumente os compassos da parte.");
+      setIsError(true);
+      return;
+    }
+    const result = pasteScoreSelection(activeSection, {
+      ...activeScoreSelection,
+      startTick: destinationStart,
+      endTick: destinationStart + scoreClipboard.durationTicks,
+    }, scoreClipboard);
+    if (!result.changedTrackIds.length) {
+      setMessage(result.warnings.join(" ") || "Nada foi colado.");
+      setIsError(true);
+      return;
+    }
+    const nextArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => section.id === activeSection.id ? result.section : section),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    setScoreSelection(result.pastedSelection);
+    const labels = result.changedTrackIds
+      .map((trackId) => activeEntries.find((entry) => entry.id === trackId)?.label ?? trackId)
+      .join(", ");
+    setMessage(`Trecho colado em ${labels} (${scoreSelectionLabel(result.pastedSelection)}), substituindo o que estava lá.${sameAsSource ? " Como o destino era a própria seleção, colei logo depois dela, duplicando o trecho." : ""} Ctrl+Z desfaz.${result.warnings.length ? ` ${result.warnings.join(" ")}` : ""}`);
+    setIsError(false);
+  }
+  function deleteScoreExcerpt() {
+    if (!activeSection || !activeScoreSelection?.trackIds.length) return;
+    stopScoreLoop();
+    const result = deleteScoreSelection(activeSection, activeScoreSelection);
+    if (!result.changedTrackIds.length) {
+      setMessage(result.warnings.join(" ") || "Nada foi apagado.");
+      setIsError(true);
+      return;
+    }
+    const nextArrangement = {
+      ...arrangement,
+      sections: arrangement.sections.map((section) => section.id === activeSection.id ? result.section : section),
+    };
+    applyArrangementWithHistory(nextArrangement);
+    const labels = result.changedTrackIds
+      .map((trackId) => activeEntries.find((entry) => entry.id === trackId)?.label ?? trackId)
+      .join(", ");
+    setMessage(`Trecho apagado em ${labels} (${scoreSelectionLabel(activeScoreSelection)}). A seleção continua no lugar para colar ali; Ctrl+Z restaura.${result.warnings.length ? ` ${result.warnings.join(" ")}` : ""}`);
+    setIsError(false);
+  }
+  async function playScoreExcerpt() {
+    if (previewing && previewMode === "excerpt") { stopPreview(); return; }
+    if (!activeSection || !activeScoreSelection?.trackIds.length) return;
+    if (previewing) stopPreview();
+    const sectionIndex = arrangement.sections.findIndex((section) => section.id === activeSection.id);
+    try {
+      setPreparingPreview(true);
+      const labels = scoreSelectionEntries.map((entry) => entry.label).join(", ");
+      setMessage(`Tocando o trecho em loop (${scoreSelectionLabel(activeScoreSelection)} · ${labels}), sincronizado no mesmo tempo. Aperte “Parar loop” para sair; o play da música inteira continua no menu azul.`);
+      setIsError(false);
+      const stop = await startSongArrangementPreview({
+        arrangement: normalizeSongArrangement(arrangement),
+        bpm,
+        sourceMode,
+        loopMode: "none",
+        onlyTrackIds: [...activeScoreSelection.trackIds],
+        excerpt: {
+          sectionIndex,
+          startTick: activeScoreSelection.startTick,
+          endTick: activeScoreSelection.endTick,
+        },
+        onPosition: (nextSectionIndex, step, bar) => {
+          setPreviewSection(nextSectionIndex);
+          setPreviewStep(step);
+          setPreviewBar(bar ?? -1);
+          if (nextSectionIndex < 0) {
+            stopPreviewRef.current = null;
+            setPreviewing(false);
+            setPreviewMode(null);
+          }
+        },
+      });
+      stopPreviewRef.current = stop;
+      setPreviewing(true);
+      setPreviewMode("excerpt");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível tocar o trecho selecionado.");
+      setIsError(true);
+    } finally {
+      setPreparingPreview(false);
+    }
+  }
+
   async function playPreview(mode: "individual" | "arrangement" | "selected") {
     if (previewing && previewMode === mode) { stopPreview(); return; }
     if (!arrangement.sections.length || totalBars < 1) return;
@@ -1528,6 +1770,35 @@ export default function MusicCompositionStudio({
     setIsError(false);
   }
   useEffect(() => {
+    const onScoreKey = (event: KeyboardEvent) => {
+      if (!activeScoreSelection?.trackIds.length) return;
+      const target = event.target as HTMLElement | null;
+      const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if (typing || target?.closest('[role="dialog"]')) return;
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "c" && !event.shiftKey) {
+        if (window.getSelection()?.toString()) return;
+        event.preventDefault();
+        event.stopPropagation();
+        copyScoreExcerpt();
+      } else if ((event.ctrlKey || event.metaKey) && key === "v" && scoreClipboard) {
+        event.preventDefault();
+        event.stopPropagation();
+        pasteScoreExcerpt();
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        event.stopPropagation();
+        deleteScoreExcerpt();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        updateScoreSelection(null);
+      }
+    };
+    window.addEventListener("keydown", onScoreKey, true);
+    return () => window.removeEventListener("keydown", onScoreKey, true);
+  });
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
@@ -1656,7 +1927,8 @@ export default function MusicCompositionStudio({
             <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-menu-action disabled:opacity-40" title="Desfazer (Ctrl+Z)"><UndoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Desfazer</button>
             <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-menu-action disabled:opacity-40" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Refazer</button>
             <button type="button" data-studio-menu-close onClick={quickStart} className="studio-menu-action"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta nesta parte</button>
-            <p className="text-[11px] leading-relaxed text-tinta/60">A partitura é a casa. O editor de batidas edita o trecho de 16, 32 ou 64 passos da instância selecionada. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer.</p>
+            <button type="button" data-studio-menu-close onClick={() => { setEditorTab("pauta"); if (!activeScoreSelection) toggleScoreSelection(); }} className="studio-menu-action">Selecionar trecho da pauta</button>
+            <p className="text-[11px] leading-relaxed text-tinta/60">A partitura é a casa. O editor de batidas edita o trecho de 16, 32 ou 64 passos da instância selecionada. Com um trecho selecionado na pauta: Ctrl+C copia, Ctrl+V cola, Del apaga e o botão de loop toca só o trecho. Atalhos: Espaço tocar/parar · L repetir · M mute · S solo · Ctrl+Z desfazer.</p>
           </div>
         </StudioMenu>
 
@@ -1953,7 +2225,107 @@ export default function MusicCompositionStudio({
             {selectedVoice === "guitarra" && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Batida base da guitarra</h5><p className="text-xs text-tinta/55">Onde a guitarra ataca o acorde ativo: silêncio → batida → acento.</p><div className="studio-guitar-base mt-3 grid grid-cols-8 gap-1.5">{currentTrack.composition.guitarBase.map((value, index) => <button key={index} type="button" aria-label={`Batida base no passo ${index + 1}: ${value === 2 ? "acento" : value === 1 ? "batida" : "silêncio"}`} aria-pressed={value !== 0} onClick={() => { setSelectedStep(index); updateComposition("guitarBase", index, ((value + 1) % 3) as 0 | 1 | 2); }} className={`rounded-lg py-2 text-xs font-bold ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-areia text-tinta/50"} ${beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index) ? "ring-1 ring-lago/60" : ""}`}>{index + 1}</button>)}</div></div>}
           </div>}
 
-          {visibleTab === "pauta" && <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
+          {visibleTab === "pauta" && <>
+            <div className="score-selection-toolbar mt-3" data-score-selection-toolbar="true" aria-label="Seleção de trecho da pauta">
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" aria-pressed={Boolean(activeScoreSelection)} onClick={toggleScoreSelection} className={`btn !px-3 !py-2 text-xs font-extrabold ${activeScoreSelection ? "btn-sol" : "btn-creme"}`}>
+                  {activeScoreSelection ? "Limpar seleção" : "Selecionar trecho"}
+                </button>
+                {activeScoreSelection ? <>
+                  <span className="text-xs font-extrabold text-lago" aria-live="polite">
+                    Trecho: {scoreSelectionLabel(activeScoreSelection)} · {scoreSelectionEntries.length ? scoreSelectionEntries.map((entry) => entry.label).join(", ") : "escolha um instrumento"}
+                  </span>
+                  <span className="ml-auto flex flex-wrap gap-1.5">
+                    <button type="button" onClick={copyScoreExcerpt} disabled={!activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold disabled:opacity-40" title="Copiar o trecho (Ctrl+C)">Copiar</button>
+                    <button type="button" onClick={pasteScoreExcerpt} disabled={!scoreClipboard || !activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold disabled:opacity-40" title={scoreClipboard ? "Colar na seleção, substituindo o destino (Ctrl+V). Se a seleção ainda é a origem, cola logo depois, duplicando." : "Copie um trecho primeiro"}>Colar</button>
+                    <button type="button" onClick={deleteScoreExcerpt} disabled={!activeScoreSelection.trackIds.length} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold text-sol-700 disabled:opacity-40" title="Apagar o trecho nos instrumentos selecionados (Del). Dá para desfazer.">Apagar</button>
+                    <button type="button" onClick={() => void playScoreExcerpt()} disabled={preparingPreview || !activeScoreSelection.trackIds.length} aria-pressed={previewing && previewMode === "excerpt"} className={`btn !px-3 !py-2 text-xs font-extrabold disabled:opacity-40 ${previewing && previewMode === "excerpt" ? "btn-sol" : "btn-creme"}`} title="Tocar só este trecho, em loop, nos instrumentos selecionados">
+                      {previewing && previewMode === "excerpt" ? <><StopIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Parar loop</> : <><PlayIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Tocar trecho em loop</>}
+                    </button>
+                  </span>
+                </> : <span className="text-[11px] font-semibold text-tinta/60">Selecione um trecho para copiar, colar, apagar ou tocar em loop — em um instrumento ou em vários, no mesmo tempo.</span>}
+              </div>
+              {activeScoreSelection && <>
+                <div className="score-selection-ruler-scroll mt-2">
+                  <div
+                    className="score-selection-ruler"
+                    data-score-ruler="true"
+                    role="slider"
+                    aria-label={`Régua do trecho da parte ${activeSection.name}. Arraste para selecionar o intervalo de tempo.`}
+                    aria-valuemin={1}
+                    aria-valuemax={activeSection.bars * 16}
+                    aria-valuenow={activeScoreSelection.startTick / 3 + 1}
+                    aria-valuetext={scoreSelectionLabel(activeScoreSelection)}
+                    tabIndex={0}
+                    style={{ minWidth: `${Math.max(320, activeSection.bars * 176)}px`, backgroundImage: `repeating-linear-gradient(to right, rgba(40,121,159,0.14) 0 1px, transparent 1px calc(100% / ${activeSection.bars * 16}))` }}
+                    onPointerDown={handleScoreRulerPointerDown}
+                    onPointerMove={handleScoreRulerPointerMove}
+                    onPointerUp={handleScoreRulerPointerUp}
+                    onPointerCancel={handleScoreRulerPointerUp}
+                    onKeyDown={(event) => {
+                      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                        event.preventDefault();
+                        const delta = event.key === "ArrowRight" ? 1 : -1;
+                        if (event.shiftKey) adjustScoreSelection("end", delta);
+                        else {
+                          const length = activeScoreSelection.endTick - activeScoreSelection.startTick;
+                          const startTick = Math.max(0, Math.min(activeSection.bars * 48 - length, activeScoreSelection.startTick + delta * 3));
+                          updateScoreSelection({ ...activeScoreSelection, startTick, endTick: startTick + length });
+                        }
+                      }
+                    }}
+                  >
+                    {Array.from({ length: activeSection.bars }, (_, bar) => (
+                      <span key={bar} className="score-selection-ruler-bar" style={{ left: `${(bar / activeSection.bars) * 100}%`, width: `${100 / activeSection.bars}%` }}>
+                        <span className="score-selection-ruler-bar-label">Compasso {bar + 1}</span>
+                      </span>
+                    ))}
+                    <span
+                      className="score-selection-ruler-range"
+                      data-score-selection-range="true"
+                      style={{
+                        left: `${(activeScoreSelection.startTick / (activeSection.bars * 48)) * 100}%`,
+                        width: `${((activeScoreSelection.endTick - activeScoreSelection.startTick) / (activeSection.bars * 48)) * 100}%`,
+                      }}
+                    >
+                      <span className="score-selection-ruler-handle score-selection-ruler-handle-start" aria-hidden="true" />
+                      <span className="score-selection-ruler-handle score-selection-ruler-handle-end" aria-hidden="true" />
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className="flex items-center gap-1 text-[11px] font-extrabold text-tinta/60">
+                    Início
+                    <button type="button" aria-label="Mover início do trecho um passo para trás" onClick={() => adjustScoreSelection("start", -1)} className="score-selection-step-button">−</button>
+                    <button type="button" aria-label="Mover início do trecho um passo para frente" onClick={() => adjustScoreSelection("start", 1)} className="score-selection-step-button">+</button>
+                  </span>
+                  <span className="flex items-center gap-1 text-[11px] font-extrabold text-tinta/60">
+                    Fim
+                    <button type="button" aria-label="Mover fim do trecho um passo para trás" onClick={() => adjustScoreSelection("end", -1)} className="score-selection-step-button">−</button>
+                    <button type="button" aria-label="Mover fim do trecho um passo para frente" onClick={() => adjustScoreSelection("end", 1)} className="score-selection-step-button">+</button>
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Instrumentos incluídos no trecho">
+                    {activeEntries.map((entry) => {
+                      const included = activeScoreSelection.trackIds.includes(entry.id);
+                      const order = activeScoreSelection.trackIds.indexOf(entry.id);
+                      return <button
+                        key={entry.id}
+                        type="button"
+                        data-score-track-chip={entry.id}
+                        aria-pressed={included}
+                        aria-label={`${entry.label}${included ? ", incluído no trecho" : ", fora do trecho"}`}
+                        onClick={() => toggleScoreTrack(entry.id)}
+                        className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${included ? "bg-lago text-creme" : "bg-areia text-tinta/70"}`}
+                      >{included ? `✓ ${order + 1}. ` : ""}{entry.label}</button>;
+                    })}
+                  </span>
+                </div>
+                <p className="mt-2 text-[11px] leading-relaxed text-tinta/55">
+                  Arraste na régua para escolher o tempo; os chips dizem quais instrumentos entram, todos no mesmo intervalo. Colar substitui o destino e Ctrl+Z desfaz. {scoreClipboard ? `Cópia pronta: ${scoreClipboard.durationTicks / 3} passos de ${scoreClipboard.tracks.map((track) => track.label).join(", ")} — arraste a seleção para o destino e aperte Colar.` : "Ctrl+C copia · Ctrl+V cola · Del apaga."} Pauta melódica/genérica ainda guarda 1 compasso repetindo: copiar e loop valem no trecho inteiro, mas apagar/colar nesses instrumentos só entra no compasso 1, com até 16 passos — o site avisa e não altera nada fora disso.
+                </p>
+              </>}
+            </div>
+            <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
             {scoreEntries.length === 0 ? <div className="rounded-3xl bg-areia p-6 text-center">
               <h5 className="font-display text-xl text-lago">A pauta está vazia nesta parte</h5>
               <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">Monte a base do bloco de uma vez ou abra Instrumentos e inclua os naipes com o ＋.</p>
@@ -1965,6 +2337,12 @@ export default function MusicCompositionStudio({
               const track = entry.track;
               const isSelected = entry.id === selectedTrackId && Boolean(currentTrack);
               const playingStep = previewing && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? previewStep : -1;
+              const editorStep = entry.voice === "timbau" && playingStep >= 0 && previewBar >= 0
+                ? previewBar * 16 + playingStep
+                : playingStep;
+              const entryScoreSelection = activeScoreSelection?.trackIds.includes(entry.id)
+                ? { startTick: activeScoreSelection.startTick, endTick: activeScoreSelection.endTick }
+                : null;
               return <section key={entry.id} data-track-id={entry.id} className={`studio-score-staff ${isSelected ? "studio-score-staff-selected" : ""}`} aria-label={`Pauta de ${entry.label}${isSelected ? " (editando)" : ""}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button type="button" onClick={() => selectTrack(entry.id)} aria-pressed={isSelected} className="min-w-0 rounded-full px-2 py-1 text-left" title={isSelected ? `Editando ${entry.label}` : `Editar ${entry.label}`}>
@@ -1977,7 +2355,7 @@ export default function MusicCompositionStudio({
                     instrument={selectedVoice}
                     composition={currentTrack!.composition}
                     onChange={updateComposition}
-                    currentStep={playingStep}
+                    currentStep={editorStep}
                     selectedStep={selectedStep}
                     onSelectStep={setSelectedStep}
                     onMeta={(patch) => replaceComposition(normalizeComposition({ ...currentTrack!.composition, ...patch }))}
@@ -1988,11 +2366,13 @@ export default function MusicCompositionStudio({
                     timbauSelection={staffSelection}
                     onTimbauSelectionChange={setStaffSelection}
                     onSendTimbauSelectionToBeatEditor={sendStaffExcerptToBeatEditor}
+                    scoreSelection={entryScoreSelection}
                   />
-                : <MusicStaveEditor instrument={entry.voice} composition={track.composition} onChange={() => undefined} currentStep={playingStep} compact />}
+                : <MusicStaveEditor instrument={entry.voice} composition={track.composition} onChange={() => undefined} currentStep={editorStep} compact scoreSelection={entryScoreSelection} />}
               </section>;
             })}
-          </div>}
+            </div>
+          </>}
 
           {visibleTab === "acordes" && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-4">
             <ChordBuilder

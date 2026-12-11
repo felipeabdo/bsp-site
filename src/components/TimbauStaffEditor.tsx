@@ -102,7 +102,7 @@ function RestGlyph({ x, durationTicks, color }: { x: number; durationTicks: numb
   </g>;
 }
 
-export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false, selection, onSelectionChange, onSendSelectionToBeatEditor }: {
+export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false, selection, onSelectionChange, onSendSelectionToBeatEditor, scoreSelection = null }: {
   composition: InstrumentComposition;
   onReplaceComposition?: (next: InstrumentComposition) => void;
   currentStep?: number;
@@ -113,6 +113,10 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   selection?: { startTick: number; steps: 16 | 32 | 64 } | null;
   onSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
   onSendSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
+  /** Seleção do trecho da partitura (copiar/colar/apagar/loop), em
+   *  ticks absolutos da parte; azul-petróleo para não confundir com
+   *  a seleção laranja do editor de batidas. */
+  scoreSelection?: { startTick: number; endTick: number } | null;
 }) {
   const mobile = useIsMobileStudio();
   const staffBars = timbauStaffBars(composition);
@@ -632,6 +636,18 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             to: Math.min(startTick + ticksPerWindow, activeSelection.startTick + activeSelection.steps * 3),
           }
         : null;
+      const scoreSegments = scoreSelection
+        ? Array.from(
+            { length: Math.ceil(scoreSelection.endTick / totalTicks) + 1 },
+            (_, cycle) => {
+              const cycleStart = cycle * totalTicks;
+              return {
+                from: Math.max(startTick, scoreSelection.startTick - cycleStart),
+                to: Math.min(startTick + ticksPerWindow, scoreSelection.endTick - cycleStart),
+              };
+            },
+          ).filter((segment) => segment.to > segment.from)
+        : [];
       return <div key={startTick} className={compact ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -652,6 +668,23 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           className={`studio-stave-svg block select-none touch-pan-y rounded-2xl bg-white ${compact ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}
         >
           <rect x={left} y={42} width={ticksPerWindow * tickWidth} height={78} rx={8} fill="#F9F9EA" />
+          {scoreSegments.map((segment, index) => (
+            <rect
+              key={`score-selection-${index}`}
+              data-score-selection="true"
+              x={left + (segment.from - startTick) * tickWidth}
+              y={34}
+              width={(segment.to - segment.from) * tickWidth}
+              height={94}
+              rx={6}
+              fill="#28799F"
+              fillOpacity={0.18}
+              stroke="#173D4E"
+              strokeWidth={2.2}
+              strokeDasharray="7 4"
+              pointerEvents="none"
+            />
+          ))}
           {selectionOverlap && selectionOverlap.to > selectionOverlap.from && (
             <rect
               data-timbau-selection="true"
