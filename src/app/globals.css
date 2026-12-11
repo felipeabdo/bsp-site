@@ -631,8 +631,8 @@ textarea.input {
 .step-pad-off { background: #F9F9EA; color: rgba(27, 62, 76, 0.48); }
 .step-pad-on { background: #28799F; color: #FFFFFF; border-color: #28799F; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
 .step-pad-accent { background: #F9834E; color: #FFFFFF; border-color: #F9834E; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
-/* Timbau — fantasma: lago esmaecido, texto escuro (o som é mais fraco que o open). */
-.step-pad-ghost { background: color-mix(in srgb, #28799F 35%, #F9F9EA); color: #0A1F2D; border-color: color-mix(in srgb, #28799F 55%, #F9F9EA); box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
+/* Timbau — grave: azul-petróleo bem escuro, distinto do open (lago). */
+.step-pad-grave { background: #123F57; color: #F9F9EA; border-color: #0E3448; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.07), 0 4px 10px rgba(14, 46, 62, 0.08); }
 /* Timbau — tercina: anel laranja com respiro, visível até sobre o slap (que já é laranja). */
 .step-pad-triplet { outline: 2px solid #F9834E; outline-offset: 2px; }
 /* Timbau — duplo: selo "×2" no canto superior direito da célula. */
@@ -2877,7 +2877,7 @@ textarea.input {
 
 /* Estúdio: pads desligados viram azul escuro; ligado (lago) e acento (sol) ficam iguais. */
 .dark .step-pad-off { background: #14344A; border-color: rgba(140, 200, 220, 0.25); color: rgba(226, 240, 246, 0.6); }
-.dark .step-pad-ghost { background: color-mix(in srgb, #28799F 45%, #14344A); border-color: color-mix(in srgb, #28799F 65%, #14344A); color: #F2EFE3; }
+.dark .step-pad-grave { background: #123F57; border-color: #2A6B8A; color: #F2EFE3; }
 .dark .step-pad-beat { outline-color: rgba(140, 200, 220, 0.28); }
 .dark .studio-chord-cell { border-color: rgba(140, 200, 220, 0.22); }
 .dark .studio-chord-cell-beat { border-left-color: rgba(140, 200, 220, 0.45); }

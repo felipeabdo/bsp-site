@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, TIMBAU_EVENT_DOUBLE_GHOST, TIMBAU_EVENT_GHOST, TIMBAU_EVENT_TRIPLET_GHOST, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauEventSlotId, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -499,7 +499,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               }
             }
           } else if (voice === "timbau") {
-            // Grade única: 9 toques no slot mestre (open/slap/fantasma
+            // Grade única: 9 toques no slot mestre (open/slap/grave
             // simples + tercinas + duplos dos 3). Os slots sound-2/sound-3
             // são só fontes dos samples e não tocam por conta própria.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
@@ -510,32 +510,27 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const stepSeconds = 60 / bpmRef.current / 4;
               const tickSeconds = stepSeconds / 3;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
-              const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
               if (isTimbauDoubleEvent(event)) {
-                // Duplo: 2 ataques num só passo. Open/slap: os 2 toques
-                // soam inteiros (buffer inteiro, sem corte); fantasma:
-                // os 2 cortados após 1 tick (som seco por natureza).
+                // Duplo: 2 ataques num só passo, os 2 inteiros
+                // (buffer inteiro, sem corte).
                 if (sample) {
-                  playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
-                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
+                  playSample(current, output, sample, at, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
+                  playSample(current, output, sample, at + stepSeconds / 2, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
                 } else {
                   playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
                   playSynthSlot(current, output, noiseSource, voice, slot, at + stepSeconds / 2, 1, currentStep);
                 }
               } else if (isTimbauTripletEvent(event)) {
-                // Tercina: 3 ataques em 2 passos. Open/slap: os 3 toques
-                // soam inteiros (buffer inteiro, sem corte). Fantasma:
-                // os 3 cortados após 1 tick (som seco por natureza).
+                // Tercina: 3 ataques em 2 passos, os 3 inteiros
+                // (buffer inteiro, sem corte).
                 for (let hit = 0; hit < 3; hit++) {
-                  const duration = isGhost ? tickSeconds : undefined;
                   const hitAt = at + hit * 2 * tickSeconds;
-                  if (sample) playSample(current, output, sample, hitAt, 1, slot, duration, bundledSampleOnsetSeconds(voice, slotId));
+                  if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
                   else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, currentStep);
                 }
               } else if (sample) {
-                // Simples: open/slap com a cauda inteira (sobrinha);
-                // fantasma cortada após 1 tick (som seco por natureza).
-                playSample(current, output, sample, at, 1, slot, isGhost ? tickSeconds : undefined, bundledSampleOnsetSeconds(voice, slotId));
+                // Simples: cauda inteira (sobrinha).
+                playSample(current, output, sample, at, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId));
               } else {
                 playSynthSlot(current, output, noiseSource, voice, slot, at, 1, currentStep);
               }
@@ -703,14 +698,14 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                   <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider opacity-80"><span className="truncate">{slot.name}</span><span>{slot.source === "sample" ? "Áudio real" : "Timbre BSP"}</span></div>
                   <div className="public-pattern-grid w-full min-w-0">{slot.pattern.map((value, index) => {
                     // Timbau, grade única: o pattern do mestre guarda o
-                    // código do evento (1 open, 2 slap, 3 fantasma,
+                    // código do evento (1 open, 2 slap, 3 grave,
                     // 4/5/6 tercinas) — uma cor por som, tercina com anel.
                     const event = inst.id === "timbau" ? (slot.timbauEvents?.[index * 3] ?? value) : value;
                     const isTriplet = inst.id === "timbau" && event >= 4 && event <= 6;
                     const isDouble = inst.id === "timbau" && event >= 7;
                     const color = inst.id === "timbau"
                       ? event === 2 || event === 5 || event === 8 ? (dark ? "bg-sol" : "bg-sol-700")
-                      : event === 3 || event === 6 || event === 9 ? (dark ? "bg-creme/40" : "bg-tinta/35")
+                      : event === 3 || event === 6 || event === 9 ? "bg-[#123F57]"
                       : event >= 1 ? (dark ? "bg-creme/80" : "bg-lago")
                       : dark ? "bg-creme/15" : "bg-tinta/10"
                       : value === 2 ? (dark ? "bg-sol" : "bg-sol-700") : value === 1 ? (dark ? "bg-creme/80" : "bg-lago") : dark ? "bg-creme/15" : "bg-tinta/10";

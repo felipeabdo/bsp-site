@@ -13,9 +13,6 @@ import {
   isTimbauTripletEvent,
   timbauCellEvent,
   timbauEventSlotId,
-  TIMBAU_EVENT_DOUBLE_GHOST,
-  TIMBAU_EVENT_GHOST,
-  TIMBAU_EVENT_TRIPLET_GHOST,
   beatStartsFor,
   stepsPerBarFor,
   normalizeComposition,
@@ -750,14 +747,13 @@ function triggerSynthVoice(
 }
 
 /** Toca um evento do Timbau (grade única) no instante `when`.
- *  Regra da "sobrinha" (dez/2026): open e slap tocam o buffer inteiro,
- *  sem corte — simples, os 3 hits da tercina e os 2 do duplo, deixando
- *  soar até o final mesmo com as caudas sobrepostas. A nota fantasma
- *  é a única seca: simples, tercina e duplo cortados após 1 tick,
- *  sem sobrinha. O duplo toca 2 ataques dentro de UM só passo (em
- *  `when` e em `when + 1,5 tick`). `tickSeconds` = duração de 1 tick
- *  (1/3 de passo). Sem sample (modo sintético), cai para a síntese
- *  do slot, como antes. */
+ *  Regra da "sobrinha" (dez/2026): open, slap e grave tocam o buffer
+ *  inteiro, sem corte — simples, os 3 hits da tercina e os 2 do duplo,
+ *  deixando soar até o final mesmo com as caudas sobrepostas. O duplo
+ *  toca 2 ataques dentro de UM só passo (em `when` e em
+ *  `when + 1,5 tick`). `tickSeconds` = duração de 1 tick (1/3 de
+ *  passo). Sem sample (modo sintético), cai para a síntese do slot,
+ *  como antes. */
 function triggerTimbauEvent(
   ctx: AudioContext,
   when: number,
@@ -774,28 +770,24 @@ function triggerTimbauEvent(
   if (!slot) return;
   const sample = slot.source === "sample" ? bufferFor(slotId) : null;
   const onset = bundledSampleOnsetSeconds("timbau", slotId);
-  const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
-  const playHit = (at: number, durationSeconds: number | undefined, velocity: number) => {
-    if (sample) triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, durationSeconds, false, undefined, onset, destination);
-    else triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, durationSeconds, activeSources, false, destination);
+  const playHit = (at: number, velocity: number) => {
+    if (sample) triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, undefined, false, undefined, onset, destination);
+    else triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, undefined, activeSources, false, destination);
   };
   if (isTimbauDoubleEvent(event)) {
-    // Duplo: 2 ataques num só passo (o passo seguinte fica livre).
-    // Open/slap: os 2 toques soam inteiros (buffer inteiro, sem corte);
-    // fantasma: os 2 cortados após 1 tick (som seco por natureza).
-    playHit(when, isGhost ? tickSeconds : undefined, 1);
-    playHit(when + tickSeconds * 1.5, isGhost ? tickSeconds : undefined, 1);
+    // Duplo: 2 ataques num só passo (o passo seguinte fica livre),
+    // os 2 inteiros (buffer inteiro, sem corte).
+    playHit(when, 1);
+    playHit(when + tickSeconds * 1.5, 1);
     return;
   }
   if (!isTimbauTripletEvent(event)) {
-    // Toque simples: open/slap com a cauda inteira (sobrinha);
-    // fantasma cortada após 1 tick (som seco por natureza).
-    playHit(when, isGhost ? tickSeconds : undefined, simpleVelocity);
+    // Toque simples: cauda inteira (sobrinha).
+    playHit(when, simpleVelocity);
     return;
   }
   for (let hit = 0; hit < 3; hit++) {
-    const duration = isGhost ? tickSeconds : undefined;
-    playHit(when + hit * 2 * tickSeconds, duration, 1);
+    playHit(when + hit * 2 * tickSeconds, 1);
   }
 }
 

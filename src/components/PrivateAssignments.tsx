@@ -12,13 +12,13 @@ import {
   normalizeSoundSlots,
   timbauCellEvent,
   timbauEventLabel,
-  TIMBAU_EVENT_DOUBLE_GHOST,
+  TIMBAU_EVENT_DOUBLE_GRAVE,
   TIMBAU_EVENT_DOUBLE_OPEN,
   TIMBAU_EVENT_DOUBLE_SLAP,
-  TIMBAU_EVENT_GHOST,
+  TIMBAU_EVENT_GRAVE,
   TIMBAU_EVENT_OPEN,
   TIMBAU_EVENT_SLAP,
-  TIMBAU_EVENT_TRIPLET_GHOST,
+  TIMBAU_EVENT_TRIPLET_GRAVE,
   TIMBAU_EVENT_TRIPLET_OPEN,
   TIMBAU_EVENT_TRIPLET_SLAP,
   type InstrumentComposition,
@@ -153,16 +153,16 @@ export default function PrivateAssignments() {
   }
 
   function renderTimbauPattern(slot: SoundSlot, isPlaying: boolean) {
-    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · open, slap e fantasma · simples ocupam 1 tempo · tercina ocupa 2 tempos (3 ataques) · duplo ocupa 1 tempo (2 ataques)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
+    return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Timbau · open, slap e grave · simples ocupam 1 tempo · tercina ocupa 2 tempos (3 ataques) · duplo ocupa 1 tempo (2 ataques)</p><div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>{Array.from({ length: 16 }, (_, index) => {
       const event = timbauCellEvent(slot, index);
       const prevEvent = index > 0 ? timbauCellEvent(slot, index - 1) : 0;
       const isContinuation = isTimbauTripletEvent(prevEvent);
       const isTriplet = isTimbauTripletEvent(event);
       const isDouble = isTimbauDoubleEvent(event);
       const isSlap = event === TIMBAU_EVENT_SLAP || event === TIMBAU_EVENT_TRIPLET_SLAP || event === TIMBAU_EVENT_DOUBLE_SLAP;
-      const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
+      const isGrave = event === TIMBAU_EVENT_GRAVE || event === TIMBAU_EVENT_TRIPLET_GRAVE || event === TIMBAU_EVENT_DOUBLE_GRAVE;
       const active = isPlaying && step === index;
-      const color = isSlap ? "bg-sol text-creme" : isGhost ? "bg-lago/35 text-tinta" : event > 0 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25";
+      const color = isSlap ? "bg-sol text-creme" : isGrave ? "bg-[#123F57] text-creme" : event > 0 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25";
       const title = isContinuation ? "Continuação da tercina, sem som próprio" : event <= 0 ? "Silêncio" : isTriplet ? `${timbauEventLabel(event)} · 3 ataques em 2 tempos` : isDouble ? `${timbauEventLabel(event)} · 2 ataques em 1 tempo` : `${timbauEventLabel(event)} · 1 tempo`;
       return <div key={index} title={title} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${isTriplet ? "ring-2 ring-sol" : ""} ${isContinuation ? "bg-sol text-creme opacity-60" : color}`}><span>{STEP_NAMES[index]}</span>{isDouble ? <span className="text-[9px] leading-none">×2</span> : null}</div>;
     })}</div></div>;

@@ -36,13 +36,13 @@ import {
   timbauCellEvent,
   timbauEventLabel,
   timbauEventsFromCells,
-  TIMBAU_EVENT_DOUBLE_GHOST,
+  TIMBAU_EVENT_DOUBLE_GRAVE,
   TIMBAU_EVENT_DOUBLE_OPEN,
   TIMBAU_EVENT_DOUBLE_SLAP,
-  TIMBAU_EVENT_GHOST,
+  TIMBAU_EVENT_GRAVE,
   TIMBAU_EVENT_OPEN,
   TIMBAU_EVENT_SLAP,
-  TIMBAU_EVENT_TRIPLET_GHOST,
+  TIMBAU_EVENT_TRIPLET_GRAVE,
   TIMBAU_EVENT_TRIPLET_OPEN,
   TIMBAU_EVENT_TRIPLET_SLAP,
   PERCUSSION_VOICES,
@@ -153,22 +153,22 @@ function syncGuiraSlot(slot: SoundSlot): SoundSlot {
   };
 }
 // Timbau — grade única: 9 toques num só painel de 16 passos.
-// Cores: open = lago (azul), slap = sol (laranja), fantasma = esmaecida;
+// Cores: open = lago (azul), slap = sol (laranja), grave = azul-petróleo bem escuro;
 // tercina = cor do som + anel laranja; duplo = cor do som + selo "×2".
-type TimbauCellKind = "empty" | "open" | "slap" | "ghost" | "triplet-open" | "triplet-slap" | "triplet-ghost" | "double-open" | "double-slap" | "double-ghost" | "continuation";
+type TimbauCellKind = "empty" | "open" | "slap" | "grave" | "triplet-open" | "triplet-slap" | "triplet-grave" | "double-open" | "double-slap" | "double-grave" | "continuation";
 function timbauCellKind(slot: SoundSlot, index: number): TimbauCellKind {
   const event = timbauCellEvent(slot, index);
   if (event > 0) {
     switch (event) {
       case TIMBAU_EVENT_OPEN: return "open";
       case TIMBAU_EVENT_SLAP: return "slap";
-      case TIMBAU_EVENT_GHOST: return "ghost";
+      case TIMBAU_EVENT_GRAVE: return "grave";
       case TIMBAU_EVENT_TRIPLET_OPEN: return "triplet-open";
       case TIMBAU_EVENT_TRIPLET_SLAP: return "triplet-slap";
-      case TIMBAU_EVENT_TRIPLET_GHOST: return "triplet-ghost";
+      case TIMBAU_EVENT_TRIPLET_GRAVE: return "triplet-grave";
       case TIMBAU_EVENT_DOUBLE_OPEN: return "double-open";
       case TIMBAU_EVENT_DOUBLE_SLAP: return "double-slap";
-      case TIMBAU_EVENT_DOUBLE_GHOST: return "double-ghost";
+      case TIMBAU_EVENT_DOUBLE_GRAVE: return "double-grave";
       default: return "empty";
     }
   }
@@ -209,7 +209,7 @@ function copyPublishedTrack(instrument: StudioInstrument): SongTrack {
       })
     : instrument.id === "voz" ? [] : [createDefaultSoundSlot(definition)];
   // O naipe novo já nasce normalizado: sem isso, vozes com sons reais
-  // embarcados (timbau: open/slap/fantasma; surdos: gravação real)
+  // embarcados (timbau: open/slap/grave; surdos: gravação real)
   // chegavam com 1 slot "Base" sintético e os sons reais só apareciam
   // depois de salvar e recarregar (a normalização só rodava no
   // salvar/carregar). A Guira fica fora: a normalização genérica não
@@ -692,15 +692,15 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
       return;
     }
     if (selectedVoice === "timbau") {
-      // Grade única, 9 toques: silêncio → open → slap → fantasma →
-      // tercina-open → tercina-slap → tercina-fantasma → duplo-open →
-      // duplo-slap → duplo-fantasma → silêncio. A continuação de uma
+      // Grade única, 9 toques: silêncio → open → slap → grave →
+      // tercina-open → tercina-slap → tercina-grave → duplo-open →
+      // duplo-slap → duplo-grave → silêncio. A continuação de uma
       // tercina não começa outro toque. No passo 16 a tercina não cabe
       // (ocupa 2 tempos) e o ciclo pula direto para o duplo; o duplo
       // cabe normalmente, porque ocupa 1 só passo.
       const kind = timbauCellKind(gridSlot, index);
       if (kind === "continuation") return;
-      const order = [0, TIMBAU_EVENT_OPEN, TIMBAU_EVENT_SLAP, TIMBAU_EVENT_GHOST, TIMBAU_EVENT_TRIPLET_OPEN, TIMBAU_EVENT_TRIPLET_SLAP, TIMBAU_EVENT_TRIPLET_GHOST, TIMBAU_EVENT_DOUBLE_OPEN, TIMBAU_EVENT_DOUBLE_SLAP, TIMBAU_EVENT_DOUBLE_GHOST];
+      const order = [0, TIMBAU_EVENT_OPEN, TIMBAU_EVENT_SLAP, TIMBAU_EVENT_GRAVE, TIMBAU_EVENT_TRIPLET_OPEN, TIMBAU_EVENT_TRIPLET_SLAP, TIMBAU_EVENT_TRIPLET_GRAVE, TIMBAU_EVENT_DOUBLE_OPEN, TIMBAU_EVENT_DOUBLE_SLAP, TIMBAU_EVENT_DOUBLE_GRAVE];
       const current = timbauCellEvent(gridSlot, index);
       let nextPos = (order.indexOf(current) + 1) % order.length;
       if (index === 15) {
@@ -1391,7 +1391,7 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
               {selectedVoice === "guira"
                 ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Guira · seco (1 tempo) + arrastado (2 tempos) + tercina (3 secos em 2 tempos)</span></p>
                 : selectedVoice === "timbau"
-                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Timbau · open + slap + fantasma · simples, tercinas (3 toques em 2 tempos) e duplos (2 toques em 1 tempo)</span></p>
+                ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">Timbau · open + slap + grave · simples, tercinas (3 toques em 2 tempos) e duplos (2 toques em 1 tempo)</span></p>
                 : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
               {gridSlot && <>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · 16 passos · {currentTrack.composition.timeSignature ?? "4/4"}</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
@@ -1399,8 +1399,8 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                   const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index) : null;
                   const timbauKind = selectedVoice === "timbau" ? timbauCellKind(gridSlot, index) : null;
                   const isDrag = kind === "drag";
-                  const isTriplet = kind === "triplet" || timbauKind === "triplet-open" || timbauKind === "triplet-slap" || timbauKind === "triplet-ghost";
-                  const isDouble = timbauKind === "double-open" || timbauKind === "double-slap" || timbauKind === "double-ghost";
+                  const isTriplet = kind === "triplet" || timbauKind === "triplet-open" || timbauKind === "triplet-slap" || timbauKind === "triplet-grave";
+                  const isDouble = timbauKind === "double-open" || timbauKind === "double-slap" || timbauKind === "double-grave";
                   const isContinuation = kind === "continuation" || timbauKind === "continuation";
                   const prevKind = selectedVoice === "guira" && index > 0 ? guiraCellKind(gridSlot, index - 1) : null;
                   const gesture = selectedVoice === "guira"
@@ -1440,8 +1440,8 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Seco · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Arrastado · 2 tempos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 secos em 2 tempos</span></div>
                 </div> : selectedVoice === "timbau" ? <div className="mt-4 rounded-xl bg-areia p-3">
                   <p className="text-xs font-extrabold text-lago">Timbau · 9 toques</p>
-                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>open</strong> → <strong>slap</strong> → <strong>fantasma</strong> → <strong>tercina de open</strong> → <strong>tercina de slap</strong> → <strong>tercina de fantasma</strong> → <strong>duplo de open</strong> → <strong>duplo de slap</strong> → <strong>duplo de fantasma</strong> → silêncio. A tercina toca 3 ataques em 2 tempos e o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque. O duplo toca 2 ataques num só passo e o passo seguinte fica livre. No passo 16 só cabem os toques simples e os duplos, porque a tercina ocupa 2 tempos e não há um 17º passo.</p>
-                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Open · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Slap · 1 tempo</span><span><span className="step-pad-ghost mr-1 inline-block h-2.5 w-2.5 rounded-[3px] align-[-1px]" />Fantasma · 1 tempo</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 toques em 2 tempos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Duplo · 2 toques em 1 tempo ×2</span></div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>open</strong> → <strong>slap</strong> → <strong>grave</strong> → <strong>tercina de open</strong> → <strong>tercina de slap</strong> → <strong>tercina de grave</strong> → <strong>duplo de open</strong> → <strong>duplo de slap</strong> → <strong>duplo de grave</strong> → silêncio. A tercina toca 3 ataques em 2 tempos e o passo seguinte fica marcado como continuação, sem som próprio, e não pode começar outro toque. O duplo toca 2 ataques num só passo e o passo seguinte fica livre. No passo 16 só cabem os toques simples e os duplos, porque a tercina ocupa 2 tempos e não há um 17º passo.</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Open · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Slap · 1 tempo</span><span className="text-[#123F57]"><span className="step-pad-grave mr-1 inline-block h-2.5 w-2.5 rounded-[3px] align-[-1px]" />Grave · 1 tempo</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 toques em 2 tempos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Duplo · 2 toques em 1 tempo ×2</span></div>
                 </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento. O contorno marca o início de cada tempo da fórmula.</p>}
               </>}
             </> : <p className="rounded-xl bg-areia p-4 text-sm text-tinta/60">Este naipe não tem grade de percussão.</p>}
