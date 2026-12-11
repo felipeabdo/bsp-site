@@ -19,6 +19,7 @@ import {
 } from "@/components/BspIcons";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import TimbauPatternPanel, { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
+import { TimbauSourceIndicator } from "@/components/TimbauStaffEditor";
 import {
   BPM_DEFAULT,
   beatStartsFor,
@@ -42,6 +43,7 @@ import {
   timbauEventLabel,
   timbauEventPatternKind,
   timbauEventsFromCells,
+  timbauStaffFromGridCells,
   TIMBAU_EVENT_DOUBLE_GRAVE,
   TIMBAU_EVENT_DOUBLE_OPEN,
   TIMBAU_EVENT_DOUBLE_SLAP,
@@ -63,6 +65,7 @@ import {
 } from "@/lib/music";
 import { outOfRangeNotes, startSongArrangementPreview, type MusicPreviewHandle } from "@/lib/music-preview";
 import { musicXmlToComposition, sectionToMidi, sectionToMusicXml } from "@/lib/music-export";
+import { loadStudioDraft, saveStudioDraft } from "@/lib/studio-draft";
 
 type StudioInstrument = {
   id: Voice;
@@ -415,6 +418,38 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
           : {}),
     });
   }
+  // Rascunho local persistente: editar não chama o servidor; o
+  // estado fica no aparelho e volta ao recarregar. Salvar continua
+  // sendo o botão Salvar, de propósito.
+  const draftRestoredRef = useRef(false);
+  useEffect(() => {
+    const draft = loadStudioDraft<{
+      title: string; bpm: number; arrangement: SongArrangement;
+      selectedSongId: number | null; activeSectionId: string;
+      selectedVoice: Voice; editorTab: "grade" | "pauta" | "acordes";
+    }>("composicao");
+    if (draft?.arrangement?.sections?.length) {
+      setTitle(draft.title || "Nova composição BSP");
+      setBpm(draft.bpm || BPM_DEFAULT);
+      setArrangement(normalizeSongArrangement(draft.arrangement));
+      setSelectedSongId(draft.selectedSongId ?? null);
+      setActiveSectionId(draft.activeSectionId || draft.arrangement.sections[0]?.id || "section-intro");
+      if (draft.selectedVoice) setSelectedVoice(draft.selectedVoice);
+      if (draft.editorTab) setEditorTab(draft.editorTab);
+      setMessage("Rascunho local restaurado deste aparelho. Nada foi enviado ao servidor; use Salvar quando quiser guardar na conta.");
+      setIsError(false);
+    }
+    draftRestoredRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!draftRestoredRef.current) return;
+    const timer = window.setTimeout(() => {
+      saveStudioDraft("composicao", { title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, editorTab });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, editorTab]);
+
   const historyRef = useRef<{ past: string[]; future: string[]; restoring: boolean }>({ past: [], future: [], restoring: false });
   const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   useEffect(() => {
@@ -979,41 +1014,34 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
     updateTrack((track) => ({ ...track, composition: next }));
   }
 
-  // Copia os toques da grade para a pauta de percussão: um toque por
-  // passo, na linha do meio; arrasto e tercina valem colcheia (2 passos).
+  // Transpõe a grade para a pauta. No Timbau, a conversão é fiel às
+  // figuras e aos sons (simples, duplo em duas colcheias e tercinas
+  // com pausas explícitas) e a pauta passa a soar no lugar da grade.
   function importGridToStaff() {
-    // A pauta de percussão é 1 nota por passo (C4): o timbre se perde
-    // na pauta, como já acontece com seco/arrasto da Guira — só a
-    // duração distingue (tercina = 2 passos). O duplo do Timbau ocupa
-    // um tempo inteiro com 2 ataques espaçados, então vira duas
-    // colcheias C4 (passo inicial e 2 passos depois). Usa o gridSlot
-    // (mestre da Guira/Timbau).
     if (!currentTrack || !gridSlot) return;
+    if (selectedVoice === "timbau") {
+      const cells = Array.from({ length: 16 }, (_, index) => timbauCellEvent(gridSlot, index));
+      replaceComposition(normalizeComposition({
+        ...currentTrack.composition,
+        notes: Array(16).fill(""),
+        durations: Array(16).fill(1),
+        timbauStaff: timbauStaffFromGridCells(cells),
+        trebleClef: "percussion",
+      }));
+      setEditorTab("pauta");
+      setMessage("Grade do Timbau transposta pra pauta. Agora quem soa é a pauta; limpe a pauta para a grade voltar.");
+      setIsError(false);
+      return;
+    }
     const notes = Array(16).fill("");
     const durations = Array(16).fill(1);
-    if (selectedVoice === "timbau") {
-      for (let index = 0; index < 16; index++) {
-        const event = timbauCellEvent(gridSlot, index);
-        if (event <= 0) continue;
-        notes[index] = "C4";
-        if (isTimbauDoubleEvent(event)) {
-          durations[index] = 2;
-          if (index + 2 < 16) {
-            notes[index + 2] = "C4";
-            durations[index + 2] = 2;
-          }
-        } else {
-          durations[index] = isTimbauTripletEvent(event) ? 2 : 1;
-        }
-      }
-    } else {
-      gridSlot.pattern.forEach((step, index) => {
-        if (step <= 0) return;
-        notes[index] = "C4";
-        durations[index] = (gridSlot.scrapeSteps?.[index] ?? 0) > 0 ? 2 : 1;
-      });
-    }
+    gridSlot.pattern.forEach((step, index) => {
+      if (step <= 0) return;
+      notes[index] = "C4";
+      durations[index] = (gridSlot.scrapeSteps?.[index] ?? 0) > 0 ? 2 : 1;
+    });
     replaceComposition(normalizeComposition({ ...currentTrack.composition, notes, durations, trebleClef: "percussion" }));
+    setEditorTab("pauta");
   }
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
@@ -1429,6 +1457,10 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
                 : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
               {gridSlot && <>
                 {selectedVoice === "timbau" && <div className="mt-3"><TimbauPatternPanel gridId="composition-timbau" selectedEvent={timbauBrush} onSelectEvent={setTimbauBrush} onPlaceEvent={(event, index) => placeTimbauEvent(index, event)} onDragHover={setTimbauDragHover} /></div>}
+                {selectedVoice === "timbau" && <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={importGridToStaff} className="btn btn-sol !px-5 !py-2.5 text-sm font-extrabold" title="Converte o painel colorido em notação na pauta e abre a pauta">Transpor pra pauta</button>
+                  <TimbauSourceIndicator composition={currentTrack.composition} />
+                </div>}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · 16 passos · {currentTrack.composition.timeSignature ?? "4/4"}</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
                 <div className="music-step-grid mt-2 w-full min-w-0" role="group" aria-label="Grade de 16 passos" data-timbau-grid={selectedVoice === "timbau" ? "composition-timbau" : undefined}>{gridSlot.pattern.map((value, index) => {
                   const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index) : null;
@@ -1504,7 +1536,7 @@ export default function MusicCompositionStudio({ instruments, showShare = true }
           </div>}
 
           {visibleTab === "pauta" && (isMelodic || isPercussion) && <div className="mt-2">
-            <MusicStaveEditor instrument={selectedVoice} composition={currentTrack.composition} onChange={updateComposition} currentStep={previewing && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? previewStep : -1} selectedStep={selectedStep} onSelectStep={setSelectedStep} onMeta={(patch) => replaceComposition(normalizeComposition({ ...currentTrack.composition, ...patch }))} gridPattern={currentSlot?.pattern ?? null} gridScrapeSteps={currentSlot?.scrapeSteps ?? null} onImportGrid={importGridToStaff} />
+            <MusicStaveEditor instrument={selectedVoice} composition={currentTrack.composition} onChange={updateComposition} currentStep={previewing && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? previewStep : -1} selectedStep={selectedStep} onSelectStep={setSelectedStep} onMeta={(patch) => replaceComposition(normalizeComposition({ ...currentTrack.composition, ...patch }))} gridPattern={currentSlot?.pattern ?? null} gridScrapeSteps={currentSlot?.scrapeSteps ?? null} onImportGrid={importGridToStaff} onReplaceComposition={replaceComposition} />
           </div>}
 
           {visibleTab === "acordes" && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-4">

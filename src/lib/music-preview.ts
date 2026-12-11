@@ -17,6 +17,11 @@ import {
   timbauEventSlotId,
   timbauEventSpanSteps,
   timbauNextAttackIntervalTicks,
+  hasTimbauStaff,
+  timbauStaffAttackTicks,
+  timbauStaffSoundingDurationTicks,
+  TIMBAU_SOUNDS,
+  type TimbauStaffNote,
   beatStartsFor,
   stepsPerBarFor,
   normalizeComposition,
@@ -800,6 +805,80 @@ function triggerTimbauEvent(
   });
 }
 
+/** Toca uma nota escrita na pauta do Timbau. Só gravação real:
+ *  sem sample carregado, silêncio honesto — nunca síntese. A nota
+ *  sustenta pela duração escrita (cauda estendida com grãos da
+ *  própria gravação) e desvanhece no fim dela, mesmo se a gravação
+ *  natural for mais longa. */
+function triggerTimbauStaffNote(
+  ctx: AudioContext,
+  when: number,
+  note: TimbauStaffNote,
+  slots: readonly SoundSlot[],
+  bufferFor: (slotId: string) => AudioBuffer | null | undefined,
+  tickSeconds: number,
+  activeSources: Set<AudioScheduledSourceNode>,
+  destination?: AudioNode,
+  nextAttackIntervalTicks?: number | null,
+  soundingDurationTicks?: number,
+): void {
+  if (note.sound === "rest" || note.tieStop) return;
+  const slotId = TIMBAU_SOUNDS.find((sound) => sound.id === note.sound)?.slotId ?? "sound-1";
+  const slot = slots.find((item) => item.id === slotId) ?? slots[0];
+  const sample = bufferFor(slotId);
+  if (!slot || !sample) return;
+  const writtenTicks = soundingDurationTicks ?? note.durationTicks;
+  const durationTicks = nextAttackIntervalTicks && nextAttackIntervalTicks > 0
+    ? Math.min(writtenTicks, nextAttackIntervalTicks)
+    : writtenTicks;
+  const durationSeconds = Math.max(0.01, durationTicks * tickSeconds);
+  const onset = bundledSampleOnsetSeconds("timbau", slotId);
+  const playbackRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+  const sustained = sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, playbackRate);
+  triggerSampleVoice(
+    ctx,
+    when,
+    sustained,
+    slot,
+    (note.dynamic ?? 3) >= 4 ? 2 : 1,
+    activeSources,
+    durationSeconds,
+    false,
+    undefined,
+    onset,
+    destination,
+  );
+}
+
+/** Audição de uma nota da pauta do Timbau ao clicar nela: toca a
+ *  gravação real do som escrito, pela duração escrita (92 BPM de
+ *  referência), sem dar play na música e sem síntese. */
+export async function auditionTimbauStaffNote(note: TimbauStaffNote, soundingDurationTicks?: number): Promise<void> {
+  if (note.sound === "rest") return;
+  const ctx = getAudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const slotId = TIMBAU_SOUNDS.find((sound) => sound.id === note.sound)?.slotId ?? "sound-1";
+  const sample = await loadPreviewSample(ctx, "timbau", slotId);
+  if (!sample) return;
+  const instrument = INSTRUMENTS.find((item) => item.id === "timbau") ?? INSTRUMENTS[0];
+  const slot = createDefaultSoundSlot(instrument);
+  const durationSeconds = Math.max(0.05, (soundingDurationTicks ?? note.durationTicks) * (60 / 92 / 12));
+  const onset = bundledSampleOnsetSeconds("timbau", slotId);
+  const sustained = sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, 1);
+  triggerSampleVoice(
+    ctx,
+    ctx.currentTime + 0.01,
+    sustained,
+    slot,
+    (note.dynamic ?? 3) >= 4 ? 2 : 1,
+    undefined,
+    durationSeconds,
+    false,
+    undefined,
+    onset,
+  );
+}
+
 export async function startMusicPreview(options: MusicPreviewOptions): Promise<MusicPreviewHandle> {
   const ctx = getAudioContext();
   if (ctx.state === "suspended") {
@@ -814,7 +893,9 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
   const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
-  const advancedTimbau = options.voice === "timbau" && Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48;
+  const timbauStaffActive = options.voice === "timbau" && hasTimbauStaff(comp);
+  const advancedTimbau = options.voice === "timbau"
+    && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48));
   const stepsPerBar = advancedGuira || advancedTimbau ? 48 : 16;
   const stepSeconds = beatSeconds / (advancedGuira || advancedTimbau ? 12 : 4);
   const loop = options.loop ?? true;
@@ -825,14 +906,16 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const timbauMaster = advancedTimbau
     ? slots.find((slot) => slot.id === "sound-1") ?? slots[0]
     : null;
-  const timbauAttackTickList = timbauMaster
-    ? timbauAttackTicks(Array.from({ length: 16 }, (_, index) => timbauCellEvent(timbauMaster, index)))
-    : [];
+  const timbauAttackTickList = timbauStaffActive
+    ? timbauStaffAttackTicks(comp.timbauStaff)
+    : timbauMaster
+      ? timbauAttackTicks(Array.from({ length: 16 }, (_, index) => timbauCellEvent(timbauMaster, index)))
+      : [];
   const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
   const useReal = usesRealSamples(sourceMode);
   const allowExperimental = allowsExperimental(sourceMode);
   const sampleBuffers = new Map<string, AudioBuffer | null>();
-  if (useReal) {
+  if (useReal || timbauStaffActive) {
     const loaded = await Promise.all(slots.map(async (slot) => [slot.id, await loadPreviewSample(ctx, options.voice, slot.id)] as const));
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
   }
@@ -900,6 +983,26 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           }
         }
       }
+    } else if (advancedTimbau && timbauStaffActive) {
+      // Pauta escrita assume: a grade desta voz não soa junto.
+      for (const note of comp.timbauStaff) {
+        if (note.tick !== step || note.sound === "rest" || note.tieStop) continue;
+        const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, note.tick, 48);
+        const remaining = playbackLengthSteps - absoluteStep;
+        const nextInterval = loop ? cyclic : cyclic === null ? null : Math.min(cyclic, Math.max(0, remaining));
+        triggerTimbauStaffNote(
+          ctx,
+          when,
+          note,
+          slots,
+          (slotId) => sampleBuffers.get(slotId),
+          stepSeconds,
+          activeSources,
+          trackDestination,
+          nextInterval,
+          timbauStaffSoundingDurationTicks(comp.timbauStaff, note),
+        );
+      }
     } else if (advancedTimbau) {
       const master = timbauMaster ?? slots[0];
       const event = step % 3 === 0 ? timbauCellEvent(master, Math.floor(step / 3)) : 0;
@@ -957,10 +1060,10 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       });
     }
 
-    // A pauta de percussão é notação — o som é a grade. As notas
-    // escritas na pauta não tocam para vozes de percussão, senão a
-    // síntese (sine + ruído na frequência da nota) dobraria o sample
-    // real da grade.
+    // Fora a pauta própria do Timbau (tratada acima, com gravação
+    // real), a pauta de percussão é notação — o som é a grade. As
+    // notas C4 antigas não tocam para vozes de percussão, senão a
+    // síntese dobraria o sample real da grade.
     if ((!advancedGuira && !advancedTimbau || step % 3 === 0) && !PERCUSSION_VOICES.has(options.voice)) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
@@ -1166,9 +1269,19 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const timbauAttackTimelineTicks: number[] = [];
   if (voiceScheduled("timbau")) {
     timeline.forEach((position, timelineIndex) => {
-      if (position.step % 3 !== 0) return;
       const track = sections[position.sectionIndex].tracks.timbau;
-      const master = track?.soundSlots.find((slot) => slot.id === "sound-1") ?? track?.soundSlots[0];
+      if (!track) return;
+      const composition = normalizeComposition(track.composition);
+      if (hasTimbauStaff(composition)) {
+        if (position.step === 0) {
+          for (const tick of timbauStaffAttackTicks(composition.timbauStaff)) {
+            timbauAttackTimelineTicks.push(timelineIndex + tick);
+          }
+        }
+        return;
+      }
+      if (position.step % 3 !== 0) return;
+      const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
       const event = master ? timbauCellEvent(master, Math.floor(position.step / 3)) : 0;
       for (const attack of timbauEventAttackTicks(event)) {
         timbauAttackTimelineTicks.push(timelineIndex + attack);
@@ -1177,7 +1290,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
     timbauAttackTimelineTicks.sort((a, b) => a - b);
   }
   const buffers = new Map<string, AudioBuffer | null>();
-  if (useReal || sections.some((section) => Boolean(section.tracks.guira))) {
+  if (useReal || sections.some((section) => Boolean(section.tracks.guira)
+    || (section.tracks.timbau && hasTimbauStaff(normalizeComposition(section.tracks.timbau.composition))))) {
     const requests: Promise<void>[] = [];
     sections.forEach((section) => {
       Object.entries(section.tracks).forEach(([voiceKey, track]) => {
@@ -1230,9 +1344,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
       if (position.step === 0) { activeChords.set(`${section.id}:${voice}`, ""); activeVoicings.set(`${section.id}:${voice}`, []); }
       const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length === 48;
-      const advancedTimbau = voice === "timbau" && Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48;
-      const trackStep = Math.floor(position.step / 3);
       const trackComp = normalizeComposition(track.composition);
+      const timbauStaffActive = voice === "timbau" && hasTimbauStaff(trackComp);
+      const advancedTimbau = voice === "timbau"
+        && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length === 48));
+      const trackStep = Math.floor(position.step / 3);
       const onBeatStart = voice !== "guira"
         && beatStartsFor(trackComp.timeSignature ?? "4/4").includes(trackStep % stepsPerBarFor(trackComp.timeSignature ?? "4/4"));
       if (advancedGuira) {
@@ -1250,6 +1366,29 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             if (sample) triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination);
           }
         }
+      } else if (advancedTimbau && timbauStaffActive) {
+        // Pauta escrita assume no arranjo: a grade do Timbau não dobra.
+        for (const note of trackComp.timbauStaff) {
+          if (note.tick !== position.step || note.sound === "rest" || note.tieStop) continue;
+          const looping = options.loopMode === "section" || options.loopMode === "song";
+          const nextInterval = timbauNextAttackIntervalTicks(
+            timbauAttackTimelineTicks,
+            timelineIndex,
+            looping ? timeline.length : undefined,
+          );
+          triggerTimbauStaffNote(
+            ctx,
+            when,
+            note,
+            slots,
+            (slotId) => buffers.get(`timbau:${slotId}`),
+            tickSeconds,
+            activeSources,
+            trackDestination,
+            nextInterval === null ? null : Math.min(nextInterval, Math.max(0, timeline.length - timelineIndex)),
+            timbauStaffSoundingDurationTicks(trackComp.timbauStaff, note),
+          );
+        }
       } else if (advancedTimbau) {
         // Timbau, grade única: tercina expande nos ataques dela e o
         // duplo toca as duas colcheias do tempo inteiro aqui também
@@ -1263,7 +1402,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             const spanTicks = timbauEventSpanSteps(event) * 3;
             if (spanTicks > 3) activeUntilBySlot.set("timbau", when + tickSeconds * spanTicks);
             const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
-            const bufferFor = (slotId: string) => (useReal || voice === "timbau") ? buffers.get(`timbau:${slotId}`) : null;
+            const bufferFor = (slotId: string) => useReal ? buffers.get(`timbau:${slotId}`) : null;
             const looping = options.loopMode === "section" || options.loopMode === "song";
             const sustainIntervals = timbauEventAttackTicks(event).map((attack) => {
               const currentTick = timelineIndex + attack;
@@ -1346,8 +1485,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         }
       };
       const note = composition.notes[trackStep]?.trim();
-      // Percussão: a pauta é notação, o som é a grade — a nota escrita
-      // não toca (senão a síntese dobraria o sample real da grade).
+      // Percussão: fora a pauta própria do Timbau (acima, com gravação
+      // real), a pauta C4 antiga é notação e não toca.
       if (note && !PERCUSSION_VOICES.has(voice)) {
         const midi = noteToMidi(note);
         const previous = trackStep > 0 ? noteToMidi(composition.notes[trackStep - 1]?.trim() ?? "") : null;

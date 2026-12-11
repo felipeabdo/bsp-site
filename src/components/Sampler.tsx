@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Spiral } from "@/components/art";
 import { ArrowUpRightIcon, MusicNoteIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/BspIcons";
-import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauNextAttackIntervalTicks, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
+import { BPM_DEFAULT, INSTRUMENTS, createDefaultSoundSlot, isTimbauDoubleEvent, isTimbauTripletEvent, timbauAttackTicks, timbauCellEvent, timbauContinuationEvent, timbauEventAttackTicks, timbauEventLabel, timbauEventSlotId, timbauEventSoundIndex, timbauNextAttackIntervalTicks, hasTimbauStaff, timbauStaffAttackTicks, timbauStaffSoundingDurationTicks, TIMBAU_SOUNDS, normalizeComposition, normalizeSoundSlots, bundledSampleOnsetSeconds, bundledSampleUrl, type Instrument, type InstrumentComposition, type SoundSlot, type Voice } from "@/lib/music";
 import { sustainedTimbauBuffer } from "@/lib/timbau-sustain";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
+import { TimbauSourceIndicator } from "@/components/TimbauStaffEditor";
 import { chordToMidiNotes, frequencyToMidi, midiToFrequency, noteToMidi } from "@/lib/music-theory";
 import { MULTISAMPLES } from "@/lib/music-multisamples";
 import { pickRealNote } from "@/lib/music-preview";
@@ -199,9 +200,9 @@ function playSample(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, at: number, v
   // Pula o silêncio inicial do wav da Guira (seco: ~57 ms) para
   // o ataque cair no passo, sem o arrasto seguinte parecer adiantado.
   source.start(at, Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001)));
-  const stopAfter = sustainIntervalSeconds > 0
-    ? 0
-    : maxDurationSeconds && maxDurationSeconds > 0 ? maxDurationSeconds : slot.samplePlayback.durationSeconds;
+  const stopAfter = maxDurationSeconds && maxDurationSeconds > 0
+    ? maxDurationSeconds
+    : sustainIntervalSeconds > 0 ? 0 : slot.samplePlayback.durationSeconds;
   if (stopAfter > 0) source.stop(at + stopAfter);
 }
 
@@ -509,6 +510,34 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 }
               }
             }
+          } else if (voice === "timbau" && hasTimbauStaff(config.composition)) {
+            // Pauta escrita assume no Sampler: a grade não dobra.
+            // Notas podem começar em qualquer tick do passo (tercinas
+            // e ajustes finos), soam pela duração escrita e só com
+            // as gravações reais — sem sample, silêncio, sem síntese.
+            const stepSeconds = 60 / bpmRef.current / 4;
+            const tickSeconds = stepSeconds / 3;
+            const attackTickList = timbauStaffAttackTicks(config.composition.timbauStaff);
+            for (const note of config.composition.timbauStaff) {
+              if (note.sound === "rest" || note.tieStop || Math.floor(note.tick / 3) !== currentStep) continue;
+              const slotId = TIMBAU_SOUNDS.find((sound) => sound.id === note.sound)?.slotId ?? "sound-1";
+              const slot = config.soundSlots.find((item) => item.id === slotId) ?? config.soundSlots[0];
+              const sample = sampleBuffersRef.current.get(`${voice}:${slotId}`);
+              if (!slot || !sample) continue;
+              const nextInterval = timbauNextAttackIntervalTicks(attackTickList, note.tick, 48) ?? 48;
+              const durationSeconds = Math.min(timbauStaffSoundingDurationTicks(config.composition.timbauStaff, note), nextInterval) * tickSeconds;
+              playSample(
+                current,
+                output,
+                sample,
+                at + (note.tick % 3) * tickSeconds,
+                (note.dynamic ?? 3) >= 4 ? 2 : 1,
+                slot,
+                durationSeconds,
+                bundledSampleOnsetSeconds(voice, slotId),
+                durationSeconds,
+              );
+            }
           } else if (voice === "timbau") {
             // Grade única: 27 tipos no slot mestre (open/slap/grave ×
             // simples, duplo de um tempo inteiro e 7 figuras de
@@ -563,12 +592,12 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
           const duration = Math.max(0.09, 60 / bpmRef.current / 4 * 0.9);
           const melodicSamples = melodicSamplesFor(voice, sampleBuffersRef.current);
           const prevStep = (currentStep + 15) % 16;
-          const trebleNote = config.composition.notes[currentStep];
-          const bassNote = config.composition.bassNotes[currentStep];
+          const trebleNote = voice === "timbau" ? "" : config.composition.notes[currentStep];
+          const bassNote = voice === "timbau" ? "" : config.composition.bassNotes[currentStep];
           if (trebleNote) playMelodyNote(current, output, voice, trebleNote, config.composition.techniques[currentStep], at, duration, 1, melodicSamples, config.composition.notes[prevStep]);
           if (bassNote) playMelodyNote(current, output, voice, bassNote, config.composition.bassTechniques[currentStep], at, duration, 1, melodicSamples, config.composition.bassNotes[prevStep]);
-          const chord = config.composition.chords[currentStep];
-          const voicing = config.composition.chordVoicings[currentStep] ?? [];
+          const chord = voice === "timbau" ? "" : config.composition.chords[currentStep];
+          const voicing = voice === "timbau" ? [] : config.composition.chordVoicings[currentStep] ?? [];
           if (voice === "baixo" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
           // Metais: acorde/abertura escrita vira stab no passo (como o baixo toca a fundamental).
           if (voice === "metais" && (chord || voicing.length)) playChord(current, output, voice, chord, at, 1, melodicSamples, voicing);
@@ -611,7 +640,8 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
       const config = configurationsRef.current[instrument.id];
       if (!config) return false;
       const composition = config.composition;
-      const hasWrittenMusic = composition.notes.some(Boolean)
+      const hasWrittenMusic = hasTimbauStaff(composition)
+        || composition.notes.some(Boolean)
         || composition.bassNotes.some(Boolean)
         || composition.chords.some(Boolean)
         || composition.guitarBase.some((step) => step > 0);
@@ -661,6 +691,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
         const config = configurations[instrument.id];
         const playable = Boolean(config && (
           config.soundSlots.some((slot) => slot.pattern.some((step) => step > 0))
+          || hasTimbauStaff(config.composition)
           || config.composition.notes.some(Boolean)
           || config.composition.bassNotes.some(Boolean)
           || config.composition.chords.some(Boolean)
@@ -721,7 +752,8 @@ function InstrumentCard({ inst, config, playable, on, step, compact = false, onT
                   })}</div>
                 </div>
               ))}
-              {config?.composition.notes.some(Boolean) && <p className="pt-1 text-xs font-semibold opacity-90"><MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Melodia: {config.composition.notes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.notes.filter(Boolean).length > 4 ? " …" : ""}</p>}
+              {inst.id === "timbau" && config && <p className="pt-1"><TimbauSourceIndicator composition={config.composition} /></p>}
+              {inst.id !== "timbau" && config?.composition.notes.some(Boolean) && <p className="pt-1 text-xs font-semibold opacity-90"><MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Melodia: {config.composition.notes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.notes.filter(Boolean).length > 4 ? " …" : ""}</p>}
               {config?.composition.bassNotes.some(Boolean) && <p className="text-xs font-semibold opacity-90"><MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Linha grave: {config.composition.bassNotes.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.bassNotes.filter(Boolean).length > 4 ? " …" : ""}</p>}
               {config?.composition.chords.some(Boolean) && <p className="text-xs font-semibold opacity-90">Acordes: {config.composition.chords.filter(Boolean).slice(0, 4).join(" · ")}{config.composition.chords.filter(Boolean).length > 4 ? " …" : ""}</p>}
               {config?.composition.guitarBase.some((step) => step > 0) && <p className="text-xs font-semibold opacity-90"><ArrowUpRightIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Batida base de acompanhamento publicada</p>}

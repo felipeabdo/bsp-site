@@ -23,6 +23,7 @@ import {
   timbauEventLabel,
   timbauEventSpanSteps,
   timbauEventsFromCells,
+  timbauStaffFromGridCells,
   TIMBAU_EVENT_DOUBLE_GRAVE,
   TIMBAU_EVENT_DOUBLE_OPEN,
   TIMBAU_EVENT_DOUBLE_SLAP,
@@ -43,7 +44,9 @@ import { ChevronUpIcon, PlayIcon, RefreshIcon, StopIcon } from "@/components/Bsp
 import MusicCompositionStudio from "@/components/MusicCompositionStudio";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
 import TimbauPatternPanel, { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
+import { TimbauSourceIndicator } from "@/components/TimbauStaffEditor";
 import { startMusicPreview } from "@/lib/music-preview";
+import { loadStudioDraft, saveStudioDraft } from "@/lib/studio-draft";
 
 type StudioItem = { id: Voice; name: string; family: string; soundSlots: SoundSlot[]; composition: InstrumentComposition };
 type ApiResponse = {
@@ -128,6 +131,29 @@ export default function MusicStudioAdmin() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [sending, setSending] = useState(false);
   const samplePreviewCacheRef = useRef<Map<string, Promise<AudioBuffer | null>>>(new Map());
+  // Rascunho local persistente (público + privado): editar não chama
+  // o servidor. O público só é restaurado por cima da configuração
+  // do servidor se havia edição não publicada (publicDirty).
+  type AdminDraft = {
+    tab: "public" | "private" | "composition";
+    selected: Voice;
+    editorTab: "grade" | "staff" | "chords" | "guitarBase";
+    publicDirty: boolean;
+    items: StudioItem[];
+    privateTitle: string;
+    privateAudience: "oficina" | "profissional";
+    privateVoice: Voice;
+    recipientIds: string;
+    privateDescription: string;
+    privateBpm: number;
+    privateSoundSlots: SoundSlot[];
+    privateComposition: InstrumentComposition;
+  };
+  const adminDraftRef = useRef<AdminDraft | null>(null);
+  const adminDraftLoadedRef = useRef(false);
+  const publicBaselineRef = useRef<Map<Voice, string>>(new Map());
+  const publicDirtyRef = useRef(false);
+  const [draftNotice, setDraftNotice] = useState(false);
 
   const current = useMemo(() => items.find((item) => item.id === selected) ?? items[0], [items, selected]);
   const currentSlot = current?.soundSlots.find((slot) => slot.id === selectedSlotId) ?? current?.soundSlots[0] ?? null;
@@ -136,6 +162,29 @@ export default function MusicStudioAdmin() {
   const isWind = selected === "metais";
 
   useEffect(() => { selectedRef.current = selected; }, [selected]);
+  useEffect(() => {
+    const draft = loadStudioDraft<AdminDraft>("admin");
+    adminDraftRef.current = draft;
+    if (draft) {
+      setTab(draft.tab ?? "public");
+      if (draft.selected) setSelected(draft.selected);
+      if (draft.editorTab) setEditorTab(draft.editorTab);
+      setPrivateTitle(draft.privateTitle || "Estudo de instrumento");
+      setPrivateAudience(draft.privateAudience ?? "oficina");
+      if (draft.privateVoice) setPrivateVoice(draft.privateVoice);
+      setRecipientIds(draft.recipientIds ?? "");
+      setPrivateDescription(draft.privateDescription ?? "");
+      setPrivateBpm(draft.privateBpm || BPM_DEFAULT);
+      if (Array.isArray(draft.privateSoundSlots) && draft.privateSoundSlots.length) {
+        setPrivateSoundSlots(draft.privateSoundSlots);
+        setPrivateSelectedSlotId(draft.privateSoundSlots[0]?.id ?? "sound-1");
+      }
+      if (draft.privateComposition) setPrivateComposition(normalizeComposition(draft.privateComposition));
+      setDraftNotice(true);
+    }
+    adminDraftLoadedRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => () => { previewStopRef.current?.(); }, []);
 
   const applyApiData = useCallback((data: ApiResponse) => {
@@ -161,7 +210,19 @@ export default function MusicStudioAdmin() {
     const names: Record<string, string> = {};
     for (const sample of data.samples ?? []) names[`${sample.voice}:${sample.slotId}`] = sample.name;
     for (const sample of data.legacySamples ?? []) names[`${sample.voice}:sound-1`] ??= sample.name;
-    setItems(nextItems);
+    publicBaselineRef.current = new Map(nextItems.map((item) => [item.id, JSON.stringify(item)]));
+    const draft = adminDraftRef.current;
+    if (draft?.publicDirty && Array.isArray(draft.items) && draft.items.length) {
+      publicDirtyRef.current = true;
+      setItems(draft.items.map((item) => ({
+        ...item,
+        composition: normalizeComposition(item.composition),
+      })));
+      adminDraftRef.current = { ...draft, publicDirty: false };
+    } else {
+      publicDirtyRef.current = false;
+      setItems(nextItems);
+    }
     setSampleNames(names);
     const first = nextItems.find((item) => item.id === selectedRef.current) ?? nextItems[0];
     setSelectedSlotId((previous) => first.soundSlots.some((slot) => slot.id === previous) ? previous : (first.soundSlots[0]?.id ?? ""));
@@ -243,6 +304,21 @@ export default function MusicStudioAdmin() {
     }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [applyApiData]);
+
+  useEffect(() => {
+    if (!adminDraftLoadedRef.current || loading) return;
+    const dirty = items.some((item) => publicBaselineRef.current.get(item.id) !== JSON.stringify(item));
+    publicDirtyRef.current = dirty;
+    const timer = window.setTimeout(() => {
+      saveStudioDraft("admin", {
+        tab, selected, editorTab, publicDirty: dirty, items,
+        privateTitle, privateAudience, privateVoice, recipientIds,
+        privateDescription, privateBpm, privateSoundSlots, privateComposition,
+      } satisfies AdminDraft);
+    }, 400);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, tab, selected, editorTab, privateTitle, privateAudience, privateVoice, recipientIds, privateDescription, privateBpm, privateSoundSlots, privateComposition, loading]);
 
   function stopArrangementPreview() {
     previewStopRef.current?.();
@@ -468,6 +544,31 @@ export default function MusicStudioAdmin() {
     placeTimbauEvent(scope, index, next);
   }
 
+  /** Transpõe o painel colorido do Timbau para a pauta, fiel às
+   *  figuras e aos sons, e já abre a aba da pauta. A pauta passa a
+   *  soar no lugar da grade para não dobrar. */
+  function transposeTimbauToStaff(scope: "public" | "private") {
+    if (previewStopRef.current) stopArrangementPreview();
+    const slots = scope === "private" ? privateSoundSlots : current?.soundSlots ?? [];
+    const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
+    if (!master) return;
+    const cells = Array.from({ length: 16 }, (_, index) => timbauCellEvent(master, index));
+    const base = scope === "private" ? privateComposition : current?.composition;
+    if (!base) return;
+    const next = normalizeComposition({
+      ...base,
+      notes: Array(16).fill(""),
+      durations: Array(16).fill(1),
+      timbauStaff: timbauStaffFromGridCells(cells),
+      trebleClef: "percussion",
+    });
+    if (scope === "private") replacePrivateComposition(next);
+    else replacePublicComposition(next);
+    setEditorTab("staff");
+    setMessage("Grade do Timbau transposta pra pauta. Agora quem soa é a pauta; limpe a pauta para a grade voltar.");
+    setError(false);
+  }
+
   /** Painel de figuras + grade do Timbau (público ou privado). */
   function renderTimbauGrid(scope: "public" | "private") {
     const slots = scope === "private" ? privateSoundSlots : current?.soundSlots ?? [];
@@ -484,6 +585,10 @@ export default function MusicStudioAdmin() {
         onPlaceEvent={(event, index) => placeTimbauEvent(scope, index, event)}
         onDragHover={(index) => setTimbauDragHover(index === null ? null : { scope, index })}
       />
+      <div className="my-3 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => transposeTimbauToStaff(scope)} className="btn btn-sol !px-5 !py-2.5 text-sm font-extrabold" title="Converte o painel colorido em notação na pauta e abre a pauta">Transpor pra pauta</button>
+        <TimbauSourceIndicator composition={scope === "private" ? privateComposition : current?.composition ?? normalizeComposition(EMPTY_COMPOSITION)} />
+      </div>
       <div className="music-step-grid w-full min-w-0" style={STEP_GRID_STYLE} role="group" aria-label="Sequenciador de Timbau com 16 passos" data-timbau-grid={`admin-${scope}-timbau`}>
         {Array.from({ length: 16 }, (_, index) => {
           const event = timbauCellEvent(master, index);
@@ -715,6 +820,7 @@ export default function MusicStudioAdmin() {
       if (!published || JSON.stringify(storedSlots) !== JSON.stringify(expectedSlots) || JSON.stringify(storedComposition) !== JSON.stringify(expectedComposition)) {
         throw new Error("O banco recebeu o envio, mas a leitura de conferência não corresponde ao arranjo. Atualize o estúdio e tente novamente.");
       }
+      publicBaselineRef.current.set(current.id, JSON.stringify(current));
       publicRevisionRef.current += 1;
       const revision = `${current.id}:${publicRevisionRef.current}`;
       window.dispatchEvent(new CustomEvent("bsp:music-public-updated", { detail: { voice: current.id, revision } }));
@@ -969,7 +1075,7 @@ export default function MusicStudioAdmin() {
   const centerVoice = tab === "private" ? privateVoice : selected;
   const editorTabs = [
     { key: "grade" as const, label: "Grade · 16 passos" },
-    ...(centerMelodic ? [{ key: "staff" as const, label: "Pauta" }] : []),
+    ...(centerMelodic || centerVoice === "timbau" ? [{ key: "staff" as const, label: "Pauta" }] : []),
     ...(centerVoice === "baixo" || centerVoice === "guitarra" ? [{ key: "chords" as const, label: "Acordes" }] : []),
     ...(centerVoice === "guitarra" ? [{ key: "guitarBase" as const, label: "Batida base" }] : []),
   ];
@@ -1022,7 +1128,8 @@ export default function MusicStudioAdmin() {
         </div>
       )}
 
-      {message && <p role={error ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${error ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
+      {draftNotice && <p className="mt-3 rounded-2xl bg-lago-100 p-3 text-sm font-semibold text-lago-700" role="status">Rascunho local restaurado deste aparelho. Editar não envia nada ao servidor; publicar/enviar continua nos botões próprios.</p>}
+        {message && <p role={error ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${error ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
 
       {tab === "composition" ? (
         <MusicCompositionStudio instruments={items} />
@@ -1089,8 +1196,8 @@ export default function MusicStudioAdmin() {
               </div>}
             </div>}
 
-            {visibleTab !== "grade" && publicMelodic && (
-              <CompositionEditor key={selected} instrument={selected} composition={current.composition} onChange={updateComposition} onReplaceComposition={replacePublicComposition} onApplyChord={(step, symbol, voicing) => applyChordTo(current.composition, replacePublicComposition)(step, symbol, voicing)} onPreview={() => void previewPublicArrangement()} previewing={previewStep >= 0} currentStep={previewStep} selectedStep={selectedStep} onSelectStep={setSelectedStep} section={visibleTab as "staff" | "chords" | "guitarBase"} gridPattern={currentSlot?.pattern ?? null} gridScrapeSteps={currentSlot?.scrapeSteps ?? null} onMeta={(patch) => replacePublicComposition(normalizeComposition({ ...current.composition, ...patch }))} />
+            {visibleTab !== "grade" && (publicMelodic || selected === "timbau") && (
+              <CompositionEditor key={selected} instrument={selected} composition={current.composition} onChange={updateComposition} onReplaceComposition={replacePublicComposition} onApplyChord={(step, symbol, voicing) => applyChordTo(current.composition, replacePublicComposition)(step, symbol, voicing)} onPreview={() => void previewPublicArrangement()} previewing={previewStep >= 0} currentStep={previewStep} selectedStep={selectedStep} onSelectStep={setSelectedStep} section={visibleTab as "staff" | "chords" | "guitarBase"} gridPattern={currentSlot?.pattern ?? null} gridScrapeSteps={currentSlot?.scrapeSteps ?? null} onImportGridOverride={selected === "timbau" ? () => transposeTimbauToStaff("public") : undefined} onMeta={(patch) => replacePublicComposition(normalizeComposition({ ...current.composition, ...patch }))} />
             )}
           </main>
 
@@ -1237,8 +1344,8 @@ export default function MusicStudioAdmin() {
               </div>}
             </div>}
 
-            {visibleTab !== "grade" && privateMelodic && (
-              <CompositionEditor key={`private-${privateVoice}`} instrument={privateVoice} composition={privateComposition} onChange={updatePrivateComposition} onReplaceComposition={replacePrivateComposition} onApplyChord={(step, symbol, voicing) => applyChordTo(privateComposition, replacePrivateComposition)(step, symbol, voicing)} onPreview={() => void previewPrivateArrangement()} previewing={privatePreviewStep >= 0} currentStep={privatePreviewStep} selectedStep={selectedStep} onSelectStep={setSelectedStep} section={visibleTab as "staff" | "chords" | "guitarBase"} gridPattern={privateCurrentSlot?.pattern ?? null} gridScrapeSteps={privateCurrentSlot?.scrapeSteps ?? null} onMeta={(patch) => replacePrivateComposition(normalizeComposition({ ...privateComposition, ...patch }))} />
+            {visibleTab !== "grade" && (privateMelodic || privateVoice === "timbau") && (
+              <CompositionEditor key={`private-${privateVoice}`} instrument={privateVoice} composition={privateComposition} onChange={updatePrivateComposition} onReplaceComposition={replacePrivateComposition} onApplyChord={(step, symbol, voicing) => applyChordTo(privateComposition, replacePrivateComposition)(step, symbol, voicing)} onPreview={() => void previewPrivateArrangement()} previewing={privatePreviewStep >= 0} currentStep={privatePreviewStep} selectedStep={selectedStep} onSelectStep={setSelectedStep} section={visibleTab as "staff" | "chords" | "guitarBase"} gridPattern={privateCurrentSlot?.pattern ?? null} gridScrapeSteps={privateCurrentSlot?.scrapeSteps ?? null} onImportGridOverride={privateVoice === "timbau" ? () => transposeTimbauToStaff("private") : undefined} onMeta={(patch) => replacePrivateComposition(normalizeComposition({ ...privateComposition, ...patch }))} />
             )}
           </main>
 
@@ -1326,12 +1433,13 @@ export default function MusicStudioAdmin() {
 }
 
 
-function CompositionEditor({ instrument, composition, onChange, onReplaceComposition, onApplyChord, onPreview, previewing, currentStep, selectedStep, onSelectStep, section, gridPattern, gridScrapeSteps, onMeta }: {
+function CompositionEditor({ instrument, composition, onChange, onReplaceComposition, onApplyChord, onPreview, previewing, currentStep, selectedStep, onSelectStep, section, gridPattern, gridScrapeSteps, onMeta, onImportGridOverride }: {
   instrument: Voice;
   composition: InstrumentComposition;
   gridPattern?: number[] | null;
   gridScrapeSteps?: number[] | null;
   onMeta?: (patch: { trebleClef?: StaffClef; bassClef?: StaffClef; timeSignature?: string }) => void;
+  onImportGridOverride?: () => void;
   onChange: <K extends "notes" | "bassNotes" | "techniques" | "bassTechniques" | "techniqueAmounts" | "bassTechniqueAmounts" | "durations" | "bassDurations" | "ties" | "bassTies" | "dynamics" | "bassDynamics" | "chords" | "guitarBase" | "chordVoicings">(key: K, index: number, value: InstrumentComposition[K][number]) => void;
   onReplaceComposition: (next: InstrumentComposition) => void;
   onApplyChord: (step: number, symbol: string, voicing: string[]) => void;
@@ -1343,7 +1451,7 @@ function CompositionEditor({ instrument, composition, onChange, onReplaceComposi
   section: "staff" | "chords" | "guitarBase";
 }) {
   const isString = instrument === "guitarra" || instrument === "baixo";
-  const title = instrument === "metais" ? "Melodia dos sopros" : instrument === "baixo" ? "Melodia e harmonia do baixo" : "Melodia e harmonia da guitarra";
+  const title = instrument === "timbau" ? "Pauta do Timbau" : instrument === "metais" ? "Melodia dos sopros" : instrument === "baixo" ? "Melodia e harmonia do baixo" : "Melodia e harmonia da guitarra";
   // Copia os toques da grade para a pauta de percussão: um toque por
   // passo, na linha do meio; arrasto e tercina valem colcheia (2 passos).
   function importGridToStaff() {
@@ -1359,10 +1467,10 @@ function CompositionEditor({ instrument, composition, onChange, onReplaceComposi
   }
   return <section className="mt-4" aria-label={title}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="max-w-2xl text-sm text-tinta/65">Pauta para posicionar notas com precisão{isString ? ", montador de acordes e batida base" : ""}. A tonalidade e a transposição ficam no inspetor.</p>
+      <p className="max-w-2xl text-sm text-tinta/65">{instrument === "timbau" ? "Pauta do Timbau para ajuste fino: open, slap e grave com todos os valores de nota. Com notas escritas, a pauta soa e a grade fica muda." : <>Pauta para posicionar notas com precisão{isString ? ", montador de acordes e batida base" : ""}. A tonalidade e a transposição ficam no inspetor.</>}</p>
       <button type="button" onClick={onPreview} className="btn btn-sol">{previewing ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar prévia</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Pré-ouvir ritmo + melodia</>)}</button>
     </div>
-    {section === "staff" && <MusicStaveEditor instrument={instrument} composition={composition} onChange={onChange} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} onMeta={onMeta} gridPattern={gridPattern} gridScrapeSteps={gridScrapeSteps} onImportGrid={importGridToStaff} />}
+    {section === "staff" && <MusicStaveEditor instrument={instrument} composition={composition} onChange={onChange} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} onMeta={onMeta} gridPattern={gridPattern} gridScrapeSteps={gridScrapeSteps} onImportGrid={onImportGridOverride ?? importGridToStaff} onReplaceComposition={onReplaceComposition} />}
     {section === "chords" && isString && <div className="mt-2">
       <p className="text-sm text-tinta/65">Monte a cifra ou digite direto. O acorde continua valendo até o próximo; a guitarra usa essa progressão na batida base.</p>
       <div className="mt-2 flex flex-wrap gap-2">

@@ -465,6 +465,9 @@ export type InstrumentComposition = {
   trebleClef: StaffClef;
   bassClef: StaffClef;
   timeSignature: string;
+  /** Pauta própria do Timbau, em ticks (48 por compasso). Quando tem
+   *  qualquer nota/pausa escrita, ela assume o som e a grade não dobra. */
+  timbauStaff: TimbauStaffNote[];
 };
 
 export const EMPTY_COMPOSITION: InstrumentComposition = {
@@ -487,6 +490,7 @@ export const EMPTY_COMPOSITION: InstrumentComposition = {
   trebleClef: "treble",
   bassClef: "bass",
   timeSignature: "4/4",
+  timbauStaff: [],
 };
 
 const SYNTH_DEFAULTS: Record<Voice, SoundSlot["synth"]> = {
@@ -561,6 +565,253 @@ export const TIMBAU_SOUNDS: { id: TimbauSoundId; label: string; slotId: string }
   { id: "slap", label: "Slap", slotId: "sound-2" },
   { id: "grave", label: "Grave", slotId: "sound-3" },
 ];
+
+/** Som escrito na pauta do Timbau; `rest` é pausa explícita. */
+export type TimbauStaffSound = TimbauSoundId | "rest";
+
+/** Nota/pausa da pauta do Timbau. O compasso tem 48 ticks:
+ *  semicolcheia = 3, colcheia = 6, semínima = 12, mínima = 24 e
+ *  semibreve = 48. Tercinas usam 2 (semicolcheia), 4 (colcheia),
+ *  8 (semínima) ou 16 (mínima) ticks por figura. A linha é
+ *  monofônica: notas não se sobrepõem. */
+export type TimbauStaffNote = {
+  tick: number;
+  durationTicks: number;
+  sound: TimbauStaffSound;
+  triplet?: boolean;
+  dynamic?: number;
+  /** Ligadura: esta nota liga na seguinte do mesmo som. */
+  tieStart?: boolean;
+  /** Ligadura: esta nota é continuação da anterior (não ataca). */
+  tieStop?: boolean;
+};
+
+/** Valores que a pauta do Timbau escreve, do maior para o menor.
+ *  A semicolcheia pontuada (4,5 ticks) fica fora porque a pauta é
+ *  quantizada em ticks inteiros de 1/3 de passo. */
+export const TIMBAU_STAFF_DURATIONS: {
+  ticks: number;
+  label: string;
+  shortLabel: string;
+  triplet?: boolean;
+  dotted?: boolean;
+}[] = [
+  { ticks: 48, label: "Semibreve", shortLabel: "Semibreve" },
+  { ticks: 36, label: "Mínima pontuada", shortLabel: "Mínima ." , dotted: true },
+  { ticks: 24, label: "Mínima", shortLabel: "Mínima" },
+  { ticks: 18, label: "Semínima pontuada", shortLabel: "Semínima .", dotted: true },
+  { ticks: 16, label: "Tercina de mínima", shortLabel: "Terc. mínima", triplet: true },
+  { ticks: 12, label: "Semínima", shortLabel: "Semínima" },
+  { ticks: 9, label: "Colcheia pontuada", shortLabel: "Colcheia .", dotted: true },
+  { ticks: 8, label: "Tercina de semínima", shortLabel: "Terc. semínima", triplet: true },
+  { ticks: 6, label: "Colcheia", shortLabel: "Colcheia" },
+  { ticks: 4, label: "Tercina de colcheia", shortLabel: "Terc. colcheia", triplet: true },
+  { ticks: 3, label: "Semicolcheia", shortLabel: "Semicolcheia" },
+  { ticks: 2, label: "Tercina de semicolcheia", shortLabel: "Terc. semicolcheia", triplet: true },
+];
+
+export function timbauStaffDurationLabel(durationTicks: number): string {
+  return TIMBAU_STAFF_DURATIONS.find((item) => item.ticks === durationTicks)?.label
+    ?? `${durationTicks} ticks`;
+}
+
+/** Normaliza a pauta do Timbau: ordena, valida som/duração, corta no
+ *  fim do compasso e remove sobreposições (a primeira figura vence). */
+export function normalizeTimbauStaff(value: unknown): TimbauStaffNote[] {
+  if (!Array.isArray(value)) return [];
+  const allowedDurations = new Set(TIMBAU_STAFF_DURATIONS.map((item) => item.ticks));
+  const candidates = value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Partial<TimbauStaffNote>;
+    const tick = typeof item.tick === "number" && Number.isFinite(item.tick) ? Math.round(item.tick) : -1;
+    const durationTicks = typeof item.durationTicks === "number" && Number.isFinite(item.durationTicks)
+      ? Math.round(item.durationTicks)
+      : 0;
+    const sound = item.sound === "open" || item.sound === "slap" || item.sound === "grave" || item.sound === "rest"
+      ? item.sound
+      : null;
+    if (!sound || tick < 0 || tick >= 48 || !allowedDurations.has(durationTicks) || tick + durationTicks > 48) return [];
+    return [{
+      tick,
+      durationTicks,
+      sound,
+      triplet: item.triplet === true || [2, 4, 8, 16].includes(durationTicks),
+      dynamic: typeof item.dynamic === "number" && Number.isFinite(item.dynamic)
+        ? Math.min(5, Math.max(1, Math.round(item.dynamic)))
+        : 3,
+      tieStart: sound !== "rest" && item.tieStart === true,
+      tieStop: sound !== "rest" && item.tieStop === true,
+    } satisfies TimbauStaffNote];
+  }).sort((a, b) => a.tick - b.tick);
+  const out: TimbauStaffNote[] = [];
+  let coveredUntil = 0;
+  for (const note of candidates) {
+    if (note.tick < coveredUntil) continue;
+    out.push(note);
+    coveredUntil = note.tick + note.durationTicks;
+  }
+  const trimmed = out.slice(0, 48);
+  // Ligadura só vale entre notas encostadas do mesmo som.
+  return trimmed.map((note, index) => {
+    const previous = trimmed[index - 1];
+    const next = trimmed[index + 1];
+    return {
+      ...note,
+      tieStart: Boolean(note.tieStart && next && next.tick === note.tick + note.durationTicks && next.sound === note.sound && next.tieStop),
+      tieStop: Boolean(note.tieStop && previous && previous.tick + previous.durationTicks === note.tick && previous.sound === note.sound && previous.tieStart),
+    };
+  });
+}
+
+/** A pauta do Timbau tem algo escrito (nota ou pausa explícita)? */
+export function hasTimbauStaff(composition: Pick<InstrumentComposition, "timbauStaff"> | null | undefined): boolean {
+  return Boolean(composition?.timbauStaff?.length);
+}
+
+/** Ataques sonoros da pauta (pausas fora), em ticks do compasso. */
+export function timbauStaffAttackTicks(notes: readonly TimbauStaffNote[]): number[] {
+  return normalizeTimbauStaff(notes)
+    .filter((note) => note.sound !== "rest" && !note.tieStop)
+    .map((note) => note.tick);
+}
+
+/** Converte as 16 células coloridas da grade para a pauta, fiel às
+ *  figuras: simples = semicolcheia; duplo = duas colcheias; tercina
+ *  cheia/variante = 3 figuras de tercina de semicolcheia, com pausa
+ *  explícita nas posições que não soam. */
+export function timbauStaffFromGridCells(cells: readonly number[]): TimbauStaffNote[] {
+  const normalized = normalizeTimbauCells([...cells]);
+  const notes: TimbauStaffNote[] = [];
+  normalized.forEach((event, index) => {
+    if (!isValidTimbauEvent(event)) return;
+    const sound = timbauEventSound(event).id;
+    const pattern = timbauEventPattern(event);
+    const startTick = index * 3;
+    if (pattern.kind === "simple") {
+      notes.push({ tick: startTick, durationTicks: 3, sound, dynamic: index % 4 === 0 ? 4 : 3 });
+    } else if (pattern.kind === "double") {
+      notes.push({ tick: startTick, durationTicks: 6, sound, dynamic: 3 });
+      notes.push({ tick: startTick + 6, durationTicks: 6, sound, dynamic: 3 });
+    } else {
+      pattern.positions.forEach((sounds, position) => {
+        notes.push({
+          tick: startTick + position * 2,
+          durationTicks: 2,
+          sound: sounds ? sound : "rest",
+          triplet: true,
+          dynamic: 3,
+        });
+      });
+    }
+  });
+  return normalizeTimbauStaff(notes);
+}
+
+/** Duração que soa de uma nota da pauta, somando a cadeia de
+ *  ligaduras (notas seguintes do mesmo som, encostadas e com
+ *  tieStop). Nota com tieStop não ataca: quem soa é a primeira. */
+export function timbauStaffSoundingDurationTicks(
+  notes: readonly TimbauStaffNote[],
+  note: TimbauStaffNote,
+): number {
+  const sorted = normalizeTimbauStaff(notes);
+  let total = note.durationTicks;
+  let end = note.tick + note.durationTicks;
+  let current = note;
+  while (current.tieStart) {
+    const next = sorted.find((item) => item.tick === end && item.sound === note.sound && item.tieStop);
+    if (!next) break;
+    total += next.durationTicks;
+    end += next.durationTicks;
+    current = next;
+  }
+  return total;
+}
+
+/** Conversão inversa (pauta → grade), para a fase de unificação:
+ *  devolve as 16 células quando a notação cabe nas figuras da grade
+ *  (simples, duplo de duas colcheias e tercinas com pausas) e lista
+ *  as notas que a grade de 16 passos não representa (valores longos,
+ *  ligaduras, posições fora das figuras). Não é usada na tela ainda. */
+export function timbauGridCellsFromStaff(notes: readonly TimbauStaffNote[]): {
+  cells: number[];
+  unrepresented: TimbauStaffNote[];
+} {
+  const sorted = normalizeTimbauStaff(notes);
+  const cells = Array(16).fill(0);
+  const unrepresented: TimbauStaffNote[] = [];
+  const used = new Set<TimbauStaffNote>();
+  const soundIndex = (sound: TimbauStaffSound) => TIMBAU_SOUNDS.findIndex((item) => item.id === sound);
+  for (const note of sorted) {
+    if (used.has(note)) continue;
+    if (note.sound === "rest" && !(note.durationTicks === 2 && note.triplet)) {
+      // Pausa fora de tercina é só silêncio na grade: representada.
+      if (note.durationTicks !== 2) continue;
+    }
+    // Tercina: grupo de 3 figuras de 2 ticks encostadas a partir de
+    // um passo par (início de 2 passos).
+    if (note.durationTicks === 2 && note.triplet && note.tick % 6 === 0) {
+      const group = [0, 2, 4].map((offset) => sorted.find((item) => item.tick === note.tick + offset && item.durationTicks === 2 && item.triplet));
+      if (group.every(Boolean)) {
+        const sounds = group.map((item) => item!.sound);
+        const sounding = sounds.filter((sound) => sound !== "rest");
+        const sameSound = sounding.every((sound) => sound === sounding[0]);
+        if (sameSound && sounding.length > 0) {
+          const positions = sounds.map((sound) => sound !== "rest");
+          const pattern = TIMBAU_PATTERNS.find((item) => item.positions.length === 3
+            && item.positions.every((value, index) => value === positions[index]));
+          if (pattern) {
+            cells[note.tick / 3] = pattern.base + soundIndex(sounding[0]);
+            group.forEach((item) => used.add(item!));
+            continue;
+          }
+        }
+      }
+    }
+    // Duplo: duas colcheias do mesmo som ocupando um tempo inteiro.
+    if (note.sound !== "rest" && note.durationTicks === 6 && note.tick % 12 === 0 && !note.tieStart && !note.tieStop) {
+      const second = sorted.find((item) => item.tick === note.tick + 6 && item.durationTicks === 6 && item.sound === note.sound && !item.tieStart && !item.tieStop);
+      if (second) {
+        cells[note.tick / 3] = timbauEventFor(soundIndex(note.sound), "double");
+        used.add(note);
+        used.add(second);
+        continue;
+      }
+    }
+    // Simples: semicolcheia no início de um passo.
+    if (note.sound !== "rest" && note.durationTicks === 3 && note.tick % 3 === 0 && !note.tieStart && !note.tieStop) {
+      cells[note.tick / 3] = timbauEventFor(soundIndex(note.sound), "simple");
+      used.add(note);
+      continue;
+    }
+    if (note.sound !== "rest") unrepresented.push(note);
+  }
+  return { cells: normalizeTimbauCells(cells), unrepresented };
+}
+
+/** Pauta antiga de percussão (notas C4 por passo) lida como open,
+ *  só para exibição/migração manual; não ativa a pauta sozinha. */
+export function timbauStaffFromLegacyComposition(
+  composition: Pick<InstrumentComposition, "notes" | "durations" | "dynamics">,
+): TimbauStaffNote[] {
+  const notes: TimbauStaffNote[] = [];
+  composition.notes.forEach((note, index) => {
+    if (!note?.trim()) return;
+    const durationTicks = Math.min(48 - index * 3, Math.max(3, Math.round(composition.durations[index] ?? 1) * 3));
+    const snapped = TIMBAU_STAFF_DURATIONS
+      .filter((item) => item.ticks <= 48 - index * 3)
+      .sort((a, b) => Math.abs(a.ticks - durationTicks) - Math.abs(b.ticks - durationTicks))[0];
+    if (!snapped) return;
+    notes.push({
+      tick: index * 3,
+      durationTicks: snapped.ticks,
+      sound: "open",
+      triplet: snapped.triplet,
+      dynamic: composition.dynamics[index] ?? 3,
+    });
+  });
+  return normalizeTimbauStaff(notes);
+}
 
 /** Padrões do painel do Timbau, na ordem de exibição. `base` é o
  *  código do open; slap = base + 1 e grave = base + 2. `positions`
@@ -834,6 +1085,7 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     trebleClef: clef(data.trebleClef, "treble"),
     bassClef: clef(data.bassClef, "bass"),
     timeSignature,
+    timbauStaff: normalizeTimbauStaff(data.timbauStaff),
   };
 }
 

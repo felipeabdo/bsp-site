@@ -14,6 +14,8 @@ import {
   PERCUSSION_VOICES,
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
+  hasTimbauStaff,
+  timbauStaffSoundingDurationTicks,
   normalizeComposition,
   normalizeTimbauCells,
   timbauCellEvent,
@@ -165,6 +167,38 @@ function restXml(durationSteps: number, divisions: number, staff: 1 | 2): string
   return `<note><rest/><duration>${durationSteps * divisions}</duration><voice>${staff}</voice><type>${type}</type>${dots ? "<dot/>".repeat(dots) : ""}<staff>${staff}</staff></note>`;
 }
 
+const TIMBAU_STAFF_XML: Record<number, { type: string; dots: number; triplet?: boolean }> = {
+  48: { type: "whole", dots: 0 },
+  36: { type: "half", dots: 1 },
+  24: { type: "half", dots: 0 },
+  18: { type: "quarter", dots: 1 },
+  16: { type: "half", dots: 0, triplet: true },
+  12: { type: "quarter", dots: 0 },
+  9: { type: "eighth", dots: 1 },
+  8: { type: "quarter", dots: 0, triplet: true },
+  6: { type: "eighth", dots: 0 },
+  4: { type: "eighth", dots: 0, triplet: true },
+  3: { type: "16th", dots: 0 },
+  2: { type: "16th", dots: 0, triplet: true },
+  1: { type: "32nd", dots: 0 },
+};
+
+function timbauStaffRestXml(durationTicks: number): string {
+  let remaining = Math.max(0, Math.round(durationTicks));
+  let out = "";
+  for (const size of [36, 24, 18, 12, 9, 6, 3, 2, 1]) {
+    while (remaining >= size) {
+      const meta = TIMBAU_STAFF_XML[size];
+      const modification = meta.triplet
+        ? `<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>${meta.type}</normal-type></time-modification>`
+        : "";
+      out += `<note><rest/><duration>${size}</duration><voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}${modification}<staff>1</staff></note>`;
+      remaining -= size;
+    }
+  }
+  return out;
+}
+
 /**
  * Uma parte MusicXML por naipe da seção. Cada compasso tem
  * stepsPerBarFor(fórmula) passos; o resto do compasso vira pausa e
@@ -200,7 +234,49 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
         out += `<attributes><divisions>${divisions}</divisions><key><fifths>${fifths}</fifths>${mode}</key><time><beats>${tsTop}</beats><beat-type>${tsBottom}</beat-type></time><staves>${staves}</staves>${isPercussion ? clefXml("percussion") : `${clefXml(comp.trebleClef ?? "treble")}${clefXml(comp.bassClef ?? "bass")}`}</attributes>`;
         out += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>`;
       }
-      if (isPercussion) {
+      if (isPercussion && item.id === "timbau" && hasTimbauStaff(comp)) {
+        // Pauta escrita do Timbau: exporta o que soa (a grade não
+        // dobra). 1 tick da pauta = 1 unidade MusicXML (divisions=12).
+        const barStartTick = barStart * 3;
+        const barEndTick = barEnd * 3;
+        let cursor = barStartTick;
+        const staffNotes = comp.timbauStaff.filter((note) => note.tick < barEndTick && note.tick + note.durationTicks > barStartTick);
+        let tripletRun = 0;
+        for (const note of staffNotes) {
+          const start = Math.max(note.tick, barStartTick);
+          const end = Math.min(note.tick + note.durationTicks, barEndTick);
+          if (start > cursor) out += timbauStaffRestXml(start - cursor);
+          const segmentTicks = Math.max(0, end - start);
+          if (segmentTicks > 0) {
+            const meta = TIMBAU_STAFF_XML[segmentTicks] ?? TIMBAU_STAFF_XML[note.durationTicks] ?? { type: "16th", dots: 0 };
+            const isTriplet = Boolean(note.triplet && segmentTicks === note.durationTicks);
+            const modification = isTriplet
+              ? `<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>${meta.type}</normal-type></time-modification>`
+              : "";
+            let tuplet = "";
+            if (isTriplet) {
+              if (tripletRun === 0) tuplet = `<notations><tuplet type="start" bracket="yes"><tuplet-actual><tuplet-number>3</tuplet-number><tuplet-type>${meta.type}</tuplet-type></tuplet-actual><tuplet-normal><tuplet-number>2</tuplet-number><tuplet-type>${meta.type}</tuplet-type></tuplet-normal></tuplet></notations>`;
+              tripletRun += 1;
+              if (tripletRun === 3) { tuplet = `<notations><tuplet type="stop"/></notations>`; tripletRun = 0; }
+            } else {
+              tripletRun = 0;
+            }
+            if (note.sound === "rest") {
+              out += `<note><rest/><duration>${segmentTicks}</duration><voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}${modification}${tuplet}<staff>1</staff></note>`;
+            } else {
+              const display = note.sound === "slap" ? ["F", 5] : note.sound === "grave" ? ["E", 4] : ["B", 4];
+              const tieStart = end < note.tick + note.durationTicks || Boolean(note.tieStart);
+              const tieStop = start > note.tick || Boolean(note.tieStop);
+              const tie = `${tieStop ? `<tie type="stop"/>` : ""}${tieStart ? `<tie type="start"/>` : ""}`;
+              const tied = tie ? `<notations>${tieStop ? `<tied type="stop"/>` : ""}${tieStart ? `<tied type="start"/>` : ""}</notations>` : "";
+              const notations = tuplet && tied ? tuplet.replace("</notations>", `${tied.replace(/<\/?notations>/g, "")}</notations>`) : `${tuplet}${tied}`;
+              out += `<note><unpitched><display-step>${display[0]}</display-step><display-octave>${display[1]}</display-octave></unpitched><duration>${segmentTicks}</duration>${tie}<voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}${modification}<notehead>x</notehead>${notations}<staff>1</staff></note>`;
+            }
+          }
+          cursor = Math.max(cursor, end);
+        }
+        if (cursor < barEndTick) out += timbauStaffRestXml(barEndTick - cursor);
+      } else if (isPercussion) {
         // Grade de percussão: um toque por passo, na linha do meio.
         const slot = item.id === "timbau"
           ? track.soundSlots.find((candidate) => candidate.id === "sound-1") ?? track.soundSlots[0]
@@ -352,7 +428,15 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
         events.push({ tick, order: 1, bytes: [0x99, drum, velocity] });
         events.push({ tick: tick + length, order: 0, bytes: [0x89, drum, 0] });
       };
-      if (item.id === "timbau") {
+      if (item.id === "timbau" && hasTimbauStaff(comp)) {
+        // Pauta escrita: note-ons nos ticks/durações escritos,
+        // velocidade pelo som (slap 127, open/grave 100; acento 127).
+        for (const note of comp.timbauStaff) {
+          if (note.sound === "rest" || note.tieStop) continue;
+          const velocity = note.sound === "slap" || (note.dynamic ?? 3) >= 4 ? 127 : 100;
+          noteOn(note.tick * (ticksPerStep / 3), timbauStaffSoundingDurationTicks(comp.timbauStaff, note) * (ticksPerStep / 3), velocity);
+        }
+      } else if (item.id === "timbau") {
         // Grade única: só o mestre (sound-1) tem eventos; as fontes
         // (sound-2/3) têm padrão zerado.
         const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];

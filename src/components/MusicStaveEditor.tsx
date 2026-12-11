@@ -5,6 +5,7 @@ import type { InstrumentComposition, NoteTechnique, StaffClef } from "@/lib/musi
 import { PERCUSSION_VOICES, TIME_SIGNATURES, beatStartsFor } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 import { CloseIcon, TieIcon } from "@/components/BspIcons";
+import TimbauStaffEditor from "@/components/TimbauStaffEditor";
 
 type Props = {
   instrument: string;
@@ -21,6 +22,8 @@ type Props = {
   gridScrapeSteps?: number[] | null;
   /** Copia o padrao da grade para a pauta (clave de percussao). */
   onImportGrid?: () => void;
+  /** Substitui a composição inteira (pauta própria do Timbau). */
+  onReplaceComposition?: (next: InstrumentComposition) => void;
 };
 
 const STEP_LABELS = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
@@ -325,7 +328,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   </div>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
@@ -346,6 +349,20 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const techniqueKey = inBass ? "bassTechniques" : "techniques";
   const hasNote = Boolean(composition.notes[step] || composition.bassNotes[step]);
   const techniqueOptions = TECHNIQUE_OPTIONS[instrument] ?? TECHNIQUE_OPTIONS.metais;
+  if (instrument === "timbau") {
+    return <div>
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        {onMeta && <label className="flex items-center gap-2 text-xs font-semibold text-tinta/65">Fórmula de compasso
+          <select aria-label="Fórmula de compasso" className="input !w-auto !py-1.5 !px-2 text-xs" value={timeSignature} onChange={(event) => onMeta({ timeSignature: event.target.value })}>
+            {TIME_SIGNATURES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        </label>}
+        {onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-sol !px-4 !py-2 text-sm font-extrabold" title="Converte o painel colorido da grade em notação na pauta e abre a pauta">Transpor pra pauta</button>}
+        <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
+      </div>
+      <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} />
+    </div>;
+  }
   return <div>
     <p className="mb-1 text-sm text-tinta/65">{isPercussion ? "A pauta de percussão fica alinhada aos 16 passos (cada coluna é uma semicolcheia). Clique num passo para inserir um toque na linha do meio; clique de novo na mesma nota para remover." : "As duas pautas ficam alinhadas aos 16 passos (cada coluna é uma semicolcheia). Escolha o acidente e clique na altura da nota; as cifras aparecem acima da pauta de cima."}</p>
     <div className="mb-2 flex flex-wrap items-center gap-3">

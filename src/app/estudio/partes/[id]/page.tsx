@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { musicCompositions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, normalizeSongArrangement, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, type SoundSlot, type Voice } from "@/lib/music";
+import { INSTRUMENTS, PERCUSSION_VOICES, isTimbauDoubleEvent, isTimbauTripletEvent, hasTimbauStaff, normalizeSongArrangement, timbauCellEvent, timbauContinuationEvent, timbauEventLabel, timbauEventSoundIndex, type SoundSlot, type Voice } from "@/lib/music";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
+import TimbauStaffEditor from "@/components/TimbauStaffEditor";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { PrintButton } from "@/components/SettingsClient";
 
@@ -119,12 +120,14 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
                     )}
                     {isPercussion ? (
                       <div className="mt-2">
-                        {voice === "timbau"
+                        {voice === "timbau" && hasTimbauStaff(comp)
+                          ? <TimbauStaffEditor composition={comp} readOnly />
+                          : voice === "timbau"
                           ? (() => { const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0]; return master ? <PatternRow label="Timbau" pattern={master.pattern} timbauSlot={master} /> : null; })()
                           : track.soundSlots.map((slot) => (
                             <PatternRow key={slot.id} label={slot.name} pattern={slot.pattern} scrapeSteps={slot.scrapeSteps} />
                           ))}
-                        <p className="mt-2 text-[11px] text-tinta/55">{voice === "timbau" ? "Desenho da figura em cada passo: azul = open, laranja = slap, azul-petróleo escuro = grave; tercina com anel laranja ocupa 2 passos e o duplo ocupa um tempo inteiro (4 passos). Cada coluna é um passo (semicolcheia)." : "● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia)."}</p>
+                        <p className="mt-2 text-[11px] text-tinta/55">{voice === "timbau" && hasTimbauStaff(comp) ? "Pauta do Timbau: slap na linha de cima, open no meio e grave embaixo. Com notas na pauta, ela soa e a grade fica muda." : voice === "timbau" ? "Desenho da figura em cada passo: azul = open, laranja = slap, azul-petróleo escuro = grave; tercina com anel laranja ocupa 2 passos e o duplo ocupa um tempo inteiro (4 passos). Cada coluna é um passo (semicolcheia)." : "● toque · ◆ acento · A arrasto (2 passos) · T tercina (3 toques em 2 passos) · · silêncio. Cada coluna é um passo (semicolcheia)."}</p>
                       </div>
                     ) : (
                       <table className="mt-2 w-full border-collapse text-xs">

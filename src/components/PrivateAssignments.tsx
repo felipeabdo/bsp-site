@@ -8,6 +8,7 @@ import {
   instrumentForVoice,
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
+  hasTimbauStaff,
   normalizeComposition,
   normalizeSoundSlots,
   timbauCellEvent,
@@ -20,6 +21,7 @@ import {
 } from "@/lib/music";
 import { startMusicPreview } from "@/lib/music-preview";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
+import TimbauStaffEditor, { TimbauSourceIndicator } from "@/components/TimbauStaffEditor";
 
 type PrivateAssignment = {
   id: number;
@@ -179,7 +181,13 @@ export default function PrivateAssignments() {
             <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-lago">{instrumentForVoice(assignment.instrument)?.name ?? assignment.instrument} · {assignment.bpm} BPM</p><h3 className="font-display mt-1 text-2xl text-tinta">{assignment.title}</h3><p className="mt-1 text-xs text-tinta/50">Enviado em {new Date(assignment.createdAt).toLocaleDateString("pt-BR")}</p></div><button type="button" className="btn btn-sol" onClick={() => void play(assignment)}>{playing === assignment.id ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Ouvir estudo</>)}</button></div>
             {assignment.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{assignment.description}</p>}
             {assignment.instrument === "guira" && slots[0] ? renderGuiraPattern(slots[0], playing === assignment.id) : assignment.instrument === "timbau" && slots[0] ? renderTimbauPattern(slots[0], playing === assignment.id) : slots.length ? <div className="mt-4 space-y-4">{slots.map((slot) => <div key={slot.id} className="rounded-2xl border border-lago/10 bg-white/80 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-lago">{slot.name}</p><span className="text-[10px] font-semibold uppercase tracking-wide text-tinta/45">{slot.source === "sample" ? "Gravação real associada" : "Timbre sintético"}</span></div>{renderPattern(slot.pattern, slot.scrapeSteps, playing === assignment.id)}</div>)}</div> : renderPattern(assignment.pattern, undefined, playing === assignment.id)}
-            {composition.notes.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
+            {assignment.instrument === "timbau" && <div className="mt-4 rounded-2xl bg-white/80 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-lago">Pauta do Timbau</p><TimbauSourceIndicator composition={composition} /></div>
+              {hasTimbauStaff(composition)
+                ? <div className="mt-2"><TimbauStaffEditor composition={composition} readOnly currentStep={playing === assignment.id ? step : -1} /></div>
+                : <p className="mt-2 text-xs text-tinta/60">A pauta está vazia neste estudo; quem soa é a grade colorida acima.</p>}
+            </div>}
+            {assignment.instrument !== "timbau" && composition.notes.some(Boolean) && <p className="mt-3 text-xs text-tinta/65"><strong>Melodia · clave de sol:</strong> {composition.notes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
             {composition.bassNotes.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Melodia · clave de fá:</strong> {composition.bassNotes.map((note, index) => note ? `${index + 1}: ${note}` : null).filter(Boolean).join(" · ")}</p>}
             {composition.chords.some(Boolean) && <p className="mt-1 text-xs text-tinta/65"><strong>Acordes:</strong> {composition.chords.map((chord, index) => chord ? `${index + 1}: ${chord}` : null).filter(Boolean).join(" · ")}</p>}
           </article>;
