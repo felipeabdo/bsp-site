@@ -190,7 +190,7 @@ function triggerSampleVoice(
   baseDurationSeconds?: number,
   sampleOffsetSeconds = 0,
   destination?: AudioNode,
-): AudioBufferSourceNode {
+) {
   const source = ctx.createBufferSource();
   const gain = ctx.createGain();
   const pitchRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
@@ -226,7 +226,6 @@ function triggerSampleVoice(
   const offset = Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001));
   source.start(when, offset);
   if (safeDuration > 0) source.stop(when + safeDuration);
-  return source;
 }
 /* ------------------------------------------------------------------ */
 /* Playback melódico por sample (baixo/guitarra/metais)               */
@@ -670,8 +669,7 @@ function triggerSynthVoice(
   activeSources?: Set<AudioScheduledSourceNode>,
   sustain = false,
   destination?: AudioNode,
-): AudioScheduledSourceNode[] {
-  const created: AudioScheduledSourceNode[] = [];
+) {
   const baseFreq = overrideFreq ?? synth.pitch;
   const decay = durationOverride ?? synth.decay;
   const gainLevel = velocity === 2 ? 0.55 : 0.34;
@@ -718,7 +716,6 @@ function triggerSynthVoice(
     osc.connect(oscGain);
     oscGain.connect(filter);
     registerActiveSource(osc, activeSources);
-    created.push(osc);
     osc.start(when);
     osc.stop(when + decay + 0.02);
   }
@@ -747,50 +744,8 @@ function triggerSynthVoice(
     noiseFilter.connect(noiseGain);
     noiseGain.connect(destination ?? ctx.destination);
     registerActiveSource(noise, activeSources);
-    created.push(noise);
     noise.start(when);
     noise.stop(when + decay + 0.02);
-  }
-  return created;
-}
-
-/** Caudas do Timbau ainda soando: fonte → início e fim agendados.
- *  O fim é o fim audível (buffer inteiro ou duração cortada); serve
- *  para a fantasma só encurtar o que ainda estaria soando. */
-export type TimbauRinging = Map<AudioScheduledSourceNode, { startAt: number; endAt: number }>;
-
-/** Registra uma fonte do Timbau no mapa de caudas, com limpeza
- *  automática quando ela termina. */
-export function trackTimbauSource(
-  ringing: TimbauRinging | undefined,
-  source: AudioScheduledSourceNode,
-  startAt: number,
-  endAt: number,
-): void {
-  if (!ringing) return;
-  ringing.set(source, { startAt, endAt });
-  source.addEventListener("ended", () => ringing.delete(source), { once: true });
-}
-
-/** Encurtamento da nota fantasma: quando uma fantasma entra, cada
- *  cauda do Timbau que ainda estaria soando ganha só mais 1 tick
- *  (`tailSeconds`) de decaimento — a sobra do open/slap fica mais
- *  curta, sem ser cortada no instante. Só entram fontes com início
- *  antes de `when` e fim depois de `when + tailSeconds`; fontes que
- *  já terminariam antes disso ficam como estão, e as agendadas para
- *  depois de `when` (inclusive os hits da própria fantasma, criados
- *  depois do encurtamento) não são tocadas. O fim encurtado é
- *  guardado no mapa, para uma fantasma seguinte não estender a
- *  cauda de volta. */
-export function shortenTimbauTails(ringing: TimbauRinging | undefined, when: number, tailSeconds: number): void {
-  if (!ringing) return;
-  const newEnd = when + tailSeconds;
-  for (const [source, span] of ringing) {
-    if (span.endAt <= when + 1e-9) { ringing.delete(source); continue; }
-    if (span.endAt <= newEnd + 1e-9) continue;
-    if (span.startAt >= when - 1e-9) continue;
-    try { source.stop(newEnd); } catch { /* já encerrada */ }
-    ringing.set(source, { startAt: span.startAt, endAt: newEnd });
   }
 }
 
@@ -802,11 +757,7 @@ export function shortenTimbauTails(ringing: TimbauRinging | undefined, when: num
  *  sem sobrinha. O duplo toca 2 ataques dentro de UM só passo (em
  *  `when` e em `when + 1,5 tick`). `tickSeconds` = duração de 1 tick
  *  (1/3 de passo). Sem sample (modo sintético), cai para a síntese
- *  do slot, como antes. Encurtamento (dez/2026): quando uma nota
- *  fantasma entra (simples, tercina ou duplo), a sobra do open/slap
- *  que ainda esteja soando fica só mais curta — ganha mais 1 tick
- *  de decaimento depois que a fantasma entra, em vez de ser cortada
- *  no instante. */
+ *  do slot, como antes. */
 function triggerTimbauEvent(
   ctx: AudioContext,
   when: number,
@@ -817,7 +768,6 @@ function triggerTimbauEvent(
   activeSources: Set<AudioScheduledSourceNode>,
   simpleVelocity = 1,
   destination?: AudioNode,
-  timbauRinging?: TimbauRinging,
 ): void {
   const slotId = timbauEventSlotId(event);
   const slot = slotFor(slotId);
@@ -825,19 +775,9 @@ function triggerTimbauEvent(
   const sample = slot.source === "sample" ? bufferFor(slotId) : null;
   const onset = bundledSampleOnsetSeconds("timbau", slotId);
   const isGhost = event === TIMBAU_EVENT_GHOST || event === TIMBAU_EVENT_TRIPLET_GHOST || event === TIMBAU_EVENT_DOUBLE_GHOST;
-  // Encurtamento: a fantasma deixa a sobra do open/slap só mais
-  // curta — 1 tick de decaimento depois que ela entra (vale para
-  // simples, tercina e duplo).
-  if (isGhost) shortenTimbauTails(timbauRinging, when, tickSeconds);
   const playHit = (at: number, durationSeconds: number | undefined, velocity: number) => {
-    if (sample) {
-      const node = triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, durationSeconds, false, undefined, onset, destination);
-      // Cauda: buffer inteiro (sem corte) ou duração cortada (fantasma).
-      trackTimbauSource(timbauRinging, node, at, at + (durationSeconds ?? Math.max(0, sample.duration - onset)));
-    } else {
-      const nodes = triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, durationSeconds, activeSources, false, destination);
-      for (const node of nodes) trackTimbauSource(timbauRinging, node, at, at + (durationSeconds ?? slot.synth.decay));
-    }
+    if (sample) triggerSampleVoice(ctx, at, sample, slot, velocity, activeSources, durationSeconds, false, undefined, onset, destination);
+    else triggerSynthVoice(ctx, at, slot.synth, velocity, undefined, undefined, durationSeconds, activeSources, false, destination);
   };
   if (isTimbauDoubleEvent(event)) {
     // Duplo: 2 ataques num só passo (o passo seguinte fica livre).
@@ -901,7 +841,6 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
 
   let stopped = false;
   const activeSources = new Set<AudioScheduledSourceNode>();
-  const timbauRinging: TimbauRinging = new Map();
   const activeUntilBySlot = new Map<string, number>();
   let currentStep = 0;
   let nextNoteTime = ctx.currentTime + 0.03;
@@ -968,7 +907,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           // Acento de início de tempo no toque simples, como nas
           // demais vozes de percussão; a tercina toca sem acento.
           triggerTimbauEvent(ctx, when, event, slotFor, bufferFor, stepSeconds, activeSources,
-            onBeatStart && !isTimbauTripletEvent(event) ? 2 : 1, trackDestination, timbauRinging);
+            onBeatStart && !isTimbauTripletEvent(event) ? 2 : 1, trackDestination);
         }
       }
     } else {
@@ -1236,7 +1175,6 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
 
   let stopped = false;
   const activeSources = new Set<AudioScheduledSourceNode>();
-  const timbauRinging: TimbauRinging = new Map();
   const activeUntilBySlot = new Map<string, number>();
   let cursor = 0;
   let nextTime = ctx.currentTime + 0.05;
@@ -1289,7 +1227,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
             const bufferFor = (slotId: string) => (useReal || voice === "timbau") ? buffers.get(`timbau:${slotId}`) : null;
             triggerTimbauEvent(ctx, when, event, slotFor, bufferFor, tickSeconds, activeSources,
-              onBeatStart && !isTimbauTripletEvent(event) ? 2 : 1, trackDestination, timbauRinging);
+              onBeatStart && !isTimbauTripletEvent(event) ? 2 : 1, trackDestination);
           }
         }
       } else {
