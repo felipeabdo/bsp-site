@@ -6,7 +6,7 @@ import { isMusicAdmin } from "@/lib/music-admin";
 
 export const metadata: Metadata = {
   title: "Estúdio musical",
-  description: "Estúdio musical do Bloco Santo Pecado: componha na grade, na pauta e nos acordes.",
+  description: "Estúdio musical do Bloco Santo Pecado: partitura com vários instrumentos, editor de batidas e acordes.",
   alternates: { canonical: "/estudio" },
 };
 export const dynamic = "force-dynamic";
@@ -18,11 +18,11 @@ export default async function EstudioPage() {
     <section className="section-pad py-8 sm:py-12">
       <div className="container-bsp">
         <p className="text-xs font-black uppercase tracking-[0.18em] text-sol-700">Estúdio musical</p>
-        <h1 className="font-display mt-2 text-4xl text-lago sm:text-5xl">Compor no estúdio</h1>
-        <p className="mt-2 max-w-2xl text-sm text-tinta/65">
-          Monte sua música na grade de 16 passos, na pauta ou nos acordes. Suas composições salvas são só suas — o envio de estudos para outros integrantes continua com o administrador.
+        <h1 className="font-display mt-2 text-4xl text-lago sm:text-5xl">Partitura do bloco</h1>
+        <p className="studio-page-intro mt-2 hidden sm:block max-w-2xl text-sm text-tinta/65">
+          Um compositor só, que abre na pauta: vários instrumentos, várias pautas e o editor de batidas para os trechos. Tudo é editado e guardado neste aparelho; o servidor só entra quando você salva, publica ou envia.
         </p>
-        <div className="mt-6">
+        <div className="mt-4">
           <MemberStudio isAdmin={isMusicAdmin(user)} />
         </div>
       </div>

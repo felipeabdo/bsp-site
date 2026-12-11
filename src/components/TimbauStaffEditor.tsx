@@ -91,13 +91,14 @@ function RestGlyph({ x, durationTicks, color }: { x: number; durationTicks: numb
   </g>;
 }
 
-export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false }: {
+export default function TimbauStaffEditor({ composition, onReplaceComposition, currentStep = -1, selectedStep = -1, onSelectStep, readOnly = false, compact = false }: {
   composition: InstrumentComposition;
   onReplaceComposition?: (next: InstrumentComposition) => void;
   currentStep?: number;
   selectedStep?: number;
   onSelectStep?: (step: number) => void;
   readOnly?: boolean;
+  compact?: boolean;
 }) {
   const mobile = useIsMobileStudio();
   const explicitNotes = useMemo(() => normalizeTimbauStaff(composition.timbauStaff), [composition.timbauStaff]);
@@ -115,10 +116,10 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   const [drag, setDrag] = useState<{ key: string; startX: number; startY: number; tick: number; sound: TimbauStaffSound; moved: boolean } | null>(null);
 
   const selectedNote = notes.find((note) => noteKey(note) === selectedKey) ?? null;
-  const windows = mobile ? [0, 12, 24, 36] : [0];
-  const ticksPerWindow = mobile ? 12 : 48;
-  const left = mobile ? 82 : 112;
-  const tickWidth = mobile ? 21 : 18;
+  const windows = compact ? [0] : mobile ? [0, 12, 24, 36] : [0];
+  const ticksPerWindow = compact ? 48 : mobile ? 12 : 48;
+  const left = mobile || compact ? 82 : 112;
+  const tickWidth = compact ? 18 : mobile ? 21 : 18;
   const svgWidth = left + ticksPerWindow * tickWidth + 16;
   const svgHeight = 154;
 
@@ -290,7 +291,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   }
 
   return <div data-timbau-staff-editor="true">
-    <div className="flex flex-wrap items-start justify-between gap-3">
+    {!compact && <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <p className="text-sm text-tinta/65">
           Pauta do Timbau em clave de percussão: <strong className="text-sol-700">slap na linha de cima</strong>,{" "}
@@ -302,7 +303,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
         </p>}
       </div>
       <TimbauSourceIndicator composition={composition} />
-    </div>
+    </div>}
 
     {!readOnly && <div className="mt-3 rounded-2xl bg-areia/70 p-3">
       <div className="flex flex-wrap items-end gap-3">
@@ -347,7 +348,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     {windows.map((startTick) => {
       const windowNotes = notes.filter((note) => note.tick >= startTick && note.tick < startTick + ticksPerWindow);
       const groups = tripletGroups(windowNotes);
-      return <div key={startTick} className="studio-stave-scroll mt-3 overflow-x-auto pb-2">
+      return <div key={startTick} className={compact ? "studio-stave-scroll overflow-hidden" : "studio-stave-scroll mt-3 overflow-x-auto pb-2"}>
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           width={svgWidth}
@@ -360,7 +361,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           onPointerUp={handlePointerUp}
           onPointerCancel={() => setDrag(null)}
           onKeyDown={handleKeyDown}
-          className="studio-stave-svg block max-w-none select-none touch-pan-y rounded-2xl bg-white"
+          className={`studio-stave-svg block select-none touch-pan-y rounded-2xl bg-white ${compact ? "studio-stave-compact-svg max-w-full" : "max-w-none"}`}
         >
           <rect x={left} y={42} width={ticksPerWindow * tickWidth} height={78} rx={8} fill="#F9F9EA" />
           {currentStep >= 0 && currentStep * 3 >= startTick && currentStep * 3 < startTick + ticksPerWindow && (
@@ -476,7 +477,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       </div>
     </div>}
 
-    {notes.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Notas escritas na pauta do Timbau">
+    {!compact && notes.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Notas escritas na pauta do Timbau">
       {notes.map((note) => <button
         key={noteKey(note)}
         type="button"
