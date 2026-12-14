@@ -67,9 +67,11 @@ export default function MembersExplorer({ members }: { members: PublicMember[] }
       if (e.key === "ArrowLeft") step(-1);
     };
     document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = "";
+      document.documentElement.style.overflow = "";
       window.removeEventListener("keydown", onKey);
     };
   }, [current, step]);
@@ -165,15 +167,15 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
   const since = m.category === "ex" && m.leftYear ? `${m.joinYear} – ${m.leftYear}` : `desde ${m.joinYear}`;
   const label = (m.instrument ?? "Bloco Santo Pecado").toUpperCase();
   return (
-    <div className="fixed inset-0 z-50 animate-fade overflow-x-hidden overflow-y-auto bg-lago text-creme" role="dialog" aria-modal="true" aria-label={displayName(m)}>
-      {/* Sem rolagem lateral no celular: a espiral de fundo (50rem, -left-40) e o recorte da foto ultrapassam as bordas do overlay. Com só overflow-y-auto, o overflow-x virava auto e o overlay rolava para o lado. overflow-x-hidden recorta o excesso e mantém só a rolagem vertical. */}
+    <div className="fixed inset-0 z-50 h-dvh animate-fade overflow-hidden bg-lago text-creme" role="dialog" aria-modal="true" aria-label={displayName(m)}>
+      {/* Sem rolagem nenhuma: o modal cabe na viewport (h-dvh + overflow-hidden) e o conteúdo encolhe para caber — a foto tem altura máxima em dvh e o texto usa tamanhos com clamp. A espiral de fundo (50rem, -left-40) e o recorte da foto ultrapassam as bordas do overlay e são recortados pelo overflow-hidden. */}
       <SpiralBackdrop className="pointer-events-none absolute -left-40 top-1/4 h-[44rem] w-[50rem] text-creme/10" />
       <div className="pointer-events-none absolute inset-0 select-none overflow-hidden" aria-hidden="true">
         <span className="font-display absolute -right-10 top-10 whitespace-nowrap text-[18vw] uppercase leading-none text-creme/[0.07]">{label}</span>
         <span className="font-display absolute -right-24 bottom-0 whitespace-nowrap text-[18vw] uppercase leading-none text-creme/[0.07]">{label}</span>
       </div>
 
-      <div className="relative mx-auto flex min-h-full max-w-6xl flex-col px-5 py-5 sm:px-8">
+      <div className="relative mx-auto flex h-full max-w-6xl flex-col px-5 py-3 sm:px-8 sm:py-4">
         <div className="flex items-center justify-between">
           <span className="chip bg-creme text-lago-700">{m.memberId}</span>
           <button onClick={onClose} className="grid h-12 w-12 place-items-center rounded-full bg-creme text-lago transition hover:rotate-90" aria-label="Fechar">
@@ -181,11 +183,11 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
           </button>
         </div>
 
-        <div className="grid flex-1 items-center gap-8 py-6 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
-          <div className="relative mx-auto w-full max-w-sm">
-            <div className="absolute left-1/2 top-[22%] aspect-square w-[118%] -translate-x-1/2 rounded-full bg-sol" />
+        <div className="grid min-h-0 flex-1 items-center gap-4 py-2 sm:gap-6 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
+          <div className="relative mx-auto flex min-h-0 w-full max-w-sm items-center justify-center">
+            <div className="absolute left-1/2 top-1/2 aspect-square w-[105%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-sol lg:top-[22%] lg:w-[118%] lg:translate-y-0" />
             {cutout ? (
-              <div className="relative mx-auto aspect-[4/5] w-full overflow-visible">
+              <div className="relative mx-auto aspect-[4/5] max-h-[42dvh] w-full max-w-full overflow-visible lg:max-h-[62dvh]">
                 <div className="absolute inset-0 overflow-hidden rounded-t-[999px] rounded-b-[2rem] border-8 border-creme bg-areia shadow-[0_40px_80px_-30px_rgba(0,0,0,0.6)]" />
                 <MemberImage
                   member={m}
@@ -197,8 +199,8 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
             ) : (
               <div
                 className={`relative mx-auto animate-pop overflow-hidden rounded-t-[999px] rounded-b-[2rem] border-8 border-creme bg-areia text-lago shadow-[0_40px_80px_-30px_rgba(0,0,0,0.6)] ${
-                  half ? "aspect-[4/5]" : "aspect-[3/5] max-h-[72vh]"
-                }`}
+                  half ? "aspect-[4/5]" : "aspect-[3/5]"
+                } max-h-[42dvh] w-full max-w-full lg:max-h-[62dvh]`}
               >
                 <div className={`flex h-full w-full items-end justify-center ${m.hasBody ? "" : "px-6 pt-10"}`}>
                   <MemberImage member={m} kind="body" className="h-full w-full" />
@@ -210,19 +212,19 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
             </span>
           </div>
 
-          <div className="animate-rise [animation-delay:0.15s]">
+          <div className="min-h-0 animate-rise [animation-delay:0.15s]">
             <p className="font-semibold uppercase tracking-widest text-sol">{labelCat(m.category)} · {since}</p>
-            <h2 className="font-display mt-2 text-[clamp(2.6rem,7vw,5.5rem)] uppercase">{displayName(m)}</h2>
+            <h2 className="font-display mt-2 text-[clamp(2rem,6vw,4.5rem)] uppercase leading-none">{displayName(m)}</h2>
             {fullName(m) !== displayName(m) && <p className="mt-1 text-lg font-medium text-creme/80">{fullName(m)}</p>}
             {!m.hasBody && (
               <p className="mt-3 inline-block rounded-2xl bg-creme/15 px-4 py-2 text-sm">A foto de corpo inteiro ainda não foi enviada — a silhueta guarda o lugar.</p>
             )}
-            <div className="mt-6 space-y-3 text-lg leading-relaxed text-creme/95">
+            <div className="mt-4 space-y-3 text-base leading-relaxed text-creme/95 sm:text-lg">
               {(m.bio ?? "Esse integrante ainda não contou sua história. Em breve ela aparece aqui.").split("\n").map((p, i) => (
                 <p key={i}>{p}</p>
               ))}
             </div>
-            <div className="mt-8 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap gap-3">
               {m.instagram && (
                 <a className="btn btn-sol" href={`https://instagram.com/${m.instagram}`} target="_blank" rel="noreferrer">Instagram @{m.instagram}</a>
               )}
@@ -235,8 +237,8 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
         </div>
 
         {many && (
-          <div className="flex items-center justify-between pb-2">
-            <button onClick={() => onStep(-1)} className="btn btn-ghost min-h-11 !px-5 !py-3"><BackArrow className="h-4 w-auto" /> Anterior</button>
+          <div className="flex shrink-0 items-center justify-between pb-1">
+            <button onClick={() => onStep(-1)} className="btn btn-ghost min-h-11 !px-5 !py-3"><BackArrow className="h-4 w-auto" color="#FFFFFF" /> Anterior</button>
             <button onClick={() => onStep(1)} className="btn btn-ghost !px-5 !py-3">Próximo <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></button>
           </div>
         )}

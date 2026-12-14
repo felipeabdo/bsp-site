@@ -12,16 +12,17 @@
  *
  * Cor pelo contexto (currentColor): azul-petróleo #28799F no modo claro e
  * laranja #F9834E no modo escuro (a cor da imagem do Felipe), via
- * `text-lago dark:text-sol`. Passe outra cor em `className` se um lugar
- * específico pedir — mas evite duplicar `text-*`/`dark:text-*` junto.
+ * `text-lago dark:text-sol`. Passe outra cor em `color` se um lugar
+ * específico pedir (ex.: branca #FFFFFF sobre o fundo azul do modal de
+ * integrante) — `color` usa style inline e vence as classes padrão.
  */
-export function BackArrow({ className = "" }: { className?: string }) {
+export function BackArrow({ className = "", color }: { className?: string; color?: string }) {
   return (
     <svg
       viewBox="0 0 26 17"
       width={17}
       height={11}
-      style={{ width: 17, height: 11 }}
+      style={{ width: 17, height: 11, ...(color ? { color } : {}) }}
       className={`shrink-0 text-lago dark:text-sol ${className}`}
       fill="currentColor"
       aria-hidden="true"
