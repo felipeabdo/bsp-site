@@ -1,71 +1,85 @@
 import Img from "@/components/Img";
 import { Spiral } from "@/components/art";
 
-/** Contorno de corpo inteiro genérico (masculino / feminino). */
-export function BodySilhouette({
-  variant = "m",
-  className = "",
-  title,
-}: {
-  variant?: string;
-  className?: string;
-  title?: string;
-}) {
-  const female = variant === "f";
-  return (
-    <svg viewBox="0 0 200 420" className={className} role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
-      <g fill="currentColor">
-        {female ? (
-          <>
-            <path d="M70 54 Q68 12 100 12 Q132 12 130 54 L136 100 Q137 112 126 112 L74 112 Q63 112 64 100 Z" opacity="0.55" />
-            <ellipse cx="100" cy="56" rx="25" ry="30" />
-            <rect x="90" y="80" width="20" height="30" rx="8" />
-            <path d="M72 108 Q100 100 128 108 Q142 114 142 134 L138 200 Q152 250 160 314 L40 314 Q48 250 62 200 L58 134 Q58 114 72 108 Z" />
-            <path d="M60 120 Q44 126 42 148 L36 238 Q35 248 44 248 Q53 248 54 238 L60 160 Z" />
-            <path d="M140 120 Q156 126 158 148 L164 238 Q165 248 156 248 Q147 248 146 238 L140 160 Z" />
-            <rect x="78" y="306" width="19" height="104" rx="9" />
-            <rect x="103" y="306" width="19" height="104" rx="9" />
-          </>
-        ) : (
-          <>
-            <ellipse cx="100" cy="52" rx="26" ry="31" />
-            <path d="M74 30 Q100 6 126 30 Q118 20 100 20 Q82 20 74 30Z" opacity="0.4" />
-            <rect x="90" y="80" width="20" height="22" rx="8" />
-            <path d="M62 102 Q100 92 138 102 Q160 108 162 134 L168 232 Q169 246 156 246 Q145 246 144 232 L138 162 L139 252 L142 402 Q142 412 131 412 L108 412 Q100 412 100 402 L100 272 L100 402 Q100 412 92 412 L69 412 Q58 412 58 402 L61 252 L62 162 L56 232 Q55 246 44 246 Q31 246 32 232 L38 134 Q40 108 62 102 Z" />
-          </>
-        )}
-      </g>
-    </svg>
-  );
+/**
+ * Figuras genéricas de instrumentista do Felipe (SVG puro, sem fundo).
+ * Originais em `public/brand/silhouettes/`; variantes claras em `claro/`.
+ *
+ * As cores são editáveis por transformação dos fills (multi-tom, sem
+ * `currentColor`): a variante clara remapeia só a luminosidade de cada
+ * fill (L' = 0.7 + 0.3·L, mesmo matiz e saturação), para a figura ler
+ * sobre fundos escuros e sobre o cartão azul. Gerada por
+ * `~/workspace/silhuetas-felipe-svg/gerar-claro.py` — os desenhos do
+ * Felipe não foram alterados.
+ *
+ * Lacunas (sem SVG próprio do Felipe; fallback mais próximo, sem
+ * inventar desenho): sax/madeiras → trompete; agogô → percussão geral;
+ * mestre de bateria → repinique; cordas → guitarra.
+ */
+export type InstrumentFigureTone = "original" | "claro";
+
+const FIGURE_FILES = {
+  "surdo-1": "surdo-1.svg",
+  "surdo-2": "surdo-2.svg",
+  dobra: "dobra.svg",
+  caixa: "caixa.svg",
+  timbau: "timbau.svg",
+  repinique: "repinique.svg",
+  teclado: "teclado.svg",
+  "percussao-geral": "percussao-geral.svg",
+  guira: "guira.svg",
+  baixo: "baixo.svg",
+  trombone: "trombone.svg",
+  guitarra: "guitarra.svg",
+  trompete: "trompete.svg",
+} as const;
+
+export type InstrumentFigureKey = keyof typeof FIGURE_FILES;
+
+/** Normaliza o nome do instrumento do integrante para uma figura. */
+export function instrumentFigureKey(name: string | null | undefined): InstrumentFigureKey {
+  const n = (name ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (n.includes("surdo")) return n.includes("2") || n.includes("segundo") ? "surdo-2" : "surdo-1";
+  if (n.includes("timbau") || n.includes("timbal")) return "timbau";
+  if (n.includes("caixa")) return "caixa";
+  if (n.includes("repinique") || n.includes("repique") || n.includes("martelo")) return "repinique";
+  if (n.includes("guira") || n.includes("reco")) return "guira";
+  if (n.includes("agogo")) return "percussao-geral"; // lacuna: sem SVG próprio
+  if (n.includes("baixo") || n.includes("bass")) return "baixo";
+  if (n.includes("guitarra") || n.includes("violao") || n.includes("cavaquinho")) return "guitarra";
+  if (n.includes("trombone")) return "trombone";
+  if (n.includes("trompete") || n.includes("metais") || n.includes("sopro")) return "trompete";
+  if (n.includes("sax")) return "trompete"; // lacuna: sem SVG próprio
+  if (n.includes("teclado") || n.includes("piano") || n.includes("sanfona")) return "teclado";
+  if (n.includes("voz") || n.includes("vocal") || n.includes("canto") || n.includes("dobra")) return "dobra";
+  if (n.includes("mestre") || n.includes("regente")) return "repinique"; // lacuna: sem SVG próprio
+  if (n.includes("flauta") || n.includes("clarinete") || n.includes("oboe") || n.includes("fagote") || n.includes("madeira")) return "trompete"; // lacuna: sem SVG próprio
+  if (n.includes("violino") || n.includes("viola") || n.includes("cello") || n.includes("contrabaixo") || n.includes("corda")) return "guitarra"; // lacuna: sem SVG próprio
+  return "surdo-1";
 }
 
-
-/** Silhueta de corpo inteiro de percussionista tocando surdo elevado. */
-export function DrummerSilhouette({
-  variant = "m",
+/** Figura do instrumento, sem cortar nem distorcer (contain). */
+export function InstrumentFigure({
+  figure,
+  tone = "original",
   className = "",
   title,
 }: {
-  variant?: string;
+  figure: InstrumentFigureKey | string;
+  tone?: InstrumentFigureTone;
   className?: string;
   title?: string;
 }) {
-  const file = variant === "f" ? "surdo-f.svg" : "surdo-m.svg";
-  const mask = `url("/brand/silhouettes/${file}")`;
+  const key = (figure in FIGURE_FILES ? figure : "surdo-1") as InstrumentFigureKey;
+  const src = `/brand/silhouettes/${tone === "claro" ? "claro/" : ""}${FIGURE_FILES[key]}`;
   return (
-    <span
-      className={`block shrink-0 ${className}`}
-      style={{
-        backgroundColor: "currentColor",
-        maskImage: mask,
-        WebkitMaskImage: mask,
-        maskRepeat: "no-repeat",
-        WebkitMaskRepeat: "no-repeat",
-        maskPosition: "center bottom",
-        WebkitMaskPosition: "center bottom",
-        maskSize: "contain",
-        WebkitMaskSize: "contain",
-      }}
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      draggable={false}
+      className={`${className} object-contain`}
       role={title ? "img" : undefined}
       aria-label={title}
       aria-hidden={title ? undefined : true}
@@ -73,20 +87,57 @@ export function DrummerSilhouette({
   );
 }
 
-/** Contorno de busto 3x4 genérico. */
-export function PortraitSilhouette({ variant = "m", className = "" }: { variant?: string; className?: string }) {
-  const female = variant === "f";
-  return (
-    <svg viewBox="0 0 120 160" className={className} aria-hidden="true" preserveAspectRatio="xMidYMax slice">
-      <g fill="currentColor">
-        {female && <path d="M32 62 Q30 14 60 14 Q90 14 88 62 L92 112 Q92 124 80 124 L40 124 Q28 124 28 112 Z" opacity="0.55" />}
-        <ellipse cx="60" cy="62" rx="24" ry="29" />
-        {!female && <path d="M37 50 Q60 22 83 50 Q74 38 60 38 Q46 38 37 50Z" opacity="0.4" />}
-        <rect x="50" y="86" width="20" height="24" rx="8" />
-        <path d="M6 168 Q8 114 44 106 Q60 112 76 106 Q112 114 114 168 Z" />
-      </g>
-    </svg>
-  );
+/**
+ * Figura de corpo inteiro do instrumentista.
+ * `variant` é aceito por compatibilidade (cadastro), mas as figuras do
+ * Felipe não têm variação de gênero — a figura segue o instrumento.
+ */
+export function BodySilhouette({
+  variant: _variant = "m",
+  instrument = "surdo",
+  className = "",
+  title,
+}: {
+  variant?: string;
+  instrument?: string;
+  className?: string;
+  title?: string;
+}) {
+  void _variant;
+  return <InstrumentFigure figure={instrumentFigureKey(instrument)} className={className} title={title} />;
+}
+
+/** Figura de corpo inteiro de percussionista tocando surdo. */
+export function DrummerSilhouette({
+  variant: _variant = "m",
+  className = "",
+  title,
+}: {
+  variant?: string;
+  className?: string;
+  title?: string;
+}) {
+  void _variant;
+  return <InstrumentFigure figure="surdo-1" className={className} title={title} />;
+}
+
+/**
+ * Retrato: a mesma figura de corpo inteiro, contida no quadro (sem
+ * cortar nem distorcer), já que os SVGs do Felipe são de corpo inteiro.
+ */
+export function PortraitSilhouette({
+  variant: _variant = "m",
+  instrument = "surdo",
+  className = "",
+  title,
+}: {
+  variant?: string;
+  instrument?: string;
+  className?: string;
+  title?: string;
+}) {
+  void _variant;
+  return <InstrumentFigure figure={instrumentFigureKey(instrument)} className={className} title={title} />;
 }
 
 /** Placeholder genérico para fotos de eventos. */
@@ -104,17 +155,24 @@ export function PhotoPlaceholder({ label = "Foto em breve", className = "" }: { 
   );
 }
 
-/** Foto do integrante (ou silhueta, quando não houver foto). */
+/**
+ * Foto do integrante (ou a figura do instrumento dele, quando não houver foto).
+ * `tone="claro"` usa a variante clara, para fundos escuros e cartão azul.
+ * `silClass` é aceito por compatibilidade e ignorado: as figuras são
+ * arquivos de imagem, não `currentColor`.
+ */
 export function MemberImage({
   member,
   kind,
   className = "",
   fit,
-  silClass = "text-lago/70",
+  silClass: _silClass = "text-lago/70",
+  tone = "original",
 }: {
   member: {
     memberId: string;
     silhouette: string;
+    instrument?: string | null;
     hasBody: boolean;
     hasPortrait: boolean;
     photoVersion: number;
@@ -124,7 +182,9 @@ export function MemberImage({
   className?: string;
   fit?: "cover" | "contain";
   silClass?: string;
+  tone?: InstrumentFigureTone;
 }) {
+  void _silClass;
   const has = kind === "body" ? member.hasBody : member.hasPortrait;
   const resolvedFit = fit ?? (kind === "body" && member.bodyPhotoType === "cutout" ? "contain" : "cover");
   if (has) {
@@ -138,9 +198,5 @@ export function MemberImage({
       />
     );
   }
-  return kind === "body" ? (
-    <DrummerSilhouette variant={member.silhouette} className={`${className} ${silClass}`} />
-  ) : (
-    <PortraitSilhouette variant={member.silhouette} className={`${className} ${silClass}`} />
-  );
+  return <InstrumentFigure figure={instrumentFigureKey(member.instrument)} tone={tone} className={className} />;
 }

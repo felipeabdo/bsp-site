@@ -137,7 +137,7 @@ export default function MembersExplorer({ members }: { members: PublicMember[] }
                       </div>
                     ) : (
                       <div className="absolute inset-x-0 bottom-0 z-10 flex h-[88%] items-end justify-center overflow-hidden rounded-b-[1.75rem]">
-                        <MemberImage member={m} kind="body" className="h-full w-full" silClass={i % 3 === 2 ? "text-lago/70" : "text-creme/85"} />
+                        <MemberImage member={m} kind="body" className="h-full w-full" tone={i % 2 === 0 ? "original" : "claro"} />
                       </div>
                     )}
                     <span className="absolute left-3 top-3 z-30 rounded-full bg-creme px-3 py-1 text-xs font-bold text-tinta shadow-sm">{m.memberId}</span>

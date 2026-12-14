@@ -169,7 +169,7 @@ export function RegisterForm() {
                 {(["m", "f"] as const).map((v) => (
                   <button type="button" key={v} onClick={() => setD((p) => ({ ...p, silhouette: v }))} aria-pressed={d.silhouette === v}
                     className={`flex flex-1 items-center gap-2 rounded-2xl border-2 p-2 text-sm font-semibold ${d.silhouette === v ? "border-sol bg-sol-100 text-sol-700" : "border-tinta/10 bg-white text-tinta"}`}>
-                    <BodySilhouette variant={v} className="h-14 w-7" /> {v === "m" ? "Masculina" : "Feminina"}
+                    <BodySilhouette variant={v} instrument={d.instrument} className="h-14 w-7" /> {v === "m" ? "Masculina" : "Feminina"}
                   </button>
                 ))}
               </div>
