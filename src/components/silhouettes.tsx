@@ -3,7 +3,10 @@ import { Spiral } from "@/components/art";
 
 /**
  * Figuras genéricas de instrumentista do Felipe (SVG puro, sem fundo).
- * Originais em `public/brand/silhouettes/`; variantes claras em `claro/`.
+ * Homens (corpo inteiro) em `public/brand/silhouettes/`; mulheres
+ * (meio corpo) em `public/brand/silhouettes/mulheres/`; variantes claras
+ * em `claro/` em cada pasta. A variante segue `users.silhouette`
+ * ("m"/"f", escolha "Silhueta padrão" do cadastro); sem registro, "m".
  *
  * As cores são editáveis por transformação dos fills (multi-tom, sem
  * `currentColor`): a variante clara remapeia só a luminosidade de cada
@@ -17,6 +20,14 @@ import { Spiral } from "@/components/art";
  * mestre de bateria → repinique; cordas → guitarra.
  */
 export type InstrumentFigureTone = "original" | "claro";
+
+/** Variante da figura: "m" = homens (corpo inteiro), "f" = mulheres (meio corpo). */
+export type InstrumentFigureVariant = "m" | "f";
+
+/** Normaliza o valor gravado em `users.silhouette`; qualquer valor fora de "f" vira "m". */
+export function figureVariant(value: string | null | undefined): InstrumentFigureVariant {
+  return value === "f" ? "f" : "m";
+}
 
 const FIGURE_FILES = {
   "surdo-1": "surdo-1.svg",
@@ -58,20 +69,28 @@ export function instrumentFigureKey(name: string | null | undefined): Instrument
   return "surdo-1";
 }
 
-/** Figura do instrumento, sem cortar nem distorcer (contain). */
+/**
+ * Figura do instrumento, sem cortar nem distorcer (contain).
+ * A variante feminina é de meio corpo e fica ancorada embaixo
+ * (`object-bottom`), para não flutuar no meio de molduras altas.
+ */
 export function InstrumentFigure({
   figure,
   tone = "original",
+  variant = "m",
   className = "",
   title,
 }: {
   figure: InstrumentFigureKey | string;
   tone?: InstrumentFigureTone;
+  variant?: InstrumentFigureVariant | string;
   className?: string;
   title?: string;
 }) {
   const key = (figure in FIGURE_FILES ? figure : "surdo-1") as InstrumentFigureKey;
-  const src = `/brand/silhouettes/${tone === "claro" ? "claro/" : ""}${FIGURE_FILES[key]}`;
+  const v = figureVariant(variant);
+  const folder = v === "f" ? "mulheres/" : "";
+  const src = `/brand/silhouettes/${folder}${tone === "claro" ? "claro/" : ""}${FIGURE_FILES[key]}`;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -79,7 +98,7 @@ export function InstrumentFigure({
       alt=""
       loading="lazy"
       draggable={false}
-      className={`${className} object-contain`}
+      className={`${className} object-contain ${v === "f" ? "object-bottom" : ""}`}
       role={title ? "img" : undefined}
       aria-label={title}
       aria-hidden={title ? undefined : true}
@@ -87,13 +106,9 @@ export function InstrumentFigure({
   );
 }
 
-/**
- * Figura de corpo inteiro do instrumentista.
- * `variant` é aceito por compatibilidade (cadastro), mas as figuras do
- * Felipe não têm variação de gênero — a figura segue o instrumento.
- */
+/** Figura do instrumentista (corpo inteiro nos homens, meio corpo nas mulheres). */
 export function BodySilhouette({
-  variant: _variant = "m",
+  variant = "m",
   instrument = "surdo",
   className = "",
   title,
@@ -103,13 +118,12 @@ export function BodySilhouette({
   className?: string;
   title?: string;
 }) {
-  void _variant;
-  return <InstrumentFigure figure={instrumentFigureKey(instrument)} className={className} title={title} />;
+  return <InstrumentFigure figure={instrumentFigureKey(instrument)} variant={variant} className={className} title={title} />;
 }
 
 /** Figura de corpo inteiro de percussionista tocando surdo. */
 export function DrummerSilhouette({
-  variant: _variant = "m",
+  variant = "m",
   className = "",
   title,
 }: {
@@ -117,16 +131,15 @@ export function DrummerSilhouette({
   className?: string;
   title?: string;
 }) {
-  void _variant;
-  return <InstrumentFigure figure="surdo-1" className={className} title={title} />;
+  return <InstrumentFigure figure="surdo-1" variant={variant} className={className} title={title} />;
 }
 
 /**
- * Retrato: a mesma figura de corpo inteiro, contida no quadro (sem
- * cortar nem distorcer), já que os SVGs do Felipe são de corpo inteiro.
+ * Retrato: a mesma figura, contida no quadro (sem cortar nem
+ * distorcer). A feminina, de meio corpo, fica ancorada embaixo.
  */
 export function PortraitSilhouette({
-  variant: _variant = "m",
+  variant = "m",
   instrument = "surdo",
   className = "",
   title,
@@ -136,8 +149,7 @@ export function PortraitSilhouette({
   className?: string;
   title?: string;
 }) {
-  void _variant;
-  return <InstrumentFigure figure={instrumentFigureKey(instrument)} className={className} title={title} />;
+  return <InstrumentFigure figure={instrumentFigureKey(instrument)} variant={variant} className={className} title={title} />;
 }
 
 /** Placeholder genérico para fotos de eventos. */
@@ -158,6 +170,8 @@ export function PhotoPlaceholder({ label = "Foto em breve", className = "" }: { 
 /**
  * Foto do integrante (ou a figura do instrumento dele, quando não houver foto).
  * `tone="claro"` usa a variante clara, para fundos escuros e cartão azul.
+ * A figura segue `member.silhouette` ("f" = mulheres, meio corpo;
+ * qualquer outro valor = homens, corpo inteiro).
  * `silClass` é aceito por compatibilidade e ignorado: as figuras são
  * arquivos de imagem, não `currentColor`.
  */
@@ -198,5 +212,5 @@ export function MemberImage({
       />
     );
   }
-  return <InstrumentFigure figure={instrumentFigureKey(member.instrument)} tone={tone} className={className} />;
+  return <InstrumentFigure figure={instrumentFigureKey(member.instrument)} variant={figureVariant(member.silhouette)} tone={tone} className={className} />;
 }
