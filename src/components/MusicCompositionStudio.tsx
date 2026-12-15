@@ -12,7 +12,7 @@ import {
   type NotationMarkInput,
   type WritingTool,
 } from "@/components/NotationTools";
-import { STUDIO_DESTINATIONS, StudioDestinationSelect, StudioMenu, StudioRotateGate, studioDestinationMeta, useStudioLandscape, useStudioMaximized, type StudioDestination } from "@/components/StudioChrome";
+import { STUDIO_DESTINATIONS, StudioDestinationSelect, StudioMenu, StudioRotateGate, studioDestinationMeta, useStudioFullscreen, useStudioLandscape, useStudioMaximized, type StudioDestination } from "@/components/StudioChrome";
 import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
 import { BackArrow } from "@/components/BackArrow";
@@ -549,7 +549,13 @@ export default function MusicCompositionStudio({
   const { maximized, toggleMaximized } = useStudioMaximized();
   // Celular deitado + menu minimalista (rodada 2, frente 6): no celular
   // só pauta/batidas + play ficam fixos; o resto mora num único Menu.
-  const { showRotateGate, dismiss: dismissRotateGate, tryLockLandscape, lockSupported, lockFailed } = useStudioLandscape();
+  const { isPhone, isPortrait, showRotateGate, dismiss: dismissRotateGate, tryLockLandscape, lockSupported, lockFailed } = useStudioLandscape();
+  // Tela cheia de verdade no celular em paisagem: fullscreen no
+  // elemento do estúdio (some header, rail e faixa "Você está em")
+  // com navigationUI 'hide' (some a navegação do Android) + trava
+  // em paisagem. A saída por qualquer caminho desfaz tudo.
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const fs = useStudioFullscreen();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   // Tela cheia: trava a rolagem da página atrás do overlay.
@@ -2658,7 +2664,7 @@ export default function MusicCompositionStudio({
     openDetails: openRight,
   };
 
-  return <section className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}${mobileRailOpen ? " studio-mobile-rail-open" : ""}`} aria-labelledby="full-song-title">
+  return <section ref={sectionRef} className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}${mobileRailOpen ? " studio-mobile-rail-open" : ""}`} aria-labelledby="full-song-title">
     {/* Celular (toque + até 1024px, retrato ou paisagem): o box azul
         completo, a barra flutuante antiga e o trilho de escrita somem
         — fica só pauta/batidas + a barra mínima (play + nome + Menu).
@@ -2669,6 +2675,17 @@ export default function MusicCompositionStudio({
         globals.css (outras frentes editando em paralelo). */}
     <style>{`.studio-scope .studio-mobile-minimal { display: none; }
 .studio-scope .studio-mobile-menu-sheet { display: none; }
+.studio-scope .studio-fullscreen-invite { display: none; }
+/* Tela cheia de verdade (celular em paisagem): o elemento em
+   fullscreen vira a janela toda — header, rail e faixa "Você está
+   em" ficam fora dele e somem sozinhos. O position:fixed com
+   inset:0 é obrigatório aqui: sem ele o 'position: sticky' do
+   desktop seguraria o elemento no lugar original. */
+.studio-scope:fullscreen { position: fixed; inset: 0; width: 100%; height: 100dvh; max-height: 100dvh; min-height: 0; margin: 0; padding: 0.75rem; overflow-y: auto; overflow-x: hidden; background: var(--color-creme); }
+@media (min-width: 640px) {
+  .studio-scope:fullscreen { overflow-y: hidden; }
+  .studio-scope:fullscreen .studio-scroll-region { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+}
 @media (max-width: 1023.98px) and (pointer: coarse) {
   .studio-scope .studio-transport { display: none; }
   .studio-scope .studio-mobile-bar { display: none; }
@@ -2681,12 +2698,23 @@ export default function MusicCompositionStudio({
      embaixo evita que ela cubra o fim da pauta. */
   .studio-scope .studio-mobile-minimal { position: fixed; left: 0.5rem; right: 0.5rem; bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px)); z-index: 40; }
   .studio-scope { padding-bottom: 4.75rem; }
+  /* Em tela cheia deitado cada pixel vertical conta: menos respiro
+     em volta da folha e barra mínima mais baixa. */
+  .studio-scope:fullscreen { padding: 0.5rem; padding-bottom: 4rem; }
+  .studio-scope:fullscreen .studio-canvas { margin-top: 0.25rem; }
+  .studio-scope:fullscreen .studio-canvas > main { padding: 0.5rem 0.75rem; }
+  .studio-scope:fullscreen .studio-mobile-minimal { padding: 0.375rem; bottom: calc(0.375rem + env(safe-area-inset-bottom, 0px)); }
+  /* Convite de tela cheia: só em paisagem, sem fullscreen. Fica
+     acima da barra mínima, some ao entrar em tela cheia ou ao
+     dispensar (só nesta sessão). */
+  .studio-scope .studio-fullscreen-invite { display: flex; position: fixed; left: 0.5rem; right: 0.5rem; bottom: 4.75rem; z-index: 41; align-items: center; gap: 0.5rem; border-radius: 9999px; background: var(--color-tinta); color: var(--color-creme); padding: 0.375rem 0.375rem 0.375rem 0.875rem; box-shadow: 0 8px 24px rgba(14,46,62,0.35); }
 }`}</style>
     {showRotateGate && <StudioRotateGate
       onDismiss={dismissRotateGate}
-      onTryLock={() => void tryLockLandscape()}
+      onTryLock={() => void (fs.fullscreenSupported ? fs.enterFullscreen(sectionRef.current) : tryLockLandscape())}
       lockSupported={lockSupported}
-      lockFailed={lockFailed}
+      lockFailed={fs.fullscreenSupported ? fs.lockFailed : lockFailed}
+      fullscreenSupported={fs.fullscreenSupported}
     />}
     {/* Menu azul: destino, nome, andamento, play e ação principal sempre
         visíveis. Todo o resto mora em dropdowns por assunto. */}
@@ -3714,8 +3742,22 @@ export default function MusicCompositionStudio({
       <button type="button" onClick={() => setNameOpen(true)} aria-haspopup="dialog" className="min-w-0 flex-1 truncate rounded-full px-2 py-2 text-left text-sm font-extrabold text-creme" title={`${destinationMeta.titleLabel}: ${title.trim() || "sem nome"}. Toque para editar.`}>
         {title.trim() || "Sem nome"} · {bpm} BPM
       </button>
+      {/* Tela cheia de verdade (celular): some as barras do navegador
+          e a pauta cresce. Dentro da tela cheia vira o botão de sair. */}
+      {fs.fullscreenSupported && <button type="button" onClick={() => void fs.toggleFullscreen(sectionRef.current)} aria-label={fs.isFullscreen ? "Sair da tela cheia" : "Entrar em tela cheia"} aria-pressed={fs.isFullscreen} title={fs.isFullscreen ? "Sair da tela cheia" : "Tela cheia: esconde as barras do navegador e a pauta cresce"} className="btn btn-creme shrink-0 !px-3">
+        {fs.isFullscreen ? <CloseIcon className="h-4 w-4" /> : <ExpandIcon className="h-4 w-4" />}
+      </button>}
       <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="btn btn-creme shrink-0">Menu</button>
     </div>
+
+    {/* Convite de tela cheia: o celular deitado sem gesto não entra
+        em fullscreen sozinho — o convite mostra o caminho, em vez de
+        fingir que já está em tela cheia. Some ao entrar ou dispensar. */}
+    {isPhone && !isPortrait && !fs.isFullscreen && fs.fullscreenSupported && !fs.inviteDismissed && <div role="status" className="studio-fullscreen-invite">
+      <span className="min-w-0 flex-1 text-xs font-bold leading-snug">Toque em <strong>Tela cheia</strong> para esconder as barras do navegador e a pauta crescer.</span>
+      <button type="button" onClick={() => void fs.enterFullscreen(sectionRef.current)} className="btn btn-sol shrink-0 !px-3 !py-1.5 text-xs">Tela cheia</button>
+      <button type="button" onClick={fs.dismissInvite} aria-label="Dispensar o convite de tela cheia" className="shrink-0 rounded-full px-2 py-1 text-creme/70"><CloseIcon className="h-4 w-4" /></button>
+    </div>}
 
     {mobileMenuOpen && <div className="studio-mobile-menu-sheet">
       <div className="fixed inset-0 z-[71] bg-tinta/45" onClick={() => setMobileMenuOpen(false)} aria-hidden="true" />
@@ -3792,7 +3834,9 @@ export default function MusicCompositionStudio({
               <label className="block text-xs font-extrabold text-tinta/60">Fonte da prévia
                 <select aria-label="Fonte de áudio da composição" className="input mt-1 !py-2 text-sm" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real" | "experimental")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option><option value="experimental">Experimentais</option></select>
               </label>
-              <button type="button" onClick={() => { setMobileMenuOpen(false); toggleMaximized(); }} aria-pressed={maximized} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">{maximized ? <><CloseIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Restaurar (sair da tela cheia)</> : <><ExpandIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Maximizar em tela cheia</>}</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); if (fs.fullscreenSupported) void fs.toggleFullscreen(sectionRef.current); else toggleMaximized(); }} aria-pressed={fs.fullscreenSupported ? fs.isFullscreen : maximized} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">{fs.fullscreenSupported
+                ? (fs.isFullscreen ? <><CloseIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Sair da tela cheia</> : <><ExpandIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Tela cheia</>)
+                : (maximized ? <><CloseIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Restaurar (sair da tela cheia)</> : <><ExpandIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Maximizar em tela cheia</>)}</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); setHomeOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><HomeIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Início do estúdio</button>
             </div>
           </div>

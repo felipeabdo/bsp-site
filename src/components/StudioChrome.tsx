@@ -237,7 +237,11 @@ export function useStudioLandscape() {
   const lockSupported = typeof studioScreenOrientation()?.lock === "function";
 
   useEffect(() => {
-    const phoneQuery = window.matchMedia("(max-width: 767.98px) and (pointer: coarse)");
+    // "Aparelho de toque" usa a mesma régua da barra mínima do celular
+    // (até 1024px + toque): o celular deitado tem 780–915px de largura
+    // e não pode ficar de fora — com 768px o convite de tela cheia e o
+    // gate sumiam justo em paisagem, onde mais fazem falta.
+    const phoneQuery = window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)");
     const portraitQuery = window.matchMedia("(orientation: portrait)");
     const update = () => {
       setIsPhone(phoneQuery.matches);
@@ -283,13 +287,112 @@ export function useStudioLandscape() {
   };
 }
 
+const FULLSCREEN_INVITE_DISMISSED_KEY = "bsp:studio-fullscreen-invite-dismissed:v1";
+
+// A lib DOM deste projeto não tipa a opção navigationUI do
+// requestFullscreen (nem todo navegador a aceita).
+type FullscreenElementWithOptions = HTMLElement & {
+  requestFullscreen?: (options?: { navigationUI?: "auto" | "hide" | "show" }) => Promise<void>;
+  webkitRequestFullscreen?: () => Promise<void>;
+};
+
+/** Tela cheia de verdade no estúdio (celular em paisagem).
+ *  Entra em fullscreen no elemento do estúdio — header do site, rail
+ *  e faixa "Você está em" ficam fora dele e somem sozinhos — com
+ *  `navigationUI: 'hide'` (esconde a barra de navegação do Android
+ *  no Chrome) e trava a orientação em paisagem (o lock só vale
+ *  depois do fullscreen). A entrada exige gesto do usuário (o
+ *  requestFullscreen recusa sem gesto); sem gesto não dá para
+ *  forçar — nesse caso o estúdio mostra o convite "Tela cheia".
+ *  A saída por qualquer caminho (gesto do sistema, botão voltar,
+ *  botão de sair) dispara `fullscreenchange`, que destrava a
+ *  orientação e devolve o site ao normal. No iPhone não há
+ *  fullscreen em elemento genérico: `fullscreenSupported` é false
+ *  e o estúdio usa o overlay maximizado de antes. */
+export function useStudioFullscreen() {
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenSupported, setFullscreenSupported] = useState(false);
+  const [lockFailed, setLockFailed] = useState(false);
+  const [inviteDismissed, setInviteDismissed] = useState(false);
+
+  useEffect(() => {
+    setFullscreenSupported(
+      typeof (document.documentElement as FullscreenElementWithOptions).requestFullscreen === "function"
+    );
+    try { setInviteDismissed(window.sessionStorage.getItem(FULLSCREEN_INVITE_DISMISSED_KEY) === "1"); } catch { /* sessão é opcional */ }
+    const onChange = () => {
+      const active = document.fullscreenElement != null;
+      setIsFullscreen(active);
+      if (!active) {
+        // Saída por qualquer caminho: destrava a orientação para o
+        // site voltar ao normal.
+        try { studioScreenOrientation()?.unlock?.(); } catch { /* sem travamento, sem quebrar */ }
+      }
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  // Desfaz tudo ao sair do estúdio.
+  useEffect(() => () => {
+    try {
+      if (document.fullscreenElement) void document.exitFullscreen();
+    } catch { /* já fora da tela cheia */ }
+    try { studioScreenOrientation()?.unlock?.(); } catch { /* sem travamento, sem quebrar */ }
+  }, []);
+
+  const dismissInvite = () => {
+    setInviteDismissed(true);
+    try { window.sessionStorage.setItem(FULLSCREEN_INVITE_DISMISSED_KEY, "1"); } catch { /* sessão é opcional */ }
+  };
+
+  const enterFullscreen = async (element: HTMLElement | null) => {
+    if (!element) return false;
+    try {
+      const el = element as FullscreenElementWithOptions;
+      if (typeof el.requestFullscreen === "function") {
+        await el.requestFullscreen({ navigationUI: "hide" });
+      } else if (typeof el.webkitRequestFullscreen === "function") {
+        await el.webkitRequestFullscreen();
+      } else {
+        return false;
+      }
+      // O travamento só vale dentro da tela cheia (Chrome).
+      try {
+        await studioScreenOrientation()?.lock?.("landscape");
+        setLockFailed(false);
+      } catch {
+        setLockFailed(true);
+      }
+      dismissInvite();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const exitFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    } catch { /* já fora da tela cheia */ }
+  };
+
+  const toggleFullscreen = async (element: HTMLElement | null) => {
+    if (document.fullscreenElement) await exitFullscreen();
+    else await enterFullscreen(element);
+  };
+
+  return { isFullscreen, fullscreenSupported, lockFailed, inviteDismissed, dismissInvite, enterFullscreen, exitFullscreen, toggleFullscreen };
+}
+
 /** Tela de "vire o celular": cobre o estúdio no celular em retrato
  *  (z-85, acima do overlay maximizado e das gavetas). */
-export function StudioRotateGate({ onDismiss, onTryLock, lockSupported, lockFailed }: {
+export function StudioRotateGate({ onDismiss, onTryLock, lockSupported, lockFailed, fullscreenSupported }: {
   onDismiss: () => void;
   onTryLock: () => void;
   lockSupported: boolean;
   lockFailed: boolean;
+  fullscreenSupported: boolean;
 }) {
   return <div role="dialog" aria-modal="true" aria-label="Vire o celular para usar o estúdio" className="fixed inset-0 z-[85] flex items-center justify-center bg-lago p-6 text-creme">
     <div className="w-full max-w-sm text-center">
@@ -302,7 +405,10 @@ export function StudioRotateGate({ onDismiss, onTryLock, lockSupported, lockFail
       <p className="mt-2 text-sm leading-relaxed text-creme/85">
         O estúdio foi feito para usar deitado: com o aparelho em paisagem, a pauta (ou as batidas) ocupa a tela toda e só o play fica à vista.
       </p>
-      {lockSupported && <button type="button" onClick={onTryLock} className="btn btn-sol mt-5 w-full">Travar em paisagem</button>}
+      {/* Com tela cheia suportada o botão entra em fullscreen e trava
+          em paisagem (o lock só vale dentro da tela cheia); sem ela,
+          cai no travamento direto de antes. */}
+      {(lockSupported || fullscreenSupported) && <button type="button" onClick={onTryLock} className="btn btn-sol mt-5 w-full">Travar em paisagem</button>}
       {lockFailed && <p role="status" className="mt-3 rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-700">Não deu para travar a tela neste aparelho — vire o celular na mão.</p>}
       <button type="button" onClick={onDismiss} className="mt-3 w-full rounded-full px-4 py-3 text-sm font-extrabold text-creme/90 underline">Continuar em retrato</button>
       <p className="mt-1 text-xs leading-relaxed text-creme/60">Dá para continuar em retrato, mas a pauta fica apertada.</p>
