@@ -3,7 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { IDCardBack, IDCardFront } from "@/components/IDCard";
 import { CameraIcon, IdCardIcon, LockIcon, PersonIcon } from "@/components/BspIcons";
-import { AccountPanel, PhotosManager, PrintButton, ProfileForm } from "@/components/SettingsClient";
+import { AccountPanel, PhotosManager, ProfileForm } from "@/components/SettingsClient";
+import { IDCardExportButton } from "@/components/IDCardExport";
 import { LogoMark } from "@/components/art";
 import { getCurrentUser } from "@/lib/auth";
 import { isMusicAdmin } from "@/lib/music-admin";
@@ -83,12 +84,12 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
                 Documento de identificação interna do bloco. O QR Code identifica sua carteirinha e permite registrar presença em eventos —
                 {!user.hasPortrait && " envie sua foto na aba Fotos para completar."}
               </p>
-              <div className="print-area mt-8 grid gap-6 lg:grid-cols-2">
+              <div className="print-area print-card-area mt-8 grid gap-6 lg:grid-cols-2">
                 <div className="mx-auto w-full max-w-lg"><IDCardFront m={user} qrValue={cardQrValue} /></div>
                 <div className="mx-auto w-full max-w-lg"><IDCardBack m={user} p={user} /></div>
               </div>
               <div className="no-print mt-8 flex flex-wrap items-center gap-3">
-                <PrintButton />
+                <IDCardExportButton member={user} />
                 <Link href={`/verificar/${user.memberId}`} className="btn btn-creme">Ver verificação pública</Link>
                 {!user.hasPortrait && <Link href="/configuracoes?aba=fotos" className="btn btn-lago">Enviar foto 3×4</Link>}
               </div>

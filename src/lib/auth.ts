@@ -63,6 +63,8 @@ export type CurrentUser = PublicMember & {
   shirtSize: string | null;
   showContact: boolean;
   createdAt: Date;
+  cpf: string | null;
+  rg: string | null;
 };
 
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
@@ -98,5 +100,20 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   if (!row || row.expiresAt < new Date()) return null;
   const { expiresAt: _e, ...user } = row;
   void _e;
-  return user;
+  // CPF/RG vivem em colunas próprias (migração 0011): busca à parte para
+  // não quebrar o login enquanto a migração não foi aplicada no banco.
+  let cpf: string | null = null;
+  let rg: string | null = null;
+  try {
+    const extra = await db
+      .select({ cpf: users.cpf, rg: users.rg })
+      .from(users)
+      .where(eq(users.id, row.id))
+      .limit(1);
+    cpf = extra[0]?.cpf ?? null;
+    rg = extra[0]?.rg ?? null;
+  } catch {
+    // Migração 0011 pendente: CPF/RG indisponíveis até lá.
+  }
+  return { ...user, cpf, rg };
 });

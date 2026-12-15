@@ -61,7 +61,7 @@ export function IDCardFront({ m, qrValue, qrLabel = "Acesso a eventos" }: { m: C
         <div className="absolute inset-0 grid grid-cols-[30cqw_1fr] gap-[4cqw] p-[5cqw] pl-[7cqw]">
           <div className="flex flex-col">
             <div className="relative aspect-[5/6] w-full overflow-hidden rounded-[2.2cqw] border-[0.9cqw] border-creme bg-areia text-lago">
-              <MemberImage member={m} kind="portrait" className="h-full w-full" />
+              <MemberImage member={m} kind="portrait" bust className="h-full w-full" />
             </div>
             <div className="mx-auto mt-[1.4cqw] flex w-full items-center justify-center gap-[1.4cqw] rounded-[1.6cqw] bg-creme px-[1.2cqw] py-[0.8cqw] text-lago">
               <div className="h-[13.4cqw] w-[13.4cqw] shrink-0 overflow-hidden rounded-[0.7cqw] bg-white p-[0.25cqw]">

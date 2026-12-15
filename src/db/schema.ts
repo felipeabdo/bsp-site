@@ -32,6 +32,8 @@ export const users = pgTable(
     city: text("city"),
     state: text("state"),
     zip: text("zip"),
+    cpf: text("cpf"),
+    rg: text("rg"),
     phone: text("phone"),
     gender: text("gender"),
     silhouette: text("silhouette").notNull().default("m"),

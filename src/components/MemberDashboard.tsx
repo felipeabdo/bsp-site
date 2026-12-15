@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { IDCardFront } from "@/components/IDCard";
+import { IDCardBack, IDCardFront } from "@/components/IDCard";
+import { IDCardExportButton } from "@/components/IDCardExport";
 import PrivateAssignments from "@/components/PrivateAssignments";
 import MemberDirectory from "@/components/MemberDirectory";
 import OficinaFinanceiro from "@/components/OficinaFinanceiro";
@@ -23,6 +24,19 @@ type MemberProfile = PublicMember & {
   joinYear: number;
   category: string;
   email: string | null;
+  birthDate: string | null;
+  birthPlace: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  cpf: string | null;
+  rg: string | null;
+  phone: string | null;
+  bloodType: string | null;
+  emergencyName: string | null;
+  emergencyPhone: string | null;
+  shirtSize: string | null;
 };
 
 type EventItem = {
@@ -254,8 +268,17 @@ export default function MemberDashboard({
             <div><dt className="text-creme/60">Naipe principal</dt><dd className="font-extrabold">{user.instrument || "A definir"}</dd></div>
             <div><dt className="text-creme/60">Ano de entrada</dt><dd className="font-extrabold">{user.joinYear}</dd></div>
           </dl>
+          <div className="mt-4 px-1">
+            <IDCardExportButton member={user} />
+          </div>
         </div>
       </section>
+
+      {/* Frente e verso para a exportação em PDF (só aparece na impressão). */}
+      <div className="print-area print-card-area hidden" aria-hidden="true">
+        <div className="mx-auto w-full max-w-lg"><IDCardFront m={user} qrValue={memberQrValue} /></div>
+        <div className="mx-auto w-full max-w-lg"><IDCardBack m={user} p={user} /></div>
+      </div>
 
       {/* Navegação por seção: um painel por vez, sem rolagem longa. */}
       <nav className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 py-1" aria-label="Seções da minha área">

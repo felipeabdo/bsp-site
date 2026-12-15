@@ -1,8 +1,9 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { createSession, hashPassword } from "@/lib/auth";
 import { CATEGORIES, isEmail, json, readBody, str } from "@/lib/api";
+import { isValidCep, isValidCpf, isValidIsoDate, isValidPhone, isValidRg } from "@/lib/form-masks";
 import { clientIp, rateLimitResponse, takeRateLimitSlot } from "@/lib/rate-limit";
 import { ensureSeed, formatMemberId, nextSequence } from "@/lib/members";
 
@@ -24,8 +25,34 @@ export async function POST(req: Request) {
   if (!isEmail(email)) return json({ error: "Informe um e-mail válido." }, 400);
   if (password.length < 8) return json({ error: "A senha precisa ter pelo menos 8 caracteres." }, 400);
   if (!firstName || !lastName) return json({ error: "Informe nome e sobrenome." }, 400);
-  if (!birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return json({ error: "Informe a data de nascimento." }, 400);
+  if (!birthDate || !isValidIsoDate(birthDate)) return json({ error: "Informe uma data de nascimento válida." }, 400);
   if (!birthPlace) return json({ error: "Informe o local de nascimento." }, 400);
+  const cpf = str(b.cpf, 14);
+  const rg = str(b.rg, 14);
+  const phone = str(b.phone, 30);
+  const address = str(b.address, 200);
+  const city = str(b.city, 100);
+  const state = str(b.state, 40);
+  const zip = str(b.zip, 12);
+  const emergencyName = str(b.emergencyName, 120);
+  const emergencyPhone = str(b.emergencyPhone, 30);
+  const bloodType = str(b.bloodType, 6);
+  const shirtSize = str(b.shirtSize, 6);
+  const instrument = str(b.instrument, 60);
+  const gender = str(b.gender, 30);
+  if (!cpf || !isValidCpf(cpf)) return json({ error: "Informe um CPF válido." }, 400);
+  if (!rg || !isValidRg(rg)) return json({ error: "Informe um RG válido." }, 400);
+  if (!phone || !isValidPhone(phone)) return json({ error: "Informe um telefone válido com DDD." }, 400);
+  if (!address) return json({ error: "Informe seu endereço." }, 400);
+  if (!city) return json({ error: "Informe sua cidade." }, 400);
+  if (!state) return json({ error: "Informe a UF." }, 400);
+  if (!zip || !isValidCep(zip)) return json({ error: "Informe um CEP válido." }, 400);
+  if (!emergencyName) return json({ error: "Informe o nome do contato de emergência." }, 400);
+  if (!emergencyPhone || !isValidPhone(emergencyPhone)) return json({ error: "Informe um telefone de emergência válido com DDD." }, 400);
+  if (!bloodType) return json({ error: "Selecione seu tipo sanguíneo." }, 400);
+  if (!shirtSize) return json({ error: "Selecione o tamanho da camiseta." }, 400);
+  if (!instrument) return json({ error: "Selecione seu instrumento." }, 400);
+  if (!gender) return json({ error: "Selecione seu gênero." }, 400);
   if (!Number.isInteger(joinYear) || joinYear < 2013 || joinYear > currentYear)
     return json({ error: `O ano de ingresso deve estar entre 2013 e ${currentYear}.` }, 400);
   if (!(CATEGORIES as readonly string[]).includes(category)) return json({ error: "Categoria inválida." }, 400);
@@ -53,25 +80,32 @@ export async function POST(req: Request) {
           stageName: str(b.stageName, 80),
           birthDate,
           birthPlace,
-          address: str(b.address, 200),
-          city: str(b.city, 100),
-          state: str(b.state, 40),
-          zip: str(b.zip, 12),
-          phone: str(b.phone, 30),
-          gender: str(b.gender, 30),
+          address,
+          city,
+          state,
+          zip,
+          phone,
+          gender,
           silhouette,
           category,
-          instrument: str(b.instrument, 60),
+          instrument,
           leftYear: category === "ex" && Number(b.leftYear) >= joinYear ? Number(b.leftYear) : null,
           bio: str(b.bio, 2000),
           instagram: str(b.instagram, 60)?.replace(/^@/, "") ?? null,
           whatsapp: str(b.whatsapp, 30),
-          bloodType: str(b.bloodType, 6),
-          emergencyName: str(b.emergencyName, 120),
-          emergencyPhone: str(b.emergencyPhone, 30),
-          shirtSize: str(b.shirtSize, 6),
+          bloodType,
+          emergencyName,
+          emergencyPhone,
+          shirtSize,
         })
         .returning({ id: users.id, memberId: users.memberId });
+      // CPF/RG: salvos à parte para o cadastro não quebrar enquanto a
+      // migração 0011 não foi aplicada no banco.
+      try {
+        await tx.update(users).set({ cpf, rg }).where(eq(users.id, row.id));
+      } catch {
+        // Migração 0011 pendente: CPF/RG ficam para completar depois.
+      }
       return row;
     });
     await createSession(created.id);

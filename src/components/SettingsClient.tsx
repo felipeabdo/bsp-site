@@ -4,6 +4,21 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { MemberImage } from "@/components/silhouettes";
 import { INSTRUMENT_OPTIONS } from "@/lib/site";
+import {
+  dateBrToIso,
+  dateIsoToBr,
+  digitsOnly,
+  lookupCep,
+  maskCep,
+  maskCpf,
+  maskDate,
+  maskPhone,
+  maskRg,
+  validateBlock,
+  validateContact,
+  validatePersonal,
+  type MemberProfileFields,
+} from "@/lib/form-masks";
 
 type U = {
   memberId: string;
@@ -29,6 +44,8 @@ type U = {
   city: string | null;
   state: string | null;
   zip: string | null;
+  cpf: string | null;
+  rg: string | null;
   phone: string | null;
   gender: string | null;
   bloodType: string | null;
@@ -62,8 +79,8 @@ function F({ label, id, children, className = "" }: { label: string; id: string;
 export function ProfileForm({ user }: { user: U }) {
   const router = useRouter();
   const [d, setD] = useState({
-    firstName: v(user.firstName), lastName: v(user.lastName), stageName: v(user.stageName), birthDate: v(user.birthDate),
-    birthPlace: v(user.birthPlace), gender: v(user.gender), silhouette: user.silhouette, phone: v(user.phone),
+    firstName: v(user.firstName), lastName: v(user.lastName), stageName: v(user.stageName), birthDate: dateIsoToBr(v(user.birthDate)),
+    birthPlace: v(user.birthPlace), cpf: v(user.cpf), rg: v(user.rg), gender: v(user.gender), silhouette: user.silhouette, phone: v(user.phone),
     whatsapp: v(user.whatsapp), showContact: user.showContact, address: v(user.address), city: v(user.city),
     state: v(user.state), zip: v(user.zip), emergencyName: v(user.emergencyName), emergencyPhone: v(user.emergencyPhone),
     bloodType: v(user.bloodType), shirtSize: v(user.shirtSize), category: user.category, leftYear: user.leftYear ? String(user.leftYear) : "",
@@ -73,13 +90,57 @@ export function ProfileForm({ user }: { user: U }) {
   const [saving, setSaving] = useState(false);
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setD((p) => ({ ...p, [k]: e.target.value }));
+  const setMasked = (k: keyof typeof d, fn: (v: string) => string) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setD((p) => ({ ...p, [k]: fn(e.target.value) }));
+
+  // CEP: ao completar 8 dígitos, busca o endereço e preenche rua, cidade e UF.
+  const [cepStatus, setCepStatus] = useState("");
+  const lastCep = useRef("");
+  useEffect(() => {
+    const digits = digitsOnly(d.zip);
+    if (digits.length !== 8) {
+      lastCep.current = "";
+      if (cepStatus) setCepStatus("");
+      return;
+    }
+    if (digits === lastCep.current) return;
+    lastCep.current = digits;
+    let alive = true;
+    setCepStatus("buscando");
+    lookupCep(digits)
+      .then((addr) => {
+        if (!alive) return;
+        if (!addr) { setCepStatus("nao-encontrado"); return; }
+        setCepStatus("ok");
+        setD((prev) => ({
+          ...prev,
+          address: prev.address.trim() ? prev.address : addr.logradouro,
+          city: addr.localidade || prev.city,
+          state: addr.uf || prev.state,
+        }));
+      })
+      .catch(() => { if (alive) setCepStatus("nao-encontrado"); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.zip]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    const err =
+      validatePersonal(d as unknown as MemberProfileFields) ||
+      validateContact(d as unknown as MemberProfileFields) ||
+      validateBlock(d as unknown as MemberProfileFields);
+    if (err) return setMsg({ ok: false, text: err });
+    const iso = dateBrToIso(d.birthDate);
+    if (!iso) return setMsg({ ok: false, text: "Informe uma data de nascimento válida (DD/MM/AAAA)." });
     setSaving(true);
-    const res = await fetch("/api/me", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) });
+    const res = await fetch("/api/me", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...d, birthDate: iso }) });
     const j = await res.json();
-    setMsg({ ok: res.ok, text: res.ok ? "Perfil atualizado com sucesso!" : j.error || "Erro ao salvar." });
+    if (res.ok && j.cpfRgPending) {
+      setMsg({ ok: true, text: "Perfil atualizado! CPF e RG ainda não puderam ser gravados — o banco está sendo atualizado; complete-os novamente depois." });
+    } else {
+      setMsg({ ok: res.ok, text: res.ok ? "Perfil atualizado com sucesso!" : j.error || "Erro ao salvar." });
+    }
     setSaving(false);
     if (res.ok) router.refresh();
   }
@@ -90,11 +151,13 @@ export function ProfileForm({ user }: { user: U }) {
         <F label="Nome" id="p-fn"><input id="p-fn" className="input" value={d.firstName} onChange={set("firstName")} required /></F>
         <F label="Sobrenome" id="p-ln"><input id="p-ln" className="input" value={d.lastName} onChange={set("lastName")} required /></F>
         <F label="Nome artístico / apelido" id="p-sn"><input id="p-sn" className="input" value={d.stageName} onChange={set("stageName")} /></F>
-        <F label="Data de nascimento" id="p-bd"><input id="p-bd" type="date" className="input" value={d.birthDate} onChange={set("birthDate")} /></F>
+        <F label="Data de nascimento" id="p-bd"><input id="p-bd" type="text" inputMode="numeric" className="input" value={d.birthDate} onChange={setMasked("birthDate", maskDate)} placeholder="DD/MM/AAAA" autoComplete="bday" /></F>
         <F label="Local de nascimento" id="p-bp"><input id="p-bp" className="input" value={d.birthPlace} onChange={set("birthPlace")} /></F>
+        <F label="CPF" id="p-cpf"><input id="p-cpf" className="input" value={d.cpf} onChange={setMasked("cpf", maskCpf)} inputMode="numeric" placeholder="000.000.000-00" autoComplete="off" /></F>
+        <F label="RG" id="p-rg"><input id="p-rg" className="input" value={d.rg} onChange={setMasked("rg", maskRg)} placeholder="00.000.000-0" autoComplete="off" /></F>
         <F label="Gênero" id="p-g">
           <select id="p-g" className="input" value={d.gender} onChange={set("gender")}>
-            <option value="">Prefiro não informar</option><option>Feminino</option><option>Masculino</option><option>Não-binário</option><option>Outro</option>
+            <option value="">Selecione</option><option>Prefiro não informar</option><option>Feminino</option><option>Masculino</option><option>Não-binário</option><option>Outro</option>
           </select>
         </F>
         <F label="Silhueta padrão (sem foto)" id="p-sil">
@@ -121,8 +184,8 @@ export function ProfileForm({ user }: { user: U }) {
       </Section>
 
       <Section title="Contato e endereço">
-        <F label="Telefone" id="p-ph"><input id="p-ph" className="input" value={d.phone} onChange={set("phone")} /></F>
-        <F label="WhatsApp público" id="p-wa"><input id="p-wa" className="input" value={d.whatsapp} onChange={set("whatsapp")} /></F>
+        <F label="Telefone" id="p-ph"><input id="p-ph" className="input" value={d.phone} onChange={setMasked("phone", maskPhone)} inputMode="tel" placeholder="(61) 99999-9999" /></F>
+        <F label="WhatsApp público" id="p-wa"><input id="p-wa" className="input" value={d.whatsapp} onChange={setMasked("whatsapp", maskPhone)} inputMode="tel" placeholder="(61) 99999-9999" /></F>
         <label className="flex items-center gap-3 rounded-2xl bg-areia p-4 font-semibold sm:col-span-2">
           <input type="checkbox" className="h-5 w-5 accent-[#F9834E]" checked={d.showContact} onChange={(e) => setD((p) => ({ ...p, showContact: e.target.checked }))} />
           Mostrar meu WhatsApp no meu destaque público
@@ -131,21 +194,26 @@ export function ProfileForm({ user }: { user: U }) {
         <F label="Cidade" id="p-ci"><input id="p-ci" className="input" value={d.city} onChange={set("city")} /></F>
         <div className="grid grid-cols-2 gap-4">
           <F label="UF" id="p-uf"><input id="p-uf" className="input" value={d.state} onChange={set("state")} /></F>
-          <F label="CEP" id="p-cep"><input id="p-cep" className="input" value={d.zip} onChange={set("zip")} /></F>
+          <F label="CEP" id="p-cep">
+            <input id="p-cep" className="input" value={d.zip} onChange={setMasked("zip", maskCep)} inputMode="numeric" placeholder="00000-000" />
+            {cepStatus === "buscando" && <p className="mt-1 text-xs font-semibold text-lago">Buscando endereço…</p>}
+            {cepStatus === "ok" && <p className="mt-1 text-xs font-semibold text-lago">Endereço encontrado — confira o número.</p>}
+            {cepStatus === "nao-encontrado" && <p className="mt-1 text-xs font-semibold text-sol-700">CEP não encontrado — confira os números.</p>}
+          </F>
         </div>
       </Section>
 
       <Section title="Saúde e emergência (aparece só no verso da sua carteirinha)">
         <F label="Contato de emergência" id="p-en"><input id="p-en" className="input" value={d.emergencyName} onChange={set("emergencyName")} /></F>
-        <F label="Telefone de emergência" id="p-ep"><input id="p-ep" className="input" value={d.emergencyPhone} onChange={set("emergencyPhone")} /></F>
+        <F label="Telefone de emergência" id="p-ep"><input id="p-ep" className="input" value={d.emergencyPhone} onChange={setMasked("emergencyPhone", maskPhone)} inputMode="tel" placeholder="(61) 99999-9999" /></F>
         <F label="Tipo sanguíneo" id="p-bt">
           <select id="p-bt" className="input" value={d.bloodType} onChange={set("bloodType")}>
-            <option value="">—</option>{["A+","A-","B+","B-","AB+","AB-","O+","O-"].map((t) => <option key={t}>{t}</option>)}
+            <option value="">Selecione</option><option value="Não sei">Não sei</option>{["A+","A-","B+","B-","AB+","AB-","O+","O-"].map((t) => <option key={t}>{t}</option>)}
           </select>
         </F>
         <F label="Camiseta" id="p-sh">
           <select id="p-sh" className="input" value={d.shirtSize} onChange={set("shirtSize")}>
-            <option value="">—</option>{["PP","P","M","G","GG","XG"].map((t) => <option key={t}>{t}</option>)}
+            <option value="">Selecione</option>{["PP","P","M","G","GG","XG"].map((t) => <option key={t}>{t}</option>)}
           </select>
         </F>
       </Section>
@@ -393,7 +461,7 @@ function Photos({ user }: { user: U }) {
               <canvas ref={canvas} width={360} height={480} className="w-44 rounded-2xl border-[6px] border-creme bg-creme" />
             ) : (
               <div className="relative aspect-[3/4] w-44 overflow-hidden rounded-2xl border-[6px] border-creme bg-areia text-lago">
-                <MemberImage member={user} kind="portrait" className="h-full w-full" />
+                <MemberImage member={user} kind="portrait" bust className="h-full w-full" />
               </div>
             )}
           </div>

@@ -510,6 +510,12 @@ textarea.input {
     margin: 0;
   }
 
+  /* Página da carteirinha: tamanho de um cartão de crédito. */
+  @page card {
+    size: 85.6mm 53.98mm;
+    margin: 0;
+  }
+
   html,
   body {
     width: 100% !important;
@@ -537,32 +543,40 @@ textarea.input {
     visibility: visible !important;
   }
 
+  /* Carteirinha: frente e verso, uma página por lado, cada uma no
+     tamanho exato de um cartão de crédito (85,6 × 53,98 mm). */
   .print-area {
+    page: card;
     position: absolute !important;
     inset: 0 !important;
-    display: grid !important;
-    width: 100% !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    align-items: center !important;
-    justify-items: stretch !important;
-    gap: 8mm !important;
+    display: block !important;
+    width: 85.6mm !important;
     box-sizing: border-box !important;
     margin: 0 !important;
-    padding: 10mm !important;
+    padding: 0 !important;
   }
 
   .print-area > div {
-    width: 100% !important;
+    width: 85.6mm !important;
     max-width: none !important;
     min-width: 0 !important;
+    height: 53.98mm !important;
     margin: 0 !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  .print-area > div:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
   }
 
   .print-area > div > div {
     width: 100% !important;
     max-width: none !important;
+    height: 100% !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
     box-shadow: none !important;

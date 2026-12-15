@@ -169,7 +169,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                   aria-expanded={menu}
                 >
                   <span className="header-user-avatar relative overflow-hidden rounded-full border border-[#0E2E3E]/15 bg-lago-100">
-                    <MemberImage member={user} kind="portrait" className="block h-full w-full object-cover object-center" />
+                    <MemberImage member={user} kind="portrait" bust className="block h-full w-full" />
                   </span>
                   <span className="header-user-name hidden text-sm min-[768px]:block">{name}</span>
                 </button>

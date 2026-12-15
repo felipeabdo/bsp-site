@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { CATEGORIES, json, readBody, str } from "@/lib/api";
+import { isValidCep, isValidCpf, isValidIsoDate, isValidPhone, isValidRg } from "@/lib/form-masks";
 
 /** Quem está logado (só o id): a janelinha de mensagens precisa saber
  *  quem sou eu para mostrar só o que chegou dos outros.
@@ -25,16 +26,37 @@ export async function PATCH(req: Request) {
   const firstName = str(b.firstName, 80);
   const lastName = str(b.lastName, 120);
   if (!firstName || !lastName) return json({ error: "Nome e sobrenome são obrigatórios." }, 400);
+  const birthDate = str(b.birthDate, 10);
+  if (birthDate && !isValidIsoDate(birthDate)) return json({ error: "Informe uma data de nascimento válida (DD/MM/AAAA)." }, 400);
+  if (!str(b.birthPlace, 120)) return json({ error: "Informe seu local de nascimento." }, 400);
+  const cpf = str(b.cpf, 14);
+  const rg = str(b.rg, 14);
+  if (!cpf || !isValidCpf(cpf)) return json({ error: "Informe um CPF válido." }, 400);
+  if (!rg || !isValidRg(rg)) return json({ error: "Informe um RG válido." }, 400);
+  const phone = str(b.phone, 30);
+  if (!phone || !isValidPhone(phone)) return json({ error: "Informe um telefone válido com DDD." }, 400);
+  if (!str(b.address, 200)) return json({ error: "Informe seu endereço." }, 400);
+  if (!str(b.city, 100)) return json({ error: "Informe sua cidade." }, 400);
+  if (!str(b.state, 40)) return json({ error: "Informe a UF." }, 400);
+  const zip = str(b.zip, 12);
+  if (!zip || !isValidCep(zip)) return json({ error: "Informe um CEP válido." }, 400);
+  if (!str(b.emergencyName, 120)) return json({ error: "Informe o nome do contato de emergência." }, 400);
+  const emergencyPhone = str(b.emergencyPhone, 30);
+  if (!emergencyPhone || !isValidPhone(emergencyPhone)) return json({ error: "Informe um telefone de emergência válido com DDD." }, 400);
+  if (!str(b.bloodType, 6)) return json({ error: "Selecione seu tipo sanguíneo." }, 400);
+  if (!str(b.shirtSize, 6)) return json({ error: "Selecione o tamanho da camiseta." }, 400);
+  if (!str(b.instrument, 60)) return json({ error: "Selecione seu instrumento." }, 400);
+  if (!str(b.gender, 30)) return json({ error: "Selecione seu gênero." }, 400);
   set.firstName = firstName;
   set.lastName = lastName;
   set.stageName = str(b.stageName, 80);
-  set.birthDate = str(b.birthDate, 10);
+  set.birthDate = birthDate;
   set.birthPlace = str(b.birthPlace, 120);
   set.address = str(b.address, 200);
   set.city = str(b.city, 100);
   set.state = str(b.state, 40);
-  set.zip = str(b.zip, 12);
-  set.phone = str(b.phone, 30);
+  set.zip = zip;
+  set.phone = phone;
   set.gender = str(b.gender, 30);
   set.silhouette = b.silhouette === "f" ? "f" : "m";
   set.instrument = str(b.instrument, 60);
@@ -44,7 +66,7 @@ export async function PATCH(req: Request) {
   set.showContact = b.showContact !== false;
   set.bloodType = str(b.bloodType, 6);
   set.emergencyName = str(b.emergencyName, 120);
-  set.emergencyPhone = str(b.emergencyPhone, 30);
+  set.emergencyPhone = emergencyPhone;
   set.shirtSize = str(b.shirtSize, 6);
   if (category && (CATEGORIES as readonly string[]).includes(category)) {
     if (category === "fundador" && me.joinYear !== 2013)
@@ -53,5 +75,14 @@ export async function PATCH(req: Request) {
     set.leftYear = category === "ex" && Number(b.leftYear) >= me.joinYear ? Number(b.leftYear) : null;
   }
   await db.update(users).set(set).where(eq(users.id, me.id));
-  return json({ ok: true });
+  // CPF/RG: salvos à parte para a edição não quebrar enquanto a migração
+  // 0011 não foi aplicada no banco.
+  let cpfRgPending = false;
+  try {
+    await db.update(users).set({ cpf, rg }).where(eq(users.id, me.id));
+  } catch (e) {
+    if (String((e as { message?: string }).message ?? "").includes("does not exist")) cpfRgPending = true;
+    else throw e;
+  }
+  return json({ ok: true, ...(cpfRgPending ? { cpfRgPending: true } : {}) });
 }

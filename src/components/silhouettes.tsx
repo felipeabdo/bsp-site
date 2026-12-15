@@ -154,6 +154,39 @@ export function PortraitSilhouette({
   return <InstrumentFigure figure={instrumentFigureKey(instrument)} variant={variant} className={className} title={title} />;
 }
 
+/**
+ * Recorte 3x4: só a parte superior da figura (cabeça e ombros), como numa
+ * foto 3x4. A figura é ampliada 3x na altura e ancorada no topo, dentro
+ * de um quadro com o excesso escondido — o que aparece é o terço superior
+ * dela, centralizado na horizontal. Vale para homem e mulher, original e
+ * clara. A foto real, quando existe, nunca passa por aqui.
+ */
+export function BustFigure({
+  variant = "m",
+  instrument = "surdo",
+  tone = "original",
+  className = "",
+  title,
+}: {
+  variant?: string;
+  instrument?: string;
+  tone?: InstrumentFigureTone;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <span className={`relative block overflow-hidden ${className}`}>
+      <InstrumentFigure
+        figure={instrumentFigureKey(instrument)}
+        variant={variant}
+        tone={tone}
+        title={title}
+        className="absolute left-1/2 top-0 h-[300%] w-auto max-w-none -translate-x-1/2"
+      />
+    </span>
+  );
+}
+
 /** Placeholder genérico para fotos de eventos. */
 export function PhotoPlaceholder({ label = "Foto em breve", className = "" }: { label?: string; className?: string }) {
   return (
@@ -176,6 +209,8 @@ export function PhotoPlaceholder({ label = "Foto em breve", className = "" }: { 
  * valor = homens; ambas de corpo inteiro).
  * `silClass` é aceito por compatibilidade e ignorado: as figuras são
  * arquivos de imagem, não `currentColor`.
+ * `bust` (só quando não há foto): recorte 3x4 da figura — cabeça e
+ * ombros, usado na carteirinha, na foto 3x4 e no avatar do cabeçalho.
  */
 export function MemberImage({
   member,
@@ -184,6 +219,7 @@ export function MemberImage({
   fit,
   silClass: _silClass = "text-lago/70",
   tone = "original",
+  bust = false,
 }: {
   member: {
     memberId: string;
@@ -199,6 +235,8 @@ export function MemberImage({
   fit?: "cover" | "contain";
   silClass?: string;
   tone?: InstrumentFigureTone;
+  /** Sem foto, mostra só cabeça e ombros da figura (foto 3x4). */
+  bust?: boolean;
 }) {
   void _silClass;
   const has = kind === "body" ? member.hasBody : member.hasPortrait;
@@ -211,6 +249,16 @@ export function MemberImage({
         alt=""
         frameClassName="bsp-member-image-frame relative block h-full w-full overflow-visible"
         className={`${className} ${resolvedFit === "cover" ? "object-cover" : "object-contain"} ${pos}`}
+      />
+    );
+  }
+  if (bust) {
+    return (
+      <BustFigure
+        instrument={member.instrument ?? "surdo"}
+        variant={figureVariant(member.silhouette)}
+        tone={tone}
+        className={className}
       />
     );
   }
