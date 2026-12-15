@@ -164,8 +164,8 @@ export type StudioRightPanel = "exportar" | "detalhes";
 /** Visibilidade de cada barra do estúdio: "open" = painel aberto,
  *  "strip" = só a tira de ícones (trilhos) e "hidden" = some por
  *  completo, zero pixel ocupado — a pauta fica com a tela toda. Topo
- *  e base só têm "open"/"hidden": quando escondidas, o transporte
- *  mínimo (play + BPM) e as abas sobrevivem em pílulas flutuantes. */
+ *  e base só têm "open"/"hidden": quando escondidas, só uma aba fina
+ *  na borda traz cada uma de volta — nada flutua sobre a pauta. */
 export type StudioRailMode = "open" | "strip" | "hidden";
 
 /** Barras retráteis do estúdio, com a preferência guardada no

@@ -2802,17 +2802,14 @@ export default function MusicCompositionStudio({
 .studio-scope .studio-mobile-minimal { background: #14506E; color: #F9F9EA; }
 .dark .studio-scope .studio-mobile-minimal { background: #0F2C3E; color: #F2EFE3; border: 1px solid rgba(140,200,220,0.2); }
 /* Barras retráteis, nível 2: topbar e statusbar somem por completo e
-   deixam pílulas flutuantes — o transporte mínimo no topo (play + BPM
-   a um toque) e as abas embaixo — e os trilhos somem deixando uma aba
-   fina na borda para voltar. Pílulas e abas são absolutas: ocupam
-   zero pixel do layout e a pauta fica com a tela toda. */
-.studio-scope .studio-mini-transport { position: absolute; top: 0.25rem; left: 50%; z-index: 30; display: flex; align-items: stretch; gap: 0.375rem; transform: translateX(-50%); border-radius: 1rem; background: #14506E; color: #F9F9EA; padding: 0.375rem; box-shadow: 0 10px 30px rgba(14,46,62,0.35); }
-.dark .studio-scope .studio-mini-transport { background: #0F2C3E; color: #F2EFE3; border: 1px solid rgba(140,200,220,0.2); }
-.studio-scope .studio-mini-transport .studio-top-btn { min-height: 2.75rem; }
-.studio-scope .studio-mini-transport .studio-topbar-menu-btn { display: none; }
-.studio-scope .studio-mini-status { position: absolute; bottom: 0.25rem; left: 50%; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.375rem; max-width: calc(100% - 1rem); transform: translateX(-50%); border-radius: 1rem; background: #F9F9EA; border: 1px solid rgba(23,61,78,0.12); color: #173D4E; padding: 0.375rem 0.5rem; box-shadow: 0 10px 30px rgba(14,46,62,0.2); }
-.dark .studio-scope .studio-mini-status { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
-.studio-scope .studio-mini-status .studio-sheet-tab { min-height: 2.25rem; padding: 0.35rem 0.7rem; font-size: 0.75rem; }
+   deixam só uma aba fina na borda — igual aos trilhos laterais.
+   Nada flutua sobre a pauta: as abas são absolutas, ocupam zero
+   pixel do layout e a pauta fica com a tela toda. Um toque na aba
+   traz a barra de volta (o play volta junto com a topbar). */
+.studio-scope .studio-bar-edge-tab { position: absolute; left: 50%; z-index: 30; display: flex; align-items: center; justify-content: center; gap: 0.25rem; min-height: 1.75rem; padding: 0.25rem 0.75rem; transform: translateX(-50%); border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.studio-scope .studio-bar-edge-tab-top { top: 0; border-top: 0; border-radius: 0 0 0.9rem 0.9rem; }
+.studio-scope .studio-bar-edge-tab-bottom { bottom: 0; border-bottom: 0; border-radius: 0.9rem 0.9rem 0 0; }
+.dark .studio-scope .studio-bar-edge-tab { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
 .studio-scope .studio-status-hide { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin-left: auto; border-radius: 0.85rem; background: transparent; color: inherit; cursor: pointer; }
 .studio-scope .studio-status-hide:hover { background: rgba(23,61,78,0.08); }
 .dark .studio-scope .studio-status-hide:hover { background: rgba(140,200,220,0.15); }
@@ -2869,8 +2866,7 @@ export default function MusicCompositionStudio({
   .studio-scope .studio-topbar { display: none; }
   .studio-scope .studio-rail { display: none; }
   .studio-scope .studio-statusbar { display: none; }
-  .studio-scope .studio-mini-transport { display: none; }
-  .studio-scope .studio-mini-status { display: none; }
+  .studio-scope .studio-bar-edge-tab { display: none; }
   .studio-scope .studio-rail-edge-tab { display: none; }
   .studio-scope .studio-body { margin-top: 0; }
   .studio-scope .studio-canvas-wrap { overflow: visible; }
@@ -2900,11 +2896,7 @@ export default function MusicCompositionStudio({
   .studio-scope .studio-rail-right .studio-rail-panel { right: 0.5rem; }
   .studio-scope .studio-statusbar { display: flex; padding: 0.3rem 0.6rem; font-size: 0.72rem; }
   .studio-scope .studio-statusbar .studio-status-progress { display: none; }
-  .studio-scope .studio-mini-transport { display: flex; }
-  .studio-scope .studio-mini-transport .studio-top-btn-label { display: none; }
-  .studio-scope .studio-mini-transport .studio-top-btn-play { width: 2.75rem; min-width: 2.75rem; }
-  .studio-scope .studio-mini-transport .studio-topbar-menu-btn { display: inline-flex; }
-  .studio-scope .studio-mini-status { display: flex; }
+  .studio-scope .studio-bar-edge-tab { display: flex; }
   .studio-scope .studio-rail-edge-tab { display: flex; }
   .studio-scope .studio-mobile-minimal { display: none; }
   .studio-scope .studio-mobile-menu-sheet { display: none; }
@@ -2980,34 +2972,12 @@ export default function MusicCompositionStudio({
                       <span className="studio-top-btn-label">{maximized ? "Restaurar" : "Maximizar"}</span>
                     </button>}
           <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="studio-top-btn studio-topbar-menu-btn"><ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Menu</span></button>
-          <button type="button" onClick={() => panels.setTopVisible(false)} className="studio-top-btn" title="Ocultar a barra superior — o play e o BPM continuam na barra flutuante"><ChevronUpIcon className="h-5 w-5" /><span className="studio-top-btn-label">Ocultar</span></button>
+          <button type="button" onClick={() => panels.setTopVisible(false)} className="studio-top-btn" title="Ocultar a barra superior — volta pela aba na borda superior"><ChevronUpIcon className="h-5 w-5" /><span className="studio-top-btn-label">Ocultar</span></button>
         </header>) : (
-          /* Barra superior oculta: só o essencial sobrevive, flutuando
-             sobre a pauta — Primeira, play do arranjo e BPM a um toque,
-             tela cheia/maximizar e o botão de trazer a barra de volta.
-             Início, destino, nome, Ouvir, desfazer/refazer moram nos
-             trilhos (direito: Início e renomear; esquerdo/Áudio: Ouvir;
-             esquerdo: desfazer/refazer; Estrutura: pular de parte). */
-          <div className="studio-mini-transport" role="toolbar" aria-label="Transporte mínimo">
-            <button type="button" onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="studio-top-btn" title="Voltar para a primeira parte (tecla Home)"><BackArrow className="h-5 w-auto" /><span className="studio-top-btn-label">Primeira</span></button>
-            <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="studio-top-btn studio-top-btn-primary studio-top-btn-play" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"} title="Ouvir o arranjo completo com todos os instrumentos">
-              {previewing && previewMode === "arrangement" ? <StopIcon className="h-5 w-5" /> : <PlayIcon className="h-5 w-5" />}
-              <span className="studio-top-btn-label">{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "Parar" : "Arranjo"}</span>
-            </button>
-            <span className="studio-top-btn studio-top-bpm" title="Andamento em BPM">
-              <MetronomeIcon className="h-5 w-5" />
-              <input type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
-              <span className="studio-top-btn-label">BPM</span>
-            </span>
-            {isPhone && fs.fullscreenSupported
-              ? <button type="button" onClick={() => void fs.toggleFullscreen(sectionRef.current)} aria-pressed={fs.isFullscreen} aria-label={fs.isFullscreen ? "Sair da tela cheia" : "Entrar em tela cheia"} title={fs.isFullscreen ? "Sair da tela cheia" : "Tela cheia: esconde as barras do navegador e a pauta cresce"} className="studio-top-btn"><ExpandIcon className="h-5 w-5" /><span className="studio-top-btn-label">{fs.isFullscreen ? "Sair" : "Tela cheia"}</span></button>
-              : <button type="button" data-studio-maximize-button="true" onClick={toggleMaximized} aria-pressed={maximized} aria-label={maximized ? "Restaurar o estúdio ao tamanho normal" : "Maximizar o estúdio em tela cheia"} title={maximized ? "Restaurar (sair da tela cheia)" : "Maximizar em tela cheia"} className="studio-top-btn">
-                  {maximized ? <CloseIcon className="h-5 w-5" /> : <ExpandIcon className="h-5 w-5" />}
-                  <span className="studio-top-btn-label">{maximized ? "Restaurar" : "Maximizar"}</span>
-                </button>}
-            <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="studio-top-btn studio-topbar-menu-btn"><ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Menu</span></button>
-            <button type="button" onClick={() => panels.setTopVisible(true)} className="studio-top-btn" title="Mostrar a barra superior de novo (Início, nome, Ouvir, desfazer)"><ChevronDownIcon className="h-5 w-5" /><span className="studio-top-btn-label">Mostrar barra</span></button>
-          </div>
+          /* Barra superior oculta por completo: só a aba fina na borda
+             superior traz ela de volta — nada flutua sobre a pauta. O
+             play volta junto com a barra (um toque na aba). */
+          <button type="button" onClick={() => panels.setTopVisible(true)} className="studio-bar-edge-tab studio-bar-edge-tab-top" aria-label="Mostrar a barra superior (transporte, nome, Ouvir, desfazer)" title="Mostrar a barra superior"><ChevronDownIcon className="h-4 w-4" /> Barra superior</button>
         )}
         <div className="studio-body">
           {panels.leftMode !== "hidden" ? (<aside className="studio-rail studio-rail-left" aria-label="Ferramentas de escrita, instrumentos e áudio">
@@ -3779,23 +3749,11 @@ export default function MusicCompositionStudio({
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
             </select>
           </label>
-          <button type="button" onClick={() => panels.setBottomVisible(false)} className="studio-status-hide" aria-label="Ocultar a barra inferior — as abas continuam na pílula flutuante" title="Ocultar a barra inferior"><ChevronDownIcon className="h-5 w-5" /></button>
+          <button type="button" onClick={() => panels.setBottomVisible(false)} className="studio-status-hide" aria-label="Ocultar a barra inferior — volta pela aba na borda inferior" title="Ocultar a barra inferior"><ChevronDownIcon className="h-5 w-5" /></button>
         </footer>) : (
-          /* Barra inferior oculta: as abas e os compassos sobrevivem
-             numa pílula flutuante embaixo; o progresso e o Repetir
-             moram no painel Áudio (Ouvir) e na folha (o stepper de
-             compassos também está no cabeçalho da partitura). */
-          <div className="studio-mini-status" role="toolbar" aria-label="Abas e compassos">
-            <span className="studio-status-tabs" role="tablist" aria-label="Modo de edição">
-              {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-sheet-tab ${visibleTab === item.key ? "studio-sheet-tab-active" : ""}`}>{item.label}</button>)}
-            </span>
-            {activeSection && <span className="bar-controls-stepper" role="group" aria-label="Compassos da parte na folha">
-              <button type="button" data-bars-minus="true" aria-label="Remover um compasso da parte" title="Remover compasso (avisa se houver conteúdo; Ctrl+Z desfaz)" disabled={activeSection.bars <= 1} onClick={() => setSectionBars(activeSection.bars - 1)}>−</button>
-              <strong aria-live="polite" title="Compassos desta parte">{activeSection.bars} {activeSection.bars === 1 ? "compasso" : "compassos"}</strong>
-              <button type="button" data-bars-plus="true" aria-label="Adicionar um compasso à parte" title="Adicionar compasso à folha" disabled={activeSection.bars >= Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))} onClick={() => setSectionBars(activeSection.bars + 1)}>+</button>
-            </span>}
-            <button type="button" onClick={() => panels.setBottomVisible(true)} className="studio-sheet-tab" title="Mostrar a barra inferior de novo"><ChevronUpIcon className="h-4 w-4" /> Mostrar barra</button>
-          </div>
+          /* Barra inferior oculta por completo: só a aba fina na borda
+             inferior traz ela de volta — nada flutua sobre a pauta. */
+          <button type="button" onClick={() => panels.setBottomVisible(true)} className="studio-bar-edge-tab studio-bar-edge-tab-bottom" aria-label="Mostrar a barra inferior (abas, compassos, repetição)" title="Mostrar a barra inferior"><ChevronUpIcon className="h-4 w-4" /> Barra inferior</button>
         )}
     </div>
   )}
