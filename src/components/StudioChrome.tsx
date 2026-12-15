@@ -161,55 +161,95 @@ const PANELS_KEY = "bsp:studio-panels:v1";
 export type StudioLeftPanel = "notas" | "simbolos" | "instrumentos" | "audio";
 export type StudioRightPanel = "exportar" | "detalhes";
 
-/** Painéis laterais retráteis do estúdio, com a preferência guardada no
- *  aparelho. No celular (toque + até 1024px) os dois nascem recolhidos;
- *  no desktop o da esquerda nasce aberto em Notas e o da direita
- *  recolhido — a pauta manda, as barras só aparecem quando chamadas. */
+/** Visibilidade de cada barra do estúdio: "open" = painel aberto,
+ *  "strip" = só a tira de ícones (trilhos) e "hidden" = some por
+ *  completo, zero pixel ocupado — a pauta fica com a tela toda. Topo
+ *  e base só têm "open"/"hidden": quando escondidas, o transporte
+ *  mínimo (play + BPM) e as abas sobrevivem em pílulas flutuantes. */
+export type StudioRailMode = "open" | "strip" | "hidden";
+
+/** Barras retráteis do estúdio, com a preferência guardada no
+ *  aparelho. No celular (toque + até 1024px) os trilhos nascem na tira
+ *  de ícones; no desktop o da esquerda nasce aberto em Notas e o da
+ *  direita na tira — a pauta manda, as barras só aparecem quando
+ *  chamadas. O formato antigo (booleanos `left`/`right`) continua
+ *  sendo lido: true vira "open", false vira "strip". */
 export function useStudioPanels() {
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(false);
+  const [leftMode, setLeftMode] = useState<StudioRailMode>("open");
+  const [rightMode, setRightMode] = useState<StudioRailMode>("strip");
   const [leftPanel, setLeftPanel] = useState<StudioLeftPanel>("notas");
   const [rightPanel, setRightPanel] = useState<StudioRightPanel | null>(null);
+  const [topVisible, setTopVisible] = useState(true);
+  const [bottomVisible, setBottomVisible] = useState(true);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const phone = window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches;
-    let nextLeft = !phone;
-    let nextRight = false;
+    let nextLeft: StudioRailMode = phone ? "strip" : "open";
+    let nextRight: StudioRailMode = "strip";
     let nextLeftPanel: StudioLeftPanel = "notas";
     let nextRightPanel: StudioRightPanel | null = null;
+    let nextTop = true;
+    let nextBottom = true;
     try {
-      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? "null") as { left?: unknown; right?: unknown; leftPanel?: unknown; rightPanel?: unknown } | null;
-      if (typeof saved?.left === "boolean") nextLeft = saved.left;
-      if (typeof saved?.right === "boolean") nextRight = saved.right;
+      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? "null") as { left?: unknown; right?: unknown; leftPanel?: unknown; rightPanel?: unknown; top?: unknown; bottom?: unknown } | null;
+      const asMode = (value: unknown): StudioRailMode | null =>
+        value === "open" || value === "strip" || value === "hidden" ? value : null;
+      if (typeof saved?.left === "boolean") nextLeft = saved.left ? "open" : "strip";
+      else { const mode = asMode(saved?.left); if (mode) nextLeft = mode; }
+      if (typeof saved?.right === "boolean") nextRight = saved.right ? "open" : "strip";
+      else { const mode = asMode(saved?.right); if (mode) nextRight = mode; }
       if (saved?.leftPanel === "notas" || saved?.leftPanel === "simbolos" || saved?.leftPanel === "instrumentos" || saved?.leftPanel === "audio") nextLeftPanel = saved.leftPanel;
       if (saved?.rightPanel === "exportar" || saved?.rightPanel === "detalhes") nextRightPanel = saved.rightPanel;
-      else if (nextRight && nextRightPanel === null) nextRightPanel = "detalhes";
+      else if (nextRight === "open" && nextRightPanel === null) nextRightPanel = "detalhes";
+      if (typeof saved?.top === "boolean") nextTop = saved.top;
+      if (typeof saved?.bottom === "boolean") nextBottom = saved.bottom;
     } catch { /* preferência é opcional */ }
-    setLeftOpen(nextLeft);
-    setRightOpen(nextRight);
+    setLeftMode(nextLeft);
+    setRightMode(nextRight);
     setLeftPanel(nextLeftPanel);
     setRightPanel(nextRightPanel);
+    setTopVisible(nextTop);
+    setBottomVisible(nextBottom);
     setReady(true);
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    try { window.localStorage.setItem(PANELS_KEY, JSON.stringify({ left: leftOpen, right: rightOpen, leftPanel, rightPanel })); } catch { /* sem persistência, sem quebrar */ }
-  }, [leftOpen, rightOpen, leftPanel, rightPanel, ready]);
+    try { window.localStorage.setItem(PANELS_KEY, JSON.stringify({ left: leftMode, right: rightMode, leftPanel, rightPanel, top: topVisible, bottom: bottomVisible })); } catch { /* sem persistência, sem quebrar */ }
+  }, [leftMode, rightMode, leftPanel, rightPanel, topVisible, bottomVisible, ready]);
+
+  // Compat: o resto do estúdio ainda lê "aberto" como booleano
+  // (aberto = painel visível; tira e oculto = fechado).
+  const leftOpen = leftMode === "open";
+  const rightOpen = rightMode === "open";
+  const setLeftOpen = (next: boolean) => setLeftMode(next ? "open" : "strip");
+  const setRightOpen = (next: boolean) => setRightMode(next ? "open" : "strip");
 
   return {
+    leftMode,
+    rightMode,
     leftOpen,
     rightOpen,
     leftPanel,
     rightPanel,
+    topVisible,
+    bottomVisible,
+    setLeftMode,
+    setRightMode,
     setLeftOpen,
     setRightOpen,
     setLeftPanel,
     setRightPanel,
-    toggleLeft: () => setLeftOpen((current) => !current),
-    toggleRight: () => setRightOpen((current) => !current),
-    openRight: () => setRightOpen(true),
+    setTopVisible,
+    setBottomVisible,
+    toggleLeft: () => setLeftMode((current) => (current === "open" ? "strip" : "open")),
+    toggleRight: () => setRightMode((current) => (current === "open" ? "strip" : "open")),
+    /** Seta do trilho: aberto → tira de ícones → some por completo →
+     *  (a volta é pela aba na borda da tela). */
+    cycleLeft: () => setLeftMode((current) => (current === "open" ? "strip" : current === "strip" ? "hidden" : "strip")),
+    cycleRight: () => setRightMode((current) => (current === "open" ? "strip" : current === "strip" ? "hidden" : "strip")),
+    openRight: () => setRightMode("open"),
   };
 }
 

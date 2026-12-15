@@ -2714,6 +2714,38 @@ export default function MusicCompositionStudio({
     openDetails: openRight,
   };
 
+  // Conteúdo do menu "Ouvir": é o mesmo na topbar e no painel Áudio do
+  // trilho esquerdo — quando a topbar some, o ouvir continua lá, sem
+  // duplicar lógica (os dois leem o mesmo estado).
+  const listenMenuContent = (<>
+    <div className="studio-menu-section">
+      <button type="button" data-studio-menu-close onClick={() => void playPreview("individual")} disabled={preparingPreview} className="studio-menu-action" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedLabel}`}>{previewing && previewMode === "individual" ? "Parar" : `Só ${selectedLabel}`}</button>
+      <button type="button" data-studio-menu-close onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="studio-menu-action" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{previewing && previewMode === "selected" ? "Parar seleção" : `Só selecionados (${selectedListenVoices.length})`}</button>
+      <label className="studio-menu-label">Repetir
+        <select aria-label="Modo de repetição" className="input mt-1 !py-2 text-sm" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
+          <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
+        </select>
+      </label>
+    </div>
+    <div className="studio-menu-section" aria-label="Instrumentos selecionados para ouvir">
+      <p className="studio-menu-title">Ouvir só os selecionados</p>
+      <div className="flex flex-wrap gap-1.5">
+        {arrangementEntries.length === 0
+          ? <span className="text-xs text-tinta/60">Adicione instrumentos à música para selecionar.</span>
+          : arrangementEntries.map((entry) => {
+              const included = selectedListenVoices.includes(entry.id);
+              const muted = Boolean(mixer.tracks[entry.id]?.mute);
+              return <button key={entry.id} type="button" aria-pressed={included} data-transport-chip="true" data-track-id={entry.id} aria-label={`${entry.label}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(entry.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-areia text-tinta/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? <CheckIcon className="h-3 w-3" /> : null}</span><span>{entry.label}</span>{muted && <span className="text-[10px] font-bold">· mudo</span>}</button>;
+            })}
+      </div>
+      {arrangementEntries.length > 0 && <div className="mt-2 flex gap-3">
+        <button type="button" onClick={selectAllListenVoices} data-transport-chip-action="true" className="min-h-9 text-xs font-bold text-lago underline">Todos</button>
+        <button type="button" onClick={selectNoListenVoices} data-transport-chip-action="true" className="min-h-9 text-xs font-bold text-lago underline">Nenhum</button>
+      </div>}
+      <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Volume, pan, mute, solo, master e estes chips podem ser regulados durante a reprodução, sem parar o play.</p>
+    </div>
+  </>);
+
   const leftPanelMeta = {
     notas: { title: "Notas", subtitle: "Valores, pausas, ponto, ligadura e tercina." },
     simbolos: { title: "Símbolos", subtitle: `Paletas de notação de ${selectedLabel}.` },
@@ -2739,15 +2771,56 @@ export default function MusicCompositionStudio({
    retráteis e barra de status; a pauta domina o centro. A seção já
    tem altura própria no desktop (globals .studio-composition): o
    layout só preenche, e a pauta rola dentro do canvas. */
-.studio-scope .studio-layout { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-.studio-scope .studio-topbar { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.375rem; border-radius: 1rem; background: var(--color-tinta); color: var(--color-creme); padding: 0.5rem; box-shadow: 0 10px 30px rgba(14,46,62,0.25); }
+.studio-scope .studio-layout { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+/* Topbar com cores explícitas por tema (não var(--color-tinta)): a
+   variável é um token de TEXTO — no escuro ela vira creme #F2EFE3 e a
+   barra ficava creme com os botões (texto creme fixo) invisíveis, 1,08:1.
+   Claro: lago profundo #14506E + creme = 8,23:1. Escuro: superfície
+   #0F2C3E + creme #F2EFE3 = 12,57:1. A legenda (caption) a 80% fica
+   5,90:1 no claro e 8,56:1 no escuro (a 65% era 4,50:1 no claro). */
+.studio-scope .studio-topbar { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.375rem; border-radius: 1rem; background: #14506E; color: #F9F9EA; padding: 0.5rem; box-shadow: 0 10px 30px rgba(14,46,62,0.25); }
+.dark .studio-scope .studio-topbar { background: #0F2C3E; color: #F2EFE3; border: 1px solid rgba(140,200,220,0.2); }
+.studio-scope .studio-topbar .studio-top-name-caption { opacity: 0.8; }
 .studio-scope .studio-topbar .studio-top-btn { min-height: 2.75rem; }
 .studio-scope .studio-topbar .studio-top-name { max-width: 13rem; }
 .studio-scope .studio-topbar .studio-top-btn-play { width: 5.4rem; }
 .studio-scope .studio-hamburger { display: grid; gap: 3px; width: 1.1rem; }
 .studio-scope .studio-hamburger span { display: block; height: 2px; border-radius: 2px; background: currentColor; }
-.studio-scope .studio-topbar-divider { width: 1px; align-self: stretch; margin: 0.25rem 0.1rem; background: rgba(249,249,234,0.22); }
-.studio-scope .studio-body { display: flex; align-items: stretch; gap: 0.5rem; margin-top: 0.5rem; flex: 1 1 auto; min-height: 0; }
+.studio-scope .studio-topbar-divider { width: 1px; align-self: stretch; margin: 0.25rem 0.1rem; background: rgba(249,249,234,0.35); }
+.dark .studio-scope .studio-topbar-divider { background: rgba(140,200,220,0.35); }
+/* Abas da folha com texto escuro de verdade no claro: inativa #14506E
+   sobre creme = 8,23:1; ativa creme sobre #14506E = 8,23:1 (antes o
+   lago #28799F dava 4,57:1 nos dois casos). No escuro, 12,57:1. */
+.studio-scope .studio-sheet-tab { color: #14506E; }
+.dark .studio-scope .studio-sheet-tab { color: #F2EFE3; }
+.studio-scope .studio-sheet-tab-active { background: #14506E; color: #F9F9EA; }
+/* "Parado · N compassos" herda a cor da barra com 75% de opacidade:
+   5,28:1 no claro e 7,68:1 no escuro (o text-tinta/60 era 2,33:1 no claro). */
+.studio-scope .studio-status-idle { opacity: 0.75; }
+/* Barra mínima do celular (retrato) tinha o mesmo bug da topbar:
+   bg-tinta vira creme no escuro e o título (text-creme) sumia. */
+.studio-scope .studio-mobile-minimal { background: #14506E; color: #F9F9EA; }
+.dark .studio-scope .studio-mobile-minimal { background: #0F2C3E; color: #F2EFE3; border: 1px solid rgba(140,200,220,0.2); }
+/* Barras retráteis, nível 2: topbar e statusbar somem por completo e
+   deixam pílulas flutuantes — o transporte mínimo no topo (play + BPM
+   a um toque) e as abas embaixo — e os trilhos somem deixando uma aba
+   fina na borda para voltar. Pílulas e abas são absolutas: ocupam
+   zero pixel do layout e a pauta fica com a tela toda. */
+.studio-scope .studio-mini-transport { position: absolute; top: 0.25rem; left: 50%; z-index: 30; display: flex; align-items: stretch; gap: 0.375rem; transform: translateX(-50%); border-radius: 1rem; background: #14506E; color: #F9F9EA; padding: 0.375rem; box-shadow: 0 10px 30px rgba(14,46,62,0.35); }
+.dark .studio-scope .studio-mini-transport { background: #0F2C3E; color: #F2EFE3; border: 1px solid rgba(140,200,220,0.2); }
+.studio-scope .studio-mini-transport .studio-top-btn { min-height: 2.75rem; }
+.studio-scope .studio-mini-transport .studio-topbar-menu-btn { display: none; }
+.studio-scope .studio-mini-status { position: absolute; bottom: 0.25rem; left: 50%; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.375rem; max-width: calc(100% - 1rem); transform: translateX(-50%); border-radius: 1rem; background: #F9F9EA; border: 1px solid rgba(23,61,78,0.12); color: #173D4E; padding: 0.375rem 0.5rem; box-shadow: 0 10px 30px rgba(14,46,62,0.2); }
+.dark .studio-scope .studio-mini-status { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
+.studio-scope .studio-mini-status .studio-sheet-tab { min-height: 2.25rem; padding: 0.35rem 0.7rem; font-size: 0.75rem; }
+.studio-scope .studio-status-hide { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin-left: auto; border-radius: 0.85rem; background: transparent; color: inherit; cursor: pointer; }
+.studio-scope .studio-status-hide:hover { background: rgba(23,61,78,0.08); }
+.dark .studio-scope .studio-status-hide:hover { background: rgba(140,200,220,0.15); }
+.studio-scope .studio-rail-edge-tab { position: absolute; top: 50%; z-index: 30; display: flex; align-items: center; gap: 0.25rem; min-height: 6rem; padding: 0.5rem 0.3rem; transform: translateY(-50%); border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; writing-mode: vertical-rl; cursor: pointer; touch-action: manipulation; }
+.studio-scope .studio-rail-edge-tab-left { left: 0; border-left: 0; border-radius: 0 0.9rem 0.9rem 0; }
+.studio-scope .studio-rail-edge-tab-right { right: 0; border-right: 0; border-radius: 0.9rem 0 0 0.9rem; }
+.dark .studio-scope .studio-rail-edge-tab { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
+.studio-scope .studio-body { position: relative; display: flex; align-items: stretch; gap: 0.5rem; margin-top: 0.5rem; flex: 1 1 auto; min-height: 0; }
 .studio-scope .studio-canvas-wrap { flex: 1 1 auto; min-width: 0; }
 .studio-scope .studio-canvas { display: block; margin-top: 0; }
 @media (min-width: 640px) {
@@ -2796,6 +2869,9 @@ export default function MusicCompositionStudio({
   .studio-scope .studio-topbar { display: none; }
   .studio-scope .studio-rail { display: none; }
   .studio-scope .studio-statusbar { display: none; }
+  .studio-scope .studio-mini-transport { display: none; }
+  .studio-scope .studio-mini-status { display: none; }
+  .studio-scope .studio-rail-edge-tab { display: none; }
   .studio-scope .studio-body { margin-top: 0; }
   .studio-scope .studio-canvas-wrap { overflow: visible; }
   .studio-scope .studio-mobile-minimal { display: flex; }
@@ -2824,6 +2900,12 @@ export default function MusicCompositionStudio({
   .studio-scope .studio-rail-right .studio-rail-panel { right: 0.5rem; }
   .studio-scope .studio-statusbar { display: flex; padding: 0.3rem 0.6rem; font-size: 0.72rem; }
   .studio-scope .studio-statusbar .studio-status-progress { display: none; }
+  .studio-scope .studio-mini-transport { display: flex; }
+  .studio-scope .studio-mini-transport .studio-top-btn-label { display: none; }
+  .studio-scope .studio-mini-transport .studio-top-btn-play { width: 2.75rem; min-width: 2.75rem; }
+  .studio-scope .studio-mini-transport .studio-topbar-menu-btn { display: inline-flex; }
+  .studio-scope .studio-mini-status { display: flex; }
+  .studio-scope .studio-rail-edge-tab { display: flex; }
   .studio-scope .studio-mobile-minimal { display: none; }
   .studio-scope .studio-mobile-menu-sheet { display: none; }
   .studio-scope { padding-bottom: 0; }
@@ -2859,7 +2941,7 @@ export default function MusicCompositionStudio({
       </div>
     ) : (
       <div className="studio-layout">
-        <header className="studio-topbar" aria-label="Transporte e nome da composição">
+        {panels.topVisible ? (<header className="studio-topbar" aria-label="Transporte e nome da composição">
           <h3 id="full-song-title" className="sr-only">{destinationMeta.label}{title.trim() ? ` · ${title.trim()}` : ""}</h3>
           <button type="button" data-studio-home-button="true" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="studio-top-btn studio-top-btn-primary" title="Voltar para a tela inicial do estúdio: Base pronta, nova partitura, instrumentos e suas partituras">
                     <span className="studio-hamburger" aria-hidden="true"><span /><span /><span /></span><span className="studio-top-btn-label">Início</span>
@@ -2885,32 +2967,7 @@ export default function MusicCompositionStudio({
                     <span className="studio-top-btn-label">{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "Parar" : "Arranjo"}</span>
                   </button>
           <StudioMenu label="Ouvir" icon={<PlayIcon className="h-5 w-5" />}>
-                    <div className="studio-menu-section">
-                      <button type="button" data-studio-menu-close onClick={() => void playPreview("individual")} disabled={preparingPreview} className="studio-menu-action" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedLabel}`}>{previewing && previewMode === "individual" ? "Parar" : `Só ${selectedLabel}`}</button>
-                      <button type="button" data-studio-menu-close onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="studio-menu-action" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{previewing && previewMode === "selected" ? "Parar seleção" : `Só selecionados (${selectedListenVoices.length})`}</button>
-                      <label className="studio-menu-label">Repetir
-                        <select aria-label="Modo de repetição" className="input mt-1 !py-2 text-sm" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
-                          <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
-                        </select>
-                      </label>
-                    </div>
-                    <div className="studio-menu-section" aria-label="Instrumentos selecionados para ouvir">
-                      <p className="studio-menu-title">Ouvir só os selecionados</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {arrangementEntries.length === 0
-                          ? <span className="text-xs text-tinta/60">Adicione instrumentos à música para selecionar.</span>
-                          : arrangementEntries.map((entry) => {
-                              const included = selectedListenVoices.includes(entry.id);
-                              const muted = Boolean(mixer.tracks[entry.id]?.mute);
-                              return <button key={entry.id} type="button" aria-pressed={included} data-transport-chip="true" data-track-id={entry.id} aria-label={`${entry.label}${included ? ", selecionado para ouvir" : ", fora da seleção"}${muted ? ", mudo no mixer" : ""}`} onClick={() => toggleListenVoice(entry.id)} className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black leading-none ${included ? "bg-sol text-creme" : "bg-areia text-tinta/70"}`}><span aria-hidden="true" className="w-3 shrink-0 text-center">{included ? <CheckIcon className="h-3 w-3" /> : null}</span><span>{entry.label}</span>{muted && <span className="text-[10px] font-bold">· mudo</span>}</button>;
-                            })}
-                      </div>
-                      {arrangementEntries.length > 0 && <div className="mt-2 flex gap-3">
-                        <button type="button" onClick={selectAllListenVoices} data-transport-chip-action="true" className="min-h-9 text-xs font-bold text-lago underline">Todos</button>
-                        <button type="button" onClick={selectNoListenVoices} data-transport-chip-action="true" className="min-h-9 text-xs font-bold text-lago underline">Nenhum</button>
-                      </div>}
-                      <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Volume, pan, mute, solo, master e estes chips podem ser regulados durante a reprodução, sem parar o play.</p>
-                    </div>
+                    {listenMenuContent}
                   </StudioMenu>
           <span className="studio-topbar-divider" aria-hidden="true" />
           <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-top-btn" title="Desfazer (Ctrl+Z)"><UndoIcon className="h-5 w-5" /><span className="studio-top-btn-label">Desfazer</span></button>
@@ -2923,15 +2980,45 @@ export default function MusicCompositionStudio({
                       <span className="studio-top-btn-label">{maximized ? "Restaurar" : "Maximizar"}</span>
                     </button>}
           <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="studio-top-btn studio-topbar-menu-btn"><ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Menu</span></button>
-        </header>
+          <button type="button" onClick={() => panels.setTopVisible(false)} className="studio-top-btn" title="Ocultar a barra superior — o play e o BPM continuam na barra flutuante"><ChevronUpIcon className="h-5 w-5" /><span className="studio-top-btn-label">Ocultar</span></button>
+        </header>) : (
+          /* Barra superior oculta: só o essencial sobrevive, flutuando
+             sobre a pauta — Primeira, play do arranjo e BPM a um toque,
+             tela cheia/maximizar e o botão de trazer a barra de volta.
+             Início, destino, nome, Ouvir, desfazer/refazer moram nos
+             trilhos (direito: Início e renomear; esquerdo/Áudio: Ouvir;
+             esquerdo: desfazer/refazer; Estrutura: pular de parte). */
+          <div className="studio-mini-transport" role="toolbar" aria-label="Transporte mínimo">
+            <button type="button" onClick={() => { stopPreview(); setActiveSectionId(arrangement.sections[0]?.id ?? activeSectionId); }} className="studio-top-btn" title="Voltar para a primeira parte (tecla Home)"><BackArrow className="h-5 w-auto" /><span className="studio-top-btn-label">Primeira</span></button>
+            <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="studio-top-btn studio-top-btn-primary studio-top-btn-play" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"} title="Ouvir o arranjo completo com todos os instrumentos">
+              {previewing && previewMode === "arrangement" ? <StopIcon className="h-5 w-5" /> : <PlayIcon className="h-5 w-5" />}
+              <span className="studio-top-btn-label">{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "Parar" : "Arranjo"}</span>
+            </button>
+            <span className="studio-top-btn studio-top-bpm" title="Andamento em BPM">
+              <MetronomeIcon className="h-5 w-5" />
+              <input type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
+              <span className="studio-top-btn-label">BPM</span>
+            </span>
+            {isPhone && fs.fullscreenSupported
+              ? <button type="button" onClick={() => void fs.toggleFullscreen(sectionRef.current)} aria-pressed={fs.isFullscreen} aria-label={fs.isFullscreen ? "Sair da tela cheia" : "Entrar em tela cheia"} title={fs.isFullscreen ? "Sair da tela cheia" : "Tela cheia: esconde as barras do navegador e a pauta cresce"} className="studio-top-btn"><ExpandIcon className="h-5 w-5" /><span className="studio-top-btn-label">{fs.isFullscreen ? "Sair" : "Tela cheia"}</span></button>
+              : <button type="button" data-studio-maximize-button="true" onClick={toggleMaximized} aria-pressed={maximized} aria-label={maximized ? "Restaurar o estúdio ao tamanho normal" : "Maximizar o estúdio em tela cheia"} title={maximized ? "Restaurar (sair da tela cheia)" : "Maximizar em tela cheia"} className="studio-top-btn">
+                  {maximized ? <CloseIcon className="h-5 w-5" /> : <ExpandIcon className="h-5 w-5" />}
+                  <span className="studio-top-btn-label">{maximized ? "Restaurar" : "Maximizar"}</span>
+                </button>}
+            <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="studio-top-btn studio-topbar-menu-btn"><ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Menu</span></button>
+            <button type="button" onClick={() => panels.setTopVisible(true)} className="studio-top-btn" title="Mostrar a barra superior de novo (Início, nome, Ouvir, desfazer)"><ChevronDownIcon className="h-5 w-5" /><span className="studio-top-btn-label">Mostrar barra</span></button>
+          </div>
+        )}
         <div className="studio-body">
-          <aside className="studio-rail studio-rail-left" aria-label="Ferramentas de escrita, instrumentos e áudio">
+          {panels.leftMode !== "hidden" ? (<aside className="studio-rail studio-rail-left" aria-label="Ferramentas de escrita, instrumentos e áudio">
             <div className="studio-rail-strip" role="tablist" aria-label="Painéis do estúdio">
               <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "instrumentos" && panels.leftOpen} onClick={() => toggleLeftPanel("instrumentos")} className="studio-rail-strip-btn" title="Instrumentos: estrutura da música e naipes desta parte"><MusicNoteIcon className="h-5 w-5" /><span className="studio-rail-label">Instrumentos</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "audio" && panels.leftOpen} onClick={() => toggleLeftPanel("audio")} className="studio-rail-strip-btn" title="Áudio: fonte da prévia, andamento e mixer"><SlidersIcon className="h-5 w-5" /><span className="studio-rail-label">Áudio</span></button>
-              <button type="button" onClick={() => panels.setLeftOpen(!panels.leftOpen)} aria-label={panels.leftOpen ? "Recolher o painel esquerdo" : "Expandir o painel esquerdo"} title={panels.leftOpen ? "Recolher" : "Expandir"} className="studio-rail-strip-btn" aria-pressed={panels.leftOpen}>{panels.leftOpen ? <ChevronLeftIcon className="h-5 w-5" /> : <ChevronRightIcon className="h-5 w-5" />}</button>
+              <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-rail-strip-btn" title="Desfazer (Ctrl+Z)"><UndoIcon className="h-5 w-5" /><span className="studio-rail-label">Desfazer</span></button>
+              <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-rail-strip-btn" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="h-5 w-5" /><span className="studio-rail-label">Refazer</span></button>
+              <button type="button" onClick={() => panels.cycleLeft()} aria-label={panels.leftOpen ? "Recolher o painel esquerdo para a tira de ícones" : "Ocultar o trilho esquerdo por completo (volta pela aba na borda da tela)"} title={panels.leftOpen ? "Recolher para a tira de ícones" : "Ocultar o trilho por completo"} className="studio-rail-strip-btn" aria-pressed={panels.leftOpen}>{panels.leftOpen ? <ChevronLeftIcon className="h-5 w-5" /> : <ChevronLeftIcon className="h-5 w-5" />}</button>
             </div>
             {panels.leftOpen && (
               <div className="studio-rail-panel">
@@ -3089,10 +3176,20 @@ export default function MusicCompositionStudio({
                               </label>
                               <button type="button" data-studio-menu-close onClick={() => setMixerOpen(true)} aria-haspopup="dialog" aria-expanded={mixerOpen} className="studio-menu-action" title="Abrir o mixer: volume, reverb, pan L/R, mute e solo de cada naipe"><SlidersIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Mixer</button>
                             </div>
+                            {/* Ouvir mora aqui também: sem a topbar, é no
+                                painel Áudio que se escolhe o que ouvir. */}
+                            <div className="studio-menu-section">
+                              <p className="studio-menu-title">Ouvir</p>
+                              {listenMenuContent}
+                            </div>
                 </>}
               </div>
             )}
-          </aside>
+          </aside>) : (
+            /* Trilho oculto por completo: só a aba fina na borda esquerda
+               traz ele de volta (um toque volta para a tira de ícones). */
+            <button type="button" onClick={() => panels.setLeftMode("strip")} className="studio-rail-edge-tab studio-rail-edge-tab-left" aria-label="Mostrar o trilho esquerdo (ferramentas, instrumentos e áudio)" title="Mostrar o trilho esquerdo"><ChevronRightIcon className="h-5 w-5" />Ferramentas</button>
+          )}
           <div className="studio-canvas-wrap">
                 {message && <div className="mt-3">
                   <p role={isError ? "alert" : "status"} className={`break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>
@@ -3507,7 +3604,7 @@ export default function MusicCompositionStudio({
       </main>
     </div>
         </div>
-          <aside className="studio-rail studio-rail-right" aria-label="Arquivo e detalhes">
+          {panels.rightMode !== "hidden" ? (<aside className="studio-rail studio-rail-right" aria-label="Arquivo e detalhes">
             <div className="studio-rail-strip" role="tablist" aria-label="Ações do estúdio">
               <button type="button" onClick={startFreshComposition} className="studio-rail-strip-btn" title="Criar uma nova composição vazia"><PlusIcon className="h-5 w-5" /><span className="studio-rail-label">Nova</span></button>
               {showSavedSongs && <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Abrir composição salva"><BookIcon className="h-5 w-5" /><span className="studio-rail-label">Abrir</span></button>}
@@ -3516,7 +3613,7 @@ export default function MusicCompositionStudio({
               <button type="button" role="tab" aria-selected={panels.rightPanel === "exportar" && panels.rightOpen} onClick={() => toggleRightPanel("exportar")} className="studio-rail-strip-btn" title="Exportar: MusicXML, MIDI, partes em PDF e envio"><DownloadIcon className="h-5 w-5" /><span className="studio-rail-label">Exportar</span></button>
               <button type="button" role="tab" aria-selected={panels.rightPanel === "detalhes" && panels.rightOpen} onClick={() => toggleRightPanel("detalhes")} className="studio-rail-strip-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas"><ListIcon className="h-5 w-5" /><span className="studio-rail-label">Detalhes</span></button>
               <button type="button" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Início do estúdio: Base pronta, nova partitura e suas partituras"><HomeIcon className="h-5 w-5" /><span className="studio-rail-label">Início</span></button>
-              <button type="button" onClick={() => panels.setRightOpen(!panels.rightOpen)} aria-label={panels.rightOpen ? "Recolher o painel direito" : "Expandir o painel direito"} title={panels.rightOpen ? "Recolher" : "Expandir"} className="studio-rail-strip-btn" aria-pressed={panels.rightOpen}>{panels.rightOpen ? <ChevronRightIcon className="h-5 w-5" /> : <ChevronLeftIcon className="h-5 w-5" />}</button>
+              <button type="button" onClick={() => panels.cycleRight()} aria-label={panels.rightOpen ? "Recolher o painel direito para a tira de ícones" : "Ocultar o trilho direito por completo (volta pela aba na borda da tela)"} title={panels.rightOpen ? "Recolher para a tira de ícones" : "Ocultar o trilho por completo"} className="studio-rail-strip-btn" aria-pressed={panels.rightOpen}>{panels.rightOpen ? <ChevronRightIcon className="h-5 w-5" /> : <ChevronRightIcon className="h-5 w-5" />}</button>
             </div>
             {panels.rightOpen && panels.rightPanel === "exportar" && (
               <div className="studio-rail-panel">
@@ -3547,6 +3644,13 @@ export default function MusicCompositionStudio({
                   <button type="button" onClick={() => panels.setRightOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
                 </div>
                 <div className="grid gap-4">
+                    {/* Sem a topbar, o nome da composição se edita aqui. */}
+                    <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+                      <span className="chip bg-sol-100 text-sol-700">Composição</span>
+                      <p className="mt-2 truncate text-sm font-bold text-tinta">{title.trim() || "Sem nome"}</p>
+                      <p className="text-xs text-tinta/60">{destinationMeta.label} · {bpm} BPM</p>
+                      <button type="button" onClick={() => setNameOpen(true)} aria-haspopup="dialog" className="btn btn-creme mt-2 !px-3 !py-1.5 text-xs font-extrabold">Renomear composição</button>
+                    </div>
                     {laneEntries.length > 0 && <details className="studio-lanes-details rounded-3xl border border-tinta/10 bg-white">
                       <summary className="cursor-pointer rounded-3xl px-4 py-3 font-display text-lg text-lago">Mapa da música · trilhas × partes <span className="ml-1 align-middle text-xs font-sans font-bold text-tinta/55">abrir para mute, solo, volume e pan por trilha</span></summary>
                       <div className="studio-lanes overflow-x-auto p-3 pt-0" aria-label="Linha do tempo da música por naipe">
@@ -3641,9 +3745,13 @@ export default function MusicCompositionStudio({
                 </div>
               </div>
             )}
-          </aside>
+          </aside>) : (
+            /* Trilho oculto por completo: só a aba fina na borda direita
+               traz ele de volta (um toque volta para a tira de ícones). */
+            <button type="button" onClick={() => panels.setRightMode("strip")} className="studio-rail-edge-tab studio-rail-edge-tab-right" aria-label="Mostrar o trilho direito (arquivo, exportar e detalhes)" title="Mostrar o trilho direito"><ChevronLeftIcon className="h-5 w-5" />Arquivo</button>
+          )}
       </div>
-        <footer className="studio-statusbar" aria-label="Modo de edição e andamento">
+        {panels.bottomVisible ? (<footer className="studio-statusbar" aria-label="Modo de edição e andamento">
           <div className="studio-status-tabs" role="tablist" aria-label="Modo de edição">
             <span className="ml-auto flex flex-wrap gap-1" role="tablist" aria-label="Modo de edição">
                           {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-sheet-tab ${visibleTab === item.key ? "studio-sheet-tab-active" : ""}`}>{item.label}</button>)}
@@ -3664,14 +3772,31 @@ export default function MusicCompositionStudio({
             {previewing ? <>
               <span className="whitespace-nowrap font-bold">{previewSectionName}{previewBar >= 0 ? ` · compasso ${previewBar + 1}` : ""} · {previewStep >= 0 ? `passo ${previewStep + 1}/16 do compasso` : "preparando…"}</span>
               <span className="studio-status-bars" aria-hidden="true">{Array.from({ length: 16 }, (_, index) => <span key={index} className={`${previewStep === index ? "on" : beatStartsFor(currentTrack?.composition.timeSignature ?? "4/4").includes(index) ? "beat" : ""}`} />)}</span>
-            </> : <span className="text-tinta/60">Parado · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}</span>}
+            </> : <span className="studio-status-idle">Parado · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}</span>}
           </span>
           <label className="studio-status-loop">Repetir
             <select aria-label="Modo de repetição" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
               <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
             </select>
           </label>
-        </footer>
+          <button type="button" onClick={() => panels.setBottomVisible(false)} className="studio-status-hide" aria-label="Ocultar a barra inferior — as abas continuam na pílula flutuante" title="Ocultar a barra inferior"><ChevronDownIcon className="h-5 w-5" /></button>
+        </footer>) : (
+          /* Barra inferior oculta: as abas e os compassos sobrevivem
+             numa pílula flutuante embaixo; o progresso e o Repetir
+             moram no painel Áudio (Ouvir) e na folha (o stepper de
+             compassos também está no cabeçalho da partitura). */
+          <div className="studio-mini-status" role="toolbar" aria-label="Abas e compassos">
+            <span className="studio-status-tabs" role="tablist" aria-label="Modo de edição">
+              {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-sheet-tab ${visibleTab === item.key ? "studio-sheet-tab-active" : ""}`}>{item.label}</button>)}
+            </span>
+            {activeSection && <span className="bar-controls-stepper" role="group" aria-label="Compassos da parte na folha">
+              <button type="button" data-bars-minus="true" aria-label="Remover um compasso da parte" title="Remover compasso (avisa se houver conteúdo; Ctrl+Z desfaz)" disabled={activeSection.bars <= 1} onClick={() => setSectionBars(activeSection.bars - 1)}>−</button>
+              <strong aria-live="polite" title="Compassos desta parte">{activeSection.bars} {activeSection.bars === 1 ? "compasso" : "compassos"}</strong>
+              <button type="button" data-bars-plus="true" aria-label="Adicionar um compasso à parte" title="Adicionar compasso à folha" disabled={activeSection.bars >= Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)))} onClick={() => setSectionBars(activeSection.bars + 1)}>+</button>
+            </span>}
+            <button type="button" onClick={() => panels.setBottomVisible(true)} className="studio-sheet-tab" title="Mostrar a barra inferior de novo"><ChevronUpIcon className="h-4 w-4" /> Mostrar barra</button>
+          </div>
+        )}
     </div>
   )}
 
@@ -3889,7 +4014,7 @@ export default function MusicCompositionStudio({
 
     {/* Barra mínima do celular: só play + nome + um Menu. Todo o resto
         mora no Menu (um só), que leva aos outros menus e gavetas. */}
-    {started && <div className="studio-mobile-minimal mt-4 items-center gap-2 rounded-3xl bg-tinta p-2 text-creme shadow-lg" aria-label="Transporte mínimo">
+    {started && <div className="studio-mobile-minimal mt-4 items-center gap-2 rounded-3xl p-2 shadow-lg" aria-label="Transporte mínimo">
       <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol shrink-0 disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo"}>
         {previewing && previewMode === "arrangement"
           ? <><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>
