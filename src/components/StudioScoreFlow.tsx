@@ -359,21 +359,25 @@ function formatUpdated(value: string) {
     + " · " + date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 }
 
-export function ScoreLibrary({ songs, loading, selectedSongId, draftTitle, duplicatingId,
-  onClose, onNew, onOpen, onDuplicate, onDelete, onShare, onRefresh }: {
+/** Lista de partituras salvas (busca, filtro, ordenação, abrir, duplicar,
+ *  apagar, enviar e atualizar) sem o invólucro de diálogo: a mesma lista
+ *  é usada no diálogo "Minhas partituras" e inline na tela de entrada
+ *  do estúdio. */
+export function ScoreLibraryList({ songs, loading, selectedSongId, draftTitle, duplicatingId,
+  onOpen, onDuplicate, onDelete, onShare, onRefresh, onDraftOpen }: {
   songs: ScoreLibrarySong[];
   loading: boolean;
   selectedSongId: number | null;
   /** Título do rascunho local ainda não salvo; null quando não há. */
   draftTitle: string | null;
   duplicatingId: number | null;
-  onClose: () => void;
-  onNew: () => void;
   onOpen: (songId: number) => void;
   onDuplicate: (songId: number) => void;
   onDelete: (songId: number) => void;
   onShare: (songId: number) => void;
   onRefresh: () => void;
+  /** Ação do botão do rascunho local ("Continuar editando"). */
+  onDraftOpen: () => void;
 }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"todas" | "aberta" | "salvas">("todas");
@@ -387,22 +391,7 @@ export function ScoreLibrary({ songs, loading, selectedSongId, draftTitle, dupli
       ? a.title.localeCompare(b.title, "pt-BR")
       : b.updatedAt.localeCompare(a.updatedAt));
 
-  return <ModalShell label="Minhas partituras" onClose={onClose} wide>
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h4 className="font-display text-2xl text-lago">Minhas partituras</h4>
-        <p className="text-xs text-tinta/55">Composições salvas na sua conta, separadas dos instrumentos públicos. Abrir, duplicar e apagar só acontecem quando você aperta.</p>
-      </div>
-      <span className="flex flex-wrap gap-2">
-        <button type="button" onClick={onNew} className="btn btn-sol !px-3 !py-1.5 text-sm">
-          <PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Nova partitura
-        </button>
-        <button type="button" onClick={onClose} aria-label="Fechar minhas partituras" className="btn btn-creme !px-3 !py-1.5 text-sm">
-          <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar
-        </button>
-      </span>
-    </div>
-
+  return <>
     <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
       <label className="field-label">Buscar
         <input type="search" className="input mt-1" value={search} placeholder="Nome da partitura…"
@@ -441,7 +430,7 @@ export function ScoreLibrary({ songs, loading, selectedSongId, draftTitle, dupli
           <span className="text-xs font-semibold text-tinta/60" role="cell">agora</span>
           <span role="cell"><span className="chip bg-sol-100 text-sol-700">Rascunho local · não salvo</span></span>
           <span className="flex flex-wrap justify-end gap-1.5" role="cell">
-            <button type="button" className="btn btn-sol !px-3 !py-1.5 text-xs font-extrabold" onClick={onClose}>Continuar editando</button>
+            <button type="button" className="btn btn-sol !px-3 !py-1.5 text-xs font-extrabold" onClick={onDraftOpen}>Continuar editando</button>
           </span>
         </div>
       )}
@@ -450,7 +439,7 @@ export function ScoreLibrary({ songs, loading, selectedSongId, draftTitle, dupli
         : visible.length === 0
           ? <p className="p-4 text-sm font-semibold text-tinta/60">
               {songs.length === 0
-                ? "Nenhuma partitura salva ainda. Crie uma nova e salve quando estiver pronta."
+                ? "Nenhuma composição salva ainda. Crie uma nova e salve quando estiver pronta."
                 : "Nenhuma partitura com essa busca ou filtro."}
             </p>
           : visible.map((song) => {
@@ -492,8 +481,57 @@ export function ScoreLibrary({ songs, loading, selectedSongId, draftTitle, dupli
         Atualizar lista
       </button>
     </div>
+  </>;
+}
+
+export function ScoreLibrary({ songs, loading, selectedSongId, draftTitle, duplicatingId,
+  onClose, onNew, onOpen, onDuplicate, onDelete, onShare, onRefresh }: {
+  songs: ScoreLibrarySong[];
+  loading: boolean;
+  selectedSongId: number | null;
+  /** Título do rascunho local ainda não salvo; null quando não há. */
+  draftTitle: string | null;
+  duplicatingId: number | null;
+  onClose: () => void;
+  onNew: () => void;
+  onOpen: (songId: number) => void;
+  onDuplicate: (songId: number) => void;
+  onDelete: (songId: number) => void;
+  onShare: (songId: number) => void;
+  onRefresh: () => void;
+}) {
+  return <ModalShell label="Minhas partituras" onClose={onClose} wide>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h4 className="font-display text-2xl text-lago">Minhas partituras</h4>
+        <p className="text-xs text-tinta/55">Composições salvas na sua conta, separadas dos instrumentos públicos. Abrir, duplicar e apagar só acontecem quando você aperta.</p>
+      </div>
+      <span className="flex flex-wrap gap-2">
+        <button type="button" onClick={onNew} className="btn btn-sol !px-3 !py-1.5 text-sm">
+          <PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Nova partitura
+        </button>
+        <button type="button" onClick={onClose} aria-label="Fechar minhas partituras" className="btn btn-creme !px-3 !py-1.5 text-sm">
+          <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar
+        </button>
+      </span>
+    </div>
+
+    <ScoreLibraryList
+      songs={songs}
+      loading={loading}
+      selectedSongId={selectedSongId}
+      draftTitle={draftTitle}
+      duplicatingId={duplicatingId}
+      onOpen={onOpen}
+      onDuplicate={onDuplicate}
+      onDelete={onDelete}
+      onShare={onShare}
+      onRefresh={onRefresh}
+      onDraftOpen={onClose}
+    />
   </ModalShell>;
 }
+
 
 const NOTE_NAMES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const NOTE_NAMES_FLAT = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];

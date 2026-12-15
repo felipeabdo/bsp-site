@@ -13,7 +13,7 @@ import {
   type WritingTool,
 } from "@/components/NotationTools";
 import { STUDIO_DESTINATIONS, StudioDestinationSelect, StudioMenu, StudioRotateGate, studioDestinationMeta, useStudioFullscreen, useStudioLandscape, useStudioMaximized, useStudioPanels, type StudioDestination, type StudioLeftPanel, type StudioRightPanel } from "@/components/StudioChrome";
-import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
+import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, ScoreLibraryList, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
 import { BackArrow } from "@/components/BackArrow";
 import {
@@ -784,10 +784,12 @@ export default function MusicCompositionStudio({
   }
 
   // Falha ao carregar as salvas: lista vazia volta 200 com [],
-  // nunca cai aqui — o banner só aparece numa falha real (rede,
-  // servidor ou sessão expirada), com retry e sem bloquear a
-  // composição. O aviso some sozinho quando o carregamento volta
-  // a funcionar (o ref espelha o estado para o loader assíncrono).
+  // nunca cai aqui — o erro só aparece na tela de entrada do
+  // estúdio (savedLoadFailed / savedSessionExpired), com retry e
+  // sem bloquear a composição. O erro some sozinho quando o
+  // carregamento volta a funcionar (o ref espelha o estado para
+  // o loader assíncrono). Nada aqui escreve em `message`: dentro
+  // da pauta não há aviso de lista.
   const [savedLoadFailed, setSavedLoadFailed] = useState(false);
   const [savedSessionExpired, setSavedSessionExpired] = useState(false);
   const savedLoadFailedRef = useRef(false);
@@ -799,20 +801,14 @@ export default function MusicCompositionStudio({
         setSavedSessionExpired(true);
         savedLoadFailedRef.current = false;
         setSavedLoadFailed(false);
-        setMessage("Sua sessão expirou. Entre de novo na sua conta para ver suas composições salvas.");
-        setIsError(true);
         return false;
       }
       if (!response.ok) throw new Error("Não foi possível carregar suas composições salvas.");
       const data = await response.json() as { compositions?: SavedSong[] };
       setSavedSongs(data.compositions ?? []);
       setSavedSessionExpired(false);
-      if (savedLoadFailedRef.current) {
-        savedLoadFailedRef.current = false;
-        setSavedLoadFailed(false);
-        setMessage("");
-        setIsError(false);
-      }
+      savedLoadFailedRef.current = false;
+      setSavedLoadFailed(false);
       return true;
     } catch {
       // Falha passageira (rede instável, servidor acordando): uma
@@ -825,8 +821,6 @@ export default function MusicCompositionStudio({
       setSavedSessionExpired(false);
       savedLoadFailedRef.current = true;
       setSavedLoadFailed(true);
-      setMessage("Não deu para carregar suas composições salvas agora. Dá para compor normalmente — tente de novo quando quiser.");
-      setIsError(true);
       return false;
     }
   }, []);
@@ -2873,13 +2867,26 @@ export default function MusicCompositionStudio({
 .studio-scope .studio-status-progress .studio-status-bars span.on { background: #F9834E; }
 .studio-scope .studio-status-progress .studio-status-bars span.beat { background: rgba(23,61,78,0.35); }
 .studio-scope .studio-status-loop select { border: 1px solid rgba(23,61,78,0.2); border-radius: 0.6rem; background: transparent; color: inherit; padding: 0.25rem 0.4rem; font-size: 0.75rem; font-weight: 800; }
-.studio-scope .studio-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; min-height: min(28rem, 70dvh); border-radius: 1.5rem; border: 1px dashed rgba(23,61,78,0.25); background: #F9F9EA; color: #173D4E; padding: 2rem 1rem; text-align: center; }
+.studio-scope .studio-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; min-height: min(28rem, 70dvh); border-radius: 1.5rem; border: 1px dashed rgba(23,61,78,0.25); background: #F9F9EA; color: #173D4E; padding: 2rem 1rem; text-align: center; flex-shrink: 0; }
+/* A seção tem altura fixa a partir de 640px (globals .studio-composition):
+   sem o flex-shrink: 0, a entrada — agora bem mais alta por causa da
+   lista inline — encolhia para caber na seção e, com justify-content:
+   center, o topo transbordava PARA CIMA, acima da origem de rolagem
+   (inalcançável). No celular deitado (915x412) isso cortava o título
+   "Comece uma música do zero". Sem encolher, o excesso desce para
+   baixo e a rolagem da página alcança tudo. */
 .dark .studio-scope .studio-empty { background: #0F2C3E; border-color: rgba(140,200,220,0.3); color: #F2EFE3; }
 .studio-scope .studio-empty h3 { font-size: 1.5rem; }
 .studio-scope .studio-empty-new { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 3.5rem; padding: 0.75rem 1.75rem; border-radius: 9999px; background: #F9834E; color: #0E2E3E; font-size: 1rem; font-weight: 900; box-shadow: 0 10px 24px rgba(249,131,78,0.35); cursor: pointer; }
 .studio-scope .studio-empty-new:hover { filter: brightness(0.97); }
 .studio-scope .studio-empty-new:focus-visible { outline: 3px solid rgba(40,121,159,0.75); outline-offset: 2px; }
 .studio-scope .studio-empty-open { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; padding: 0.5rem 1.25rem; border-radius: 9999px; border: 1px solid rgba(23,61,78,0.2); background: transparent; color: inherit; font-size: 0.85rem; font-weight: 850; cursor: pointer; }
+.studio-scope .studio-entry-library { width: 100%; max-width: 56rem; margin-top: 0.5rem; border-top: 1px solid rgba(23,61,78,0.15); padding-top: 1.25rem; text-align: left; }
+.studio-scope .studio-entry-library h4 { color: #14506E; }
+.studio-scope .studio-entry-refresh { color: #28799F; }
+.dark .studio-scope .studio-entry-library { border-top-color: rgba(140,200,220,0.2); }
+.dark .studio-scope .studio-entry-library h4 { color: #8ACBDF; }
+.dark .studio-scope .studio-entry-refresh { color: #8ACBDF; }
 @media (max-width: 1023.98px) and (pointer: coarse) {
   .studio-scope .studio-topbar { display: none; }
   .studio-scope .studio-rail { display: none; }
@@ -2945,9 +2952,63 @@ export default function MusicCompositionStudio({
         <button type="button" onClick={startFreshComposition} className="studio-empty-new"><PlusIcon className="h-5 w-5" /> Nova composição</button>
         <div className="flex flex-wrap justify-center gap-2">
           <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="studio-empty-open"><PlusIcon className="h-4 w-4" /> Nova partitura com instrumentos…</button>
-          {showSavedSongs && <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-empty-open"><BookIcon className="h-4 w-4" /> Abrir composição salva</button>}
           {draftAvailable && <button type="button" onClick={restoreDraftNow} className="studio-empty-open"><RedoIcon className="h-4 w-4" /> Continuar rascunho{draftTitle ? ` · ${draftTitle}` : ""}</button>}
         </div>
+        {showSavedSongs && (
+          <section className="studio-entry-library" aria-label="Minhas partituras">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h4 className="font-display text-xl">Minhas partituras</h4>
+                <p className="text-xs text-tinta/55">Composições salvas na sua conta. Abra uma para continuar compondo.</p>
+              </div>
+              <button type="button" onClick={() => void refreshSaved()} disabled={loading} className="studio-entry-refresh text-xs font-bold underline disabled:opacity-50">Atualizar</button>
+            </div>
+            {savedSessionExpired ? (
+              <div role="alert" className="mt-3 rounded-2xl bg-sol-100 p-4 text-left text-sm font-semibold text-sol-700">
+                <p>Sua sessão expirou. Entre de novo para ver suas composições salvas.</p>
+                <a href="/entrar" className="btn btn-sol mt-3 inline-block !py-2 text-sm">Entrar de novo</a>
+              </div>
+            ) : savedLoadFailed ? (
+              <div role="alert" className="mt-3 rounded-2xl bg-sol-100 p-4 text-left text-sm font-semibold text-sol-700">
+                <p>Não deu para carregar suas composições salvas agora. Dá para compor normalmente — tente de novo quando quiser.</p>
+                <button type="button" onClick={() => void loadSavedSongs(1)} className="btn btn-creme mt-3 !py-2 text-sm">Tentar carregar de novo</button>
+              </div>
+            ) : (
+              <ScoreLibraryList
+                songs={savedSongs.map((song) => ({
+                  id: song.id,
+                  title: song.title,
+                  bpm: song.bpm,
+                  sections: song.arrangement.sections.length,
+                  bars: song.arrangement.sections.reduce((sum, section) => sum + section.bars, 0),
+                  updatedAt: song.updatedAt,
+                }))}
+                loading={loading}
+                selectedSongId={selectedSongId}
+                draftTitle={draftAvailable ? (draftTitle || "Rascunho local") : null}
+                duplicatingId={duplicatingSongId}
+                onOpen={(songId) => {
+                  const song = savedSongs.find((item) => item.id === songId);
+                  if (song) loadSong(song);
+                }}
+                onDuplicate={(songId) => {
+                  const song = savedSongs.find((item) => item.id === songId);
+                  if (song) void duplicateSong(song);
+                }}
+                onDelete={(songId) => {
+                  const song = savedSongs.find((item) => item.id === songId);
+                  if (song) void deleteSong(song);
+                }}
+                onShare={(songId) => {
+                  const song = savedSongs.find((item) => item.id === songId);
+                  if (song) void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement });
+                }}
+                onRefresh={() => void refreshSaved()}
+                onDraftOpen={restoreDraftNow}
+              />
+            )}
+          </section>
+        )}
       </div>
     ) : (
       <div className="studio-layout">
@@ -3181,8 +3242,6 @@ export default function MusicCompositionStudio({
           <div className="studio-canvas-wrap">
                 {message && <div className="mt-3">
                   <p role={isError ? "alert" : "status"} className={`break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>
-                  {savedLoadFailed && <button type="button" onClick={() => void loadSavedSongs(1)} className="btn btn-creme mt-2 !py-2 text-sm">Tentar carregar de novo</button>}
-                  {savedSessionExpired && <a href="/entrar" className="btn btn-sol mt-2 inline-block !py-2 text-sm">Entrar de novo</a>}
                 </div>}
 
 
