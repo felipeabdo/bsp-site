@@ -163,17 +163,33 @@ export type StudioRightPanel = "exportar" | "detalhes";
 
 /** Visibilidade de cada barra do estúdio: "open" = painel aberto,
  *  "strip" = só a tira de ícones (trilhos) e "hidden" = some por
- *  completo, zero pixel ocupado — a pauta fica com a tela toda. Topo
- *  e base só têm "open"/"hidden": quando escondidas, só uma aba fina
- *  na borda traz cada uma de volta — nada flutua sobre a pauta. */
+ *  completo — a pauta fica com a tela toda. Topo e base só têm
+ *  "open"/"hidden": quando escondidas, só uma faixa fina na borda
+ *  traz cada uma de volta — nada flutua sobre a pauta. O cabeçalho
+ *  da parte e a linha de seleção também recolhem: viram uma faixa
+ *  fina no lugar onde estavam, com o nome da parte (ou "Seleção de
+ *  trecho") e a seta — a própria faixa é o puxador de volta. */
 export type StudioRailMode = "open" | "strip" | "hidden";
 
-/** Barras retráteis do estúdio, com a preferência guardada no
- *  aparelho. No celular (toque + até 1024px) os trilhos nascem na tira
- *  de ícones; no desktop o da esquerda nasce aberto em Notas e o da
- *  direita na tira — a pauta manda, as barras só aparecem quando
- *  chamadas. O formato antigo (booleanos `left`/`right`) continua
- *  sendo lido: true vira "open", false vira "strip". */
+/** Sistema de puxadores do estúdio, com a preferência guardada no
+ *  aparelho — tudo recolhe, nada some de verdade. Cada puxador tem
+ *  lugar próprio e inconfundível, mesma linguagem visual (mesma cor,
+ *  mesmo raio, mesma tipografia, seta indicando o sentido):
+ *  - topo: faixa fina "Barra superior" na borda superior do layout;
+ *  - base: faixa fina "Barra inferior" na borda inferior;
+ *  - esquerda: aba vertical "Ferramentas" na borda esquerda;
+ *  - direita: aba vertical "Arquivo" na borda direita;
+ *  - cabeçalho da parte: ele mesmo vira a faixa fina com o nome da
+ *    parte + naipe, no lugar onde estava, dentro do canvas;
+ *  - seleção: faixa fina "Seleção de trecho" no lugar da linha.
+ *  As faixas de borda ficam em fluxo no layout, fora do canvas —
+ *  nunca cobrem a pauta (a versão anterior, absoluta, tapava o
+ *  texto do centro). No celular (toque + até 1024px) os trilhos
+ *  nascem na tira de ícones; no desktop o da esquerda nasce aberto
+ *  em Notas e o da direita na tira — a pauta manda, as barras só
+ *  aparecem quando chamadas. O formato antigo (booleanos
+ *  `left`/`right`) continua sendo lido: true vira "open", false
+ *  vira "strip". */
 export function useStudioPanels() {
   const [leftMode, setLeftMode] = useState<StudioRailMode>("open");
   const [rightMode, setRightMode] = useState<StudioRailMode>("strip");
@@ -181,6 +197,8 @@ export function useStudioPanels() {
   const [rightPanel, setRightPanel] = useState<StudioRightPanel | null>(null);
   const [topVisible, setTopVisible] = useState(true);
   const [bottomVisible, setBottomVisible] = useState(true);
+  const [partHeaderVisible, setPartHeaderVisible] = useState(true);
+  const [selectionVisible, setSelectionVisible] = useState(true);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -191,8 +209,10 @@ export function useStudioPanels() {
     let nextRightPanel: StudioRightPanel | null = null;
     let nextTop = true;
     let nextBottom = true;
+    let nextPartHeader = true;
+    let nextSelection = true;
     try {
-      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? "null") as { left?: unknown; right?: unknown; leftPanel?: unknown; rightPanel?: unknown; top?: unknown; bottom?: unknown } | null;
+      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? "null") as { left?: unknown; right?: unknown; leftPanel?: unknown; rightPanel?: unknown; top?: unknown; bottom?: unknown; partHeader?: unknown; selection?: unknown } | null;
       const asMode = (value: unknown): StudioRailMode | null =>
         value === "open" || value === "strip" || value === "hidden" ? value : null;
       if (typeof saved?.left === "boolean") nextLeft = saved.left ? "open" : "strip";
@@ -204,6 +224,8 @@ export function useStudioPanels() {
       else if (nextRight === "open" && nextRightPanel === null) nextRightPanel = "detalhes";
       if (typeof saved?.top === "boolean") nextTop = saved.top;
       if (typeof saved?.bottom === "boolean") nextBottom = saved.bottom;
+      if (typeof saved?.partHeader === "boolean") nextPartHeader = saved.partHeader;
+      if (typeof saved?.selection === "boolean") nextSelection = saved.selection;
     } catch { /* preferência é opcional */ }
     setLeftMode(nextLeft);
     setRightMode(nextRight);
@@ -211,13 +233,15 @@ export function useStudioPanels() {
     setRightPanel(nextRightPanel);
     setTopVisible(nextTop);
     setBottomVisible(nextBottom);
+    setPartHeaderVisible(nextPartHeader);
+    setSelectionVisible(nextSelection);
     setReady(true);
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    try { window.localStorage.setItem(PANELS_KEY, JSON.stringify({ left: leftMode, right: rightMode, leftPanel, rightPanel, top: topVisible, bottom: bottomVisible })); } catch { /* sem persistência, sem quebrar */ }
-  }, [leftMode, rightMode, leftPanel, rightPanel, topVisible, bottomVisible, ready]);
+    try { window.localStorage.setItem(PANELS_KEY, JSON.stringify({ left: leftMode, right: rightMode, leftPanel, rightPanel, top: topVisible, bottom: bottomVisible, partHeader: partHeaderVisible, selection: selectionVisible })); } catch { /* sem persistência, sem quebrar */ }
+  }, [leftMode, rightMode, leftPanel, rightPanel, topVisible, bottomVisible, partHeaderVisible, selectionVisible, ready]);
 
   // Compat: o resto do estúdio ainda lê "aberto" como booleano
   // (aberto = painel visível; tira e oculto = fechado).
@@ -235,6 +259,8 @@ export function useStudioPanels() {
     rightPanel,
     topVisible,
     bottomVisible,
+    partHeaderVisible,
+    selectionVisible,
     setLeftMode,
     setRightMode,
     setLeftOpen,
@@ -243,6 +269,8 @@ export function useStudioPanels() {
     setRightPanel,
     setTopVisible,
     setBottomVisible,
+    setPartHeaderVisible,
+    setSelectionVisible,
     toggleLeft: () => setLeftMode((current) => (current === "open" ? "strip" : "open")),
     toggleRight: () => setRightMode((current) => (current === "open" ? "strip" : "open")),
     /** Seta do trilho: aberto → tira de ícones → some por completo →

@@ -2802,21 +2802,38 @@ export default function MusicCompositionStudio({
 .studio-scope .studio-mobile-minimal { background: #14506E; color: #F9F9EA; }
 .dark .studio-scope .studio-mobile-minimal { background: #0F2C3E; color: #F2EFE3; border: 1px solid rgba(140,200,220,0.2); }
 /* Barras retráteis, nível 2: topbar e statusbar somem por completo e
-   deixam só uma aba fina na borda — igual aos trilhos laterais.
-   Nada flutua sobre a pauta: as abas são absolutas, ocupam zero
-   pixel do layout e a pauta fica com a tela toda. Um toque na aba
+   deixam só uma faixa fina na borda — igual aos trilhos laterais.
+   As faixas ficam EM FLUXO no layout (uma fileira fina na borda),
+   fora do canvas: nunca cobrem a pauta. A versão anterior usava
+   aba absoluta e tapava o texto do centro ("A pauta está vazia nesta
+   parte" ficava por baixo da aba "Barra inferior"). Um toque na faixa
    traz a barra de volta (o play volta junto com a topbar). */
-.studio-scope .studio-bar-edge-tab { position: absolute; left: 50%; z-index: 30; display: flex; align-items: center; justify-content: center; gap: 0.25rem; min-height: 1.75rem; padding: 0.25rem 0.75rem; transform: translateX(-50%); border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.studio-scope .studio-bar-edge-tab { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 0.25rem; min-height: 1.75rem; padding: 0.25rem 0.75rem; border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .studio-scope .studio-bar-edge-tab-top { top: 0; border-top: 0; border-radius: 0 0 0.9rem 0.9rem; }
 .studio-scope .studio-bar-edge-tab-bottom { bottom: 0; border-bottom: 0; border-radius: 0.9rem 0.9rem 0 0; }
 .dark .studio-scope .studio-bar-edge-tab { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
 .studio-scope .studio-status-hide { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin-left: auto; border-radius: 0.85rem; background: transparent; color: inherit; cursor: pointer; }
 .studio-scope .studio-status-hide:hover { background: rgba(23,61,78,0.08); }
 .dark .studio-scope .studio-status-hide:hover { background: rgba(140,200,220,0.15); }
-.studio-scope .studio-rail-edge-tab { position: absolute; top: 50%; z-index: 30; display: flex; align-items: center; gap: 0.25rem; min-height: 6rem; padding: 0.5rem 0.3rem; transform: translateY(-50%); border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; writing-mode: vertical-rl; cursor: pointer; touch-action: manipulation; }
+.studio-scope .studio-rail-edge-tab { display: flex; flex: 0 0 auto; align-self: stretch; align-items: center; justify-content: center; gap: 0.25rem; min-height: 6rem; padding: 0.5rem 0.3rem; border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; writing-mode: vertical-rl; cursor: pointer; touch-action: manipulation; }
 .studio-scope .studio-rail-edge-tab-left { left: 0; border-left: 0; border-radius: 0 0.9rem 0.9rem 0; }
 .studio-scope .studio-rail-edge-tab-right { right: 0; border-right: 0; border-radius: 0.9rem 0 0 0.9rem; }
 .dark .studio-scope .studio-rail-edge-tab { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
+/* Faixas recolhidas dentro do canvas (cabeçalho da parte e linha de
+   seleção): o próprio bloco vira o puxador — faixa fina em fluxo, no
+   lugar exato do bloco, nunca flutuando sobre a pauta. Mesmo idioma
+   visual das faixas de borda: mesma cor, mesmo raio, mesma tipografia
+   e seta indicando o sentido (para baixo = abrir). */
+.studio-scope .studio-canvas-strip { display: flex; width: 100%; align-items: center; gap: 0.5rem; min-height: 2rem; padding: 0.25rem 0.75rem; border: 1px solid rgba(23,61,78,0.12); border-radius: 0.9rem; background: #F9F9EA; color: #173D4E; font-size: 0.78rem; font-weight: 800; text-align: left; cursor: pointer; touch-action: manipulation; }
+.dark .studio-scope .studio-canvas-strip { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
+.studio-scope .studio-canvas-strip:hover { background: #FFFFFF; }
+.dark .studio-scope .studio-canvas-strip:hover { background: #123043; }
+.studio-scope .studio-canvas-strip:focus-visible { outline: 3px solid rgba(249,131,78,0.75); outline-offset: 2px; }
+/* Botão pequeno de recolher um bloco do canvas (cabeçalho da parte,
+   linha de seleção): mesmo gesto do "Ocultar" da statusbar. */
+.studio-scope .studio-collapse-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin-left: auto; border-radius: 0.85rem; background: transparent; color: inherit; cursor: pointer; }
+.studio-scope .studio-collapse-btn:hover { background: rgba(23,61,78,0.08); }
+.dark .studio-scope .studio-collapse-btn:hover { background: rgba(140,200,220,0.15); }
 .studio-scope .studio-body { position: relative; display: flex; align-items: stretch; gap: 0.5rem; margin-top: 0.5rem; flex: 1 1 auto; min-height: 0; }
 .studio-scope .studio-canvas-wrap { flex: 1 1 auto; min-width: 0; }
 .studio-scope .studio-canvas { display: block; margin-top: 0; }
@@ -3223,7 +3240,7 @@ export default function MusicCompositionStudio({
 
       <main className="min-w-0 rounded-2xl border border-tinta/10 bg-white p-2.5 sm:p-4" aria-label="Partitura e editor do instrumento selecionado">
         {activeSection ? <>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {panels.partHeaderVisible ? (<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="chip bg-lago text-creme">{activeSection.name}</span>
             <h4 className="font-display text-xl leading-none text-lago">{selectedLabel}</h4>
             {!currentTrack && <button type="button" onClick={() => addTrack(selectedVoice)} className="btn btn-sol !px-3 !py-1.5 text-xs">＋ Adicionar {selectedInstrument?.name ?? selectedVoice} a esta parte</button>}
@@ -3241,7 +3258,19 @@ export default function MusicCompositionStudio({
             {hiddenEntries.length > 0 && <span className="text-[11px] font-bold text-sol-700">
               {hiddenEntries.length} pauta(s) oculta(s), tocando: {hiddenEntries.map((entry) => entry.label).join(", ")}
             </span>}
-          </div>
+            <button type="button" onClick={() => panels.setPartHeaderVisible(false)} className="studio-collapse-btn" aria-label="Ocultar o cabeçalho da parte — volta pela faixa com o nome da parte" title="Ocultar o cabeçalho da parte"><ChevronUpIcon className="h-5 w-5" /></button>
+          </div>) : (
+            /* Cabeçalho recolhido: vira uma faixa fina com só o nome da
+               parte e do naipe — ela mesma é o puxador de volta. O botão
+               de adicionar continua no painel Instrumentos (trilho
+               esquerdo); o stepper de compassos continua na barra
+               inferior e no painel Detalhes. */
+            <button type="button" onClick={() => panels.setPartHeaderVisible(true)} className="studio-canvas-strip" aria-label={`Mostrar o cabeçalho da parte ${activeSection.name} (${selectedLabel})`} title="Mostrar o cabeçalho da parte">
+              <span className="chip bg-lago text-creme">{activeSection.name}</span>
+              <span className="truncate">{selectedLabel}</span>
+              <ChevronDownIcon className="ml-auto h-4 w-4 shrink-0" />
+            </button>
+          )}
           {currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && visibleTab === "grade" && (
             <div className="mt-4">
               <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">Acordes da parte</p>
@@ -3367,7 +3396,7 @@ export default function MusicCompositionStudio({
 
           {visibleTab === "pauta" && <>
 
-            <div className="score-selection-toolbar mt-3" data-score-selection-toolbar="true" aria-label="Seleção de trecho da pauta">
+            {panels.selectionVisible ? (<div className="score-selection-toolbar mt-3" data-score-selection-toolbar="true" aria-label="Seleção de trecho da pauta">
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" aria-pressed={Boolean(activeScoreSelection)} onClick={toggleScoreSelection} className={`btn !px-3 !py-2 text-xs font-extrabold ${activeScoreSelection ? "btn-sol" : "btn-creme"}`}>
                   {activeScoreSelection ? "Limpar seleção" : "Selecionar trecho"}
@@ -3386,6 +3415,7 @@ export default function MusicCompositionStudio({
                     </button>
                   </span>
                 </> : <span className="text-[11px] font-semibold text-tinta/60">Copiar, colar, apagar, loop e biblioteca, em um ou vários instrumentos.</span>}
+                <button type="button" onClick={() => panels.setSelectionVisible(false)} className="studio-collapse-btn" aria-label="Ocultar a linha de seleção de trecho — volta pela faixa Seleção de trecho" title="Ocultar a linha de seleção"><ChevronUpIcon className="h-5 w-5" /></button>
               </div>
               {activeScoreSelection && <>
                 <div className="score-selection-ruler-scroll mt-2">
@@ -3466,7 +3496,17 @@ export default function MusicCompositionStudio({
                   Arraste na régua para escolher o tempo; os chips dizem quais instrumentos entram, todos no mesmo intervalo. Colar substitui o destino e Ctrl+Z desfaz. {scoreClipboard ? `Cópia pronta: ${scoreClipboard.durationTicks / 3} passos de ${scoreClipboard.tracks.map((track) => track.label).join(", ")} — arraste a seleção para o destino e aperte Colar.` : "Ctrl+C copia · Ctrl+V cola · Del apaga."} Pauta melódica/genérica ainda guarda 1 compasso repetindo: copiar e loop valem no trecho inteiro, mas apagar/colar nesses instrumentos só entra no compasso 1, com até 16 passos — o site avisa e não altera nada fora disso.
                 </p>
               </>}
-            </div>
+            </div>) : (
+              /* Linha de seleção recolhida: vira uma faixa fina — ela
+                 mesma é o puxador de volta. Copiar/colar/apagar
+                 continuam por Ctrl+C/Ctrl+V/Del; o loop do trecho e o
+                 salvar trecho voltam junto com a linha. */
+              <button type="button" onClick={() => panels.setSelectionVisible(true)} className="studio-canvas-strip mt-3" aria-label="Mostrar a linha de seleção de trecho (copiar, colar, apagar, loop e biblioteca)" title="Mostrar a linha de seleção de trecho">
+                <ChevronDownIcon className="h-4 w-4 shrink-0" />
+                <span>Seleção de trecho</span>
+                <span className="truncate text-[11px] font-semibold opacity-60">Copiar, colar, apagar, loop e biblioteca</span>
+              </button>
+            )}
             <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
             {scoreEntries.length === 0 ? <div className="rounded-3xl bg-areia p-6 text-center">
               <h5 className="font-display text-xl text-lago">{hiddenEntries.length ? "Todas as pautas estão ocultas" : "A pauta está vazia nesta parte"}</h5>
