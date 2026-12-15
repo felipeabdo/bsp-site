@@ -65,6 +65,8 @@ export type CurrentUser = PublicMember & {
   createdAt: Date;
   cpf: string | null;
   rg: string | null;
+  country: string | null;
+  documentId: string | null;
 };
 
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
@@ -100,10 +102,13 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   if (!row || row.expiresAt < new Date()) return null;
   const { expiresAt: _e, ...user } = row;
   void _e;
-  // CPF/RG vivem em colunas próprias (migração 0011): busca à parte para
-  // não quebrar o login enquanto a migração não foi aplicada no banco.
+  // CPF/RG vivem em colunas próprias (migração 0011) e país/documento
+  // em colunas próprias (migração 0012): busca à parte para não quebrar
+  // o login enquanto a migração não foi aplicada no banco.
   let cpf: string | null = null;
   let rg: string | null = null;
+  let country: string | null = null;
+  let documentId: string | null = null;
   try {
     const extra = await db
       .select({ cpf: users.cpf, rg: users.rg })
@@ -115,5 +120,16 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   } catch {
     // Migração 0011 pendente: CPF/RG indisponíveis até lá.
   }
-  return { ...user, cpf, rg };
+  try {
+    const extra = await db
+      .select({ country: users.country, documentId: users.documentId })
+      .from(users)
+      .where(eq(users.id, row.id))
+      .limit(1);
+    country = extra[0]?.country ?? null;
+    documentId = extra[0]?.documentId ?? null;
+  } catch {
+    // Migração 0012 pendente: país/documento indisponíveis até lá (vale BR).
+  }
+  return { ...user, cpf, rg, country, documentId };
 });

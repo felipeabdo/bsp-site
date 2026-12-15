@@ -5,14 +5,17 @@ import { useEffect, useRef, useState } from "react";
 import { MemberImage } from "@/components/silhouettes";
 import { INSTRUMENT_OPTIONS } from "@/lib/site";
 import {
-  dateBrToIso,
-  dateIsoToBr,
-  digitsOnly,
-  lookupCep,
-  maskCep,
+  COUNTRIES,
+  dateIsoToLocal,
+  dateLocalToIso,
+  getCountry,
+  isValidPostalFor,
+  lookupPostal,
+  maskDateFor,
+  maskDocumentFor,
   maskCpf,
-  maskDate,
-  maskPhone,
+  maskPhoneFor,
+  maskPostalFor,
   maskRg,
   validateBlock,
   validateContact,
@@ -46,6 +49,8 @@ type U = {
   zip: string | null;
   cpf: string | null;
   rg: string | null;
+  country: string | null;
+  documentId: string | null;
   phone: string | null;
   gender: string | null;
   bloodType: string | null;
@@ -79,8 +84,8 @@ function F({ label, id, children, className = "" }: { label: string; id: string;
 export function ProfileForm({ user }: { user: U }) {
   const router = useRouter();
   const [d, setD] = useState({
-    firstName: v(user.firstName), lastName: v(user.lastName), stageName: v(user.stageName), birthDate: dateIsoToBr(v(user.birthDate)),
-    birthPlace: v(user.birthPlace), cpf: v(user.cpf), rg: v(user.rg), gender: v(user.gender), silhouette: user.silhouette, phone: v(user.phone),
+    firstName: v(user.firstName), lastName: v(user.lastName), stageName: v(user.stageName), birthDate: dateIsoToLocal(v(user.country) || "BR", v(user.birthDate)),
+    birthPlace: v(user.birthPlace), country: v(user.country) || "BR", cpf: v(user.cpf), rg: v(user.rg), documentId: v(user.documentId), gender: v(user.gender), silhouette: user.silhouette, phone: v(user.phone),
     whatsapp: v(user.whatsapp), showContact: user.showContact, address: v(user.address), city: v(user.city),
     state: v(user.state), zip: v(user.zip), emergencyName: v(user.emergencyName), emergencyPhone: v(user.emergencyPhone),
     bloodType: v(user.bloodType), shirtSize: v(user.shirtSize), category: user.category, leftYear: user.leftYear ? String(user.leftYear) : "",
@@ -92,22 +97,41 @@ export function ProfileForm({ user }: { user: U }) {
     setD((p) => ({ ...p, [k]: e.target.value }));
   const setMasked = (k: keyof typeof d, fn: (v: string) => string) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setD((p) => ({ ...p, [k]: fn(e.target.value) }));
+  const cfg = getCountry(d.country);
+  // Trocar o país limpa documento, telefone e código postal (cada país
+  // tem o seu formato) e ajusta cidade/UF padrão do Brasil.
+  const changeCountry = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const country = e.target.value;
+    setD((prev) => ({
+      ...prev,
+      country,
+      cpf: "", rg: "", documentId: "", phone: "", whatsapp: "", zip: "",
+      emergencyPhone: "",
+      city: country === "BR" ? "Brasília" : "",
+      state: country === "BR" ? "DF" : "",
+    }));
+    setCepStatus("");
+    lastCep.current = "";
+  };
 
-  // CEP: ao completar 8 dígitos, busca o endereço e preenche rua, cidade e UF.
+  // Código postal: ao completar um código válido, busca o endereço
+  // (ViaCEP no Brasil, Zippopotam.us nos países cobertos) e preenche
+  // rua, cidade e estado. Sem cobertura, o endereço é manual.
   const [cepStatus, setCepStatus] = useState("");
   const lastCep = useRef("");
   useEffect(() => {
-    const digits = digitsOnly(d.zip);
-    if (digits.length !== 8) {
+    const code = d.zip;
+    if (!isValidPostalFor(d.country, code)) {
       lastCep.current = "";
       if (cepStatus) setCepStatus("");
       return;
     }
-    if (digits === lastCep.current) return;
-    lastCep.current = digits;
+    if (code === lastCep.current) return;
+    lastCep.current = code;
+    if (getCountry(d.country).postalLookup === null) return;
     let alive = true;
     setCepStatus("buscando");
-    lookupCep(digits)
+    lookupPostal(d.country, code)
       .then((addr) => {
         if (!alive) return;
         if (!addr) { setCepStatus("nao-encontrado"); return; }
@@ -122,7 +146,7 @@ export function ProfileForm({ user }: { user: U }) {
       .catch(() => { if (alive) setCepStatus("nao-encontrado"); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d.zip]);
+  }, [d.zip, d.country]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -131,13 +155,13 @@ export function ProfileForm({ user }: { user: U }) {
       validateContact(d as unknown as MemberProfileFields) ||
       validateBlock(d as unknown as MemberProfileFields);
     if (err) return setMsg({ ok: false, text: err });
-    const iso = dateBrToIso(d.birthDate);
-    if (!iso) return setMsg({ ok: false, text: "Informe uma data de nascimento válida (DD/MM/AAAA)." });
+    const iso = dateLocalToIso(d.country, d.birthDate);
+    if (!iso) return setMsg({ ok: false, text: `Informe uma data de nascimento válida (${cfg.datePlaceholder}).` });
     setSaving(true);
     const res = await fetch("/api/me", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...d, birthDate: iso }) });
     const j = await res.json();
-    if (res.ok && j.cpfRgPending) {
-      setMsg({ ok: true, text: "Perfil atualizado! CPF e RG ainda não puderam ser gravados — o banco está sendo atualizado; complete-os novamente depois." });
+    if (res.ok && (j.cpfRgPending || j.countryPending)) {
+      setMsg({ ok: true, text: "Perfil atualizado! Alguns dados ainda não puderam ser gravados — o banco está sendo atualizado; complete-os novamente depois." });
     } else {
       setMsg({ ok: res.ok, text: res.ok ? "Perfil atualizado com sucesso!" : j.error || "Erro ao salvar." });
     }
@@ -148,13 +172,27 @@ export function ProfileForm({ user }: { user: U }) {
   return (
     <form onSubmit={save} className="space-y-10">
       <Section title="Dados pessoais" defaultOpen>
+        <F label="País onde você mora" id="p-country">
+          <select id="p-country" className="input" value={d.country} onChange={changeCountry}>
+            {COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        </F>
         <F label="Nome" id="p-fn"><input id="p-fn" className="input" value={d.firstName} onChange={set("firstName")} required /></F>
         <F label="Sobrenome" id="p-ln"><input id="p-ln" className="input" value={d.lastName} onChange={set("lastName")} required /></F>
         <F label="Nome artístico / apelido" id="p-sn"><input id="p-sn" className="input" value={d.stageName} onChange={set("stageName")} /></F>
-        <F label="Data de nascimento" id="p-bd"><input id="p-bd" type="text" inputMode="numeric" className="input" value={d.birthDate} onChange={setMasked("birthDate", maskDate)} placeholder="DD/MM/AAAA" autoComplete="bday" /></F>
+        <F label="Data de nascimento" id="p-bd"><input id="p-bd" type="text" inputMode="numeric" className="input" value={d.birthDate} onChange={setMasked("birthDate", (v) => maskDateFor(d.country, v))} placeholder={cfg.datePlaceholder} autoComplete="bday" /></F>
         <F label="Local de nascimento" id="p-bp"><input id="p-bp" className="input" value={d.birthPlace} onChange={set("birthPlace")} /></F>
-        <F label="CPF" id="p-cpf"><input id="p-cpf" className="input" value={d.cpf} onChange={setMasked("cpf", maskCpf)} inputMode="numeric" placeholder="000.000.000-00" autoComplete="off" /></F>
-        <F label="RG" id="p-rg"><input id="p-rg" className="input" value={d.rg} onChange={setMasked("rg", maskRg)} placeholder="00.000.000-0" autoComplete="off" /></F>
+        {d.country === "BR" ? (
+          <>
+            <F label="CPF" id="p-cpf"><input id="p-cpf" className="input" value={d.cpf} onChange={setMasked("cpf", maskCpf)} inputMode="numeric" placeholder="000.000.000-00" autoComplete="off" /></F>
+            <F label="RG" id="p-rg"><input id="p-rg" className="input" value={d.rg} onChange={setMasked("rg", maskRg)} placeholder="00.000.000-0" autoComplete="off" /></F>
+          </>
+        ) : (
+          <F label={cfg.docLabel} id="p-doc">
+            <input id="p-doc" className="input" value={d.documentId} onChange={(e) => setD((prev) => ({ ...prev, documentId: maskDocumentFor(prev.country, e.target.value) }))} placeholder={cfg.docPlaceholder} autoComplete="off" />
+            {cfg.docHint && <p className="mt-1 text-xs text-tinta/70">{cfg.docHint}</p>}
+          </F>
+        )}
         <F label="Gênero" id="p-g">
           <select id="p-g" className="input" value={d.gender} onChange={set("gender")}>
             <option value="">Selecione</option><option>Prefiro não informar</option><option>Feminino</option><option>Masculino</option><option>Não-binário</option><option>Outro</option>
@@ -184,8 +222,8 @@ export function ProfileForm({ user }: { user: U }) {
       </Section>
 
       <Section title="Contato e endereço">
-        <F label="Telefone" id="p-ph"><input id="p-ph" className="input" value={d.phone} onChange={setMasked("phone", maskPhone)} inputMode="tel" placeholder="(61) 99999-9999" /></F>
-        <F label="WhatsApp público" id="p-wa"><input id="p-wa" className="input" value={d.whatsapp} onChange={setMasked("whatsapp", maskPhone)} inputMode="tel" placeholder="(61) 99999-9999" /></F>
+        <F label="Telefone" id="p-ph"><input id="p-ph" className="input" value={d.phone} onChange={setMasked("phone", (v) => maskPhoneFor(d.country, v))} inputMode="tel" placeholder={d.country === "BR" ? "(61) 99999-9999" : `+${cfg.ddi}`} /></F>
+        <F label="WhatsApp público" id="p-wa"><input id="p-wa" className="input" value={d.whatsapp} onChange={setMasked("whatsapp", (v) => maskPhoneFor(d.country, v))} inputMode="tel" placeholder={d.country === "BR" ? "(61) 99999-9999" : `+${cfg.ddi}`} /></F>
         <label className="flex items-center gap-3 rounded-2xl bg-areia p-4 font-semibold sm:col-span-2">
           <input type="checkbox" className="h-5 w-5 accent-[#F9834E]" checked={d.showContact} onChange={(e) => setD((p) => ({ ...p, showContact: e.target.checked }))} />
           Mostrar meu WhatsApp no meu destaque público
@@ -193,19 +231,19 @@ export function ProfileForm({ user }: { user: U }) {
         <F label="Endereço" id="p-ad" className="sm:col-span-2"><input id="p-ad" className="input" value={d.address} onChange={set("address")} /></F>
         <F label="Cidade" id="p-ci"><input id="p-ci" className="input" value={d.city} onChange={set("city")} /></F>
         <div className="grid grid-cols-2 gap-4">
-          <F label="UF" id="p-uf"><input id="p-uf" className="input" value={d.state} onChange={set("state")} /></F>
-          <F label="CEP" id="p-cep">
-            <input id="p-cep" className="input" value={d.zip} onChange={setMasked("zip", maskCep)} inputMode="numeric" placeholder="00000-000" />
+          <F label={cfg.stateLabel} id="p-uf"><input id="p-uf" className="input" value={d.state} onChange={set("state")} placeholder={cfg.stateLabel} /></F>
+          <F label={cfg.postalLabel} id="p-cep">
+            <input id="p-cep" className="input" value={d.zip} onChange={(e) => setD((prev) => ({ ...prev, zip: maskPostalFor(prev.country, e.target.value) }))} inputMode="text" placeholder={cfg.postalPlaceholder} />
             {cepStatus === "buscando" && <p className="mt-1 text-xs font-semibold text-lago">Buscando endereço…</p>}
             {cepStatus === "ok" && <p className="mt-1 text-xs font-semibold text-lago">Endereço encontrado — confira o número.</p>}
-            {cepStatus === "nao-encontrado" && <p className="mt-1 text-xs font-semibold text-sol-700">CEP não encontrado — confira os números.</p>}
+            {cepStatus === "nao-encontrado" && <p className="mt-1 text-xs font-semibold text-sol-700">{cfg.postalLabel} não encontrado — confira os números.</p>}
           </F>
         </div>
       </Section>
 
       <Section title="Saúde e emergência (aparece só no verso da sua carteirinha)">
         <F label="Contato de emergência" id="p-en"><input id="p-en" className="input" value={d.emergencyName} onChange={set("emergencyName")} /></F>
-        <F label="Telefone de emergência" id="p-ep"><input id="p-ep" className="input" value={d.emergencyPhone} onChange={setMasked("emergencyPhone", maskPhone)} inputMode="tel" placeholder="(61) 99999-9999" /></F>
+        <F label="Telefone de emergência" id="p-ep"><input id="p-ep" className="input" value={d.emergencyPhone} onChange={setMasked("emergencyPhone", (v) => maskPhoneFor(d.country, v))} inputMode="tel" placeholder={d.country === "BR" ? "(61) 99999-9999" : `+${cfg.ddi}`} /></F>
         <F label="Tipo sanguíneo" id="p-bt">
           <select id="p-bt" className="input" value={d.bloodType} onChange={set("bloodType")}>
             <option value="">Selecione</option><option value="Não sei">Não sei</option>{["A+","A-","B+","B-","AB+","AB-","O+","O-"].map((t) => <option key={t}>{t}</option>)}

@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { CATEGORIES, json, readBody, str } from "@/lib/api";
-import { isValidCep, isValidCpf, isValidIsoDate, isValidPhone, isValidRg } from "@/lib/form-masks";
+import { getCountry, isValidCpf, isValidDocumentFor, isValidIsoDate, isValidPhoneFor, isValidPostalFor, isValidRg, normalizeCountry } from "@/lib/form-masks";
 
 /** Quem está logado (só o id): a janelinha de mensagens precisa saber
  *  quem sou eu para mostrar só o que chegou dos outros.
@@ -29,20 +29,27 @@ export async function PATCH(req: Request) {
   const birthDate = str(b.birthDate, 10);
   if (birthDate && !isValidIsoDate(birthDate)) return json({ error: "Informe uma data de nascimento válida (DD/MM/AAAA)." }, 400);
   if (!str(b.birthPlace, 120)) return json({ error: "Informe seu local de nascimento." }, 400);
+  const country = normalizeCountry(typeof b.country === "string" ? b.country : "BR");
+  const cfg = getCountry(country);
   const cpf = str(b.cpf, 14);
   const rg = str(b.rg, 14);
-  if (!cpf || !isValidCpf(cpf)) return json({ error: "Informe um CPF válido." }, 400);
-  if (!rg || !isValidRg(rg)) return json({ error: "Informe um RG válido." }, 400);
+  const documentId = str(b.documentId, 40);
+  if (country === "BR") {
+    if (!cpf || !isValidCpf(cpf)) return json({ error: "Informe um CPF válido." }, 400);
+    if (!rg || !isValidRg(rg)) return json({ error: "Informe um RG válido." }, 400);
+  } else if (!documentId || !isValidDocumentFor(country, documentId)) {
+    return json({ error: `Informe um ${cfg.docLabel} válido.` }, 400);
+  }
   const phone = str(b.phone, 30);
-  if (!phone || !isValidPhone(phone)) return json({ error: "Informe um telefone válido com DDD." }, 400);
+  if (!phone || !isValidPhoneFor(country, phone)) return json({ error: "Informe um telefone válido com DDI." }, 400);
   if (!str(b.address, 200)) return json({ error: "Informe seu endereço." }, 400);
   if (!str(b.city, 100)) return json({ error: "Informe sua cidade." }, 400);
-  if (!str(b.state, 40)) return json({ error: "Informe a UF." }, 400);
+  if (!str(b.state, 40)) return json({ error: `Informe ${cfg.stateLabel}.` }, 400);
   const zip = str(b.zip, 12);
-  if (!zip || !isValidCep(zip)) return json({ error: "Informe um CEP válido." }, 400);
+  if (!zip || !isValidPostalFor(country, zip)) return json({ error: `Informe um ${cfg.postalLabel} válido.` }, 400);
   if (!str(b.emergencyName, 120)) return json({ error: "Informe o nome do contato de emergência." }, 400);
   const emergencyPhone = str(b.emergencyPhone, 30);
-  if (!emergencyPhone || !isValidPhone(emergencyPhone)) return json({ error: "Informe um telefone de emergência válido com DDD." }, 400);
+  if (!emergencyPhone || !isValidPhoneFor(country, emergencyPhone)) return json({ error: "Informe um telefone de emergência válido com DDD." }, 400);
   if (!str(b.bloodType, 6)) return json({ error: "Selecione seu tipo sanguíneo." }, 400);
   if (!str(b.shirtSize, 6)) return json({ error: "Selecione o tamanho da camiseta." }, 400);
   if (!str(b.instrument, 60)) return json({ error: "Selecione seu instrumento." }, 400);
@@ -84,5 +91,13 @@ export async function PATCH(req: Request) {
     if (String((e as { message?: string }).message ?? "").includes("does not exist")) cpfRgPending = true;
     else throw e;
   }
-  return json({ ok: true, ...(cpfRgPending ? { cpfRgPending: true } : {}) });
+  // País/documento: salvos à parte enquanto a migração 0012 não foi aplicada.
+  let countryPending = false;
+  try {
+    await db.update(users).set({ country, documentId: country === "BR" ? null : documentId }).where(eq(users.id, me.id));
+  } catch (e) {
+    if (String((e as { message?: string }).message ?? "").includes("does not exist")) countryPending = true;
+    else throw e;
+  }
+  return json({ ok: true, ...(cpfRgPending ? { cpfRgPending: true } : {}), ...(countryPending ? { countryPending: true } : {}) });
 }

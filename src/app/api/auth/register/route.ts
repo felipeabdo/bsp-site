@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { createSession, hashPassword } from "@/lib/auth";
 import { CATEGORIES, isEmail, json, readBody, str } from "@/lib/api";
-import { isValidCep, isValidCpf, isValidIsoDate, isValidPhone, isValidRg } from "@/lib/form-masks";
+import { getCountry, isValidCpf, isValidDocumentFor, isValidIsoDate, isValidPhoneFor, isValidPostalFor, isValidRg, normalizeCountry } from "@/lib/form-masks";
 import { clientIp, rateLimitResponse, takeRateLimitSlot } from "@/lib/rate-limit";
 import { ensureSeed, formatMemberId, nextSequence } from "@/lib/members";
 
@@ -27,8 +27,11 @@ export async function POST(req: Request) {
   if (!firstName || !lastName) return json({ error: "Informe nome e sobrenome." }, 400);
   if (!birthDate || !isValidIsoDate(birthDate)) return json({ error: "Informe uma data de nascimento válida." }, 400);
   if (!birthPlace) return json({ error: "Informe o local de nascimento." }, 400);
+  const country = normalizeCountry(typeof b.country === "string" ? b.country : "BR");
+  const cfg = getCountry(country);
   const cpf = str(b.cpf, 14);
   const rg = str(b.rg, 14);
+  const documentId = str(b.documentId, 40);
   const phone = str(b.phone, 30);
   const address = str(b.address, 200);
   const city = str(b.city, 100);
@@ -40,15 +43,19 @@ export async function POST(req: Request) {
   const shirtSize = str(b.shirtSize, 6);
   const instrument = str(b.instrument, 60);
   const gender = str(b.gender, 30);
-  if (!cpf || !isValidCpf(cpf)) return json({ error: "Informe um CPF válido." }, 400);
-  if (!rg || !isValidRg(rg)) return json({ error: "Informe um RG válido." }, 400);
-  if (!phone || !isValidPhone(phone)) return json({ error: "Informe um telefone válido com DDD." }, 400);
+  if (country === "BR") {
+    if (!cpf || !isValidCpf(cpf)) return json({ error: "Informe um CPF válido." }, 400);
+    if (!rg || !isValidRg(rg)) return json({ error: "Informe um RG válido." }, 400);
+  } else if (!documentId || !isValidDocumentFor(country, documentId)) {
+    return json({ error: `Informe um ${cfg.docLabel} válido.` }, 400);
+  }
+  if (!phone || !isValidPhoneFor(country, phone)) return json({ error: "Informe um telefone válido com DDI." }, 400);
   if (!address) return json({ error: "Informe seu endereço." }, 400);
   if (!city) return json({ error: "Informe sua cidade." }, 400);
-  if (!state) return json({ error: "Informe a UF." }, 400);
-  if (!zip || !isValidCep(zip)) return json({ error: "Informe um CEP válido." }, 400);
+  if (!state) return json({ error: `Informe ${cfg.stateLabel}.` }, 400);
+  if (!zip || !isValidPostalFor(country, zip)) return json({ error: `Informe um ${cfg.postalLabel} válido.` }, 400);
   if (!emergencyName) return json({ error: "Informe o nome do contato de emergência." }, 400);
-  if (!emergencyPhone || !isValidPhone(emergencyPhone)) return json({ error: "Informe um telefone de emergência válido com DDD." }, 400);
+  if (!emergencyPhone || !isValidPhoneFor(country, emergencyPhone)) return json({ error: "Informe um telefone de emergência válido com DDI." }, 400);
   if (!bloodType) return json({ error: "Selecione seu tipo sanguíneo." }, 400);
   if (!shirtSize) return json({ error: "Selecione o tamanho da camiseta." }, 400);
   if (!instrument) return json({ error: "Selecione seu instrumento." }, 400);
@@ -105,6 +112,13 @@ export async function POST(req: Request) {
         await tx.update(users).set({ cpf, rg }).where(eq(users.id, row.id));
       } catch {
         // Migração 0011 pendente: CPF/RG ficam para completar depois.
+      }
+      // País/documento: salvos à parte para o cadastro não quebrar
+      // enquanto a migração 0012 não foi aplicada no banco.
+      try {
+        await tx.update(users).set({ country, documentId: country === "BR" ? null : documentId }).where(eq(users.id, row.id));
+      } catch {
+        // Migração 0012 pendente: país/documento ficam para completar depois.
       }
       return row;
     });

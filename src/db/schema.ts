@@ -34,6 +34,8 @@ export const users = pgTable(
     zip: text("zip"),
     cpf: text("cpf"),
     rg: text("rg"),
+    country: text("country"), // BR por omissão (cadastros antigos)
+    documentId: text("document_id"), // documento principal fora do Brasil
     phone: text("phone"),
     gender: text("gender"),
     silhouette: text("silhouette").notNull().default("m"),

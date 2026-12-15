@@ -6,6 +6,7 @@ import HeaderSlot from "@/components/HeaderSlot";
 import FooterSlot from "@/components/FooterSlot";
 import ChatPopups from "@/components/ChatPopups";
 import VideoCallHost from "@/components/VideoCallHost";
+import { PendingDataToast } from "@/components/PendingDataToast";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://bsp-site-delta.vercel.app"),
@@ -115,6 +116,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Suspense fallback={null}><FooterSlot /></Suspense>
         <ChatPopups />
         <VideoCallHost />
+        <PendingDataToast />
       </body>
     </html>
   );
