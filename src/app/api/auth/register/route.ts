@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { createSession, hashPassword } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
 import { CATEGORIES, isEmail, json, readBody, str } from "@/lib/api";
 import { getCountry, isValidCpf, isValidDocumentFor, isValidIsoDate, isValidPhoneFor, isValidPostalFor, isValidRg, normalizeCountry } from "@/lib/form-masks";
 import { clientIp, rateLimitResponse, takeRateLimitSlot } from "@/lib/rate-limit";
@@ -98,6 +98,7 @@ export async function POST(req: Request) {
           instrument,
           leftYear: category === "ex" && Number(b.leftYear) >= joinYear ? Number(b.leftYear) : null,
           bio: str(b.bio, 2000),
+          approvalStatus: "pendente",
           instagram: str(b.instagram, 60)?.replace(/^@/, "") ?? null,
           whatsapp: str(b.whatsapp, 30),
           bloodType,
@@ -122,8 +123,8 @@ export async function POST(req: Request) {
       }
       return row;
     });
-    await createSession(created.id);
-    return json({ ok: true, memberId: created.memberId });
+    // Sem sessao: o acesso so e liberado apos a aprovacao do admin.
+    return json({ ok: true, memberId: created.memberId, pending: true });
   } catch (e) {
     const msg = String((e as { message?: string }).message ?? e);
     if (msg.includes("users_email_unique") || msg.includes("duplicate key"))

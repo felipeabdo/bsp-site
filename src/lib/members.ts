@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import { and, asc, count, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { events, users } from "@/db/schema";
 
@@ -211,10 +211,21 @@ export function ensureSeed() {
 
 export async function listMembers(): Promise<PublicMember[]> {
   await ensureSeed();
-  return db
-    .select(memberColumns)
-    .from(users)
-    .orderBy(asc(users.joinYear), asc(users.id)) as unknown as Promise<PublicMember[]>;
+  // Quem ainda aguarda aprovacao (ou foi recusado) nao aparece no
+  // diretorio ate ser aprovado. Leitura defensiva: sem a migracao 0013,
+  // lista todo mundo como antes.
+  try {
+    return (await db
+      .select(memberColumns)
+      .from(users)
+      .where(and(ne(users.approvalStatus, "pendente"), ne(users.approvalStatus, "recusado")))
+      .orderBy(asc(users.joinYear), asc(users.id))) as unknown as Promise<PublicMember[]>;
+  } catch {
+    return db
+      .select(memberColumns)
+      .from(users)
+      .orderBy(asc(users.joinYear), asc(users.id)) as unknown as Promise<PublicMember[]>;
+  }
 }
 
 export async function getMember(memberId: string) {

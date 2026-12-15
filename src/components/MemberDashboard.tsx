@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import PendingApprovals from "@/components/PendingApprovals";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { IDCardBack, IDCardFront } from "@/components/IDCard";
@@ -297,7 +298,9 @@ export default function MemberDashboard({
       </nav>
 
       {secao === "visao" && (
-        <section className="grid gap-4 md:grid-cols-2" aria-label="Visão geral">
+        <>
+          {isAdmin && <PendingApprovals />}
+          <section className="grid gap-4 md:grid-cols-2" aria-label="Visão geral">
           <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
             <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Próximo compromisso</p>
             {nextEvent ? (
@@ -351,6 +354,7 @@ export default function MemberDashboard({
             <button type="button" onClick={() => goSecao("estudos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver meus estudos</button>
           </article>
         </section>
+        </>
       )}
 
       {/* Mural */}

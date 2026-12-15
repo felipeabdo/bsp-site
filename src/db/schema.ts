@@ -55,6 +55,7 @@ export const users = pgTable(
     emergencyPhone: text("emergency_phone"),
     shirtSize: text("shirt_size"),
     isDemo: boolean("is_demo").notNull().default(false),
+    approvalStatus: text("approval_status").notNull().default("aprovado"), // pendente | aprovado | recusado
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("users_year_seq_idx").on(t.joinYear, t.seq)],

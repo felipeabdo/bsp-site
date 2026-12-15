@@ -74,8 +74,9 @@ const STEPS = ["Conta", "Você", "Contato", "No bloco"];
 const UFS = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
 export function RegisterForm() {
-  const router = useRouter();
   const year = new Date().getFullYear();
+  const [sent, setSent] = useState(false);
+  const [sentId, setSentId] = useState("");
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -198,9 +199,28 @@ export function RegisterForm() {
       setLoading(false);
       return;
     }
-    clearPendingDismissal();
-    router.push("/area-integrante?novo=1");
-    router.refresh();
+    // Sem login automatico: o acesso so e liberado apos a aprovacao do admin.
+    setSentId(j.memberId ?? "");
+    setSent(true);
+    setLoading(false);
+  }
+
+  if (sent) {
+    return (
+      <div className="rounded-[2rem] bg-white p-6 text-center shadow-sm ring-1 ring-tinta/10 sm:p-8">
+        <p className="font-display text-3xl text-lago">Cadastro enviado!</p>
+        <p className="mt-3 text-sm leading-relaxed text-tinta">
+          Seu cadastro foi recebido e está aguardando a aprovação do admin do bloco.
+          Assim que for liberado, você entra com seu e-mail e senha.
+        </p>
+        {sentId && (
+          <p className="mt-4 text-sm text-tinta/70">
+            Seu ID é <strong className="font-display text-2xl text-lago">{sentId}</strong>
+          </p>
+        )}
+        <Link href="/entrar" className="btn btn-sol mt-6">Ir para o login</Link>
+      </div>
+    );
   }
 
   return (
