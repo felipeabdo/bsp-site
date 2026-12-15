@@ -39,6 +39,7 @@ import {
   SlidersIcon,
   SparkleIcon,
   StopIcon,
+  SurdoIcon,
   UndoIcon,
 } from "@/components/BspIcons";
 import ChordBuilder, { KeyTransposeControls, compositionKeySignature, compositionVoicings, transposeComposition } from "@/components/ChordBuilder";
@@ -3001,7 +3002,7 @@ export default function MusicCompositionStudio({
             <div className="studio-rail-strip" role="tablist" aria-label="Painéis do estúdio">
               <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>
-              <button type="button" role="tab" aria-selected={panels.leftPanel === "instrumentos" && panels.leftOpen} onClick={() => toggleLeftPanel("instrumentos")} className="studio-rail-strip-btn" title="Instrumentos: estrutura da música e naipes desta parte"><MusicNoteIcon className="h-5 w-5" /><span className="studio-rail-label">Instrumentos</span></button>
+              <button type="button" role="tab" aria-selected={panels.leftPanel === "instrumentos" && panels.leftOpen} onClick={() => toggleLeftPanel("instrumentos")} className="studio-rail-strip-btn" title="Instrumentos: estrutura da música e naipes desta parte"><SurdoIcon className="h-5 w-5" /><span className="studio-rail-label">Instrumentos</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "audio" && panels.leftOpen} onClick={() => toggleLeftPanel("audio")} className="studio-rail-strip-btn" title="Áudio: fonte da prévia, andamento e mixer"><SlidersIcon className="h-5 w-5" /><span className="studio-rail-label">Áudio</span></button>
               <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-rail-strip-btn" title="Desfazer (Ctrl+Z)"><UndoIcon className="h-5 w-5" /><span className="studio-rail-label">Desfazer</span></button>
               <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-rail-strip-btn" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="h-5 w-5" /><span className="studio-rail-label">Refazer</span></button>
@@ -3850,7 +3851,7 @@ export default function MusicCompositionStudio({
             </span>
           </button>
           <button type="button" data-studio-home-action="instrumentos" onClick={() => { setHomeOpen(false); openLeftPanel("instrumentos"); }} className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
-            <MusicNoteIcon className="h-6 w-6 shrink-0 text-lago" />
+            <SurdoIcon className="h-6 w-6 shrink-0 text-lago" />
             <span className="min-w-0 flex-1">
               <span className="block font-extrabold text-tinta">Escolher instrumentos</span>
               <span className="block text-xs font-semibold text-tinta/60">Abre o painel de instrumentos para incluir os naipes um a um, com o ＋.</span>
@@ -4106,7 +4107,7 @@ export default function MusicCompositionStudio({
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Instrumentos e tela</p>
             <div className="mt-1.5 space-y-1.5">
-              <button type="button" onClick={() => { setMobileMenuOpen(false); openLeftPanel("instrumentos"); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><MusicNoteIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Adicionar instrumento</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); openLeftPanel("instrumentos"); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><SurdoIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Adicionar instrumento</button>
               <button type="button" aria-pressed={panels.leftOpen && panels.leftPanel === "notas"} onClick={() => { setMobileMenuOpen(false); toggleLeftPanel("notas"); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">{panels.leftOpen && panels.leftPanel === "notas" ? "Esconder ferramentas de escrita" : "Mostrar ferramentas de escrita"}</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); openRightPanel("detalhes"); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><ListIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Detalhes da parte</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); setMixerOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><SlidersIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Mixer</button>

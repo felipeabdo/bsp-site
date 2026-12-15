@@ -447,6 +447,22 @@ export function MusicNoteIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Surdo: tambor cilindrico com a pele em cima. Desenho simples no
+ *  traco do bloco — corpo em `currentColor`, aro da pele em laranja
+ *  #F9834E (o acento oficial, como a aureola do tridente). Em 20 px
+ *  le como tambor: a elipse da pele + o corpo com o aro do meio. */
+export function SurdoIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <ellipse cx="12" cy="6.5" rx="7.5" ry="2.6" stroke="#F9834E" />
+      <path d="M4.5 6.5V17" />
+      <path d="M19.5 6.5V17" />
+      <path d="M4.5 13h15" />
+      <path d="M4.5 17c0 1.8 3.4 2.8 7.5 2.8s7.5-1 7.5-2.8" />
+    </Base>
+  );
+}
+
 /** Grupo: duas pessoas. Sem detalhe laranja de propósito: sobre o
  *  círculo azul-petróleo do avatar do grupo, o desenho de uma cor só
  *  é o que se lê em 20 px. */
