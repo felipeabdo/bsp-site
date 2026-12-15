@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import PageHero from "@/components/PageHero";
 import { LogoMark, Spiral } from "@/components/art";
 import Parallax from "@/components/Parallax";
-import CantoBlock from "@/components/CantoBlock";
+import ChamadoRitual, { CantoMarquee } from "@/components/ChamadoRitual";
 import Img from "@/components/Img";
+import { publishedUpcomingEvents } from "@/lib/members";
 
 export const metadata: Metadata = {
   title: "História · Dossiê do bloco",
@@ -167,6 +169,43 @@ const JAPAN_PHOTOS = [
   },
 ];
 
+/**
+ * O próximo chamado: o próximo compromisso publicado, com a data gigante
+ * (o gesto de agenda das referências). Sem compromisso futuro — ou se a
+ * agenda não responder — não renderiza nada e o ritual segue só com o
+ * convite para a agenda, para a página nunca depender do banco.
+ */
+async function ProximoChamado() {
+  try {
+    const [next] = await publishedUpcomingEvents(1);
+    if (!next) return null;
+    const day = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit" }).format(
+      next.startsAt,
+    );
+    const month = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", month: "short" })
+      .format(next.startsAt)
+      .replace(".", "")
+      .toUpperCase();
+    return (
+      <Link href="/#agenda" className="group mx-auto block max-w-md">
+        <span className="text-[0.65rem] font-extrabold uppercase tracking-[0.16em] text-sol-700">
+          O próximo chamado
+        </span>
+        <span className="font-display mt-1 block text-6xl leading-none text-lago-800 group-hover:text-sol-700 sm:text-7xl">
+          {day} {month}
+        </span>
+        <span className="mt-2 block text-sm font-bold leading-snug text-lago-800">{next.title}</span>
+        <span className="mt-1 block text-xs font-semibold text-tinta/70">
+          {[next.timeLabel, next.location].filter(Boolean).join(" · ")}
+          {next.concentrationAt ? ` · Concentração às ${next.concentrationAt}` : ""}
+        </span>
+      </Link>
+    );
+  } catch {
+    return null;
+  }
+}
+
 export default function HistoriaPage() {
   return (
     <>
@@ -193,6 +232,7 @@ export default function HistoriaPage() {
         <div className="flex flex-wrap gap-2.5">
           <a href="#linha-do-tempo" className="btn btn-sol !rounded-full !px-5 !py-3 text-sm">Linha do tempo</a>
           <a href="#japao" className="btn btn-creme !rounded-full !px-5 !py-3 text-sm">Capítulo Japão</a>
+          <a href="#chamado" className="btn btn-ghost !rounded-full !px-5 !py-3 text-sm text-creme">O chamado</a>
         </div>
       </PageHero>
 
@@ -200,7 +240,7 @@ export default function HistoriaPage() {
       <section className="section-pad py-12 sm:py-16">
         <div className="container-bsp grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(17rem,0.75fr)] lg:gap-8">
           <div>
-            <span className="chip bg-sol-100 text-sol-700">Ficha técnica</span>
+            <span className="chip bg-sol-100 text-sol-700">A-01 · Ficha técnica</span>
             <h2 className="font-display mt-3 text-3xl text-lago sm:text-4xl">O bloco em uma página</h2>
             <dl className="mt-5 divide-y divide-tinta/10 overflow-hidden rounded-2xl bg-white ring-1 ring-tinta/5">
               {FICHA.map(([key, value]) => (
@@ -238,7 +278,7 @@ export default function HistoriaPage() {
       <section id="linha-do-tempo" className="section-pad scroll-mt-24 bg-areia/70 py-14 sm:py-20">
         <div className="container-bsp">
           <div className="mx-auto max-w-5xl">
-            <span className="chip bg-lago text-creme">Cronologia</span>
+            <span className="chip bg-lago text-creme">A-02 · Cronologia</span>
             <h2 className="display-section mt-3 text-lago">Linha do tempo</h2>
             <p className="mt-2 max-w-2xl text-sm text-tinta/65">
               Uma história construída em Brasília, com registros de apresentações, encontros e novos caminhos.
@@ -326,7 +366,7 @@ export default function HistoriaPage() {
           <div className="relative">
             <div className="flex items-center gap-3">
               <span className="rounded-full bg-[#183D4E] px-3 py-1.5 text-[0.6rem] font-bold uppercase tracking-[0.16em] text-creme">
-                Capítulo especial · 日本
+                A-03 · Capítulo especial · 日本
               </span>
               <span className="hidden text-xs font-semibold tracking-[0.16em] text-[#81391F] sm:inline">ブラジルから日本へ</span>
             </div>
@@ -376,7 +416,7 @@ export default function HistoriaPage() {
         <div className="container-bsp grid gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-7">
           <div className="relative overflow-hidden rounded-2xl bg-lago p-6 text-creme sm:p-8">
             <Spiral className="pointer-events-none absolute -bottom-8 -right-8 h-32 w-32 text-sol/80" />
-            <span className="chip bg-creme/15 text-creme">In memoriam</span>
+            <span className="chip bg-creme/15 text-creme">A-04 · In memoriam</span>
             <h3 className="font-display relative mt-4 text-3xl sm:text-4xl">Vinícius Jubinha</h3>
             <p className="relative mt-3 text-sm leading-relaxed text-creme/90">
               Integrante querido do bloco, Jubinha — que tocava dobra e aparece desde as primeiras formações — partiu em
@@ -411,8 +451,17 @@ export default function HistoriaPage() {
         </div>
       </section>
 
-      {/* Encerramento: o canto do bloco, em pergunta e resposta. */}
-      <CantoBlock />
+      {/* O canto como ritmo: faixa de chamado e resposta antes do encerramento. */}
+      <CantoMarquee />
+
+      {/* Encerramento: o chamado — o visitante faz o chamado, o bloco responde. */}
+      <ChamadoRitual
+        nextCall={
+          <Suspense fallback={null}>
+            <ProximoChamado />
+          </Suspense>
+        }
+      />
     </>
   );
 }

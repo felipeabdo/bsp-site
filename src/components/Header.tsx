@@ -167,7 +167,10 @@ export default function Header({ user }: { user: HeaderUser }) {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <span className="hidden min-[640px]:inline-flex"><ThemeToggle variant="icon" /></span>
+            {/* Na área do integrante o ícone fica sempre visível: no celular
+                a gaveta do rail não tem seletor de tema e o menu mobile com
+                o segmentado só existe fora da área logada. */}
+            <span className={memberMode ? "inline-flex" : "hidden min-[640px]:inline-flex"}><ThemeToggle variant="icon" /></span>
             {user && <NotificationBell />}
             {user ? (
               memberMode ? (

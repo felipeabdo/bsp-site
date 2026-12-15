@@ -119,7 +119,7 @@ export default async function Home() {
 
       {/* 02 · AGENDA: primeiro conteúdo depois da apresentação. */}
       <section className="bsp-section scroll-mt-24 bg-areia/70" id="agenda">
-        <div className="container-bsp">
+        <div className="container-bsp section-pad">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               {/* Texto escuro sobre laranja, igual ao .btn-sol: 5,67:1. Creme sobre laranja era 2,36:1. */}
@@ -154,7 +154,7 @@ export default async function Home() {
       {/* 03 · PROVA SOCIAL E HISTÓRIA. */}
       <section className="bsp-section relative overflow-hidden bg-creme" id="historia-resumida">
         <Spiral className="pointer-events-none absolute -left-40 top-16 h-[30rem] w-[30rem] text-sol/10" stroke={6} />
-        <div className="container-bsp relative">
+        <div className="container-bsp section-pad relative">
           <div className="grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
             <div>
               {/* Laranja escuro sol-700 sobre sol-100 = 5,86:1. O sol-600 era 2,13:1. */}
@@ -271,7 +271,7 @@ export default async function Home() {
 
       {/* 05 · CONTRATAÇÃO: oferta clara antes do rodapé. */}
       <section className="bsp-section" id="contrate-o-bloco">
-        <div className="container-bsp">
+        <div className="container-bsp section-pad">
           <div className="relative isolate overflow-hidden rounded-[2.5rem] bg-sol px-7 py-10 text-creme sm:px-12 sm:py-14">
             <LogoMark className="pointer-events-none absolute -bottom-12 -right-12 -z-10 h-72 w-72 text-creme/15" />
             <div className="max-w-3xl">

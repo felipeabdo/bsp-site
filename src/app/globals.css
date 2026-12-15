@@ -3522,6 +3522,11 @@ textarea.input {
 .theme-segmented button[aria-pressed="true"] { background: #F9F9EA; color: #0E2E3E; }
 .theme-segmented button:hover:not([aria-pressed="true"]) { background: rgba(249, 249, 234, 0.14); }
 
+/* Área do integrante: o rail ocupa a altura toda do shell e o seletor de
+   tema fica no pé dele, abaixo de Expandir/Sair. O <nav> do rail é
+   shrink-0 por padrão; dentro desta coluna ele precisa crescer. */
+.member-shell-rail > nav { flex: 1 1 auto; min-height: 0; }
+
 /* ---------- Impressão: a carteirinha sempre imprime no tema claro ---------- */
 @media print {
   .dark {

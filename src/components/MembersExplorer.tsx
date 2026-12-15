@@ -179,40 +179,40 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
   const since = m.category === "ex" && m.leftYear ? `${m.joinYear} – ${m.leftYear}` : `desde ${m.joinYear}`;
   const label = (m.instrument ?? "Bloco Santo Pecado").toUpperCase();
   return (
-    <div className="fixed inset-0 z-50 h-dvh animate-fade overflow-hidden bg-lago text-creme" role="dialog" aria-modal="true" aria-label={displayName(m)}>
-      {/* Sem rolagem nenhuma: o modal cabe na viewport (h-dvh + overflow-hidden) e o conteúdo encolhe para caber — a foto tem altura máxima em dvh e o texto usa tamanhos com clamp. A espiral de fundo (50rem, -left-40) e o recorte da foto ultrapassam as bordas do overlay e são recortados pelo overflow-hidden. */}
-      <SpiralBackdrop className="pointer-events-none absolute -left-40 top-1/4 h-[44rem] w-[50rem] text-creme/10" />
+    <div className="fixed inset-0 z-50 h-dvh animate-fade overflow-x-hidden overflow-y-auto bg-lago text-creme lg:overflow-hidden" role="dialog" aria-modal="true" aria-label={displayName(m)}>
+      {/* Desktop: sem rolagem nenhuma — o modal cabe na viewport (h-dvh + overflow-hidden) e o conteúdo encolhe para caber. Mobile: o conteúdo flui em coluna e o modal rola INTERNAMENTE (overflow-y-auto); nada de posicionamento absoluto empilhando texto sobre a foto e nada de altura fixa espremendo o conteúdo — cada elemento no seu lugar, botões sempre alcançáveis ao rolar. A espiral de fundo (50rem, -left-40) e o recorte da foto ultrapassam as bordas do overlay e são recortados pelo overflow-hidden. */}
       <div className="pointer-events-none absolute inset-0 select-none overflow-hidden" aria-hidden="true">
+        <SpiralBackdrop className="absolute -left-40 top-1/4 h-[44rem] w-[50rem] text-creme/10" />
         <span className="font-display absolute -right-10 top-10 whitespace-nowrap text-[18vw] uppercase leading-none text-creme/[0.07]">{label}</span>
         <span className="font-display absolute -right-24 bottom-0 whitespace-nowrap text-[18vw] uppercase leading-none text-creme/[0.07]">{label}</span>
       </div>
 
-      <div className="relative mx-auto flex h-full max-w-6xl flex-col px-5 py-3 sm:px-8 sm:py-4">
-        <div className="flex items-center justify-between">
+      <div className="relative mx-auto flex min-h-full max-w-6xl flex-col px-5 py-3 sm:px-8 sm:py-4 lg:h-full">
+        <div className="sticky top-0 z-30 -mx-5 flex items-center justify-between bg-lago px-5 py-2 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:py-0">
           <span className="chip bg-creme text-lago-700">{m.memberId}</span>
           <button onClick={onClose} className="grid h-12 w-12 place-items-center rounded-full bg-creme text-lago transition hover:rotate-90" aria-label="Fechar">
             <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 items-center gap-4 py-2 sm:gap-6 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
-          <div className="relative mx-auto flex min-h-0 w-full max-w-sm items-center justify-center">
+        <div className="grid gap-4 py-2 sm:gap-6 lg:min-h-0 lg:flex-1 lg:items-center lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
+          <div className="relative mx-auto flex w-full max-w-sm items-center justify-center lg:min-h-0">
             <div className="absolute left-1/2 top-1/2 aspect-square w-[105%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-sol lg:top-[22%] lg:w-[118%] lg:translate-y-0" />
             {cutout ? (
-              <div className="relative mx-auto aspect-[4/5] max-h-[42dvh] w-full max-w-full overflow-visible lg:max-h-[62dvh]">
+              <div className="relative mx-auto aspect-[4/5] max-h-[36dvh] w-full max-w-full overflow-visible lg:max-h-[62dvh]">
                 <div className="absolute inset-0 overflow-hidden rounded-t-[999px] rounded-b-[2rem] border-8 border-creme bg-areia shadow-[0_40px_80px_-30px_rgba(0,0,0,0.6)]" />
                 <MemberImage
                   member={m}
                   kind="body"
                   fit="contain"
-                  className="absolute -left-[9%] -top-[10%] h-[118%] w-[118%] animate-pop object-contain object-bottom drop-shadow-[0_18px_22px_rgba(0,0,0,0.24)]"
+                  className="absolute -left-[9%] -top-[10%] h-[118%] w-[118%] animate-pop object-contain object-bottom drop-shadow-[0_18px_22px_rgba(0,0,0,0.24)] max-lg:left-0 max-lg:top-0 max-lg:h-full max-lg:w-full"
                 />
               </div>
             ) : (
               <div
                 className={`relative mx-auto animate-pop overflow-hidden rounded-t-[999px] rounded-b-[2rem] border-8 border-creme bg-areia text-lago shadow-[0_40px_80px_-30px_rgba(0,0,0,0.6)] ${
                   half ? "aspect-[4/5]" : "aspect-[3/5]"
-                } max-h-[42dvh] w-full max-w-full lg:max-h-[62dvh]`}
+                } max-h-[36dvh] w-full max-w-full lg:max-h-[62dvh]`}
               >
                 <div className={`flex h-full w-full items-end justify-center ${m.hasBody ? "" : "px-6 pt-10"}`}>
                   <MemberImage member={m} kind="body" className="h-full w-full" />
@@ -224,9 +224,9 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
             </span>
           </div>
 
-          <div className="min-h-0 animate-rise [animation-delay:0.15s]">
+          <div className="animate-rise [animation-delay:0.15s] lg:min-h-0">
             <p className="font-semibold uppercase tracking-widest text-sol">{labelCat(m.category)} · {since}</p>
-            <h2 className="font-display mt-2 text-[clamp(2rem,6vw,4.5rem)] uppercase leading-none">{displayName(m)}</h2>
+            <h2 className="font-display mt-2 text-[clamp(2rem,6vw,4.5rem)] uppercase leading-none max-lg:text-[clamp(1.75rem,8vw,2.5rem)]">{displayName(m)}</h2>
             {fullName(m) !== displayName(m) && <p className="mt-1 text-lg font-medium text-creme/80">{fullName(m)}</p>}
             {m.bio && (
               <div className="mt-4 space-y-3 text-base leading-relaxed text-creme/95 sm:text-lg">
@@ -235,22 +235,22 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
                 ))}
               </div>
             )}
-            <div className="mt-6 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-col gap-3 lg:flex-row lg:flex-wrap">
               {m.instagram && (
-                <a className="btn btn-sol" href={`https://instagram.com/${m.instagram}`} target="_blank" rel="noreferrer">Instagram @{m.instagram}</a>
+                <a className="btn btn-sol w-full lg:w-auto" href={`https://instagram.com/${m.instagram}`} target="_blank" rel="noreferrer">Instagram @{m.instagram}</a>
               )}
               {m.whatsapp && (
-                <a className="btn btn-creme" href={`https://wa.me/${m.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">WhatsApp</a>
+                <a className="btn btn-creme w-full lg:w-auto" href={`https://wa.me/${m.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">WhatsApp</a>
               )}
-              <Link className="btn btn-ghost" href={`/verificar/${m.memberId}`}>Ver carteirinha pública</Link>
+              <Link className="btn btn-ghost w-full lg:w-auto" href={`/verificar/${m.memberId}`}>Ver carteirinha pública</Link>
             </div>
           </div>
         </div>
 
         {many && (
-          <div className="flex shrink-0 items-center justify-between pb-1">
-            <button onClick={() => onStep(-1)} className="btn btn-ghost min-h-11 !px-5 !py-3"><BackArrow className="h-4 w-auto" color="#FFFFFF" /> Anterior</button>
-            <button onClick={() => onStep(1)} className="btn btn-ghost !px-5 !py-3">Próximo <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></button>
+          <div className="mt-6 flex shrink-0 items-center justify-between gap-3 pb-1 lg:mt-0">
+            <button onClick={() => onStep(-1)} className="btn btn-ghost min-h-11 flex-1 justify-center !px-3 !py-3 lg:flex-none lg:!px-5"><BackArrow className="h-4 w-auto" color="#FFFFFF" /> Anterior</button>
+            <button onClick={() => onStep(1)} className="btn btn-ghost flex-1 justify-center !px-3 !py-3 lg:flex-none lg:!px-5">Próximo <ArrowRightIcon className="ml-1 inline h-4 w-4 align-[-2px]" /></button>
           </div>
         )}
       </div>

@@ -113,6 +113,39 @@ export function TridentIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Tridente com auréola do símbolo oficial do bloco — vetor REAL do
+ *  manual BSP 2026 (`public/brand/vectors/symbol-winged-trident-mask.svg`):
+ *  os caminhos do tridente e da auréola foram copiados sem redesenho
+ *  (mesmos `d` e `transform` do arquivo). As asas foram omitidas: em
+ *  24 px elas virariam ruído e o tridente ficaria ilegível — o recorte
+ *  (viewBox 245 164 105 210) cobre só tridente + auréola, conferido
+ *  pelas caixas dos caminhos (auréola x 247–348 y 167–188; tridente
+ *  x 254–341 y 194–372). Cores pedidas pelo Felipe: tridente laranja
+ *  #F9834E, auréola azul-petróleo #28799F no claro e #8ACBDF no escuro
+ *  (o azul cheio some sobre o fundo #0A1F2D). Quando o item está ativo
+ *  (pílula laranja `bg-sol` do rail), o tridente vira creme e a
+ *  auréola lago profundo, para o ícone não sumir no laranja — em hex
+ *  fixo, não nos tokens `creme`/`lago-800`: no modo escuro os tokens
+ *  viram (#0A1F2D e #8ACBDF) e o tridente sumiria no laranja. */
+export function TridentHaloIcon({ className = "" }: IconProps) {
+  return (
+    <svg viewBox="245 164 105 210" className={className} aria-hidden="true">
+      <g transform="matrix(1,0,0,-1,297.6401,169.2384)">
+        <path
+          d="M0 0C18.834 0 34.103-3.486 34.103-7.785 34.103-12.085 18.834-15.57 0-15.57-18.834-15.57-34.102-12.085-34.102-7.785-34.102-3.486-18.834 0 0 0M0-18.264C27.809-18.264 50.352-13.572 50.352-7.785 50.352-1.998 27.809 2.693 0 2.693-27.809 2.693-50.352-1.998-50.352-7.785-50.352-13.572-27.809-18.264 0-18.264"
+          className="fill-lago group-[.bg-sol]:fill-[#14506E] dark:fill-[#8ACBDF]"
+        />
+      </g>
+      <g transform="matrix(1,0,0,-1,304.2517,270.54176)">
+        <path
+          d="M0 0C3.875 .03 7.483 .12 10.241 .174 19.858 .366 24.937 1.333 28.729 4.81 31.261 7.13 34.071 10.625 34.484 19.664 34.821 27.038 34.516 51.431 34.486 53.727 34.485 53.846 34.5 53.959 34.533 54.074L36.903 62.486C36.994 62.811 36.95 63.159 36.78 63.45L31.45 72.581C30.97 73.403 29.781 73.403 29.301 72.581L23.971 63.45C23.801 63.159 23.757 62.811 23.848 62.486L26.221 54.065C26.251 53.956 26.267 53.849 26.267 53.735 26.274 49.687 26.267 25.169 26.267 19.822 26.267 8.55 17.115 7.285 12.007 7.285 8.313 7.285 4.045 7.255-.194 7.229-.874 7.225-1.431 7.767-1.445 8.446L-2.499 57.576C-2.502 57.7-2.486 57.823-2.452 57.942L-.085 66.301C.007 66.626-.037 66.975-.208 67.267L-5.537 76.397C-6.017 77.22-7.206 77.22-7.686 76.397L-13.015 67.267C-13.186 66.975-13.23 66.626-13.138 66.301L-10.771 57.942C-10.737 57.823-10.721 57.7-10.724 57.576L-11.778 8.446C-11.793 7.767-12.349 7.225-13.029 7.229-17.268 7.255-21.536 7.285-25.23 7.285-30.338 7.285-39.49 8.55-39.49 19.822-39.49 25.169-39.498 49.687-39.491 53.735-39.49 53.849-39.475 53.956-39.444 54.065L-37.071 62.486C-36.98 62.811-37.024 63.159-37.194 63.45L-42.524 72.581C-43.004 73.403-44.193 73.403-44.673 72.581L-50.003 63.45C-50.173 63.159-50.218 62.811-50.126 62.486L-47.756 54.074C-47.724 53.959-47.708 53.846-47.709 53.727-47.739 51.431-48.044 27.038-47.707 19.664-47.294 10.625-44.484 7.13-41.952 4.81-38.16 1.333-33.082 .366-23.464 .174-20.706 .12-17.098 .03-13.223 0-12.528-.005-11.971-.576-11.986-1.271L-14.105-100.057C-14.12-100.754-13.559-101.328-12.862-101.328H-.362C.336-101.328 .897-100.754 .882-100.057L-1.237-1.271C-1.252-.576-.695-.005 0 0"
+          className="fill-sol group-[.bg-sol]:fill-[#F9F9EA]"
+        />
+      </g>
+    </svg>
+  );
+}
+
 /** Mais / adicionar / novo. Traço mais grosso (2.6) para o sinal
  *  continuar legível em 16 px. */
 export function PlusIcon({ className = "" }: IconProps) {

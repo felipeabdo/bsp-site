@@ -12,7 +12,7 @@ import {
   type NotationMarkInput,
   type WritingTool,
 } from "@/components/NotationTools";
-import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, useStudioMaximized, type StudioDestination } from "@/components/StudioChrome";
+import { STUDIO_DESTINATIONS, StudioDestinationSelect, StudioMenu, StudioRotateGate, studioDestinationMeta, useStudioLandscape, useStudioMaximized, type StudioDestination } from "@/components/StudioChrome";
 import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
 import { BackArrow } from "@/components/BackArrow";
@@ -337,20 +337,13 @@ function copyPublishedTrack(instrument: StudioInstrument, trackId: string = inst
 function initialArrangement(): SongArrangement {
   return { sections: [{ id: "section-intro", name: "Introdução", bars: 2, tracks: {} }], mixer: { ...DEFAULT_SONG_MIXER, tracks: {} } };
 }
-function initialScoreArrangement(instruments: StudioInstrument[]): SongArrangement {
-  const voices: Voice[] = ["surdo", "caixa", "guira", "timbau", "baixo", "guitarra", "metais"];
-  const tracks: SongSection["tracks"] = {};
-  for (const voice of voices) {
-    const instrument = instruments.find((item) => item.id === voice && !item.trackId) ?? instruments.find((item) => item.id === voice);
-    if (instrument) tracks[voice] = copyPublishedTrack(instrument, voice);
-  }
-  // Configurações de instâncias repetidas (Timbau 2…) entram também.
-  for (const instrument of instruments) {
-    if (instrument.trackId && instrument.trackId !== instrument.id && !tracks[instrument.trackId]) {
-      tracks[instrument.trackId] = copyPublishedTrack(instrument, instrument.trackId);
-    }
-  }
-  return { sections: [{ id: "section-intro", name: "Introdução", bars: 2, tracks }], mixer: { ...DEFAULT_SONG_MIXER, tracks: {} } };
+/** Nova composição nasce vazia (decisão do Felipe, 2026-12-15):
+ *  nenhuma pauta, nenhum instrumento — os naipes entram um a um
+ *  pelo ＋, ou todos de uma vez pela Base pronta. Composições salvas
+ *  e rascunhos locais continuam abrindo como estavam; só o estado
+ *  inicial de uma composição nova é vazio. */
+function initialScoreArrangement(): SongArrangement {
+  return initialArrangement();
 }
 function durationLabel(totalBars: number, bpm: number) {
   const seconds = Math.round(totalBars * 4 * 60 / Math.max(40, bpm));
@@ -491,7 +484,7 @@ export default function MusicCompositionStudio({
   const destinationMeta = studioDestinationMeta(destination);
   const [title, setTitle] = useState(initialDocument?.title ?? "Nova composição BSP");
   const [bpm, setBpm] = useState(initialDocument?.bpm ?? BPM_DEFAULT);
-  const [arrangement, setArrangement] = useState<SongArrangement>(() => initialDocument?.arrangement ? normalizeSongArrangement(initialDocument.arrangement) : initialScoreArrangement(instruments));
+  const [arrangement, setArrangement] = useState<SongArrangement>(() => initialDocument?.arrangement ? normalizeSongArrangement(initialDocument.arrangement) : initialScoreArrangement());
   const [savedSongs, setSavedSongs] = useState<SavedSong[]>([]);
   const [selectedSongId, setSelectedSongId] = useState<number | null>(null);
   const [activeSectionId, setActiveSectionId] = useState(initialDocument?.activeSectionId ?? initialDocument?.arrangement?.sections[0]?.id ?? "section-intro");
@@ -554,6 +547,11 @@ export default function MusicCompositionStudio({
   // Tela cheia (Fase 2): overlay fixo acima da navbar, com o X para
   // voltar; as gavetas laterais continuam recolhíveis por cima dele.
   const { maximized, toggleMaximized } = useStudioMaximized();
+  // Celular deitado + menu minimalista (rodada 2, frente 6): no celular
+  // só pauta/batidas + play ficam fixos; o resto mora num único Menu.
+  const { showRotateGate, dismiss: dismissRotateGate, tryLockLandscape, lockSupported, lockFailed } = useStudioLandscape();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
   // Tela cheia: trava a rolagem da página atrás do overlay.
   useEffect(() => {
     if (!maximized) return;
@@ -773,12 +771,55 @@ export default function MusicCompositionStudio({
     pushLiveMix(mixerRef.current, []);
   }
 
-  const refreshSaved = useCallback(async () => {
-    const response = await fetch("/api/music/compositions", { cache: "no-store" });
-    if (!response.ok) throw new Error("Não foi possível carregar suas composições salvas.");
-    const data = await response.json() as { compositions?: SavedSong[] };
-    setSavedSongs(data.compositions ?? []);
+  // Falha ao carregar as salvas: lista vazia volta 200 com [],
+  // nunca cai aqui — o banner só aparece numa falha real (rede,
+  // servidor ou sessão expirada), com retry e sem bloquear a
+  // composição. O aviso some sozinho quando o carregamento volta
+  // a funcionar (o ref espelha o estado para o loader assíncrono).
+  const [savedLoadFailed, setSavedLoadFailed] = useState(false);
+  const [savedSessionExpired, setSavedSessionExpired] = useState(false);
+  const savedLoadFailedRef = useRef(false);
+
+  const loadSavedSongs = useCallback(async (attempt = 1): Promise<boolean> => {
+    try {
+      const response = await fetch("/api/music/compositions", { cache: "no-store" });
+      if (response.status === 401) {
+        setSavedSessionExpired(true);
+        savedLoadFailedRef.current = false;
+        setSavedLoadFailed(false);
+        setMessage("Sua sessão expirou. Entre de novo na sua conta para ver suas composições salvas.");
+        setIsError(true);
+        return false;
+      }
+      if (!response.ok) throw new Error("Não foi possível carregar suas composições salvas.");
+      const data = await response.json() as { compositions?: SavedSong[] };
+      setSavedSongs(data.compositions ?? []);
+      setSavedSessionExpired(false);
+      if (savedLoadFailedRef.current) {
+        savedLoadFailedRef.current = false;
+        setSavedLoadFailed(false);
+        setMessage("");
+        setIsError(false);
+      }
+      return true;
+    } catch {
+      // Falha passageira (rede instável, servidor acordando): uma
+      // segunda tentativa resolve a maioria dos casos sem o usuário
+      // precisar fazer nada.
+      if (attempt < 2) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        return loadSavedSongs(attempt + 1);
+      }
+      setSavedSessionExpired(false);
+      savedLoadFailedRef.current = true;
+      setSavedLoadFailed(true);
+      setMessage("Não deu para carregar suas composições salvas agora. Dá para compor normalmente — tente de novo quando quiser.");
+      setIsError(true);
+      return false;
+    }
   }, []);
+
+  const refreshSaved = useCallback(() => loadSavedSongs(1), [loadSavedSongs]);
 
   useEffect(() => {
     let alive = true;
@@ -786,31 +827,16 @@ export default function MusicCompositionStudio({
       setLoading(false);
       return () => { alive = false; stopPreviewRef.current?.(); };
     }
-
     // A carga inicial ocorre de forma assíncrona. Mantê-la neste fluxo de
     // fetch evita atualizar estado de forma síncrona durante a montagem.
-    void fetch("/api/music/compositions", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Não foi possível carregar suas composições salvas.");
-        return await response.json() as { compositions?: SavedSong[] };
-      })
-      .then((data) => {
-        if (alive) setSavedSongs(data.compositions ?? []);
-      })
-      .catch((error: unknown) => {
-        if (!alive) return;
-        setMessage(error instanceof Error ? error.message : "Erro ao carregar composições.");
-        setIsError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
+    void loadSavedSongs(1).finally(() => {
+      if (alive) setLoading(false);
+    });
     return () => {
       alive = false;
       stopPreviewRef.current?.();
     };
-  }, [showSavedSongs]);
+  }, [showSavedSongs, loadSavedSongs]);
 
 
   function selectTrack(trackId: string) {
@@ -2593,7 +2619,7 @@ export default function MusicCompositionStudio({
     };
   }, [mixerOpen]);
   useEffect(() => {
-    if (!homeOpen && !instrumentsOpen && !detailsOpen && !palettesOpen && !nameOpen) return;
+    if (!homeOpen && !instrumentsOpen && !detailsOpen && !palettesOpen && !nameOpen && !mobileMenuOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
@@ -2603,13 +2629,14 @@ export default function MusicCompositionStudio({
       setDetailsOpen(false);
       setPalettesOpen(false);
       setNameOpen(false);
+      setMobileMenuOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [homeOpen, instrumentsOpen, detailsOpen, palettesOpen, nameOpen]);
+  }, [homeOpen, instrumentsOpen, detailsOpen, palettesOpen, nameOpen, mobileMenuOpen]);
   const laneEntries = arrangementEntries;
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
@@ -2631,7 +2658,36 @@ export default function MusicCompositionStudio({
     openDetails: openRight,
   };
 
-  return <section className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}`} aria-labelledby="full-song-title">
+  return <section className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}${mobileRailOpen ? " studio-mobile-rail-open" : ""}`} aria-labelledby="full-song-title">
+    {/* Celular (toque + até 1024px, retrato ou paisagem): o box azul
+        completo, a barra flutuante antiga e o trilho de escrita somem
+        — fica só pauta/batidas + a barra mínima (play + nome + Menu).
+        O trilho volta só com "Ferramentas de escrita" no Menu. A
+        largura sozinha não basta: em paisagem o celular tem 844px, e
+        o menu minimalista tem que valer lá também. Escopo
+        .studio-scope para não tocar no resto do site nem no
+        globals.css (outras frentes editando em paralelo). */}
+    <style>{`.studio-scope .studio-mobile-minimal { display: none; }
+.studio-scope .studio-mobile-menu-sheet { display: none; }
+@media (max-width: 1023.98px) and (pointer: coarse) {
+  .studio-scope .studio-transport { display: none; }
+  .studio-scope .studio-mobile-bar { display: none; }
+  .studio-scope .studio-write-rail { display: none; }
+  .studio-scope.studio-mobile-rail-open .studio-write-rail { display: block; }
+  .studio-scope .studio-mobile-minimal { display: flex; }
+  .studio-scope .studio-mobile-menu-sheet { display: block; }
+  /* A barra mínima é fixa no rodapé da tela (não sticky): o play tem
+     que estar à vista sem rolar, em retrato e em paisagem. O respiro
+     embaixo evita que ela cubra o fim da pauta. */
+  .studio-scope .studio-mobile-minimal { position: fixed; left: 0.5rem; right: 0.5rem; bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px)); z-index: 40; }
+  .studio-scope { padding-bottom: 4.75rem; }
+}`}</style>
+    {showRotateGate && <StudioRotateGate
+      onDismiss={dismissRotateGate}
+      onTryLock={() => void tryLockLandscape()}
+      lockSupported={lockSupported}
+      lockFailed={lockFailed}
+    />}
     {/* Menu azul: destino, nome, andamento, play e ação principal sempre
         visíveis. Todo o resto mora em dropdowns por assunto. */}
     <div id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-2xl bg-tinta p-2 text-creme shadow-lg sm:p-2.5 ${transportCompact ? "studio-transport-compact" : ""}`}>
@@ -2759,7 +2815,11 @@ export default function MusicCompositionStudio({
     {/* Tudo depois do box azul vive nesta região de rolagem própria,
         abaixo dele no fluxo: nada pode passar por baixo do box. */}
     <div className="studio-scroll-region" onScroll={handleStudioScroll}>
-    {message && <p role={isError ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
+    {message && <div className="mt-3">
+      <p role={isError ? "alert" : "status"} className={`break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>
+      {savedLoadFailed && <button type="button" onClick={() => void loadSavedSongs(1)} className="btn btn-creme mt-2 !py-2 text-sm">Tentar carregar de novo</button>}
+      {savedSessionExpired && <a href="/entrar" className="btn btn-sol mt-2 inline-block !py-2 text-sm">Entrar de novo</a>}
+    </div>}
 
 
 
@@ -3074,11 +3134,11 @@ export default function MusicCompositionStudio({
             <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
             {scoreEntries.length === 0 ? <div className="rounded-3xl bg-areia p-6 text-center">
               <h5 className="font-display text-xl text-lago">{hiddenEntries.length ? "Todas as pautas estão ocultas" : "A pauta está vazia nesta parte"}</h5>
-              <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Monte a base do bloco de uma vez ou toque em Escolher instrumentos e inclua os naipes com o ＋."}</p>
+              <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Nenhum instrumento nesta parte ainda. Adicione os naipes um a um, ou monte a base do bloco de uma vez com a Base pronta."}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={quickStart} className="btn btn-sol"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta</button>
-                <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="btn btn-creme"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Nova partitura…</button>
-                <button type="button" onClick={() => setInstrumentsOpen(true)} aria-haspopup="dialog" className="btn btn-creme">Escolher instrumentos</button>
+                <button type="button" onClick={() => setInstrumentsOpen(true)} aria-haspopup="dialog" className="btn btn-sol"><PlusIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Adicionar instrumento</button>
+                <button type="button" onClick={quickStart} className="btn btn-creme"><SparkleIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Base pronta</button>
+                <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="btn btn-creme">Nova partitura…</button>
               </div>
             </div> : scoreEntries.map((entry) => {
               const track = entry.track;
@@ -3539,9 +3599,11 @@ export default function MusicCompositionStudio({
         const song = savedSongs.find((item) => item.id === songId);
         if (song) { setScoreLibraryOpen(false); void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement }); }
       }}
-      onRefresh={() => void refreshSaved().catch(() => {
-        setMessage("Não foi possível atualizar a lista de partituras.");
-        setIsError(true);
+      onRefresh={() => void refreshSaved().then((ok) => {
+        if (!ok) {
+          setMessage("Não foi possível atualizar a lista de partituras.");
+          setIsError(true);
+        }
       })}
     />}
 
@@ -3641,18 +3703,102 @@ export default function MusicCompositionStudio({
       </div>
     </div>}
 
-    <div className="studio-mobile-bar flex-wrap" aria-label="Transporte rápido">
-      <button type="button" data-studio-home-button="mobile" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="btn btn-sol" aria-label="Voltar para a tela inicial do estúdio"><HomeIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Início</button>
-      <button type="button" data-studio-instruments-button="mobile" onClick={() => setInstrumentsOpen(true)} aria-haspopup="dialog" className="btn btn-creme" aria-label="Estrutura e instrumentos"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Instrumentos</button>
-      <button type="button" onClick={() => void playPreview("individual")} disabled={preparingPreview} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedLabel}`}>{previewing && previewMode === "individual" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Naipe</>)}</button>
-      <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo"}>{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Arranjo</>)}</button>
-      <button type="button" onClick={() => void playPreview("selected")} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="btn btn-creme disabled:opacity-60" aria-label={previewing && previewMode === "selected" ? "Parar a seleção" : "Ouvir só os instrumentos selecionados"}>{previewing && previewMode === "selected" ? (<><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>) : (<><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />{`Seleção (${selectedListenVoices.length})`}</>)}</button>
-      <label className="flex shrink-0 items-center gap-1 text-[11px] font-bold text-creme/80">BPM
-        <input className="w-16 rounded-full bg-creme px-2 py-2 text-center text-sm font-black text-tinta" type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
-      </label>
-      <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="btn btn-creme disabled:opacity-60">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationMeta.shortLabel === "Compor" ? "Salvar" : destinationMeta.shortLabel === "Públicos" ? "Publicar" : "Enviar") : saving ? "Salvando…" : "Salvar"}</button>
-      <button type="button" onClick={() => document.getElementById("studio-composition-transport")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="btn btn-creme" aria-label="Ir para o transporte completo">Mais <ChevronUpIcon className="ml-0.5 inline h-3.5 w-3.5 align-[-2px]" /></button>
+    {/* Barra mínima do celular: só play + nome + um Menu. Todo o resto
+        mora no Menu (um só), que leva aos outros menus e gavetas. */}
+    <div className="studio-mobile-minimal mt-4 items-center gap-2 rounded-3xl bg-tinta p-2 text-creme shadow-lg" aria-label="Transporte mínimo">
+      <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="btn btn-sol shrink-0 disabled:opacity-60" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo"}>
+        {previewing && previewMode === "arrangement"
+          ? <><StopIcon className="mr-1 inline h-4 w-4 align-[-2px]" />Parar</>
+          : <><PlayIcon className="mr-1 inline h-4 w-4 align-[-2px]" />{preparingPreview ? "Carregando…" : "Ouvir"}</>}
+      </button>
+      <button type="button" onClick={() => setNameOpen(true)} aria-haspopup="dialog" className="min-w-0 flex-1 truncate rounded-full px-2 py-2 text-left text-sm font-extrabold text-creme" title={`${destinationMeta.titleLabel}: ${title.trim() || "sem nome"}. Toque para editar.`}>
+        {title.trim() || "Sem nome"} · {bpm} BPM
+      </button>
+      <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="btn btn-creme shrink-0">Menu</button>
     </div>
+
+    {mobileMenuOpen && <div className="studio-mobile-menu-sheet">
+      <div className="fixed inset-0 z-[71] bg-tinta/45" onClick={() => setMobileMenuOpen(false)} aria-hidden="true" />
+      <div role="dialog" aria-modal="true" aria-label="Menu do estúdio" className="fixed inset-x-0 bottom-0 z-[72] max-h-[82dvh] overflow-y-auto rounded-t-3xl bg-creme p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-tinta shadow-2xl">
+        <div className="flex items-center justify-between gap-3">
+          <h4 className="font-display text-xl text-lago">Menu do estúdio</h4>
+          <button type="button" onClick={() => setMobileMenuOpen(false)} aria-label="Fechar o menu do estúdio" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+        </div>
+        <div className="mt-4 space-y-4">
+          <button type="button" onClick={() => { setMobileMenuOpen(false); void runDestinationAction(); }} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="btn btn-sol w-full disabled:opacity-60">
+            <SaveIcon className="mr-1 inline h-4 w-4 align-[-2px]" />{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}
+          </button>
+
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Nome e andamento</p>
+            <div className="mt-1.5 space-y-1.5">
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setNameOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><PencilIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /><span className="min-w-0 truncate">Nome: {title.trim() || "Sem nome"}</span></button>
+              <div className="flex items-center gap-1.5 rounded-2xl bg-areia px-3 py-2" role="group" aria-label="Andamento em BPM">
+                <button type="button" aria-label="Diminuir o andamento" onClick={() => setBpm(Math.max(40, bpm - 1))} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lago text-lg font-black text-creme">−</button>
+                <span className="min-w-0 flex-1 text-center text-sm font-black text-tinta">{bpm} BPM</span>
+                <button type="button" aria-label="Aumentar o andamento" onClick={() => setBpm(Math.min(220, bpm + 1))} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-lago text-lg font-black text-creme">+</button>
+                <span className="flex shrink-0 gap-1">{[72, 92, 112].map((preset) => <button key={preset} type="button" onClick={() => setBpm(preset)} className={`min-h-9 rounded-full px-2.5 py-1 text-xs font-black ${bpm === preset ? "bg-sol text-creme" : "bg-creme text-tinta"}`}>{preset}</button>)}</span>
+              </div>
+              {canUseAdminDestinations && <div className="flex flex-wrap gap-1.5" role="group" aria-label="Destino do compositor">
+                {STUDIO_DESTINATIONS.map((option) => <button key={option.value} type="button" aria-pressed={destination === option.value} onClick={() => { setMobileMenuOpen(false); stopPreview(); onDestinationChange?.(option.value); }} className={`min-h-9 flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-black ${destination === option.value ? "bg-lago text-creme" : "bg-areia text-tinta/70"}`}>{option.shortLabel}</button>)}
+              </div>}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Ouvir</p>
+            <div className="mt-1.5 space-y-1.5">
+              <button type="button" onClick={() => { setMobileMenuOpen(false); void playPreview("arrangement"); }} disabled={preparingPreview} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta disabled:opacity-40"><PlayIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" />{previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo"}</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); void playPreview("individual"); }} disabled={preparingPreview} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta disabled:opacity-40"><PlayIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" />{previewing && previewMode === "individual" ? "Parar" : `Ouvir só ${selectedLabel}`}</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); void playPreview("selected"); }} disabled={preparingPreview || (selectedListenVoices.length === 0 && !(previewing && previewMode === "selected"))} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta disabled:opacity-40"><PlayIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" />{previewing && previewMode === "selected" ? "Parar a seleção" : `Ouvir só os selecionados (${selectedListenVoices.length})`}</button>
+              <label className="block text-xs font-extrabold text-tinta/60">Repetir
+                <select aria-label="Modo de repetição" className="input mt-1 !py-2 text-sm" value={loopMode} onChange={(event) => setLoopMode(event.target.value as typeof loopMode)}>
+                  <option value="none">Não repetir</option><option value="section">Repetir esta parte</option><option value="song">Repetir a música</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Arquivo</p>
+            <div className="mt-1.5 space-y-1.5">
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setNewScoreOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><PlusIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Nova partitura…</button>
+              {showSavedSongs && <button type="button" onClick={() => { setMobileMenuOpen(false); setScoreLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><BookIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Minhas partituras…</button>}
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><FolderIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Biblioteca de trechos e padrões{libraryItems.length ? ` (${libraryItems.length})` : ""}…</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); exportMusicXml(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Exportar MusicXML da parte</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); exportMidi(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Exportar MIDI da parte</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); importFileRef.current?.click(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Importar MusicXML</button>
+              {destination === "composition" && selectedSongId && <a href={`/estudio/partes/${selectedSongId}`} target="_blank" rel="noreferrer" onClick={() => setMobileMenuOpen(false)} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Partes em PDF</a>}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Editar</p>
+            <div className="mt-1.5 space-y-1.5">
+              <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta disabled:opacity-40"><UndoIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Desfazer</button>
+              <button type="button" onClick={redo} disabled={!historyCounts.future} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta disabled:opacity-40"><RedoIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Refazer</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); quickStart(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><SparkleIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Base pronta nesta parte</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setEditorTab("pauta"); if (!activeScoreSelection) toggleScoreSelection(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Selecionar trecho da pauta</button>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Instrumentos e tela</p>
+            <div className="mt-1.5 space-y-1.5">
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setInstrumentsOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><MusicNoteIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Adicionar instrumento</button>
+              <button type="button" aria-pressed={mobileRailOpen} onClick={() => { setMobileMenuOpen(false); setMobileRailOpen((current) => !current); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">{mobileRailOpen ? "Esconder ferramentas de escrita" : "Mostrar ferramentas de escrita"}</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setDetailsOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><ListIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Detalhes da parte</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setMixerOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><SlidersIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Mixer</button>
+              <label className="block text-xs font-extrabold text-tinta/60">Fonte da prévia
+                <select aria-label="Fonte de áudio da composição" className="input mt-1 !py-2 text-sm" value={sourceMode} onChange={(event) => setSourceMode(event.target.value as "synth" | "real" | "experimental")}><option value="synth">Sintético</option><option value="real">Instrumentos reais</option><option value="experimental">Experimentais</option></select>
+              </label>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); toggleMaximized(); }} aria-pressed={maximized} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">{maximized ? <><CloseIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Restaurar (sair da tela cheia)</> : <><ExpandIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Maximizar em tela cheia</>}</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setHomeOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><HomeIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Início do estúdio</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>}
     </div>
   </section>;
 }

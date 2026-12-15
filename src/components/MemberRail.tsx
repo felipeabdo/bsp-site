@@ -18,7 +18,7 @@ import {
   MegaphoneIcon,
   MusicNoteIcon,
   SlidersIcon,
-  TridentIcon,
+  TridentHaloIcon,
 } from "@/components/BspIcons";
 
 type RailSection = "visao" | "mural" | "compromissos" | "estudos" | "oficina" | "diretorio";
@@ -160,7 +160,7 @@ export default function MemberRail({
   const oficinaItem: RailItem = {
     key: "oficina",
     label: "Oficina",
-    icon: TridentIcon,
+    icon: TridentHaloIcon,
     target: { kind: "section", section: "oficina" },
   };
   const items: RailItem[] = [

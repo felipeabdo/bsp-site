@@ -209,3 +209,103 @@ export function useStudioMaximized() {
 
   return { maximized, toggleMaximized };
 }
+
+const ROTATE_DISMISS_KEY = "bsp:studio-rotate-dismissed:v1";
+
+// A lib DOM deste projeto não tipa ScreenOrientation.lock/unlock
+// (API de orientação de tela, nem todo navegador tem).
+type ScreenOrientationWithLock = ScreenOrientation & {
+  lock?: (orientation: "landscape") => Promise<void>;
+  unlock?: () => void;
+};
+function studioScreenOrientation(): ScreenOrientationWithLock | undefined {
+  return typeof window === "undefined" ? undefined : window.screen?.orientation as ScreenOrientationWithLock | undefined;
+}
+
+/** Estúdio no celular: sempre deitado (rodada 2, frente 6).
+ *  Detecta aparelho de toque pequeno em retrato e mostra a tela de
+ *  "vire o celular". O travamento em paisagem depende do aparelho e
+ *  do navegador (a API de orientação de tela nem sempre deixa travar
+ *  fora de tela cheia); quando ela recusa, o usuário vira na mão e a
+ *  tela some sozinha ao girar. "Continuar em retrato" dispensa a tela
+ *  só nesta sessão. No desktop (sem toque) nunca aparece. */
+export function useStudioLandscape() {
+  const [isPhone, setIsPhone] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [lockFailed, setLockFailed] = useState(false);
+  const lockSupported = typeof studioScreenOrientation()?.lock === "function";
+
+  useEffect(() => {
+    const phoneQuery = window.matchMedia("(max-width: 767.98px) and (pointer: coarse)");
+    const portraitQuery = window.matchMedia("(orientation: portrait)");
+    const update = () => {
+      setIsPhone(phoneQuery.matches);
+      setIsPortrait(portraitQuery.matches);
+    };
+    update();
+    phoneQuery.addEventListener("change", update);
+    portraitQuery.addEventListener("change", update);
+    try { setDismissed(window.sessionStorage.getItem(ROTATE_DISMISS_KEY) === "1"); } catch { /* sessão é opcional */ }
+    return () => {
+      phoneQuery.removeEventListener("change", update);
+      portraitQuery.removeEventListener("change", update);
+    };
+  }, []);
+
+  // Desfaz o travamento ao sair do estúdio.
+  useEffect(() => () => {
+    try { studioScreenOrientation()?.unlock?.(); } catch { /* sem travamento, sem quebrar */ }
+  }, []);
+
+  const dismiss = () => {
+    setDismissed(true);
+    try { window.sessionStorage.setItem(ROTATE_DISMISS_KEY, "1"); } catch { /* sessão é opcional */ }
+  };
+
+  const tryLockLandscape = async () => {
+    try {
+      await studioScreenOrientation()?.lock?.("landscape");
+      setLockFailed(false);
+    } catch {
+      setLockFailed(true);
+    }
+  };
+
+  return {
+    isPhone,
+    isPortrait,
+    showRotateGate: isPhone && isPortrait && !dismissed,
+    dismiss,
+    tryLockLandscape,
+    lockSupported,
+    lockFailed,
+  };
+}
+
+/** Tela de "vire o celular": cobre o estúdio no celular em retrato
+ *  (z-85, acima do overlay maximizado e das gavetas). */
+export function StudioRotateGate({ onDismiss, onTryLock, lockSupported, lockFailed }: {
+  onDismiss: () => void;
+  onTryLock: () => void;
+  lockSupported: boolean;
+  lockFailed: boolean;
+}) {
+  return <div role="dialog" aria-modal="true" aria-label="Vire o celular para usar o estúdio" className="fixed inset-0 z-[85] flex items-center justify-center bg-lago p-6 text-creme">
+    <div className="w-full max-w-sm text-center">
+      <svg viewBox="0 0 64 64" className="mx-auto h-16 w-16 text-creme" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="24" y="6" width="16" height="28" rx="3" transform="rotate(90 32 20)" />
+        <path d="M52 40a18 18 0 1 1-4.6-11.6" />
+        <path d="M51.5 24.5 47.4 28.6 51.8 32.4" />
+      </svg>
+      <h2 className="font-display mt-4 text-3xl leading-tight">Vire o celular</h2>
+      <p className="mt-2 text-sm leading-relaxed text-creme/85">
+        O estúdio foi feito para usar deitado: com o aparelho em paisagem, a pauta (ou as batidas) ocupa a tela toda e só o play fica à vista.
+      </p>
+      {lockSupported && <button type="button" onClick={onTryLock} className="btn btn-sol mt-5 w-full">Travar em paisagem</button>}
+      {lockFailed && <p role="status" className="mt-3 rounded-2xl bg-sol-100 p-3 text-sm font-bold text-sol-700">Não deu para travar a tela neste aparelho — vire o celular na mão.</p>}
+      <button type="button" onClick={onDismiss} className="mt-3 w-full rounded-full px-4 py-3 text-sm font-extrabold text-creme/90 underline">Continuar em retrato</button>
+      <p className="mt-1 text-xs leading-relaxed text-creme/60">Dá para continuar em retrato, mas a pauta fica apertada.</p>
+    </div>
+  </div>;
+}
