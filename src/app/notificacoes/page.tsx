@@ -19,7 +19,7 @@ export default async function NotificacoesPage() {
   const admin = isAdmin(user);
 
   return (
-    <section className="section-pad py-8 sm:py-12">
+    <section className="section-pad py-6 sm:py-8">
       <div className="container-bsp">
         <h1 className="font-display text-4xl text-lago sm:text-5xl">Notificações</h1>
         <p className="mt-2 max-w-2xl font-semibold text-tinta/75">

@@ -187,3 +187,25 @@ export function useStudioPanels() {
     openRight: () => setRightOpen(true),
   };
 }
+
+const MAXIMIZED_KEY = "bsp:studio-maximized:v1";
+
+/** Tela cheia do estúdio (Fase 2 do redesign, relatório §4.6): guardada
+ *  na sessão, não na URL, para não poluir o link. Decisão conservadora:
+ *  no modo maximizado a navbar some por completo (só o overlay com o
+ *  botão de restaurar) — pendente de confirmação do Felipe. */
+export function useStudioMaximized() {
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    try { setMaximized(window.sessionStorage.getItem(MAXIMIZED_KEY) === "1"); } catch { /* sessão é opcional */ }
+  }, []);
+
+  const toggleMaximized = () => setMaximized((current) => {
+    const next = !current;
+    try { window.sessionStorage.setItem(MAXIMIZED_KEY, next ? "1" : "0"); } catch { /* sessão é opcional */ }
+    return next;
+  });
+
+  return { maximized, toggleMaximized };
+}

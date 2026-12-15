@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import PageHero from "@/components/PageHero";
 import { LogoMark, Spiral } from "@/components/art";
+import Parallax from "@/components/Parallax";
+import CantoBlock from "@/components/CantoBlock";
 import Img from "@/components/Img";
 
 export const metadata: Metadata = {
@@ -237,7 +239,7 @@ export default function HistoriaPage() {
         <div className="container-bsp">
           <div className="mx-auto max-w-5xl">
             <span className="chip bg-lago text-creme">Cronologia</span>
-            <h2 className="font-display mt-3 text-4xl text-lago sm:text-5xl">Linha do tempo</h2>
+            <h2 className="display-section mt-3 text-lago">Linha do tempo</h2>
             <p className="mt-2 max-w-2xl text-sm text-tinta/65">
               Uma história construída em Brasília, com registros de apresentações, encontros e novos caminhos.
             </p>
@@ -267,9 +269,11 @@ export default function HistoriaPage() {
                     } ${onLeft ? "lg:col-start-1 lg:mr-5 lg:text-right" : "lg:col-start-2 lg:ml-5"}`}
                   >
                     {isAsia && <Spiral className="pointer-events-none absolute -right-3 -top-3 h-16 w-16 text-sol" />}
-                    <div className={`relative flex flex-wrap items-center gap-2 ${onLeft ? "lg:justify-end" : ""}`}>
-                      <span className={`font-display text-2xl leading-none sm:text-3xl ${yearTone}`}>{entry.year}</span>
-                      <span className={`rounded-full px-2 py-1 text-[0.55rem] font-bold uppercase tracking-[0.1em] ${darkCard ? "bg-creme/15 text-creme" : "bg-areia text-tinta/70"}`}>
+                    <div className={`relative flex flex-wrap items-end gap-3 ${onLeft ? "lg:justify-end" : ""}`}>
+                      <Parallax speed={0.03} className="pb-5 leading-none">
+                        <span className={`font-display block text-6xl leading-[1.05] sm:text-7xl ${yearTone}`}>{entry.year}</span>
+                      </Parallax>
+                      <span className={`mb-5 rounded-full px-2 py-1 text-[0.55rem] font-bold uppercase tracking-[0.1em] ${darkCard ? "bg-creme/15 text-creme" : "bg-areia text-tinta/70"}`}>
                         {entry.tag}
                       </span>
                     </div>
@@ -406,6 +410,9 @@ export default function HistoriaPage() {
           </div>
         </div>
       </section>
+
+      {/* Encerramento: o canto do bloco, em pergunta e resposta. */}
+      <CantoBlock />
     </>
   );
 }

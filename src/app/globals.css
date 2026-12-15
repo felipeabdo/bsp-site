@@ -89,7 +89,52 @@
   --shadow-2xl: 0 30px 70px rgba(14, 46, 62, 0.18);
 
   --font-sans: "Nunito", "Trebuchet MS", Arial, sans-serif;
-  --font-display: "Bagel Fat One", "Arial Rounded MT Bold", system-ui, sans-serif;
+  /* Display do manual: Glodok Display e Brevia em primeiro lugar.
+     Nenhum arquivo licenciado existe no repo (Glodok é comercial da
+     Sudtipos, ~US$ 39 o estilo único; Brevia é comercial da HVD Fonts,
+     ~US$ 40 por estilo; nenhuma das duas está no Google Fonts) e não há
+     @font-face delas aqui -- o navegador cai no Bagel Fat One, o display
+     provisório atual, sem mudar nada no visual. Quando o Felipe mandar os
+     arquivos licenciados, basta adicionar o @font-face em public/fonts/
+     (+ preload no layout): nada mais precisa mudar. */
+  --font-display: "Glodok Display", "Brevia", "Bagel Fat One", "Arial Rounded MT Bold", system-ui, sans-serif;
+
+  /* ---------- Fase 0 (redesign) -- tokens de fundacao ---------- */
+  /* Espacamento, escala base 4px (relatorio §4.2). Os valores ja existem
+     como utilitarios do Tailwind (p-1 = 4px ... p-32 = 128px); estas
+     variaveis dao nome a escala para uso em CSS proprio. */
+  --bsp-space-1: 0.25rem;  /* 4px */
+  --bsp-space-2: 0.5rem;   /* 8px */
+  --bsp-space-3: 0.75rem;  /* 12px */
+  --bsp-space-4: 1rem;     /* 16px */
+  --bsp-space-6: 1.5rem;   /* 24px */
+  --bsp-space-8: 2rem;     /* 32px */
+  --bsp-space-12: 3rem;    /* 48px */
+  --bsp-space-16: 4rem;    /* 64px */
+  --bsp-space-24: 6rem;    /* 96px */
+  --bsp-space-32: 8rem;    /* 128px */
+
+  /* Respiro (relatorio §4.2): secoes 96/64 · blocos 48/32 ·
+     elementos 16/12 · dentro de componente 8/12 (desktop/mobile). */
+  --bsp-section-gap: var(--bsp-space-24);
+  --bsp-block-gap: var(--bsp-space-12);
+  --bsp-stack-gap: var(--bsp-space-4);
+  --bsp-cluster-gap: var(--bsp-space-2);
+
+  /* Botoes -- 3 tamanhos (§4.2). md e o .btn atual. */
+  --bsp-btn-sm-height: 2.25rem;  /* 36px */
+  --bsp-btn-md-height: 2.75rem;  /* 44px */
+  --bsp-btn-lg-height: 3.25rem;  /* 52px */
+
+  /* Tipografia -- 3 papeis (§4.2). Display so heroi e titulos de secao;
+     nunca dois titulos display na mesma tela. */
+  --bsp-text-display-sm: 2.5rem;
+  --bsp-text-display-md: 3.5rem;
+  --bsp-text-display-lg: 5rem;
+  --bsp-leading-display: 1.02;
+  --bsp-text-title-component: 1.25rem;
+  --bsp-text-title-component-lg: 1.5rem;
+  --bsp-leading-body: 1.6;
 
   --animate-spin-slow: spin 40s linear infinite;
   --animate-spin-slower: spin 80s linear infinite;
@@ -374,7 +419,10 @@ h1, h2, h3, h4 {
   justify-content: center;
   gap: 0.5rem;
   border-radius: 999px;
-  padding: 0.85rem 1.65rem;
+  /* .btn = tamanho md da escala (relatorio §4.2): 44px de altura,
+     padding 0 22px, texto 1rem. Altura final igual a anterior (~44px). */
+  min-height: var(--bsp-btn-md-height);
+  padding: 0 1.375rem;
   box-shadow: 0 8px 20px rgba(14, 46, 62, 0.10);
   font-weight: 600;
   font-size: 1rem;
@@ -431,6 +479,122 @@ h1, h2, h3, h4 {
 }
 .btn-ghost:hover {
   background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- Fase 0 (redesign) -- botoes, tipo e respiro ----------
+   Fundacao apenas: nenhuma pagina usa estas classes ainda (fases 2-5).
+   Paleta e variantes de cor (.btn-sol/.btn-lago/.btn-creme/.btn-ghost)
+   nao mudam; so o tamanho passa a ter escala. Cores solidas da
+   identidade -- nada de roxo/indigo, nada de degrade em titulo. */
+
+/* Botoes -- 3 tamanhos (§4.2). Usar junto com .btn: "btn btn-sm".
+   .btn sozinho continua sendo o md (o atual). */
+.btn-sm {
+  min-height: var(--bsp-btn-sm-height);
+  padding-inline: 1rem;
+  font-size: 0.875rem;
+}
+.btn-md {
+  min-height: var(--bsp-btn-md-height);
+  padding-inline: 1.375rem;
+  font-size: 1rem;
+}
+.btn-lg {
+  min-height: var(--bsp-btn-lg-height);
+  padding-inline: 1.75rem;
+  font-size: 1.125rem;
+}
+/* Botao so-icone: quadrado 44px, mesmo raio pill. */
+.btn-icon {
+  min-height: var(--bsp-btn-md-height);
+  width: var(--bsp-btn-md-height);
+  padding: 0;
+}
+
+/* Tipografia -- 3 papeis (§4.2). Display so heroi e titulos de secao. */
+.display-hero {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--bsp-text-display-lg);
+  line-height: var(--bsp-leading-display);
+  letter-spacing: 0.005em;
+}
+.display-section {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--bsp-text-display-md);
+  line-height: var(--bsp-leading-display);
+  letter-spacing: 0.005em;
+}
+.display-subsection {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--bsp-text-display-sm);
+  line-height: var(--bsp-leading-display);
+  letter-spacing: 0.005em;
+}
+/* Titulo de componente: Nunito 800, 1,25-1,5rem -- nunca display. */
+.title-component {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: var(--bsp-text-title-component);
+  line-height: 1.25;
+}
+.title-component-lg {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: var(--bsp-text-title-component-lg);
+  line-height: 1.25;
+}
+/* Texto corrido: Nunito 1rem, linha 1,6. */
+.text-body {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: var(--bsp-leading-body);
+}
+
+/* Respiro (§4.2): secoes 96/64 · blocos 48/32 · elementos 16/12 ·
+   dentro de componente 8/12 (desktop/mobile). */
+.bsp-section {
+  padding-block: var(--bsp-section-gap);
+}
+.bsp-block {
+  padding-block: var(--bsp-block-gap);
+}
+.bsp-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bsp-stack-gap);
+}
+.bsp-cluster {
+  display: flex;
+  gap: var(--bsp-cluster-gap);
+}
+@media (max-width: 768px) {
+  :root {
+    --bsp-section-gap: var(--bsp-space-16);
+    --bsp-block-gap: var(--bsp-space-8);
+    --bsp-stack-gap: var(--bsp-space-3);
+    --bsp-cluster-gap: var(--bsp-space-3);
+  }
+}
+
+/* Mantra como motivo tipografico gigante.
+   "Reza uma lenda em Brasilia que nao somos uma banda, somos UM BLOCO"
+   So a fundacao: a aplicacao nas paginas publicas fica para a fase 5. */
+.mantra {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(var(--bsp-text-display-sm), 8vw, var(--bsp-text-display-lg));
+  line-height: var(--bsp-leading-display);
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+/* Enfase final do mantra ("UM BLOCO"), em coral solido -- nunca degrade. */
+.mantra strong,
+.mantra-emphasis {
+  color: var(--color-sol);
+  font-weight: 400;
 }
 
 /* ---------- Forms ---------- */
@@ -2131,6 +2295,25 @@ textarea.input {
     scroll-margin-top: 0.75rem;
   }
 }
+/* ---------- Estúdio em tela cheia (Fase 2, relatório §4.6) ---------- */
+/* Overlay fixo acima da navbar (z-40) e do menu mobile (z-50). As
+   gavetas (z-75/76) e o mixer (z-80) continuam por cima dele, então os
+   painéis laterais seguem recolhíveis no modo maximizado. A navbar some
+   por completo — decisão conservadora, pendente de confirmação do Felipe.
+   O fundo usa --color-creme, que no modo escuro já é #0A1F2D. */
+.studio-composition.studio-maximized {
+  position: fixed; inset: 0; z-index: 70;
+  top: 0; height: 100dvh; max-height: 100dvh; min-height: 0;
+  margin-top: 0; padding: 0.75rem;
+  overflow-y: auto; overflow-x: hidden;
+  background: var(--color-creme);
+  --studio-transport-top: 0px;
+}
+@media (min-width: 640px) {
+  /* No desktop a rolagem vive na região própria do estúdio. */
+  .studio-composition.studio-maximized { overflow-y: hidden; }
+}
+
 .studio-transport {
   position: relative;
   z-index: 30;
@@ -2424,7 +2607,9 @@ textarea.input {
    detalhes em gavetas por cima da folha, sem barras laterais fixas. */
 .studio-top-btn {
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 0.14rem; min-width: 3.35rem; min-height: 3rem; padding: 0.32rem 0.42rem;
+  /* Fase 2: altura md da escala da Fase 0 (44px, --bsp-btn-md-height) em
+     todos os botões do topo; respiro na escala de 4px. */
+  gap: 0.125rem; min-width: 3.35rem; min-height: var(--bsp-btn-md-height); padding: var(--bsp-space-1) var(--bsp-space-2);
   border: 1px solid transparent; border-radius: 0.85rem;
   background: rgba(249, 249, 234, 0.10); color: #F9F9EA;
   font-size: 0.62rem; font-weight: 850; line-height: 1.05; text-align: center;
@@ -2441,6 +2626,10 @@ textarea.input {
 .studio-top-btn-creme:hover { background: #FFFFFF; }
 .studio-top-btn-static { cursor: default; }
 .studio-top-btn-static:hover { background: rgba(249, 249, 234, 0.10); }
+/* Play do arranjo com largura única e fixa (Fase 2): o rótulo muda
+   (Arranjo / Parar / Carregando…) sem o botão mudar de lugar. */
+.studio-top-btn-play { width: 5.4rem; min-width: 5.4rem; }
+.studio-top-btn-play .studio-top-btn-label { max-width: none; white-space: nowrap; }
 .studio-top-name { max-width: 11rem; align-items: flex-start; text-align: left; }
 .studio-top-name-title {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -2462,11 +2651,13 @@ textarea.input {
 .studio-canvas { display: flex; align-items: flex-start; gap: 0.6rem; }
 .studio-canvas > main { flex: 1 1 auto; min-width: 0; }
 .studio-write-rail {
-  position: sticky; top: 0.5rem; flex: 0 0 5.4rem; width: 5.4rem;
+  /* Fase 2: alinhada ao rail do resto do site (relatório §4.3): os mesmos
+     64px recolhidos (--bsp-space-16). */
+  position: sticky; top: 0.5rem; flex: 0 0 var(--bsp-space-16); width: var(--bsp-space-16);
   max-height: calc(100dvh - 1rem); overflow-y: auto; overflow-x: hidden;
   scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior: contain;
   border: 1px solid rgba(23, 61, 78, 0.14); border-radius: 1.1rem; background: #F9F9EA;
-  padding: 0.35rem 0.3rem;
+  padding: 0.35rem 0.22rem;
 }
 .studio-write-rail::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .studio-write-rail .notation-toolbar {
@@ -2480,12 +2671,13 @@ textarea.input {
 }
 .studio-write-rail .notation-toolbar-group:last-of-type { border-bottom: 0; padding-bottom: 0; }
 .studio-write-rail .notation-tool-button {
-  width: 100%; min-width: 0; min-height: 2.6rem; padding: 0.28rem 0.05rem;
+  width: 100%; min-width: 0; min-height: var(--bsp-btn-md-height); padding: 0.28rem 0.05rem;
   border-radius: 0.7rem; font-size: 0.6rem;
 }
-.studio-write-rail .notation-glyph { font-size: 1.12rem; }
+/* Glifo em 20px, igual aos ícones h-5 dos botões do topo. */
+.studio-write-rail .notation-glyph { font-size: 1.25rem; }
 .studio-write-rail .notation-tool-label {
-  max-width: 100%; font-size: 0.6rem; letter-spacing: 0; white-space: nowrap;
+  max-width: 100%; font-size: 0.56rem; letter-spacing: 0; white-space: nowrap;
 }
 .studio-write-rail .notation-toolbar-end {
   flex-direction: column; align-items: stretch; margin-left: 0; gap: 0.35rem;
@@ -2527,10 +2719,10 @@ textarea.input {
 .studio-stave-svg { max-width: 100%; height: auto; }
 
 @media (max-width: 639.98px) {
-  .studio-top-btn { min-width: 2.95rem; min-height: 2.85rem; padding-inline: 0.3rem; }
+  .studio-top-btn { min-width: 2.95rem; min-height: var(--bsp-btn-md-height); padding-inline: 0.3rem; }
   .studio-top-name { max-width: 8.5rem; }
   .studio-canvas { gap: 0.4rem; }
-  .studio-write-rail { flex-basis: 4.9rem; width: 4.9rem; padding-inline: 0.22rem; }
+  .studio-write-rail { flex-basis: var(--bsp-space-16); width: var(--bsp-space-16); padding-inline: 0.22rem; }
   .studio-write-rail .notation-tool-button { min-height: 2.45rem; font-size: 0.56rem; }
   .studio-write-rail .notation-tool-label { font-size: 0.56rem; }
   .studio-scroll-region > .studio-canvas { order: 4; }
@@ -3709,4 +3901,87 @@ textarea.input {
 .dark .score-flow-step-active { background: #14506E; color: #F9F9EA; }
 .dark .score-flow-stepper button, .dark .score-flow-stepper-button {
   background: #14344A; border-color: rgba(140, 200, 220, 0.3); color: #F2EFE3;
+}
+
+/* ---------- Fase 1 (redesign) — herói com mantra, agenda, canto ---------- */
+/* Herói: grade assimétrica (texto largo, foto estreita, alinhada embaixo). */
+.home-hero--mantra__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(300px, 0.88fr);
+  gap: clamp(1.5rem, 4vw, 4rem);
+  align-items: end;
+  padding-block: clamp(2.5rem, 5vw, 4.5rem);
+}
+@media (max-width: 900px) {
+  .home-hero--mantra__grid {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+}
+/* Linhas do mantra com recuos diferentes — assimetria, não centro. */
+.mantra-line {
+  display: block;
+}
+.mantra-line--indent-1 {
+  padding-left: clamp(0.75rem, 4vw, 3.5rem);
+}
+.mantra-line--indent-2 {
+  padding-left: clamp(1.5rem, 8vw, 7rem);
+}
+/* Link quieto do herói: um só botão primário por tela, o resto é texto. */
+.home-hero__quiet-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: center;
+  color: #F9F9EA;
+  font-size: 0.95rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}
+.home-hero__quiet-link:hover {
+  color: #F9834E;
+}
+/* Agenda: data gigante (modelo Gil/Mohini) — dia em laranja escuro 6,64:1. */
+.home-calendar__bigdate {
+  display: flex;
+  align-items: baseline;
+  gap: 0.9rem;
+  margin-top: 0.5rem;
+}
+.home-calendar__bigdate-day {
+  color: var(--color-sol-700);
+  font-family: var(--font-display);
+  font-size: clamp(4.2rem, 10vw, 6.5rem);
+  line-height: 0.9;
+}
+.home-calendar__bigdate-rest {
+  color: #28799F;
+  font-family: var(--font-display);
+  font-size: clamp(1.4rem, 2.6vw, 2rem);
+  line-height: 1.1;
+  text-transform: capitalize;
+}
+/* Footer: botões redondos 44px, um clique por rede. */
+.footer-social {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid rgba(249, 249, 234, 0.35);
+  border-radius: 999px;
+  background: rgba(249, 249, 234, 0.08);
+  color: #F9F9EA;
+  transition: background 180ms ease, color 180ms ease, transform 180ms ease;
+}
+.footer-social:hover {
+  border-color: transparent;
+  background: #F9834E;
+  color: #0E2E3E;
+  transform: translateY(-1px);
+}
+.footer-social:focus-visible {
+  outline: 2px solid #F9834E;
+  outline-offset: 3px;
 }

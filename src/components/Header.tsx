@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { LogoMark, Spiral, Wordmark } from "@/components/art";
 import NotificationBell from "@/components/NotificationBell";
 import ThemeToggle from "@/components/ThemeToggle";
+import MemberRail from "@/components/MemberRail";
+import { isMemberRoute } from "@/lib/member-shell";
 import { MemberImage } from "@/components/silhouettes";
 import { NAV, SITE } from "@/lib/site";
 
@@ -88,6 +90,10 @@ export default function Header({ user }: { user: HeaderUser }) {
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
+  // Na área do integrante o site vira app shell (Fase 3): o rail lateral
+  // assume a navegação e o cabeçalho fica fino, sem pílulas nem dropdown.
+  const memberMode = Boolean(user) && isMemberRoute(pathname);
+
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     setMenu(false);
@@ -134,7 +140,7 @@ export default function Header({ user }: { user: HeaderUser }) {
           </div>
 
           <nav className="header-nav hidden min-w-0 flex-1 items-center justify-center gap-1 min-[1024px]:flex" aria-label="Principal">
-            {user ? (
+            {user && !memberMode ? (
               <>
                 <Link href="/area-integrante" aria-current={isActive("/area-integrante") ? "page" : undefined} className="header-nav-link relative shrink-0 whitespace-nowrap rounded-full bg-lago font-extrabold text-creme">
                   Área do Integrante
@@ -144,24 +150,38 @@ export default function Header({ user }: { user: HeaderUser }) {
                 </Link>
                 <ChatNavLink active={isActive("/conversas")} />
               </>
-            ) : NAV.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={isActive(item.href) ? "page" : undefined}
-                className={`header-nav-link relative shrink-0 whitespace-nowrap rounded-full font-extrabold transition-colors ${
-                  isActive(item.href) ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-700"
-                }`}
-              >
-                {item.label}
-              </Link>
-            ))}
+            ) : !user ? (
+              NAV.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={isActive(item.href) ? "page" : undefined}
+                  className={`header-nav-link relative shrink-0 whitespace-nowrap rounded-full font-extrabold transition-colors ${
+                    isActive(item.href) ? "bg-lago text-creme" : "text-tinta hover:bg-sol-100 hover:text-sol-700"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              ))
+            ) : null}
           </nav>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <span className="hidden min-[640px]:inline-flex"><ThemeToggle variant="icon" /></span>
             {user && <NotificationBell />}
             {user ? (
+              memberMode ? (
+                <Link
+                  href="/configuracoes?aba=perfil"
+                  className="header-user-trigger rounded-full border border-[#0E2E3E]/10 bg-white font-extrabold shadow-[0_8px_20px_rgba(14,46,62,0.12)] transition hover:-translate-y-0.5"
+                  aria-label="Configurações"
+                >
+                  <span className="header-user-avatar relative overflow-hidden rounded-full border border-[#0E2E3E]/15 bg-lago-100">
+                    <MemberImage member={user} kind="portrait" bust className="block h-full w-full" />
+                  </span>
+                  <span className="header-user-name hidden text-sm min-[768px]:block">{name}</span>
+                </Link>
+              ) : (
               <div className="relative" ref={menuRef}>
                 <button
                   onClick={() => setMenu((v) => !v)}
@@ -198,6 +218,7 @@ export default function Header({ user }: { user: HeaderUser }) {
                   </div>
                 )}
               </div>
+              )
             ) : (
               <Link href="/entrar" className="header-entry-btn hidden shrink-0 whitespace-nowrap min-[1024px]:inline-flex" aria-label="Área do Integrante">
                 <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[1.15em] w-[1.15em]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -214,7 +235,7 @@ export default function Header({ user }: { user: HeaderUser }) {
               className="header-burger min-[1024px]:hidden"
               aria-label="Abrir menu"
               aria-expanded={open}
-              aria-controls="mobile-navigation-menu"
+              aria-controls={memberMode ? "member-rail-drawer" : "mobile-navigation-menu"}
             >
               <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
                 <path d="M4 7h16M4 12h16M4 17h10" />
@@ -233,7 +254,11 @@ export default function Header({ user }: { user: HeaderUser }) {
         </div>
       </header>
 
-      {/* Menu mobile de tela cheia, com abertura circular inspirada na referência. */}
+      {memberMode ? (
+        <MemberRail variant="drawer" open={open} onClose={() => setOpen(false)} closeButtonRef={closeRef} />
+      ) : (
+        <>
+          {/* Menu mobile de tela cheia, com abertura circular inspirada na referência. */}
       <div
         id="mobile-navigation-menu"
         className={`mobile-menu-panel fixed inset-0 z-50 overflow-y-auto bg-lago text-creme min-[1024px]:hidden ${open ? "is-open" : ""}`}
@@ -308,6 +333,8 @@ export default function Header({ user }: { user: HeaderUser }) {
           </div>
         </div>
       </div>
+        </>
+      )}
     </>
   );
 }

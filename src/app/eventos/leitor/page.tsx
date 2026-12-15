@@ -27,7 +27,7 @@ export default async function EventReaderPage() {
     .limit(100);
 
   return (
-    <section className="section-pad py-10 sm:py-14">
+    <section className="section-pad py-6 sm:py-8">
       <div className="container-bsp mx-auto max-w-6xl">
         <EventQrScanner initialEvents={eventsList.map((event) => ({ ...event, startsAt: event.startsAt.toISOString() }))} />
       </div>

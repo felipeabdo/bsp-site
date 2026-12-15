@@ -12,7 +12,7 @@ import {
   type NotationMarkInput,
   type WritingTool,
 } from "@/components/NotationTools";
-import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, type StudioDestination } from "@/components/StudioChrome";
+import { StudioDestinationSelect, StudioMenu, studioDestinationMeta, useStudioMaximized, type StudioDestination } from "@/components/StudioChrome";
 import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
 import { BackArrow } from "@/components/BackArrow";
@@ -22,6 +22,7 @@ import {
   ChevronUpIcon,
   BookIcon,
   CloseIcon,
+  ExpandIcon,
   FolderIcon,
   HomeIcon,
   ListIcon,
@@ -550,6 +551,16 @@ export default function MusicCompositionStudio({
   const [shareSendingId, setShareSendingId] = useState<number | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   const [transportCompact, setTransportCompact] = useState(false);
+  // Tela cheia (Fase 2): overlay fixo acima da navbar, com o X para
+  // voltar; as gavetas laterais continuam recolhíveis por cima dele.
+  const { maximized, toggleMaximized } = useStudioMaximized();
+  // Tela cheia: trava a rolagem da página atrás do overlay.
+  useEffect(() => {
+    if (!maximized) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [maximized]);
   // A partitura é a casa: o espaço sempre abre na pauta. O editor de
   // batidas é a ferramenta de trecho, a um toque na aba ao lado.
   const [editorTab, setEditorTab] = useState<"grade" | "pauta" | "acordes">("pauta");
@@ -2620,7 +2631,7 @@ export default function MusicCompositionStudio({
     openDetails: openRight,
   };
 
-  return <section className="studio-scope studio-composition mt-4" aria-labelledby="full-song-title">
+  return <section className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}`} aria-labelledby="full-song-title">
     {/* Menu azul: destino, nome, andamento, play e ação principal sempre
         visíveis. Todo o resto mora em dropdowns por assunto. */}
     <div id="studio-composition-transport" data-compact={transportCompact ? "true" : "false"} className={`studio-transport rounded-2xl bg-tinta p-2 text-creme shadow-lg sm:p-2.5 ${transportCompact ? "studio-transport-compact" : ""}`}>
@@ -2645,7 +2656,7 @@ export default function MusicCompositionStudio({
           <input type="number" min="40" max="220" value={bpm} onChange={(event) => setBpm(Math.min(220, Math.max(40, Number(event.target.value) || 92)))} aria-label="BPM da música toda" />
           <span className="studio-top-btn-label">BPM</span>
         </span>
-        <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="studio-top-btn studio-top-btn-primary" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"} title="Ouvir o arranjo completo com todos os instrumentos">
+        <button type="button" onClick={() => void playPreview("arrangement")} disabled={preparingPreview} className="studio-top-btn studio-top-btn-primary studio-top-btn-play" aria-label={previewing && previewMode === "arrangement" ? "Parar o arranjo" : "Ouvir o arranjo completo com todos os instrumentos"} title="Ouvir o arranjo completo com todos os instrumentos">
           {previewing && previewMode === "arrangement" ? <StopIcon className="h-5 w-5" /> : <PlayIcon className="h-5 w-5" />}
           <span className="studio-top-btn-label">{preparingPreview ? "Carregando…" : previewing && previewMode === "arrangement" ? "Parar" : "Arranjo"}</span>
         </button>
@@ -2732,6 +2743,10 @@ export default function MusicCompositionStudio({
         </button>
         <button type="button" data-studio-details-button="true" onClick={() => setDetailsOpen(true)} aria-haspopup="dialog" aria-expanded={detailsOpen} className="studio-top-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas">
           <ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Detalhes</span>
+        </button>
+        <button type="button" data-studio-maximize-button="true" onClick={toggleMaximized} aria-pressed={maximized} aria-label={maximized ? "Restaurar o estúdio ao tamanho normal" : "Maximizar o estúdio em tela cheia"} title={maximized ? "Restaurar (sair da tela cheia)" : "Maximizar em tela cheia"} className="studio-top-btn studio-top-btn-maximize ml-auto">
+          {maximized ? <CloseIcon className="h-5 w-5" /> : <ExpandIcon className="h-5 w-5" />}
+          <span className="studio-top-btn-label">{maximized ? "Restaurar" : "Maximizar"}</span>
         </button>
       </div>
 

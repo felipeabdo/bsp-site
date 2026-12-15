@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { preload } from "react-dom";
 import { redirect } from "next/navigation";
-import { LogoMark, Spiral, SpiralBackdrop } from "@/components/art";
+import { LogoMark, Marquee, Spiral, SpiralBackdrop } from "@/components/art";
+import Parallax from "@/components/Parallax";
 import { ArrowRightIcon } from "@/components/BspIcons";
 import HomeHeroImage, { HERO_AVIF_SRCSET, HERO_SIZES } from "@/components/HomeHeroImage";
 import ArtistsMarquee from "@/components/ArtistsMarquee";
@@ -50,61 +51,65 @@ export default async function Home() {
 
   return (
     <>
-      {/* 01 · HERO: identidade do bloco e dois caminhos objetivos. */}
-      <section className="home-hero relative isolate w-full overflow-hidden bg-lago text-creme">
-        <SpiralBackdrop className="pointer-events-none absolute -right-[15%] top-[4%] z-0 aspect-[1.21] w-[min(66vw,58rem)] text-creme/10" />
-        <Spiral className="pointer-events-none absolute -bottom-28 -left-24 z-0 h-80 w-80 text-sol/15" stroke={8} />
+      {/* 01 · HERO: o mantra como motivo central, com foto real do bloco. */}
+      <section className="home-hero home-hero--mantra relative isolate w-full overflow-hidden bg-[#0E2E3E] text-creme">
+        <Parallax speed={-0.05} className="pointer-events-none absolute -right-[12%] top-[2%] z-0">
+          <SpiralBackdrop className="aspect-[1.21] w-[min(60vw,52rem)] text-creme/10" />
+        </Parallax>
+        <Parallax speed={0.04} className="pointer-events-none absolute -bottom-24 -left-20 z-0">
+          <Spiral className="h-72 w-72 animate-spin-slower text-sol/15" stroke={8} />
+        </Parallax>
 
         <div className="home-hero__stage relative z-10">
-          <div className="container-bsp section-pad home-hero__grid">
+          <div className="container-bsp section-pad home-hero--mantra__grid">
             <div className="home-hero__copy">
-              {/*
-                Contraste: texto creme sobre fundo escuro #0E2E3E = 13,28:1.
-                Antes era texto laranja sobre lago (1,94:1) com véu creme/10
-                (o fundo composto caía para 3,84:1). O fundo escuro sólido
-                também isola a pílula da espiral decorativa do hero.
-              */}
-              <p className="mb-4 inline-flex rounded-full border border-creme/35 bg-[#0E2E3E] px-4 py-2 text-xs font-black uppercase tracking-[0.17em] text-creme sm:text-sm">
+              <p className="mb-5 inline-flex rounded-full border border-creme/35 bg-[#0E2E3E] px-4 py-2 text-xs font-black uppercase tracking-[0.17em] text-creme sm:text-sm">
                 Eu curto bloco de rua!
               </p>
-              <h1 className="home-hero__title">
-                Bloco <em>Santo</em>
-                <br />
-                Pecado
+              <h1 className="mantra text-left">
+                <span className="mantra-line">Reza uma lenda</span>
+                <span className="mantra-line mantra-line--indent-1">em Brasília:</span>
+                <span className="mantra-line">não somos uma banda,</span>
+                <span className="mantra-line mantra-line--indent-2">
+                  somos <strong>UM BLOCO</strong>
+                </span>
               </h1>
-              <p className="home-hero__description">
+              <p className="home-hero__description mt-6">
                 Uma big band percussiva que nasceu do encontro de amigos e hoje faz Brasília dançar com a força do samba-reggae, do axé e da música de rua.
               </p>
               <div className="home-hero__actions">
-                <a href="#agenda" className="home-hero__button home-hero__button--cream">
+                <a href="#agenda" className="btn btn-sol btn-lg">
                   Próximos eventos e ensaios
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 12h15M13 5l7 7-7 7" />
                   </svg>
                 </a>
-                <Link href="/oficina" className="home-hero__button home-hero__button--outline">
+                <Link href="/oficina" className="home-hero__quiet-link">
                   Quero tocar na Oficina BSP
+                  <ArrowRightIcon className="inline-block h-4 w-4" />
                 </Link>
               </div>
             </div>
 
-            <div className="home-hero__media home-hero__media--complete">
-              <HomeHeroImage />
-              <div className="home-hero__seal" aria-hidden="true">
-                <svg className="home-hero__badge" viewBox="0 0 140 140">
-                  <circle className="home-hero__badge-disc" cx="70" cy="70" r="66" />
-                  <defs>
-                    <path id="home-hero-badge-path" d="M70 70m-51 0a51 51 0 1 1 102 0a51 51 0 1 1-102 0" />
-                  </defs>
-                  <g className="home-hero__badge-type">
-                    <text>
-                      <textPath href="#home-hero-badge-path">Samba-reggae · Brasília · Desde 2013 · </textPath>
-                    </text>
-                  </g>
-                </svg>
-                <LogoMark className="home-hero__badge-mark" />
+            <Parallax speed={0.06} className="w-full max-w-[520px] justify-self-center lg:justify-self-end">
+              <div className="home-hero__media home-hero__media--complete mx-auto w-full">
+                <HomeHeroImage />
+                <div className="home-hero__seal" aria-hidden="true">
+                  <svg className="home-hero__badge" viewBox="0 0 140 140">
+                    <circle className="home-hero__badge-disc" cx="70" cy="70" r="66" />
+                    <defs>
+                      <path id="home-hero-badge-path" d="M70 70m-51 0a51 51 0 1 1 102 0a51 51 0 1 1-102 0" />
+                    </defs>
+                    <g className="home-hero__badge-type">
+                      <text>
+                        <textPath href="#home-hero-badge-path">Samba-reggae · Brasília · Desde 2013 · </textPath>
+                      </text>
+                    </g>
+                  </svg>
+                  <LogoMark className="home-hero__badge-mark" />
+                </div>
               </div>
-            </div>
+            </Parallax>
           </div>
         </div>
       </section>
@@ -113,13 +118,13 @@ export default async function Home() {
       <ArtistsMarquee />
 
       {/* 02 · AGENDA: primeiro conteúdo depois da apresentação. */}
-      <section className="section-pad scroll-mt-24 bg-areia/70 py-16 sm:py-24" id="agenda">
+      <section className="bsp-section scroll-mt-24 bg-areia/70" id="agenda">
         <div className="container-bsp">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               {/* Texto escuro sobre laranja, igual ao .btn-sol: 5,67:1. Creme sobre laranja era 2,36:1. */}
               <span className="chip bg-sol text-[#0E2E3E]">A rua tem hora marcada</span>
-              <h2 className="font-display mt-4 text-5xl text-lago sm:text-6xl">Agenda & eventos</h2>
+              <h2 className="display-section mt-4 text-lago">Agenda &amp; eventos</h2>
               {/* Tinta cheia sobre areia/creme = 4,57:1. A 75% era 2,97:1. */}
               <p className="mt-3 max-w-2xl text-base font-semibold text-tinta sm:text-lg">
                 Cortejos, ensaios abertos e encontros do Santo Pecado. Consulte a programação publicada pela equipe.
@@ -141,15 +146,20 @@ export default async function Home() {
         </div>
       </section>
 
+      {/* Faixa dos naipes: os instrumentos do bloco em marquee. */}
+      <section aria-label="Naipes e instrumentos do bloco" className="overflow-hidden border-y-2 border-[#0E2E3E] bg-lago text-creme">
+        <Marquee text="Surdo · Dobra · Repinique · Timbau · Caixa · Guira · Martelo · Metais · Voz" />
+      </section>
+
       {/* 03 · PROVA SOCIAL E HISTÓRIA. */}
-      <section className="relative overflow-hidden bg-creme section-pad py-16 sm:py-20" id="historia-resumida">
+      <section className="bsp-section relative overflow-hidden bg-creme" id="historia-resumida">
         <Spiral className="pointer-events-none absolute -left-40 top-16 h-[30rem] w-[30rem] text-sol/10" stroke={6} />
         <div className="container-bsp relative">
           <div className="grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
             <div>
               {/* Laranja escuro sol-700 sobre sol-100 = 5,86:1. O sol-600 era 2,13:1. */}
               <span className="chip bg-sol-100 text-sol-700">Nossa caminhada</span>
-              <h2 className="font-display mt-4 text-5xl text-lago sm:text-6xl">
+              <h2 className="display-section mt-4 text-lago">
                 Um sonho de amigos
                 <br />
                 <span className="text-sol">que virou rua.</span>
@@ -260,7 +270,7 @@ export default async function Home() {
       </section>
 
       {/* 05 · CONTRATAÇÃO: oferta clara antes do rodapé. */}
-      <section className="section-pad py-16 sm:py-24" id="contrate-o-bloco">
+      <section className="bsp-section" id="contrate-o-bloco">
         <div className="container-bsp">
           <div className="relative isolate overflow-hidden rounded-[2.5rem] bg-sol px-7 py-10 text-creme sm:px-12 sm:py-14">
             <LogoMark className="pointer-events-none absolute -bottom-12 -right-12 -z-10 h-72 w-72 text-creme/15" />

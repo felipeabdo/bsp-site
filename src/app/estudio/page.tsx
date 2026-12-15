@@ -15,7 +15,7 @@ export default async function EstudioPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/entrar");
   return (
-    <section className="section-pad py-8 sm:py-12">
+    <section className="section-pad py-6 sm:py-8">
       <div className="container-bsp">
         <p className="text-xs font-black uppercase tracking-[0.18em] text-sol-700">Estúdio musical</p>
         <h1 className="font-display mt-2 text-4xl text-lago sm:text-5xl">Partitura do bloco</h1>

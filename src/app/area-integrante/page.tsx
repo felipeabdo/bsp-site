@@ -134,7 +134,7 @@ export default async function AreaIntegrantePage() {
   }
 
   return (
-    <section className="section-pad py-8 sm:py-12">
+    <section className="px-4 py-4 sm:px-6 sm:py-6">
       <div className="container-bsp">
         <MemberDashboard
           user={user}

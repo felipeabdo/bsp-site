@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { LogoMark, Marquee, Wordmark, SpiralBackdrop } from "@/components/art";
+import { InstagramIcon, MailIcon, WhatsAppIcon, YoutubeIcon } from "@/components/BspIcons";
 import { NAV, SITE } from "@/lib/site";
 
 export default function Footer() {
@@ -32,7 +33,7 @@ export default function Footer() {
         </div>
 
         <nav aria-label="Rodapé">
-          <p className="font-display text-2xl text-creme">Navegue</p>
+          <p className="title-component-lg text-creme">Navegue</p>
           <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 md:grid-cols-1">
             {NAV.map((n) => (
               <li key={n.href}>
@@ -50,25 +51,30 @@ export default function Footer() {
         </nav>
 
         <div>
-          <p className="font-display text-2xl text-creme">Fale com a gente</p>
-          <ul className="mt-4 space-y-3 text-creme">
+          <p className="title-component-lg text-creme">Fale com a gente</p>
+          <ul className="mt-4 flex gap-3">
             <li>
-              <a href={SITE.instagramUrl} target="_blank" rel="noreferrer" className="font-medium hover:text-sol">
-                Instagram · @{SITE.instagram}
+              <a href={SITE.instagramUrl} target="_blank" rel="noreferrer" className="footer-social" aria-label="Instagram do Bloco Santo Pecado">
+                <InstagramIcon className="h-5 w-5" />
               </a>
             </li>
             <li>
-              <a href={`mailto:${SITE.email}`} className="font-medium hover:text-sol">
-                {SITE.email}
+              <a href={`https://wa.me/${SITE.whatsapp}`} target="_blank" rel="noreferrer" className="footer-social" aria-label="WhatsApp do Bloco Santo Pecado">
+                <WhatsAppIcon className="h-5 w-5" />
               </a>
             </li>
             <li>
-              <a href={`https://wa.me/${SITE.whatsapp}`} target="_blank" rel="noreferrer" className="font-medium hover:text-sol">
-                WhatsApp · {SITE.whatsappLabel}
+              <a href={SITE.youtubeUrl} target="_blank" rel="noreferrer" className="footer-social" aria-label="YouTube do Bloco Santo Pecado">
+                <YoutubeIcon className="h-5 w-5" />
               </a>
             </li>
-            <li className="text-creme">{SITE.city}</li>
+            <li>
+              <a href={`mailto:${SITE.email}`} className="footer-social" aria-label="E-mail do Bloco Santo Pecado">
+                <MailIcon className="h-5 w-5" />
+              </a>
+            </li>
           </ul>
+          <p className="mt-4 text-creme">{SITE.city}</p>
           <Link href="/contato" className="btn btn-sol mt-6">
             Contratar o bloco
           </Link>

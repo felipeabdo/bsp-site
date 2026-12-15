@@ -153,6 +153,15 @@ export function CloseIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Maximizar: setas diagonais para fora (tela cheia do estúdio). */
+export function ExpandIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className} strokeWidth={2.4}>
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </Base>
+  );
+}
+
 /** Setas de navegação (ocorrência anterior/próxima, mover parte). */
 export function ChevronUpIcon({ className = "" }: IconProps) {
   return (
@@ -679,3 +688,57 @@ export function MetronomeIcon({ className = "" }: IconProps) {
 }
 
 export default MicIcon;
+
+/** Instagram: moldura arredondada, lente e ponto — traço do bloco. */
+export function InstagramIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <rect x="3" y="3" width="18" height="18" rx="5" />
+      <circle cx="12" cy="12" r="4" />
+      <circle cx="17.2" cy="6.8" r="0.6" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
+/** WhatsApp: balão de conversa com o telefone dentro. */
+export function WhatsAppIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5Z" />
+      <g transform="translate(7.4,7.4) scale(0.38)" fill="currentColor" stroke="none">
+        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+      </g>
+    </Base>
+  );
+}
+
+/** YouTube: moldura com o triângulo de play. */
+export function YoutubeIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <rect x="2.5" y="5" width="19" height="14" rx="4" />
+      <path d="M10.2 9.3v5.4l4.8-2.7-4.8-2.7Z" fill="currentColor" stroke="none" />
+    </Base>
+  );
+}
+
+/** E-mail: envelope — traço do bloco. */
+export function MailIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <rect x="3" y="5" width="18" height="14" rx="2.5" />
+      <path d="m4 7 8 6 8-6" />
+    </Base>
+  );
+}
+
+/** Sair: porta com seta para fora; a seta é laranja, o acento do bloco. */
+export function LogoutIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <path d="M13 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H13" />
+      <path d="M10 12h10" stroke="#F9834E" />
+      <path d="M17 8.5 20.5 12 17 15.5" stroke="#F9834E" />
+    </Base>
+  );
+}

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Suspense } from "react";
 import "./globals.css";
 import HeaderSlot from "@/components/HeaderSlot";
+import MemberShell from "@/components/MemberShell";
 import FooterSlot from "@/components/FooterSlot";
 import ChatPopups from "@/components/ChatPopups";
 import VideoCallHost from "@/components/VideoCallHost";
@@ -111,9 +112,20 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <a href="#conteudo" className="skip-link">
           Pular para o conteúdo
         </a>
-        <Suspense fallback={<HeaderSkeleton />}><HeaderSlot /></Suspense>
-        <main id="conteudo">{children}</main>
-        <Suspense fallback={null}><FooterSlot /></Suspense>
+        <MemberShell
+          header={
+            <Suspense fallback={<HeaderSkeleton />}>
+              <HeaderSlot />
+            </Suspense>
+          }
+          footer={
+            <Suspense fallback={null}>
+              <FooterSlot />
+            </Suspense>
+          }
+        >
+          {children}
+        </MemberShell>
         <ChatPopups />
         <VideoCallHost />
         <PendingDataToast />

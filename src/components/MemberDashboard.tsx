@@ -144,6 +144,8 @@ export default function MemberDashboard({
   function goSecao(key: string) {
     setSecao(key);
     window.history.replaceState(null, "", `#${key}`);
+    // O painel rola dentro do shell: trocar de seção volta ao topo.
+    document.getElementById("conteudo")?.scrollTo({ top: 0 });
   }
   const [rsvps, setRsvps] = useState<Record<number, RSVP["status"]>>(
     Object.fromEntries(initialRsvps.map((rsvp) => [rsvp.eventId, rsvp.status])),
@@ -243,117 +245,114 @@ export default function MemberDashboard({
   const nextChargeDue = nextCharge ? nextCharge.dueDate.split("-").reverse().join("/") : "";
 
   return (
-    <div className="space-y-10">
-      {/* Carteirinha digital e identidade */}
-      <section className="grid items-center gap-7 rounded-[2.25rem] bg-lago p-5 text-creme sm:p-8 lg:grid-cols-[1.05fr_0.95fr]" aria-labelledby="member-dashboard-title">
-        <div>
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-sol">Área do integrante</p>
-          <h1 id="member-dashboard-title" className="font-display mt-3 text-4xl leading-tight sm:text-5xl">Bom ter você na roda, {displayName(user).split(" ")[0]}!</h1>
-          <p className="mt-3 max-w-xl text-creme/80">Este é seu ponto de encontro com a agenda, os avisos da diretoria, os estudos e a comunidade do Santo Pecado.</p>
-          <div className="mt-6 flex flex-wrap gap-2">
-            <Link href="/configuracoes?aba=perfil" className="btn btn-creme">Atualizar meu perfil</Link>
-            <Link href="/configuracoes?aba=carteirinha" className="btn btn-sol">Ver carteirinha completa</Link>
-            {isAdmin && <Link href="/eventos/leitor" className="btn btn-creme">Leitor de eventos</Link>}
-            {(!user.hasPortrait || !user.hasBody) && <Link href="/configuracoes?aba=fotos" className="btn btn-creme">Completar minhas fotos</Link>}
-          </div>
-        </div>
-        <div className="min-w-0 rounded-[1.5rem] bg-creme/10 p-3 sm:p-4">
-          <div className="mb-3 flex items-center justify-between gap-3 px-1">
-            <p className="text-xs font-black uppercase tracking-widest text-creme/75">Sua carteirinha digital</p>
-            <span className="rounded-full bg-sol px-3 py-1 text-xs font-extrabold text-creme">{currentStatus}</span>
-          </div>
-          <div className="mx-auto w-full max-w-lg"><IDCardFront m={user} qrValue={memberQrValue} /></div>
-          <dl className="mt-4 grid grid-cols-2 gap-3 px-1 text-sm">
-            <div><dt className="text-creme/60">Nome completo</dt><dd className="font-extrabold">{fullName(user)}</dd></div>
-            <div><dt className="text-creme/60">ID único</dt><dd className="font-display text-xl">{user.memberId}</dd></div>
-            <div><dt className="text-creme/60">Naipe principal</dt><dd className="font-extrabold">{user.instrument || "A definir"}</dd></div>
-            <div><dt className="text-creme/60">Ano de entrada</dt><dd className="font-extrabold">{user.joinYear}</dd></div>
-          </dl>
-          <div className="mt-4 px-1">
-            <IDCardExportButton member={user} />
-          </div>
-        </div>
-      </section>
-
+    <div className="space-y-5">
       {/* Frente e verso para a exportação em PDF (só aparece na impressão). */}
       <div className="print-area print-card-area hidden" aria-hidden="true">
         <div className="mx-auto w-full max-w-lg"><IDCardFront m={user} qrValue={memberQrValue} /></div>
         <div className="mx-auto w-full max-w-lg"><IDCardBack m={user} p={user} /></div>
       </div>
 
-      {/* Navegação por seção: um painel por vez, sem rolagem longa. */}
-      <nav className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 py-1" aria-label="Seções da minha área">
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={secao === tab.key}
-            onClick={() => goSecao(tab.key)}
-            className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition ${secao === tab.key ? "bg-sol text-creme shadow-[0_10px_24px_rgba(249,131,78,0.28)]" : "bg-white ring-1 ring-tinta/10 hover:bg-sol-100"}`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
-
       {secao === "visao" && (
         <>
           {isAdmin && <PendingApprovals />}
-          <section className="grid gap-4 md:grid-cols-2" aria-label="Visão geral">
-          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
-            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Próximo compromisso</p>
-            {nextEvent ? (
-              <>
-                <h3 className="font-display mt-2 text-2xl text-lago">{nextEvent.title}</h3>
-                <p className="mt-1 text-sm font-bold text-tinta">{formatDate(nextEvent.startsAt)} · {formatTime(nextEvent)}</p>
-                <p className="mt-1 text-sm text-tinta/65">{nextEvent.location || "Local a confirmar"}</p>
-              </>
-            ) : (
-              <p className="mt-2 text-sm text-tinta/65">Nenhum compromisso publicado no momento.</p>
-            )}
-            <button type="button" onClick={() => goSecao("compromissos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver compromissos</button>
-          </article>
-          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
-            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Mural</p>
-            {pinnedNotices.length ? (
-              <>
-                <h3 className="font-display mt-2 text-2xl text-lago">{pinnedNotices.length} aviso{pinnedNotices.length > 1 ? "s" : ""} fixado{pinnedNotices.length > 1 ? "s" : ""}</h3>
-                <p className="mt-1 text-sm text-tinta/65">{pinnedNotices[0].title}</p>
-              </>
-            ) : (
-              <p className="mt-2 text-sm text-tinta/65">Nenhum aviso fixado no momento.</p>
-            )}
-            <button type="button" onClick={() => goSecao("mural")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ler o mural</button>
-          </article>
-          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
-            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Oficina BSP</p>
-            {oficinaEnrollment ? (
-              nextCharge ? (
-                <>
-                  <h3 className="font-display mt-2 text-2xl text-lago">Cobrança a vencer</h3>
-                  <p className="mt-1 text-sm text-tinta/65">{nextCharge.description} — {(nextCharge.amountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} · vence {nextChargeDue}</p>
-                </>
-              ) : (
-                <p className="mt-2 text-sm text-tinta/65">Você está em dia — nenhuma cobrança pendente.</p>
-              )
-            ) : isAdmin ? (
-              <p className="mt-2 text-sm text-tinta/65">{oficinaStudents.length} aluno{oficinaStudents.length === 1 ? "" : "s"} matriculado{oficinaStudents.length === 1 ? "" : "s"} na oficina.</p>
-            ) : (
-              <p className="mt-2 text-sm text-tinta/65">Você não está matriculado na oficina.</p>
-            )}
-            {showOficina && <button type="button" onClick={() => goSecao("oficina")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver financeiro</button>}
-          </article>
-          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
-            <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Atalhos</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Link href="/conversas" className="btn btn-lago !px-4 !py-2 text-sm">Conversas</Link>
-              <Link href="/estudio" className="btn btn-sol !px-4 !py-2 text-sm">Estúdio musical</Link>
-              <Link href="/configuracoes?aba=perfil" className="btn btn-creme !px-4 !py-2 text-sm">Configurações</Link>
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.18em] text-sol-700">Área do integrante</p>
+              <h1 id="member-dashboard-title" className="font-display mt-1 text-3xl leading-tight text-lago sm:text-4xl">Bom ter você na roda, {displayName(user).split(" ")[0]}!</h1>
             </div>
-            <button type="button" onClick={() => goSecao("estudos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver meus estudos</button>
-          </article>
-        </section>
+            <span className="rounded-full bg-sol px-3 py-1 text-xs font-extrabold text-creme">{currentStatus}</span>
+          </div>
+          <section className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]" aria-label="Visão geral">
+            {/* Carteirinha à esquerda */}
+            <article className="rounded-[2rem] bg-lago p-5 text-creme sm:p-6">
+              <p className="text-xs font-black uppercase tracking-widest text-creme/75">Sua carteirinha digital</p>
+              <div className="mx-auto mt-3 w-full max-w-lg"><IDCardFront m={user} qrValue={memberQrValue} /></div>
+              <dl className="mt-4 grid grid-cols-2 gap-3 px-1 text-sm">
+                <div><dt className="text-creme/60">Nome completo</dt><dd className="font-extrabold">{fullName(user)}</dd></div>
+                <div><dt className="text-creme/60">ID único</dt><dd className="font-display text-xl">{user.memberId}</dd></div>
+                <div><dt className="text-creme/60">Naipe principal</dt><dd className="font-extrabold">{user.instrument || "A definir"}</dd></div>
+                <div><dt className="text-creme/60">Ano de entrada</dt><dd className="font-extrabold">{user.joinYear}</dd></div>
+              </dl>
+              <div className="mt-4 px-1">
+                <IDCardExportButton member={user} />
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2 px-1">
+                <Link href="/configuracoes?aba=perfil" className="btn btn-creme btn-sm">Atualizar meu perfil</Link>
+                <Link href="/configuracoes?aba=carteirinha" className="btn btn-sol btn-sm">Ver carteirinha completa</Link>
+                {isAdmin && <Link href="/eventos/leitor" className="btn btn-creme btn-sm">Leitor de eventos</Link>}
+                {(!user.hasPortrait || !user.hasBody) && <Link href="/configuracoes?aba=fotos" className="btn btn-creme btn-sm">Completar minhas fotos</Link>}
+              </div>
+            </article>
+            {/* Próxima ação à direita, resto em cartões compactos */}
+            <div className="grid content-start gap-4">
+              <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+                <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Próxima ação</p>
+                {nextEvent ? (
+                  <>
+                    <h3 className="font-display mt-2 text-2xl text-lago">{nextEvent.title}</h3>
+                    <p className="mt-1 text-sm font-bold text-tinta">{formatDate(nextEvent.startsAt)} · {formatTime(nextEvent)}</p>
+                    <p className="mt-1 text-sm text-tinta/65">{nextEvent.location || "Local a confirmar"}</p>
+                    <button type="button" onClick={() => goSecao("compromissos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver compromissos</button>
+                  </>
+                ) : nextCharge ? (
+                  <>
+                    <h3 className="font-display mt-2 text-2xl text-lago">Cobrança a vencer</h3>
+                    <p className="mt-1 text-sm text-tinta/65">{nextCharge.description} — {(nextCharge.amountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} · vence {nextChargeDue}</p>
+                    {showOficina && <button type="button" onClick={() => goSecao("oficina")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver financeiro</button>}
+                  </>
+                ) : isAdmin ? (
+                  <>
+                    <h3 className="font-display mt-2 text-2xl text-lago">{oficinaStudents.length} aluno{oficinaStudents.length === 1 ? "" : "s"} na oficina</h3>
+                    <p className="mt-1 text-sm text-tinta/65">Confira as matrículas e as cobranças da turma.</p>
+                    <button type="button" onClick={() => goSecao("oficina")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver financeiro</button>
+                  </>
+                ) : (
+                  <p className="mt-2 text-sm text-tinta/65">{oficinaEnrollment ? "Nenhum compromisso publicado no momento — e você está em dia na oficina." : "Nenhum compromisso publicado no momento."}</p>
+                )}
+              </article>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+                  <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Mural</p>
+                  {pinnedNotices.length ? (
+                    <>
+                      <h3 className="font-display mt-2 text-2xl text-lago">{pinnedNotices.length} aviso{pinnedNotices.length > 1 ? "s" : ""} fixado{pinnedNotices.length > 1 ? "s" : ""}</h3>
+                      <p className="mt-1 text-sm text-tinta/65">{pinnedNotices[0].title}</p>
+                    </>
+                  ) : (
+                    <p className="mt-2 text-sm text-tinta/65">Nenhum aviso fixado no momento.</p>
+                  )}
+                  <button type="button" onClick={() => goSecao("mural")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ler o mural</button>
+                </article>
+                <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+                  <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Oficina BSP</p>
+                  {oficinaEnrollment ? (
+                    nextCharge ? (
+                      <>
+                        <h3 className="font-display mt-2 text-2xl text-lago">Cobrança a vencer</h3>
+                        <p className="mt-1 text-sm text-tinta/65">{nextCharge.description} — {(nextCharge.amountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} · vence {nextChargeDue}</p>
+                      </>
+                    ) : (
+                      <p className="mt-2 text-sm text-tinta/65">Você está em dia — nenhuma cobrança pendente.</p>
+                    )
+                  ) : isAdmin ? (
+                    <p className="mt-2 text-sm text-tinta/65">{oficinaStudents.length} aluno{oficinaStudents.length === 1 ? "" : "s"} matriculado{oficinaStudents.length === 1 ? "" : "s"} na oficina.</p>
+                  ) : (
+                    <p className="mt-2 text-sm text-tinta/65">Você não está matriculado na oficina.</p>
+                  )}
+                  {showOficina && <button type="button" onClick={() => goSecao("oficina")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver financeiro</button>}
+                </article>
+              </div>
+              <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10">
+                <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Atalhos</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link href="/conversas" className="btn btn-lago btn-sm">Conversas</Link>
+                  <Link href="/estudio" className="btn btn-sol btn-sm">Estúdio musical</Link>
+                  <Link href="/configuracoes?aba=perfil" className="btn btn-creme btn-sm">Configurações</Link>
+                </div>
+                <button type="button" onClick={() => goSecao("estudos")} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">Ver meus estudos</button>
+              </article>
+            </div>
+          </section>
         </>
       )}
 

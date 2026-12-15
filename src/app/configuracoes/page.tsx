@@ -41,7 +41,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
     <>
       <section className="relative overflow-hidden bg-lago text-creme">
         <LogoMark className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 text-creme/12" />
-        <div className="container-bsp section-pad relative py-12 sm:py-16">
+        <div className="container-bsp section-pad relative py-8 sm:py-10">
           <p className="font-semibold uppercase tracking-widest text-sol">Configurações</p>
           <h1 className="font-display mt-2 text-5xl uppercase sm:text-6xl">Olá, {displayName(user).split(" ")[0]}!</h1>
           <p className="mt-2 text-lg text-creme/85">
@@ -56,7 +56,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
         </div>
       </section>
 
-      <div className="section-pad sticky top-[68px] z-30 bg-creme/95 py-3 backdrop-blur">
+      <div className="section-pad sticky top-0 z-30 bg-creme/95 py-3 backdrop-blur">
         <nav className="settings-nav container-bsp no-scrollbar flex gap-2 overflow-x-auto" aria-label="Seções das configurações">
           {tabs.map((t) => (
             <Link
@@ -72,7 +72,7 @@ export default async function ConfiguracoesPage({ searchParams }: { searchParams
         </nav>
       </div>
 
-      <section className="section-pad py-10 sm:py-14">
+      <section className="section-pad py-8 sm:py-10">
         <div className="container-bsp">
           {aba === "perfil" && <ProfileForm user={user} />}
           {aba === "fotos" && <PhotosManager user={user} />}

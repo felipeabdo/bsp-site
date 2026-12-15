@@ -148,7 +148,14 @@ export default function HomeCalendar({ today, events }: HomeCalendarProps) {
       <section className="home-calendar__details" aria-live="polite" aria-label="Eventos da data selecionada">
         <div className="home-calendar__details-heading">
           <p className="home-calendar__details-overline">Programação do dia</p>
-          <h3>{dateLabel(selectedDate, { weekday: "long", day: "numeric", month: "long" })}</h3>
+          <h3 className="home-calendar__bigdate">
+            <span className="home-calendar__bigdate-day">{Number(selectedDate.split("-")[2])}</span>
+            <span className="home-calendar__bigdate-rest">
+              {dateLabel(selectedDate, { weekday: "long" })}
+              <br />
+              {dateLabel(selectedDate, { month: "long", year: "numeric" })}
+            </span>
+          </h3>
           <p className="home-calendar__details-status">{selectedDateStatus}</p>
         </div>
 

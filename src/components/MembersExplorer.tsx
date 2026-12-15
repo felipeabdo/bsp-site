@@ -18,6 +18,16 @@ const TABS = [
 
 const TONES = ["bg-sol text-creme", "bg-lago text-creme"];
 
+/** Chip de instrumento com a cor do naipe (Fase 1): percussão em coral,
+   cordas e metais em lago, voz e mestre em tinta. */
+function naipeTone(instrument?: string | null) {
+  const name = (instrument ?? "").toLowerCase();
+  if (/surdo|dobra|martelo|repinique|timbau|caixa|guira|percuss/i.test(name)) return "bg-sol text-[#0E2E3E]";
+  if (/guitarra|baixo|metais|trompete|trombone|sax/i.test(name)) return "bg-lago text-creme";
+  if (/voz|mestre|canto/i.test(name)) return "bg-tinta text-creme";
+  return "bg-areia text-tinta ring-1 ring-tinta/10";
+}
+
 // AJUSTE DA SOMBRA DOS RECORTES — altere estes valores para regular a profundidade.
 // groundWidth / groundHeight: tamanho da sombra no chão.
 // groundBlur: maciez da sombra em pixels.
@@ -145,9 +155,11 @@ export default function MembersExplorer({ members }: { members: PublicMember[] }
                       <span className="absolute bottom-3 left-3 z-30 rounded-full bg-tinta/80 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-creme">Exemplo</span>
                     )}
                   </div>
-                  <div className="mt-6 px-1">
-                    <h3 className="font-display text-xl leading-tight sm:text-2xl">{displayName(m)}</h3>
-                    <p className="text-sm font-semibold text-sol-700">{m.instrument ?? "Integrante"}</p>
+                  <div className="mt-5 px-1">
+                    <h3 className="title-component min-h-[3.15rem] leading-tight">{displayName(m)}</h3>
+                    <span className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-bold ${naipeTone(m.instrument)}`}>
+                      {m.instrument ?? "Integrante"}
+                    </span>
                   </div>
                 </button>
               </li>
