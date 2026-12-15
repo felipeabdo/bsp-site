@@ -155,33 +155,58 @@ export function StudioMenu({ label, icon, children, align = "left" }: {
 
 const PANELS_KEY = "bsp:studio-panels:v1";
 
-/** Painéis laterais recolhíveis, com a preferência guardada no aparelho. */
+/** Painel aberto em cada lado do estúdio (layout deitado, referência
+ *  Flat.io adaptada): esquerda = ferramentas de escrita e som; direita =
+ *  ações de arquivo e detalhes. */
+export type StudioLeftPanel = "notas" | "simbolos" | "instrumentos" | "audio";
+export type StudioRightPanel = "exportar" | "detalhes";
+
+/** Painéis laterais retráteis do estúdio, com a preferência guardada no
+ *  aparelho. No celular (toque + até 1024px) os dois nascem recolhidos;
+ *  no desktop o da esquerda nasce aberto em Notas e o da direita
+ *  recolhido — a pauta manda, as barras só aparecem quando chamadas. */
 export function useStudioPanels() {
   const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(false);
+  const [leftPanel, setLeftPanel] = useState<StudioLeftPanel>("notas");
+  const [rightPanel, setRightPanel] = useState<StudioRightPanel | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    let nextLeft = !window.matchMedia("(max-width: 639.98px)").matches;
-    let nextRight = nextLeft;
+    const phone = window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches;
+    let nextLeft = !phone;
+    let nextRight = false;
+    let nextLeftPanel: StudioLeftPanel = "notas";
+    let nextRightPanel: StudioRightPanel | null = null;
     try {
-      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? "null") as { left?: unknown; right?: unknown } | null;
+      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? "null") as { left?: unknown; right?: unknown; leftPanel?: unknown; rightPanel?: unknown } | null;
       if (typeof saved?.left === "boolean") nextLeft = saved.left;
       if (typeof saved?.right === "boolean") nextRight = saved.right;
+      if (saved?.leftPanel === "notas" || saved?.leftPanel === "simbolos" || saved?.leftPanel === "instrumentos" || saved?.leftPanel === "audio") nextLeftPanel = saved.leftPanel;
+      if (saved?.rightPanel === "exportar" || saved?.rightPanel === "detalhes") nextRightPanel = saved.rightPanel;
+      else if (nextRight && nextRightPanel === null) nextRightPanel = "detalhes";
     } catch { /* preferência é opcional */ }
     setLeftOpen(nextLeft);
     setRightOpen(nextRight);
+    setLeftPanel(nextLeftPanel);
+    setRightPanel(nextRightPanel);
     setReady(true);
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    try { window.localStorage.setItem(PANELS_KEY, JSON.stringify({ left: leftOpen, right: rightOpen })); } catch { /* sem persistência, sem quebrar */ }
-  }, [leftOpen, rightOpen, ready]);
+    try { window.localStorage.setItem(PANELS_KEY, JSON.stringify({ left: leftOpen, right: rightOpen, leftPanel, rightPanel })); } catch { /* sem persistência, sem quebrar */ }
+  }, [leftOpen, rightOpen, leftPanel, rightPanel, ready]);
 
   return {
     leftOpen,
     rightOpen,
+    leftPanel,
+    rightPanel,
+    setLeftOpen,
+    setRightOpen,
+    setLeftPanel,
+    setRightPanel,
     toggleLeft: () => setLeftOpen((current) => !current),
     toggleRight: () => setRightOpen((current) => !current),
     openRight: () => setRightOpen(true),
