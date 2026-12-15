@@ -8,6 +8,7 @@ export default async function HeaderSlot() {
         memberId: user.memberId,
         firstName: user.firstName,
         stageName: user.stageName,
+        instrument: user.instrument,
         silhouette: user.silhouette,
         hasBody: user.hasBody,
         hasPortrait: user.hasPortrait,

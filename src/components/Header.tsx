@@ -13,6 +13,7 @@ export type HeaderUser = {
   memberId: string;
   firstName: string;
   stageName: string | null;
+  instrument: string | null;
   silhouette: string;
   hasBody: boolean;
   hasPortrait: boolean;
