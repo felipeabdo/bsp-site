@@ -3,17 +3,19 @@ import { Spiral } from "@/components/art";
 
 /**
  * Figuras genéricas de instrumentista do Felipe (SVG puro, sem fundo).
- * Homens (corpo inteiro) em `public/brand/silhouettes/`; mulheres
- * (meio corpo) em `public/brand/silhouettes/mulheres/`; variantes claras
+ * Homens em `public/brand/silhouettes/`; mulheres (corpo inteiro) em
+ * `public/brand/silhouettes/mulheres/`; variantes claras
  * em `claro/` em cada pasta. A variante segue `users.silhouette`
  * ("m"/"f", escolha "Silhueta padrão" do cadastro); sem registro, "m".
  *
  * As cores são editáveis por transformação dos fills (multi-tom, sem
  * `currentColor`): a variante clara remapeia só a luminosidade de cada
- * fill (L' = 0.7 + 0.3·L, mesmo matiz e saturação), para a figura ler
- * sobre fundos escuros e sobre o cartão azul. Gerada por
- * `~/workspace/silhuetas-felipe-svg/gerar-claro.py` — os desenhos do
- * Felipe não foram alterados.
+ * fill (mesmo matiz e saturação), para a figura ler sobre fundos escuros
+ * e sobre o cartão azul, mantendo a relação de cores do original: os
+ * escuros (L <= 0.10) ficam como estão; os demais vão para
+ * L' = 0.50 + 0.50·(L-0.10)/0.90. Gerada por
+ * `~/workspace/silhuetas-felipe-svg/gerar-claro-formula.py --formula F3`
+ * — os desenhos do Felipe não foram alterados.
  *
  * Lacunas (sem SVG próprio do Felipe; fallback mais próximo, sem
  * inventar desenho): sax/madeiras → trompete; agogô → percussão geral;
@@ -21,7 +23,7 @@ import { Spiral } from "@/components/art";
  */
 export type InstrumentFigureTone = "original" | "claro";
 
-/** Variante da figura: "m" = homens (corpo inteiro), "f" = mulheres (meio corpo). */
+/** Variante da figura: "m" = homens, "f" = mulheres (ambas de corpo inteiro). */
 export type InstrumentFigureVariant = "m" | "f";
 
 /** Normaliza o valor gravado em `users.silhouette`; qualquer valor fora de "f" vira "m". */
@@ -71,8 +73,8 @@ export function instrumentFigureKey(name: string | null | undefined): Instrument
 
 /**
  * Figura do instrumento, sem cortar nem distorcer (contain).
- * A variante feminina é de meio corpo e fica ancorada embaixo
- * (`object-bottom`), para não flutuar no meio de molduras altas.
+ * A variante feminina fica ancorada embaixo (`object-bottom`), para não
+ * flutuar no meio de molduras altas.
  */
 export function InstrumentFigure({
   figure,
@@ -106,7 +108,7 @@ export function InstrumentFigure({
   );
 }
 
-/** Figura do instrumentista (corpo inteiro nos homens, meio corpo nas mulheres). */
+/** Figura do instrumentista (corpo inteiro). */
 export function BodySilhouette({
   variant = "m",
   instrument = "surdo",
@@ -136,7 +138,7 @@ export function DrummerSilhouette({
 
 /**
  * Retrato: a mesma figura, contida no quadro (sem cortar nem
- * distorcer). A feminina, de meio corpo, fica ancorada embaixo.
+ * distorcer). A feminina fica ancorada embaixo.
  */
 export function PortraitSilhouette({
   variant = "m",
@@ -170,8 +172,8 @@ export function PhotoPlaceholder({ label = "Foto em breve", className = "" }: { 
 /**
  * Foto do integrante (ou a figura do instrumento dele, quando não houver foto).
  * `tone="claro"` usa a variante clara, para fundos escuros e cartão azul.
- * A figura segue `member.silhouette` ("f" = mulheres, meio corpo;
- * qualquer outro valor = homens, corpo inteiro).
+ * A figura segue `member.silhouette` ("f" = mulheres; qualquer outro
+ * valor = homens; ambas de corpo inteiro).
  * `silClass` é aceito por compatibilidade e ignorado: as figuras são
  * arquivos de imagem, não `currentColor`.
  */
