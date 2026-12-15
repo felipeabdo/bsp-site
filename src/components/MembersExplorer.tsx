@@ -216,14 +216,13 @@ function Spotlight({ m, onClose, onStep, many }: { m: PublicMember; onClose: () 
             <p className="font-semibold uppercase tracking-widest text-sol">{labelCat(m.category)} · {since}</p>
             <h2 className="font-display mt-2 text-[clamp(2rem,6vw,4.5rem)] uppercase leading-none">{displayName(m)}</h2>
             {fullName(m) !== displayName(m) && <p className="mt-1 text-lg font-medium text-creme/80">{fullName(m)}</p>}
-            {!m.hasBody && (
-              <p className="mt-3 inline-block rounded-2xl bg-creme/15 px-4 py-2 text-sm">A foto de corpo inteiro ainda não foi enviada — a silhueta guarda o lugar.</p>
+            {m.bio && (
+              <div className="mt-4 space-y-3 text-base leading-relaxed text-creme/95 sm:text-lg">
+                {m.bio.split("\n").map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
+              </div>
             )}
-            <div className="mt-4 space-y-3 text-base leading-relaxed text-creme/95 sm:text-lg">
-              {(m.bio ?? "Esse integrante ainda não contou sua história. Em breve ela aparece aqui.").split("\n").map((p, i) => (
-                <p key={i}>{p}</p>
-              ))}
-            </div>
             <div className="mt-6 flex flex-wrap gap-3">
               {m.instagram && (
                 <a className="btn btn-sol" href={`https://instagram.com/${m.instagram}`} target="_blank" rel="noreferrer">Instagram @{m.instagram}</a>

@@ -637,8 +637,7 @@ export default function OficinaFinanceiro({
                 </button>
               </div>
               <p className="mt-2 text-xs text-tinta/60">
-                Por enquanto o aluno precisa ter cadastro no site. A inscrição pública da oficina ainda não
-                vira matrícula sozinha.
+                A matrícula é feita aqui, para quem já tem cadastro no site.
               </p>
             </div>
 

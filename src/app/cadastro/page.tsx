@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function CadastroPage() {
   if (await getCurrentUser()) redirect("/area-integrante");
   return (
-    <AuthShell wide title="Cadastro de integrante" subtitle="Em 4 passos rápidos você ganha seu ID (ano-ordem), sua carteirinha e seu espaço na página de integrantes.">
+    <AuthShell wide title="Cadastro de integrante" subtitle="Em 4 passos rápidos você ganha sua carteirinha e seu espaço na página de integrantes.">
       <RegisterForm />
     </AuthShell>
   );

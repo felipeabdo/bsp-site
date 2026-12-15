@@ -198,7 +198,7 @@ export default async function PartesPage({ params }: { params: Promise<{ id: str
               })}
             </div>
           ))}
-          <p className="mt-6 text-[11px] text-tinta/50">Partes geradas no estúdio do Bloco Santo Pecado. A notação em pauta completa (com claves e armaduras desenhadas) ainda não sai neste PDF — as tabelas acima trazem passo, nota, duração, técnica e acorde de cada naipe.</p>
+          <p className="mt-6 text-[11px] text-tinta/50">Partes geradas no estúdio do Bloco Santo Pecado. As tabelas acima trazem passo, nota, duração, técnica e acorde de cada naipe.</p>
         </div>
       </div>
     </section>

@@ -104,7 +104,6 @@ async function seed() {
           category: "atual",
           instrument: "Repinique",
           silhouette: "f",
-          bio: "Perfil de exemplo para mostrar como a página de integrantes se comporta com uma silhueta feminina. Quando a pessoa enviar sua foto de corpo inteiro, ela aparece aqui em destaque.",
           isDemo: true,
         },
         {
@@ -117,7 +116,6 @@ async function seed() {
           category: "atual",
           instrument: "Surdo",
           silhouette: "m",
-          bio: "Perfil de exemplo para mostrar a silhueta masculina padrão quando não há foto de corpo inteiro cadastrada.",
           isDemo: true,
         },
         {
@@ -131,7 +129,6 @@ async function seed() {
           instrument: "Timbau",
           leftYear: 2020,
           silhouette: "m",
-          bio: "Perfil de exemplo de alguém que já passou pelo bloco. Ex-integrantes também têm carteirinha e história contada na página.",
           isDemo: true,
         },
       ])

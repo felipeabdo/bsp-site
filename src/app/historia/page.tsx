@@ -343,9 +343,6 @@ export default function HistoriaPage() {
                   <p className="text-[0.55rem] font-bold uppercase tracking-[0.13em] text-[#D34F32]">{story.label}</p>
                   <h3 className="font-display mt-2 text-xl text-lago sm:text-2xl">{story.title}</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-tinta/75">{story.text}</p>
-                  <p className="mt-4 border-t border-[#D9C7AE] pt-2 text-[0.6rem] font-bold uppercase tracking-[0.1em] text-[#D34F32]">
-                    A completar com o grupo
-                  </p>
                 </article>
               ))}
             </div>
@@ -362,7 +359,7 @@ export default function HistoriaPage() {
             </div>
 
             <p className="mt-5 max-w-3xl text-xs leading-relaxed text-creme/90">
-              Dossiê em construção: envie fotos, vídeos e relatos da viagem pela{" "}
+              Tem fotos, vídeos ou relatos da viagem? Envie pela{" "}
               <Link href="/contato" className="font-bold underline decoration-creme/70 underline-offset-2">página de contato</Link>{" "}
               ou direto no Instagram do bloco e dos integrantes, e eles entram aqui.
             </p>
