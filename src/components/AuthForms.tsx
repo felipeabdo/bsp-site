@@ -234,7 +234,7 @@ export function RegisterForm() {
             <Field label="Sobrenome" id="ln"><input id="ln" className="input" value={d.lastName} onChange={set("lastName")} autoComplete="family-name" /></Field>
             <Field label="Nome artístico / apelido (opcional)" id="sn" className="sm:col-span-2"><input id="sn" className="input" value={d.stageName} onChange={set("stageName")} placeholder="Como você é conhecido(a) no bloco" /></Field>
             <Field label="Data de nascimento" id="bd"><input id="bd" type="text" inputMode="numeric" className="input" value={d.birthDate} onChange={setMasked("birthDate", (v) => maskDateFor(d.country, v))} placeholder={cfg.datePlaceholder} autoComplete="bday" /></Field>
-            <Field label="Local de nascimento (cidade/UF)" id="bp"><input id="bp" className="input" value={d.birthPlace} onChange={set("birthPlace")} placeholder="Ex.: Brasília/DF" /></Field>
+            <Field label={d.country === "BR" ? "Local de nascimento (cidade/UF)" : `Local de nascimento (cidade/${cfg.stateLabel.toLowerCase()})`} id="bp"><input id="bp" className="input" value={d.birthPlace} onChange={set("birthPlace")} placeholder={d.country === "BR" ? "Ex.: Brasília/DF" : `Cidade, ${cfg.stateLabel.toLowerCase()}`} /></Field>
             {d.country === "BR" ? (
               <>
                 <Field label="CPF" id="cpf"><input id="cpf" className="input" value={d.cpf} onChange={setMasked("cpf", maskCpf)} inputMode="numeric" placeholder="000.000.000-00" autoComplete="off" /></Field>

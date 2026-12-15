@@ -181,7 +181,7 @@ export function ProfileForm({ user }: { user: U }) {
         <F label="Sobrenome" id="p-ln"><input id="p-ln" className="input" value={d.lastName} onChange={set("lastName")} required /></F>
         <F label="Nome artístico / apelido" id="p-sn"><input id="p-sn" className="input" value={d.stageName} onChange={set("stageName")} /></F>
         <F label="Data de nascimento" id="p-bd"><input id="p-bd" type="text" inputMode="numeric" className="input" value={d.birthDate} onChange={setMasked("birthDate", (v) => maskDateFor(d.country, v))} placeholder={cfg.datePlaceholder} autoComplete="bday" /></F>
-        <F label="Local de nascimento" id="p-bp"><input id="p-bp" className="input" value={d.birthPlace} onChange={set("birthPlace")} /></F>
+        <F label={d.country === "BR" ? "Local de nascimento (cidade/UF)" : `Local de nascimento (cidade/${cfg.stateLabel.toLowerCase()})`} id="p-bp"><input id="p-bp" className="input" value={d.birthPlace} onChange={set("birthPlace")} placeholder={d.country === "BR" ? "Ex.: Brasília/DF" : `Cidade, ${cfg.stateLabel.toLowerCase()}`} /></F>
         {d.country === "BR" ? (
           <>
             <F label="CPF" id="p-cpf"><input id="p-cpf" className="input" value={d.cpf} onChange={setMasked("cpf", maskCpf)} inputMode="numeric" placeholder="000.000.000-00" autoComplete="off" /></F>
