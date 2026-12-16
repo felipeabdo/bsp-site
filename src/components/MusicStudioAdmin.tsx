@@ -114,6 +114,10 @@ export default function MusicStudioAdmin({ destination, onDestinationChange }: {
   destinationFromUrl: boolean;
 }) {
   const [items, setItems] = useState<StudioItem[]>(() => INSTRUMENTS.map((instrument) => emptyItem(instrument)));
+  // Modo estudo atravessando destinos: o admin alterna entre a
+  // batida e o exemplo público sem perder o estudo — ao voltar para
+  // "composition", o compositor remonta direto no estudo.
+  const [studyMode, setStudyMode] = useState(false);
   const [selected, setSelected] = useState<string>("surdo");
   const selectedRef = useRef(selected);
   const [selectedSlotId, setSelectedSlotId] = useState("sound-1");
@@ -863,6 +867,11 @@ export default function MusicStudioAdmin({ destination, onDestinationChange }: {
     const duplicateEntries = activeEntries.filter((entry) => entry.instance > 1);
     const isDuplicateSelected = trackInstanceNumber(selected) > 1;
     return <>
+      {studyMode && <div className="rounded-3xl border border-lago/20 bg-lago-100/60 p-4">
+        <p className="text-sm font-extrabold text-lago">Estudo de batida em andamento</p>
+        <p className="mt-1 text-xs leading-relaxed text-tinta/70">Você veio do estudo de batida para editar o exemplo público. O estudo continua salvo neste aparelho — volte quando quiser.</p>
+        <button type="button" onClick={() => onDestinationChange("composition")} className="btn btn-sol mt-3 !px-4 !py-2 text-sm">Voltar ao estudo de batida</button>
+      </div>}
       <div className="rounded-3xl border border-sol/40 bg-sol-100/60 p-4">
         <p className="text-sm font-extrabold text-sol-700">Destino · Instrumentos públicos</p>
         <p className="mt-1 text-xs leading-relaxed text-tinta/70">Você está editando o exemplo na partitura completa. <strong>Publicar exemplo</strong> publica os instrumentos da parte ativa ({activeSection?.name ?? "parte ativa"}), um por um, e confirma a leitura pública. Tirar um naipe da parte não despublica o instrumento.</p>
@@ -1021,6 +1030,8 @@ export default function MusicStudioAdmin({ destination, onDestinationChange }: {
       onDestinationChange={onDestinationChange}
       canUseAdminDestinations
       showShare
+      studyMode={studyMode}
+      onStudyModeChange={setStudyMode}
       destinationPanel={() => <div className="rounded-3xl border border-sol/40 bg-sol-100/60 p-4">
         <p className="text-sm font-extrabold text-sol-700">Destino · Compor música inteira</p>
         <p className="mt-1 text-xs leading-relaxed text-tinta/70">Composição salva na sua conta, com os instrumentos públicos como ponto de partida. Para publicar o exemplo ou enviar estudo, troque o destino no menu azul.</p>

@@ -183,6 +183,10 @@ type MusicCompositionStudioProps = {
   destination?: StudioDestination;
   onDestinationChange?: (destination: StudioDestination) => void;
   canUseAdminDestinations?: boolean;
+  /** Modo estudo controlado pelo pai (admin, ao atravessar destinos);
+   *  sem ele, o estúdio controla internamente. */
+  studyMode?: boolean;
+  onStudyModeChange?: (study: boolean) => void;
   destinationAction?: {
     label: string;
     busyLabel: string;
@@ -488,6 +492,8 @@ export default function MusicCompositionStudio({
   destination = "composition",
   onDestinationChange,
   canUseAdminDestinations = false,
+  studyMode: studyModeProp,
+  onStudyModeChange,
   destinationAction,
   destinationPanel,
   draftKey = "composicao",
@@ -588,15 +594,33 @@ export default function MusicCompositionStudio({
     if (panels.rightPanel === panel && panels.rightOpen) panels.setRightOpen(false);
     else { panels.setRightPanel(panel); panels.setRightOpen(true); }
   };
+  // Modo estudo: batida rápida de 16/32/64 tempos para mandar para o
+  // bloco, sem pauta nem destinos. Controlado quando o pai passa a
+  // prop (admin atravessando destinos); senão interno. O rascunho do
+  // estudo usa a chave própria "estudo" e NUNCA sobrescreve o
+  // rascunho da composição — nem vice-versa.
+  const [studyModeInternal, setStudyModeInternal] = useState(false);
+  const studyMode = studyModeProp ?? studyModeInternal;
+  const setStudyMode = (value: boolean) => { setStudyModeInternal(value); onStudyModeChange?.(value); };
+  const effectiveDraftKey = studyMode ? "estudo" : draftKey;
   // Estado vazio (regra do Felipe): o estúdio NUNCA começa com música.
   // Nada de rascunho restaurado sozinho nem partitura padrão — só o
   // convite com o + Nova composição. A pauta só aparece quando uma
   // composição é criada (startFreshComposition) ou aberta (loadSong /
   // createScoreFromWizard). Destinos com initialDocument (admin) já
-  // nascem iniciados.
-  const [started, setStarted] = useState(() => Boolean(initialDocument));
+  // nascem iniciados. Com studyMode prop (admin voltando do exemplo
+  // público), nasce iniciado e o efeito de rascunho restaura o
+  // "estudo" se existir — sem ele, cai na entrada do estudo.
+  const [started, setStarted] = useState(() => Boolean(initialDocument) || studyModeProp === true);
   const [draftAvailable, setDraftAvailable] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
+  // Escolha de modo na entrada: "choose" mostra os dois cartões;
+  // "composition" é a entrada atual; "study" é o painel do estudo.
+  const [entryMode, setEntryMode] = useState<"choose" | "composition" | "study">(() => studyModeProp ? "study" : "choose");
+  const [studyVoice, setStudyVoice] = useState<Voice>("surdo");
+  const [studySteps, setStudySteps] = useState<BeatSteps>(16);
+  const [studyDraftAvailable, setStudyDraftAvailable] = useState(false);
+  const [studyDraftTitle, setStudyDraftTitle] = useState("");
   const [nameOpen, setNameOpen] = useState(false);
   // Confirmacao dentro do app, no tema do site — nunca dialogo nativo
   // do navegador (window.confirm/alert/prompt). A acao pendente fica
@@ -670,21 +694,59 @@ export default function MusicCompositionStudio({
   // explícita no estado vazio. O rascunho continua sendo salvo
   // localmente enquanto se compõe (efeito abaixo).
   const draftRestoredRef = useRef(false);
+  const studyAutoRestoredRef = useRef(false);
   useEffect(() => {
     if (restoreDraft) {
       const draft = loadStudioDraft<{
         title: string; bpm: number; arrangement: SongArrangement;
         selectedSongId: number | null; activeSectionId: string;
         selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
-      }>(draftKey);
+      }>(effectiveDraftKey);
       if (draft?.arrangement?.sections?.length) {
         setDraftAvailable(true);
         setDraftTitle(draft.title || "");
+      } else {
+        setDraftAvailable(false);
+        setDraftTitle("");
+      }
+      // O painel do estudo precisa saber do rascunho "estudo" mesmo
+      // antes do modo estudo ligar (a chave efetiva ainda é a da
+      // composição enquanto a pessoa só escolheu o cartão).
+      const studyDraft = loadStudioDraft<{
+        title: string; bpm: number; arrangement: SongArrangement;
+        selectedSongId: number | null; activeSectionId: string;
+        selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
+      }>("estudo");
+      if (studyDraft?.arrangement?.sections?.length) {
+        setStudyDraftAvailable(true);
+        setStudyDraftTitle(studyDraft.title || "");
+      } else {
+        setStudyDraftAvailable(false);
+        setStudyDraftTitle("");
+      }
+    }
+    // Volta do exemplo público com estudo ativo (admin): o compositor
+    // remonta com studyMode prop. Com rascunho "estudo", restaura
+    // direto para a grade; sem ele, cai na entrada do estudo. Só
+    // roda uma vez, na montagem — nunca ao trocar de modo por dentro.
+    if (!studyAutoRestoredRef.current) {
+      studyAutoRestoredRef.current = true;
+      if (studyModeProp === true) {
+        const studyDraft = loadStudioDraft<{
+          title: string; bpm: number; arrangement: SongArrangement;
+          selectedSongId: number | null; activeSectionId: string;
+          selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
+        }>("estudo");
+        if (studyDraft?.arrangement?.sections?.length) {
+          restoreStudyDraftNow();
+        } else {
+          setStarted(false);
+        }
       }
     }
     draftRestoredRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [effectiveDraftKey, entryMode]);
   useEffect(() => {
     // Estado vazio: enquanto nada foi criado nem aberto (started=false),
     // o arranjo em memória é o inicial vazio — persistir aqui apagaria
@@ -694,12 +756,12 @@ export default function MusicCompositionStudio({
     // "+ Nova composição" na entrada não destrói o trabalho anterior —
     // o rascunho segue listado até a pessoa escrever algo novo nele.
     if (!started || !draftRestoredRef.current || !persistDraft) return;
-    if (!arrangementHasContent(arrangement) && loadStudioDraft(draftKey)) return;
+    if (!arrangementHasContent(arrangement) && loadStudioDraft(effectiveDraftKey)) return;
     const timer = window.setTimeout(() => {
-      saveStudioDraft(draftKey, { title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId, editorTab });
+      saveStudioDraft(effectiveDraftKey, { title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId, editorTab });
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [started, title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId, editorTab, draftKey, persistDraft]);
+  }, [started, title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId, editorTab, effectiveDraftKey, persistDraft]);
   useEffect(() => {
     setLibraryItems(loadStudioLibrary());
   }, []);
@@ -1349,15 +1411,13 @@ export default function MusicCompositionStudio({
     newSong();
   }
 
-  /** Ação explícita "Continuar rascunho" do estado vazio: restaura o
-   *  rascunho local deste aparelho e mostra a pauta. Nunca automática. */
-  function restoreDraftNow() {
-    const draft = loadStudioDraft<{
-      title: string; bpm: number; arrangement: SongArrangement;
-      selectedSongId: number | null; activeSectionId: string;
-      selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
-    }>(draftKey);
-    if (!draft?.arrangement?.sections?.length) return;
+  /** Aplica os campos de um rascunho local ao estado, sem decidir
+   *  aba nem modo — quem chama completa. */
+  function applyDraft(draft: {
+    title: string; bpm: number; arrangement: SongArrangement;
+    selectedSongId: number | null; activeSectionId: string;
+    selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
+  }) {
     stopPreview();
     setTitle(draft.title || initialDocument?.title || "Nova composição BSP");
     setBpm(draft.bpm || BPM_DEFAULT);
@@ -1367,13 +1427,110 @@ export default function MusicCompositionStudio({
     if (draft.selectedTrackId) setSelectedTrackId(draft.selectedTrackId);
     else if (draft.selectedVoice) setSelectedTrackId(draft.selectedVoice);
     if (draft.selectedSlotId) setSelectedSlotId(draft.selectedSlotId);
-    setEditorTab("pauta");
+  }
+
+  /** Ação explícita "Continuar rascunho" do estado vazio: restaura o
+   *  rascunho local deste aparelho e mostra a pauta. Nunca automática. */
+  function restoreDraftNow() {
+    const draft = loadStudioDraft<{
+      title: string; bpm: number; arrangement: SongArrangement;
+      selectedSongId: number | null; activeSectionId: string;
+      selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
+    }>(effectiveDraftKey);
+    if (!draft?.arrangement?.sections?.length) return;
+    applyDraft(draft);
+    setEditorTab(studyMode ? "grade" : "pauta");
     setStarted(true);
     setMessage("Rascunho local restaurado deste aparelho. Nada foi enviado ao servidor; publicar, enviar ou salvar continua no botão próprio do destino.");
     setIsError(false);
   }
 
+  /** Ação "Continuar estudo" da entrada do estudo: restaura o
+   *  rascunho "estudo" (nunca o da composição) e volta direto
+   *  para a grade, com o modo estudo ligado. */
+  function restoreStudyDraftNow() {
+    const draft = loadStudioDraft<{
+      title: string; bpm: number; arrangement: SongArrangement;
+      selectedSongId: number | null; activeSectionId: string;
+      selectedVoice: Voice; selectedTrackId?: string; selectedSlotId?: string; editorTab: "grade" | "pauta" | "acordes";
+    }>("estudo");
+    if (!draft?.arrangement?.sections?.length) return;
+    applyDraft(draft);
+    setEditorTab("grade");
+    setStudyMode(true);
+    setStarted(true);
+    setMessage("Estudo restaurado deste aparelho. Nada foi enviado ao servidor; envie quando estiver pronto.");
+    setIsError(false);
+  }
+
+  /** Entrada do estudo: monta um estudo de 1 parte e 1 naipe (o
+   *  escolhido, padrão zerado com os passos pedidos), na grade, com
+   *  o modo estudo ligado. Na entrada não há nada para perder — cria
+   *  direto, sem confirmar; o rascunho da composição segue intacto
+   *  na chave dele. */
+  function startStudy(voice: Voice, steps: BeatSteps) {
+    const studioInstrument = instruments.find((item) => item.id === voice && !item.trackId)
+      ?? instruments.find((item) => item.id === voice);
+    if (!studioInstrument) return;
+    stopPreview();
+    const base = copyPublishedTrack(studioInstrument, voice);
+    const track: SongTrack = {
+      ...base,
+      beatSteps: steps,
+      soundSlots: base.soundSlots.map((slot) => ({
+        ...slot,
+        pattern: Array(steps).fill(0),
+        scrapeSteps: Array(steps).fill(0),
+        guiraEvents: slot.guiraEvents ? Array(steps * 3).fill(0) : undefined,
+        guiraDurations: slot.guiraDurations ? Array(steps * 3).fill(0) : undefined,
+        timbauEvents: slot.timbauEvents ? Array(steps * 3).fill(0) : undefined,
+        timbauDurations: slot.timbauDurations ? Array(steps * 3).fill(0) : undefined,
+      })),
+      composition: normalizeComposition({
+        ...EMPTY_COMPOSITION,
+        trebleClef: voice === "baixo" ? "bass" : "treble",
+      }),
+    };
+    const sectionId = makeId();
+    setTitle(`Estudo · ${studioInstrument.name}`);
+    setArrangement({
+      sections: [{ id: sectionId, name: "Estudo", bars: 1, tracks: { [voice]: track } }],
+      mixer: { ...DEFAULT_SONG_MIXER, tracks: {} },
+    });
+    setActiveSectionId(sectionId);
+    setSelectedSongId(null);
+    setSelectedTrackId(voice);
+    setSelectedSlotId(track.soundSlots[0]?.id ?? "sound-1");
+    setSelectedStep(0);
+    setBeatExcerpt(null);
+    setStaffSelection(null);
+    setScoreSelection(null);
+    setEditorTab("grade");
+    setStudyMode(true);
+    setStarted(true);
+    openLeftPanel("instrumentos");
+    setMessage(`Estudo de ${studioInstrument.name} criado neste aparelho, com ${steps} passos. Nada foi enviado ao servidor; envie quando estiver pronto.`);
+    setIsError(false);
+  }
+
+  /** Botão Início: no estudo volta para a escolha de modo (e desliga
+   *  o modo estudo); na composição abre o diálogo Início de sempre. */
+  function goToEntryOrHome() {
+    if (studyMode) {
+      stopPreview();
+      setStudyMode(false);
+      setEntryMode("choose");
+      setStarted(false);
+      return;
+    }
+    setHomeOpen(true);
+  }
+
   function loadSong(song: SavedSong) {
+    // Abrir uma composição salva sai do estudo: a partitura passa a
+    // persistir na chave da composição, e o rascunho "estudo" segue
+    // intacto para continuar depois pela entrada.
+    if (studyMode) setStudyMode(false);
     stopPreview();
     const normalized = normalizeSongArrangement(song.arrangement);
     // Guira carregado segue o painel de 16 passos: eventos
@@ -1467,6 +1624,9 @@ export default function MusicCompositionStudio({
       return;
     }
     stopPreview();
+    // Criar uma partitura nova pelo wizard sai do estudo, pelo mesmo
+    // motivo de loadSong: o rascunho "estudo" não é sobrescrito.
+    if (studyMode) setStudyMode(false);
     const tracks: SongSection["tracks"] = {};
     let firstTrackId = "";
     for (const instrument of INSTRUMENTS) {
@@ -1578,7 +1738,7 @@ export default function MusicCompositionStudio({
     setShareError(null);
     setShareLoading(true);
     try {
-      const response = await fetch("/api/chat/people", { cache: "no-store" });
+      const response = await fetch("/api/chat/people?estudo=1", { cache: "no-store" });
       const data = (await response.json().catch(() => ({}))) as {
         people?: SharePerson[];
         error?: string;
@@ -2764,13 +2924,51 @@ export default function MusicCompositionStudio({
   const laneEntries = arrangementEntries;
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
-  const editorTabs = [
-    ...(isMelodic || isPercussion || selectedVoice === "voz" ? [{ key: "pauta" as const, label: "Pauta" }] : []),
-    { key: "grade" as const, label: `Editor de batidas · ${currentTrack?.beatSteps ?? 16} passos` },
-    ...(selectedVoice === "baixo" || selectedVoice === "guitarra" ? [{ key: "acordes" as const, label: "Acordes" }] : []),
-  ];
-  const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : "pauta";
+  // Modo estudo: só a grade de batidas — sem pauta, sem acordes,
+  // sem régua de seleção de trecho. Quem pode enviar o estudo é
+  // quem já podia (showShare) ou quem está no modo estudo.
+  const canSendStudy = studyMode || showShare;
+  const editorTabs = studyMode
+    ? [{ key: "grade" as const, label: "Batidas" }]
+    : [
+        ...(isMelodic || isPercussion || selectedVoice === "voz" ? [{ key: "pauta" as const, label: "Pauta" }] : []),
+        { key: "grade" as const, label: `Editor de batidas · ${currentTrack?.beatSteps ?? 16} passos` },
+        ...(selectedVoice === "baixo" || selectedVoice === "guitarra" ? [{ key: "acordes" as const, label: "Acordes" }] : []),
+      ];
+  const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : studyMode ? "grade" : "pauta";
   const scoreEntries = activeEntries.filter((entry) => !entry.track.hidden);
+  // Carrossel de pautas (só ponteiro grosso, celular): no celular as
+  // pautas viram páginas lado a lado com snap; deslizar NÃO troca o
+  // naipe em edição — só rola. O indicador sincroniza pela rolagem e
+  // trocar de naipe rola até a pauta dele.
+  const stackRef = useRef<HTMLDivElement>(null);
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [isCoarsePointer, setIsCoarsePointer] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse)");
+    const update = () => setIsCoarsePointer(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const carouselActive = isCoarsePointer && scoreEntries.length > 1;
+  const selectedScoreIndex = Math.max(0, scoreEntries.findIndex((entry) => entry.id === selectedTrackId));
+  function scrollCarouselTo(index: number) {
+    const stack = stackRef.current;
+    if (!stack) return;
+    const clamped = Math.max(0, Math.min(scoreEntries.length - 1, index));
+    stack.scrollTo({ left: clamped * stack.clientWidth, behavior: "smooth" });
+  }
+  function handleStackScroll() {
+    const stack = stackRef.current;
+    if (!stack || !stack.clientWidth) return;
+    setCarouselIndex(Math.round(stack.scrollLeft / stack.clientWidth));
+  }
+  useEffect(() => {
+    if (!carouselActive) return;
+    scrollCarouselTo(selectedScoreIndex);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedScoreIndex, activeSectionId, carouselActive]);
   const hiddenEntries = activeEntries.filter((entry) => entry.track.hidden);
   const destinationContext: StudioDestinationPanelContext = {
     snapshot: { title, bpm, arrangement, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId },
@@ -3018,7 +3216,49 @@ export default function MusicCompositionStudio({
           fullscreenSupported={fs.fullscreenSupported}
         />}
     {!started ? (
+      entryMode === "choose" ? (
+      <div className="studio-empty" aria-label="Escolha o modo do estúdio">
+        <p className="text-[11px] font-extrabold uppercase tracking-widest text-tinta/55">Estúdio do Bloco Santo Pecado</p>
+        <h3 className="font-display">O que você vai fazer no estúdio?</h3>
+        <p className="max-w-md text-sm leading-relaxed text-tinta/65">Componha uma música inteira na pauta ou crie um estudo de batida rápido para mandar para o bloco.</p>
+        <div className="grid w-full max-w-2xl gap-3 sm:grid-cols-2">
+          <button type="button" onClick={() => setEntryMode("composition")} className="rounded-3xl border border-tinta/10 bg-creme/70 p-4 text-left hover:border-lago/50">
+            <span className="block font-display text-xl text-lago">Composição completa</span>
+            <span className="mt-1 block text-sm font-semibold leading-relaxed text-tinta/65">Pauta, vários instrumentos, salvar na conta.</span>
+          </button>
+          <button type="button" onClick={() => setEntryMode("study")} className="rounded-3xl border border-tinta/10 bg-creme/70 p-4 text-left hover:border-lago/50">
+            <span className="block font-display text-xl text-lago">Criar estudo</span>
+            <span className="mt-1 block text-sm font-semibold leading-relaxed text-tinta/65">Batida rápida de 16 tempos, para mandar para o bloco.</span>
+          </button>
+        </div>
+      </div>
+      ) : entryMode === "study" ? (
+      <div className="studio-empty" aria-label="Criar estudo">
+        <p className="text-[11px] font-extrabold uppercase tracking-widest text-tinta/55">Estúdio do Bloco Santo Pecado</p>
+        <h3 className="font-display">Criar estudo</h3>
+        <p className="max-w-md text-sm leading-relaxed text-tinta/65">Batida rápida para mandar para o bloco. Escolha o instrumento e o tamanho, monte a batida na grade e envie quando estiver pronta.</p>
+        <button type="button" onClick={() => setEntryMode("choose")} className="text-xs font-bold text-lago underline">← Trocar de modo</button>
+        <div className="w-full max-w-2xl text-left">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Instrumento</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Instrumento do estudo">
+            {INSTRUMENTS.map((instrument) => (
+              <button key={instrument.id} type="button" aria-pressed={studyVoice === instrument.id} onClick={() => setStudyVoice(instrument.id)} className={`flex min-h-11 items-center gap-2 rounded-2xl px-3 py-2 text-left text-sm font-extrabold ${studyVoice === instrument.id ? "bg-lago text-creme" : "bg-areia text-tinta/70"}`}>
+                {instrument.id === "surdo" && <SurdoIcon className="h-5 w-5 shrink-0" />}
+                <span className="min-w-0"><span className="block truncate">{instrument.name}</span><span className={`block truncate text-[11px] font-semibold ${studyVoice === instrument.id ? "text-creme/70" : "text-tinta/50"}`}>{instrument.family}</span></span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-4 text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Tamanho do estudo</p>
+          <div className="mt-2 inline-flex rounded-full bg-areia p-1" role="group" aria-label="Escolher 16, 32 ou 64 passos">
+            {BEAT_STEP_OPTIONS.map((steps) => <button key={steps} type="button" aria-pressed={studySteps === steps} onClick={() => setStudySteps(steps)} className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${studySteps === steps ? "bg-lago text-creme" : "text-tinta/70"}`}>{steps} passos</button>)}
+          </div>
+        </div>
+        <button type="button" onClick={() => startStudy(studyVoice, studySteps)} className="studio-empty-new"><PlusIcon className="h-5 w-5" /> Começar estudo</button>
+        {studyDraftAvailable && <button type="button" onClick={restoreStudyDraftNow} className="studio-empty-open"><RedoIcon className="h-4 w-4" /> Continuar estudo{studyDraftTitle ? ` · ${studyDraftTitle}` : ""}</button>}
+      </div>
+      ) : (
       <div className="studio-empty" aria-label="Estúdio vazio">
+        <button type="button" onClick={() => setEntryMode("choose")} className="text-xs font-bold text-lago underline">← Trocar de modo</button>
         <p className="text-[11px] font-extrabold uppercase tracking-widest text-tinta/55">Estúdio do Bloco Santo Pecado</p>
         <h3 className="font-display">Comece uma música do zero</h3>
         <p className="max-w-md text-sm leading-relaxed text-tinta/65">Nada aberto por aqui ainda. Crie uma composição vazia e adicione os instrumentos um a um — ou abra uma composição salva.</p>
@@ -3083,18 +3323,19 @@ export default function MusicCompositionStudio({
           </section>
         )}
       </div>
+      )
     ) : (
       <div className="studio-layout">
         {panels.topVisible ? (<header className="studio-topbar" aria-label="Transporte e nome da composição">
           <h3 id="full-song-title" className="sr-only">{destinationMeta.label}{title.trim() ? ` · ${title.trim()}` : ""}</h3>
-          <button type="button" data-studio-home-button="true" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="studio-top-btn studio-top-btn-primary" title="Voltar para a tela inicial do estúdio: Base pronta, nova partitura, instrumentos e suas partituras">
+          <button type="button" data-studio-home-button="true" onClick={goToEntryOrHome} aria-haspopup="dialog" className="studio-top-btn studio-top-btn-primary" title={studyMode ? "Voltar para a escolha de modo do estúdio" : "Voltar para a tela inicial do estúdio: Base pronta, nova partitura, instrumentos e suas partituras"}>
                     <span className="studio-hamburger" aria-hidden="true"><span /><span /><span /></span><span className="studio-top-btn-label">Início</span>
                   </button>
-          <StudioDestinationSelect
+          {!studyMode && <StudioDestinationSelect
                     value={destination}
                     canUseAdminDestinations={canUseAdminDestinations}
                     onChange={(next) => { stopPreview(); onDestinationChange?.(next); }}
-                  />
+                  />}
           <button type="button" data-studio-name-button="true" onClick={() => setNameOpen(true)} aria-haspopup="dialog" className="studio-top-btn studio-top-name" title={`${destinationMeta.titleLabel}: ${title.trim() || "sem nome"}. Toque para editar.`}>
                     <span className="studio-top-name-caption">{destinationMeta.titleLabel}</span>
                     <span className="studio-top-name-title"><PencilIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px] opacity-70" />{title.trim() || "Sem nome"}</span>
@@ -3134,8 +3375,8 @@ export default function MusicCompositionStudio({
         <div className="studio-body">
           {panels.leftMode !== "hidden" ? (<aside className="studio-rail studio-rail-left" aria-label="Ferramentas de escrita, instrumentos e áudio">
             <div className="studio-rail-strip" role="tablist" aria-label="Painéis do estúdio">
-              <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>
-              <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>
+              {!studyMode && <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>}
+              {!studyMode && <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>}
               <button type="button" role="tab" aria-selected={panels.leftPanel === "instrumentos" && panels.leftOpen} onClick={() => toggleLeftPanel("instrumentos")} className="studio-rail-strip-btn" title="Instrumentos: estrutura da música e naipes desta parte"><SurdoIcon className="h-5 w-5" /><span className="studio-rail-label">Instrumentos</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "audio" && panels.leftOpen} onClick={() => toggleLeftPanel("audio")} className="studio-rail-strip-btn" title="Áudio: fonte da prévia, andamento e mixer"><SlidersIcon className="h-5 w-5" /><span className="studio-rail-label">Áudio</span></button>
               <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-rail-strip-btn" title="Desfazer (Ctrl+Z)"><UndoIcon className="h-5 w-5" /><span className="studio-rail-label">Desfazer</span></button>
@@ -3151,7 +3392,7 @@ export default function MusicCompositionStudio({
                   </div>
                   <button type="button" onClick={() => panels.setLeftOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
                 </div>
-                {panels.leftPanel === "notas" && <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
+                {!studyMode && panels.leftPanel === "notas" && <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
                   <NotationToolbar
                                 tool={writingTool}
                                 onTool={applyWritingTool}
@@ -3159,7 +3400,7 @@ export default function MusicCompositionStudio({
                                 positionLabel={notationPositionLabel}
                             />
                 </div>}
-                {panels.leftPanel === "simbolos" && <>
+                {!studyMode && panels.leftPanel === "simbolos" && <>
                   {currentTrack
                     ? <div className="rounded-3xl border border-tinta/10 bg-white p-4">
                         <NotationPalettes
@@ -3404,7 +3645,21 @@ export default function MusicCompositionStudio({
               <ChevronDownIcon className="ml-auto h-4 w-4 shrink-0" />
             </button>
           )}
-          {currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && visibleTab === "grade" && (
+          {/* Cabeçalho do estudo: alternância rápida (só admin) entre
+              a batida e o exemplo público + chips dos naipes para
+              trocar rápido, com ＋ instrumento. Fica sempre visível
+              no estudo, mesmo sem naipe nenhum, para re-adicionar. */}
+          {studyMode && activeSection && <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Estudo de batida">
+            {canUseAdminDestinations && <span className="inline-flex rounded-full bg-areia p-1" role="group" aria-label="Editar a batida ou o exemplo público">
+              <button type="button" aria-pressed="true" className="min-h-9 rounded-full bg-lago px-3 py-1.5 text-xs font-black text-creme">Batida</button>
+              <button type="button" onClick={() => { stopPreview(); onDestinationChange?.("public"); }} className="min-h-9 rounded-full px-3 py-1.5 text-xs font-black text-tinta/70">Exemplo público</button>
+            </span>}
+            <span className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Naipes do estudo">
+              {activeEntries.map((entry) => <button key={entry.id} type="button" aria-pressed={selectedTrackId === entry.id} onClick={() => selectTrack(entry.id)} className={`inline-flex min-h-9 items-center rounded-full px-3 py-1.5 text-xs font-black ${selectedTrackId === entry.id ? "bg-sol text-creme" : "bg-areia text-tinta/70"}`}>{entry.label}</button>)}
+              <button type="button" onClick={() => openLeftPanel("instrumentos")} className="inline-flex min-h-9 items-center rounded-full bg-areia px-3 py-1.5 text-xs font-black text-tinta/70">＋ instrumento</button>
+            </span>
+          </div>}
+          {!studyMode && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && visibleTab === "grade" && (
             <div className="mt-4">
               <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">Acordes da parte</p>
               <div className="studio-chord-track mt-1" role="group" aria-label="Acordes alinhados aos 16 passos">
@@ -3414,7 +3669,7 @@ export default function MusicCompositionStudio({
           )}
 
           {visibleTab === "grade" && currentTrack && <div className="mt-3">
-            <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura">← Voltar à pauta</button>
+            {!studyMode && <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura">← Voltar à pauta</button>}
             {currentTrack.soundSlots.length > 0 ? <>
               {selectedVoice === "guira"
                 ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">{selectedLabel} · seco (1 tempo) + arrastado (2 tempos) + tercina (3 secos em 2 tempos)</span></p>
@@ -3640,7 +3895,17 @@ export default function MusicCompositionStudio({
                 <span className="truncate text-[11px] font-semibold opacity-60">Copiar, colar, apagar, loop e biblioteca</span>
               </button>
             )}
-            <div className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
+            {carouselActive && <div className="mt-3 flex items-center justify-between gap-2" aria-label="Navegar entre as pautas">
+              <button type="button" onClick={() => scrollCarouselTo(carouselIndex - 1)} disabled={carouselIndex <= 0} aria-label="Pauta anterior" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-areia text-lg font-black text-tinta disabled:opacity-40">‹</button>
+              <span className="flex min-w-0 flex-1 items-center justify-center gap-2">
+                <span className="truncate text-xs font-extrabold text-tinta" aria-live="polite">{scoreEntries[carouselIndex]?.label ?? ""} · {carouselIndex + 1} de {scoreEntries.length}</span>
+                <span className="flex shrink-0 gap-1" role="group" aria-label="Escolher pauta">
+                  {scoreEntries.map((entry, index) => <button key={entry.id} type="button" onClick={() => scrollCarouselTo(index)} aria-label={`Ir para a pauta de ${entry.label}`} aria-current={index === carouselIndex} className={`h-2.5 w-2.5 rounded-full ${index === carouselIndex ? "bg-sol" : "bg-tinta/25"}`} />)}
+                </span>
+              </span>
+              <button type="button" onClick={() => scrollCarouselTo(carouselIndex + 1)} disabled={carouselIndex >= scoreEntries.length - 1} aria-label="Próxima pauta" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-areia text-lg font-black text-tinta disabled:opacity-40">›</button>
+            </div>}
+            <div ref={stackRef} onScroll={handleStackScroll} className="studio-score-stack mt-3" aria-label={`Partitura da parte ${activeSection.name}`}>
             {scoreEntries.length === 0 ? <div className="rounded-3xl bg-areia p-6 text-center">
               <h5 className="font-display text-xl text-lago">{hiddenEntries.length ? "Todas as pautas estão ocultas" : "A pauta está vazia nesta parte"}</h5>
               <p className="mx-auto mt-2 max-w-md text-sm text-tinta/65">{hiddenEntries.length ? "Elas continuam tocando. Mostre uma pauta no painel de instrumentos para voltar a editar." : "Nenhum instrumento nesta parte ainda. Adicione os naipes um a um, ou monte a base do bloco de uma vez com a Base pronta."}</p>
@@ -3752,13 +4017,14 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={startFreshComposition} className="studio-rail-strip-btn" title="Criar uma nova composição vazia"><PlusIcon className="h-5 w-5" /><span className="studio-rail-label">Nova</span></button>
               {showSavedSongs && <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Abrir composição salva"><BookIcon className="h-5 w-5" /><span className="studio-rail-label">Abrir</span></button>}
               <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="studio-rail-strip-btn" title={destinationAction ? destinationAction.label : destinationMeta.actionLabel}><SaveIcon className="h-5 w-5" /><span className="studio-rail-label">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}</span></button>
+              {studyMode && <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="h-5 w-5" /><span className="studio-rail-label">Enviar estudo</span></button>}
               <button type="button" onClick={() => setLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Biblioteca de trechos e padrões"><FolderIcon className="h-5 w-5" /><span className="studio-rail-label">Biblioteca</span></button>
-              <button type="button" role="tab" aria-selected={panels.rightPanel === "exportar" && panels.rightOpen} onClick={() => toggleRightPanel("exportar")} className="studio-rail-strip-btn" title="Exportar: MusicXML, MIDI, partes em PDF e envio"><DownloadIcon className="h-5 w-5" /><span className="studio-rail-label">Exportar</span></button>
-              <button type="button" role="tab" aria-selected={panels.rightPanel === "detalhes" && panels.rightOpen} onClick={() => toggleRightPanel("detalhes")} className="studio-rail-strip-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas"><ListIcon className="h-5 w-5" /><span className="studio-rail-label">Detalhes</span></button>
-              <button type="button" onClick={() => setHomeOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Início do estúdio: Base pronta, nova partitura e suas partituras"><HomeIcon className="h-5 w-5" /><span className="studio-rail-label">Início</span></button>
+              {!studyMode && <button type="button" role="tab" aria-selected={panels.rightPanel === "exportar" && panels.rightOpen} onClick={() => toggleRightPanel("exportar")} className="studio-rail-strip-btn" title="Exportar: MusicXML, MIDI, partes em PDF e envio"><DownloadIcon className="h-5 w-5" /><span className="studio-rail-label">Exportar</span></button>}
+              {!studyMode && <button type="button" role="tab" aria-selected={panels.rightPanel === "detalhes" && panels.rightOpen} onClick={() => toggleRightPanel("detalhes")} className="studio-rail-strip-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas"><ListIcon className="h-5 w-5" /><span className="studio-rail-label">Detalhes</span></button>}
+              <button type="button" onClick={goToEntryOrHome} aria-haspopup="dialog" className="studio-rail-strip-btn" title={studyMode ? "Voltar para a escolha de modo do estúdio" : "Início do estúdio: Base pronta, nova partitura e suas partituras"}><HomeIcon className="h-5 w-5" /><span className="studio-rail-label">Início</span></button>
               <button type="button" onClick={() => panels.cycleRight()} aria-label={panels.rightOpen ? "Recolher o painel direito para a tira de ícones" : "Ocultar o trilho direito por completo (volta pela aba na borda da tela)"} title={panels.rightOpen ? "Recolher para a tira de ícones" : "Ocultar o trilho por completo"} className="studio-rail-strip-btn" aria-pressed={panels.rightOpen}>{panels.rightOpen ? <ChevronRightIcon className="h-5 w-5" /> : <ChevronRightIcon className="h-5 w-5" />}</button>
             </div>
-            {panels.rightOpen && panels.rightPanel === "exportar" && (
+            {!studyMode && panels.rightOpen && panels.rightPanel === "exportar" && (
               <div className="studio-rail-panel">
                 <div className="studio-rail-panel-head">
                   <div className="min-w-0">
@@ -3772,12 +4038,12 @@ export default function MusicCompositionStudio({
                   <button type="button" onClick={exportMidi} className="studio-menu-action">Exportar MIDI da parte</button>
                   <button type="button" onClick={() => importFileRef.current?.click()} className="studio-menu-action">Importar MusicXML</button>
                   {destination === "composition" && <a href={selectedSongId ? `/estudio/partes/${selectedSongId}` : undefined} target="_blank" rel="noreferrer" aria-disabled={!selectedSongId} title={selectedSongId ? "Abrir as partes por naipe para imprimir ou salvar em PDF" : "Salve a composição primeiro para gerar as partes"} className={`studio-menu-action ${!selectedSongId ? "pointer-events-none opacity-50" : ""}`}>Partes em PDF</a>}
-                  {destination === "composition" && showShare && <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-menu-action" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar estudo para uma pessoa</button>}
+                  {destination === "composition" && canSendStudy && <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-menu-action" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar estudo para uma pessoa</button>}
                   <p className="text-[11px] leading-relaxed text-tinta/60">MusicXML leva notas, cifras, claves, armadura, fórmula, dinâmicas, articulações, repetições e casas; MIDI leva notas, acordes, dinâmica, swing e repetições expandidas. A importação traz a primeira parte e os símbolos principais para o naipe selecionado.</p>
                 </div>
               </div>
             )}
-            {panels.rightOpen && panels.rightPanel === "detalhes" && (
+            {!studyMode && panels.rightOpen && panels.rightPanel === "detalhes" && (
               <div className="studio-rail-panel studio-rail-panel-wide">
                 <div className="studio-rail-panel-head">
                   <div className="min-w-0">
@@ -4116,6 +4382,9 @@ export default function MusicCompositionStudio({
           <div className="min-w-0">
             <h4 className="font-display text-2xl text-lago">Enviar estudo</h4>
             <p className="text-xs text-tinta/55">“{sharePayload.title}” · {sharePayload.bpm} BPM · {sharePayload.arrangement.sections.length} partes. Vai uma cópia do momento do envio, em conversa privada, com notificação para a pessoa.</p>
+            <p className="mt-2 text-xs font-semibold leading-relaxed text-tinta/65">{canUseAdminDestinations
+              ? "Como administrador, você pode enviar para qualquer pessoa do bloco."
+              : "Você só pode enviar estudos para os administradores. Eles repassam para o bloco se fizer sentido."}</p>
           </div>
           <button type="button" onClick={() => setSharePayload(null)} disabled={shareSendingId !== null} aria-label="Fechar envio de estudo" className="btn btn-sol !px-3 !py-1.5 text-sm disabled:opacity-40"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
         </div>
@@ -4194,6 +4463,9 @@ export default function MusicCompositionStudio({
           <button type="button" onClick={() => { setMobileMenuOpen(false); void runDestinationAction(); }} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="btn btn-sol w-full disabled:opacity-60">
             <SaveIcon className="mr-1 inline h-4 w-4 align-[-2px]" />{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}
           </button>
+          {studyMode && <button type="button" onClick={() => { setMobileMenuOpen(false); void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement }); }} className="btn btn-sol w-full">
+            <MusicNoteIcon className="mr-1 inline h-4 w-4 align-[-2px]" /> Enviar estudo
+          </button>}
 
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Nome e andamento</p>
@@ -4261,7 +4533,7 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={() => { setMobileMenuOpen(false); if (fs.fullscreenSupported) void fs.toggleFullscreen(sectionRef.current); else toggleMaximized(); }} aria-pressed={fs.fullscreenSupported ? fs.isFullscreen : maximized} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">{fs.fullscreenSupported
                 ? (fs.isFullscreen ? <><CloseIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Sair da tela cheia</> : <><ExpandIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Tela cheia</>)
                 : (maximized ? <><CloseIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Restaurar (sair da tela cheia)</> : <><ExpandIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Maximizar em tela cheia</>)}</button>
-              <button type="button" onClick={() => { setMobileMenuOpen(false); setHomeOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><HomeIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Início do estúdio</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); goToEntryOrHome(); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><HomeIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Início do estúdio</button>
             </div>
           </div>
         </div>

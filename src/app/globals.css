@@ -2786,6 +2786,17 @@ textarea.input {
 .dark .studio-menu-label, .dark .studio-menu-action { color: #F2EFE3; }
 .dark .studio-menu-section + .studio-menu-section { border-top-color: rgba(140, 200, 220, 0.22); }
 .studio-score-stack { display: grid; gap: 0.85rem; }
+/* Carrossel de pautas (só ponteiro grosso, celular): as pautas viram
+   páginas lado a lado com snap obrigatório — sem rolagem vertical de
+   mil instrumentos. Desktop (ponteiro fino) mantém o grid vertical,
+   melhor para ver a música inteira. Deslizar só rola; o naipe em
+   edição só muda pelo cabeçalho "toque para editar", pelos chips ou
+   pelo painel Instrumentos. */
+@media (pointer: coarse) {
+  .studio-score-stack { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 0; scrollbar-width: none; }
+  .studio-score-stack::-webkit-scrollbar { display: none; }
+  .studio-score-stack > .studio-score-staff { flex: 0 0 100%; scroll-snap-align: start; }
+}
 /* Seleção de trecho da partitura: régua de tempo da parte + faixa
    azul-petróleo tracejada, distinta da seleção laranja do editor de
    batidas. Tudo local, sem poluir a pauta quando nada está selecionado. */
