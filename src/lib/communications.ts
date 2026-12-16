@@ -3041,6 +3041,12 @@ export async function shareArrangementToPerson(input: {
   }
   const recipient = await getPerson(input.recipientId);
   if (!recipient) return { ok: false, status: 404, error: "Pessoa não encontrada." };
+  // Direção do envio de estudos (decisão do Felipe, 2026-12-15): admin manda
+  // para qualquer pessoa; quem não é admin só manda para os administradores,
+  // para dar ideias que eles repassam (ou não) para o bloco.
+  if (!isAdmin(input.sender) && !isMusicAdmin({ memberId: recipient.memberId, email: null })) {
+    return { ok: false, status: 403, error: "Estudos só podem ser enviados para os administradores. Mande sua ideia para um deles e eles repassam para o bloco se fizer sentido." };
+  }
   const title = cleanText(input.title, 100);
   if (!title) return { ok: false, status: 400, error: "Dê um nome para o estudo." };
   const bpm =
@@ -3110,6 +3116,14 @@ export async function shareSavedCompositionInConversation(input: {
       status: 403,
       error: "Você só pode enviar estudos salvos por você.",
     };
+  }
+  // Mesma direção do envio de estudos: quem não é admin só manda para um
+  // administrador (o outro lado desta conversa privada).
+  if (!isAdmin(input.sender)) {
+    const other = access.otherId === null ? null : await getPerson(access.otherId);
+    if (!other || !isMusicAdmin({ memberId: other.memberId, email: null })) {
+      return { ok: false, status: 403, error: "Estudos só podem ser enviados para os administradores. Mande sua ideia para um deles e eles repassam para o bloco se fizer sentido." };
+    }
   }
   const encryptedNote =
     typeof input.encryptedNote === "string" && input.encryptedNote.length > 0
