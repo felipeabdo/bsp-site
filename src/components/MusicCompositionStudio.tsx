@@ -341,6 +341,18 @@ function copyPublishedTrack(instrument: StudioInstrument, trackId: string = inst
 function initialArrangement(): SongArrangement {
   return { sections: [{ id: "section-intro", name: "Introdução", bars: 2, tracks: {} }], mixer: { ...DEFAULT_SONG_MIXER, tracks: {} } };
 }
+
+/** Tem som ou nota escrita no arranjo? Uma composicao vazia (so a
+ *  parte "Introdução", sem naipes com conteudo) nao conta. */
+function arrangementHasContent(arrangement: SongArrangement): boolean {
+  return arrangement.sections.some((section) =>
+    Object.values(section.tracks).some((track) => track && (
+      track.soundSlots.some((slot) => slot.pattern.some((value) => value > 0))
+      || track.composition.notes.some(Boolean)
+      || track.composition.bassNotes.some(Boolean)
+      || (track.composition.timbauStaff ?? []).length > 0
+    )));
+}
 /** Nova composição nasce vazia (decisão do Felipe, 2026-12-15):
  *  nenhuma pauta, nenhum instrumento — os naipes entram um a um
  *  pelo ＋, ou todos de uma vez pela Base pronta. Composições salvas
@@ -586,6 +598,29 @@ export default function MusicCompositionStudio({
   const [draftAvailable, setDraftAvailable] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [nameOpen, setNameOpen] = useState(false);
+  // Confirmacao dentro do app, no tema do site — nunca dialogo nativo
+  // do navegador (window.confirm/alert/prompt). A acao pendente fica
+  // no ref e so roda quando a pessoa aperta o botao de confirmar.
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+  } | null>(null);
+  const confirmActionRef = useRef<(() => void) | null>(null);
+  function requestConfirm(dialog: { title: string; message: string; confirmLabel: string }, onConfirm: () => void) {
+    confirmActionRef.current = onConfirm;
+    setConfirmDialog(dialog);
+  }
+  function closeConfirm() {
+    confirmActionRef.current = null;
+    setConfirmDialog(null);
+  }
+  function runConfirm() {
+    const action = confirmActionRef.current;
+    confirmActionRef.current = null;
+    setConfirmDialog(null);
+    action?.();
+  }
   const openRight = () => openRightPanel("detalhes");
   // Tela cheia: trava a rolagem da página atrás do overlay.
   useEffect(() => {
@@ -654,8 +689,12 @@ export default function MusicCompositionStudio({
     // Estado vazio: enquanto nada foi criado nem aberto (started=false),
     // o arranjo em memória é o inicial vazio — persistir aqui apagaria
     // o rascunho real por cima dele antes do usuário clicar em
-    // "Continuar rascunho". Só persiste depois de iniciado.
+    // "Continuar rascunho". Só persiste depois de iniciado. E uma
+    // composição vazia recém-criada também não apaga o rascunho: criar
+    // "+ Nova composição" na entrada não destrói o trabalho anterior —
+    // o rascunho segue listado até a pessoa escrever algo novo nele.
     if (!started || !draftRestoredRef.current || !persistDraft) return;
+    if (!arrangementHasContent(arrangement) && loadStudioDraft(draftKey)) return;
     const timer = window.setTimeout(() => {
       saveStudioDraft(draftKey, { title, bpm, arrangement, selectedSongId, activeSectionId, selectedVoice, selectedTrackId, selectedSlotId, editorTab });
     }, 400);
@@ -1040,7 +1079,7 @@ export default function MusicCompositionStudio({
     setIsError(false);
   }
 
-  function setSectionBars(nextBarsRaw: number) {
+  function setSectionBars(nextBarsRaw: number, confirmed = false) {
     if (!activeSection) return;
     const maxBars = Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)));
     const nextBars = Math.min(maxBars, Math.max(1, Math.round(nextBarsRaw) || 1));
@@ -1052,9 +1091,14 @@ export default function MusicCompositionStudio({
         || (comp.notationMarks ?? []).some((mark) => mark.tick > cutoffTick
           || (mark.tick === cutoffTick && !["repeat-end", "repeat-both", "barline-final"].includes(mark.value)));
     });
-    if (contentBeyond && !window.confirm(
-      `Reduzir ${activeSection.name} para ${nextBars} ${nextBars === 1 ? "compasso" : "compassos"} apaga notas e símbolos depois do compasso ${nextBars}. Dá para desfazer com Ctrl+Z. Continuar?`,
-    )) return;
+    if (contentBeyond && !confirmed) {
+      requestConfirm({
+        title: `Reduzir ${activeSection.name}?`,
+        message: `Reduzir para ${nextBars} ${nextBars === 1 ? "compasso" : "compassos"} apaga notas e símbolos depois do compasso ${nextBars}. Dá para desfazer com Ctrl+Z.`,
+        confirmLabel: "Reduzir",
+      }, () => setSectionBars(nextBarsRaw, true));
+      return;
+    }
     const nextArrangement: SongArrangement = {
       ...arrangement,
       sections: arrangement.sections.map((section) => {
@@ -1103,16 +1147,21 @@ export default function MusicCompositionStudio({
 
   /** Tamanho do editor de batidas da instância (16/32/64). Diminuir
    *  com som fora do novo tamanho pede confirmação: nada some calado. */
-  function changeBeatSteps(nextSteps: BeatSteps) {
+  function changeBeatSteps(nextSteps: BeatSteps, confirmed = false) {
     if (!currentTrack || currentTrack.beatSteps === nextSteps) return;
     if (nextSteps < currentTrack.beatSteps) {
       const hasSoundBeyond = currentTrack.soundSlots.some((slot) =>
         slot.pattern.slice(nextSteps).some((value) => value > 0)
         || (slot.guiraEvents ?? []).slice(nextSteps * 3).some((value) => value > 0)
         || (slot.timbauEvents ?? []).slice(nextSteps * 3).some((value) => value > 0));
-      if (hasSoundBeyond && !window.confirm(
-        `Reduzir ${selectedLabel} para ${nextSteps} passos apaga os toques dos passos ${nextSteps + 1}–${currentTrack.beatSteps} do editor de batidas. A pauta não é apagada. Continuar?`,
-      )) return;
+      if (hasSoundBeyond && !confirmed) {
+        requestConfirm({
+          title: `Reduzir ${selectedLabel} para ${nextSteps} passos?`,
+          message: `Os toques dos passos ${nextSteps + 1}–${currentTrack.beatSteps} do editor de batidas serão apagados. A pauta não é apagada.`,
+          confirmLabel: "Reduzir",
+        }, () => changeBeatSteps(nextSteps, true));
+        return;
+      }
     }
     updateTrack((track) => ({
       ...track,
@@ -1260,6 +1309,12 @@ export default function MusicCompositionStudio({
     }));
   }
 
+  /** Conteúdo na partitura aberta (ou partitura salva aberta): o que
+   *  se perderia ao criar outra no lugar sem salvar. */
+  function hasOpenContent() {
+    return selectedSongId !== null || arrangementHasContent(arrangement);
+  }
+
   function newSong() {
     stopPreview();
     setTitle("Nova composição BSP");
@@ -1273,20 +1328,24 @@ export default function MusicCompositionStudio({
     setIsError(false);
   }
 
-  /** Botão + do estado vazio: cria uma composição vazia e mostra a
-   *  pauta. Se já houver conteúdo (ou rascunho) no aparelho, pede
-   *  confirmação — mesmo padrão do wizard de nova partitura. */
+  /** Botão + do estado vazio e "Nova" do trilho: cria uma composição
+   *  vazia e mostra a pauta. Na tela de entrada não há partitura aberta
+   *  para perder — cria direto, sem perguntar; o rascunho local segue
+   *  listado ("Continuar rascunho") e não é apagado. Dentro do estúdio,
+   *  com conteúdo aberto, a confirmação acontece no diálogo do app. */
   function startFreshComposition() {
-    const hasContent = selectedSongId !== null || arrangement.sections.some((section) =>
-      Object.values(section.tracks).some((track) => track && (
-        track.soundSlots.some((slot) => slot.pattern.some((value) => value > 0))
-        || track.composition.notes.some(Boolean)
-        || track.composition.bassNotes.some(Boolean)
-        || (track.composition.timbauStaff ?? []).length > 0
-      )));
-    if ((hasContent || draftAvailable) && !window.confirm(
-      "Criar uma nova composição substitui a partitura aberta neste aparelho. O que já foi salvo no servidor continua salvo. Continuar?",
-    )) return;
+    if (!started) {
+      newSong();
+      return;
+    }
+    if (hasOpenContent() || draftAvailable) {
+      requestConfirm({
+        title: "Criar uma nova composição?",
+        message: "A partitura aberta neste aparelho será substituída. O que já foi salvo no servidor continua salvo.",
+        confirmLabel: "Criar nova",
+      }, () => newSong());
+      return;
+    }
     newSong();
   }
 
@@ -1370,8 +1429,15 @@ export default function MusicCompositionStudio({
     }
   }
 
-  async function deleteSong(song: SavedSong) {
-    if (!window.confirm(`Excluir a composição “${song.title}”?`)) return;
+  function deleteSong(song: SavedSong) {
+    requestConfirm({
+      title: `Excluir “${song.title}”?`,
+      message: "A composição some da sua conta e não dá para desfazer.",
+      confirmLabel: "Excluir",
+    }, () => void deleteSongNow(song));
+  }
+
+  async function deleteSongNow(song: SavedSong) {
     const response = await fetch(`/api/music/compositions/${song.id}`, { method: "DELETE" });
     if (!response.ok) {
       setMessage("Não foi possível excluir a composição.");
@@ -1388,17 +1454,18 @@ export default function MusicCompositionStudio({
    *  monta a partitura vazia neste aparelho, no destino atual, sem
    *  escrever no servidor. Salvar/publicar/enviar continua no botão
    *  do destino. Instrumento repetido vira outra instância. */
-  function createScoreFromWizard(config: NewScoreConfig) {
-    const hasContent = selectedSongId !== null || arrangement.sections.some((section) =>
-      Object.values(section.tracks).some((track) => track && (
-        track.soundSlots.some((slot) => slot.pattern.some((value) => value > 0))
-        || track.composition.notes.some(Boolean)
-        || track.composition.bassNotes.some(Boolean)
-        || (track.composition.timbauStaff ?? []).length > 0
-      )));
-    if (hasContent && !window.confirm(
-      `Criar “${config.title}” substitui a partitura aberta neste aparelho. O que já foi salvo no servidor continua salvo. Continuar?`,
-    )) return;
+  function createScoreFromWizard(config: NewScoreConfig, confirmed = false) {
+    // Na tela de entrada não há partitura aberta para perder: o wizard
+    // cria direto, sem perguntar. Dentro do estúdio, com conteúdo
+    // aberto, a confirmação acontece no diálogo do app.
+    if (started && hasOpenContent() && !confirmed) {
+      requestConfirm({
+        title: `Criar “${config.title}”?`,
+        message: "A partitura aberta neste aparelho será substituída. O que já foi salvo no servidor continua salvo.",
+        confirmLabel: "Criar partitura",
+      }, () => createScoreFromWizard(config, true));
+      return;
+    }
     stopPreview();
     const tracks: SongSection["tracks"] = {};
     let firstTrackId = "";
@@ -2519,9 +2586,16 @@ export default function MusicCompositionStudio({
     });
   }
 
-  function applyChordToSection(symbol: string, voicing: string[]) {
+  function applyChordToSection(symbol: string, voicing: string[], confirmed = false) {
     if (!activeSection) return;
-    if (!window.confirm(`Aplicar ${symbol} aos 16 passos de todos os naipes melódicos da parte “${activeSection.name}”? As cifras atuais dessa parte serão substituídas.`)) return;
+    if (!confirmed) {
+      requestConfirm({
+        title: `Aplicar ${symbol} à parte inteira?`,
+        message: `Aplica ${symbol} aos 16 passos de todos os naipes melódicos da parte “${activeSection.name}”. As cifras atuais dessa parte serão substituídas.`,
+        confirmLabel: "Aplicar",
+      }, () => applyChordToSection(symbol, voicing, true));
+      return;
+    }
     updateSection((section) => ({
       ...section,
       tracks: Object.fromEntries(Object.entries(section.tracks).map(([trackId, track]) => {
@@ -2592,9 +2666,8 @@ export default function MusicCompositionStudio({
   }, [previewing, previewMode, mixer, selectedListenKey]);
   function quickStart(): boolean {
     if (!activeSection) return false;
-    if (activeEntries.length > 0 && !window.confirm(
-      `Esta parte já tem ${activeEntries.length} instrumento(s). A Base pronta adiciona Surdo 1, caixa, Guira, baixo, guitarra e metais nesta parte, sem apagar o que já está aqui. Dá para desfazer com Ctrl+Z. Continuar?`,
-    )) return false;
+    // Sem confirmação: a Base pronta só adiciona instrumentos, sem
+    // apagar nada — e Ctrl+Z desfaz.
     const voices: Voice[] = ["surdo", "caixa", "guira", "baixo", "guitarra", "metais"];
     updateSection((section) => {
       const tracks = { ...section.tracks };
@@ -3973,6 +4046,18 @@ export default function MusicCompositionStudio({
         }
       })}
     />}
+
+    {confirmDialog && <div className="studio-mixer-backdrop" onClick={closeConfirm}>
+      <div role="dialog" aria-modal="true" aria-label={confirmDialog.title} data-studio-confirm-dialog="true" className="studio-mixer-modal" style={{ width: "min(30rem, 100%)" }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Escape") closeConfirm(); }}>
+        <h4 className="font-display text-2xl text-lago">{confirmDialog.title}</h4>
+        <p className="mt-2 text-sm leading-relaxed text-tinta/70">{confirmDialog.message}</p>
+        <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-tinta/10 pt-4">
+          <span className="flex-1" />
+          <button type="button" className="btn btn-creme" autoFocus onClick={closeConfirm}>Cancelar</button>
+          <button type="button" className="btn btn-sol" onClick={runConfirm}>{confirmDialog.confirmLabel}</button>
+        </div>
+      </div>
+    </div>}
 
     {librarySave && <div className="studio-mixer-backdrop" onClick={() => setLibrarySave(null)}>
       <div role="dialog" aria-modal="true" aria-label={librarySave.kind === "trecho" ? "Salvar trecho na biblioteca" : "Salvar padrão na biblioteca"} data-library-save-dialog="true" className="studio-mixer-modal" onClick={(event) => event.stopPropagation()}>
