@@ -3019,7 +3019,7 @@ export default function MusicCompositionStudio({
     audio: { title: "Áudio", subtitle: "Fonte da prévia, andamento e mixer." },
   }[panels.leftPanel];
 
-  return <section ref={sectionRef} className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}`} aria-labelledby="full-song-title">
+  return <section ref={sectionRef} className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}${started ? "" : " studio-entry"}`} aria-labelledby="full-song-title">
     <style>{`.studio-scope .studio-mobile-minimal { display: none; }
 .studio-scope .studio-mobile-menu-sheet { display: none; }
 .studio-scope .studio-fullscreen-invite { display: none; }
@@ -3033,6 +3033,15 @@ export default function MusicCompositionStudio({
 @media (min-width: 640px) {
   .studio-scope:fullscreen { overflow-y: hidden; }
 }
+/* Entrada em tela cheia: sem pauta aberta não há rolagem interna
+   (canvas e trilhos) — a seção precisa rolar para a entrada inteira
+   (cartões de modo, lista de salvas, grade do estudo, "Começar
+   estudo") ser alcançável. Sem isto, em paisagem (≥640px) o
+   overflow-y: hidden acima cortava a entrada e nenhum gesto rolava
+   nada: a seção ficava com scrollHeight maior que o clientHeight e
+   scrollTop travado em 0. Só vale na entrada (studio-entry); com a
+   pauta aberta o hidden segue valendo e o canvas rola por dentro. */
+.studio-scope.studio-entry:fullscreen { overflow-y: auto; }
 /* Layout deitado (referência Flat.io adaptada): topbar slim, trilhos
    retráteis e barra de status; a pauta domina o centro. A seção já
    tem altura própria no desktop (globals .studio-composition): o

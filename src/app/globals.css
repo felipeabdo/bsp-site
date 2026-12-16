@@ -2312,6 +2312,10 @@ textarea.input {
 @media (min-width: 640px) {
   /* No desktop a rolagem vive na região própria do estúdio. */
   .studio-composition.studio-maximized { overflow-y: hidden; }
+  /* Entrada no overlay maximizado: idem à tela cheia — sem pauta
+     aberta não há rolagem interna, então a seção rola para a entrada
+     inteira ser alcançável. Só vale na entrada (studio-entry). */
+  .studio-composition.studio-maximized.studio-entry { overflow-y: auto; }
 }
 
 .studio-transport {
