@@ -359,7 +359,7 @@ export default function HistoriaPage() {
         <div className="container-bsp section-pad relative z-10 grid gap-5 lg:grid-cols-[3.5rem_minmax(0,1fr)] lg:gap-7">
           <aside className="hidden justify-center pt-2 lg:flex" aria-label="Santo Pecado em japonês">
             <span className="[writing-mode:vertical-rl] font-serif text-2xl tracking-[0.32em] text-[#183D4E]">
-              日本のサントペカド
+              ブロコ・サント・ペカド in ジャパン
             </span>
           </aside>
 
