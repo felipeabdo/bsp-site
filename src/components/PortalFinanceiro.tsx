@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "@/lib/member-utils";
 import type { PublicMember } from "@/lib/members";
 import { formatBRL, formatDueDate } from "@/lib/oficina-financeiro";
+import { lerTextoRecibo, type OcrProgresso } from "@/lib/recibo-ocr";
 
 /**
  * Portal Financeiro do bloco — aba "Financeiro" da área do integrante.
@@ -169,6 +170,13 @@ const RECIBO_STATUS_LABELS: Record<string, string> = {
   "ja-baixado": "Já baixado",
   descartado: "Descartado",
 };
+
+/** De onde veio um campo lido do recibo: PDF ("arquivo"), foto por OCR ("ocr") ou digitado ("manual"). */
+function rotuloFonteRecibo(fonte: string): string {
+  if (fonte === "arquivo") return "extraído do arquivo";
+  if (fonte === "ocr") return "lido da foto — confira";
+  return "a preencher";
+}
 
 type DistribuicaoInput =
   | { tipo: "membros"; memberIds: string[] }
@@ -587,6 +595,13 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
   const [whatsapp, setWhatsapp] = useState<{ conectado: boolean; configurado: boolean; falta: string[] } | null>(null);
   const [arquivoRecibo, setArquivoRecibo] = useState<{ dataUrl: string; nome: string; tipo: string } | null>(null);
   const [enviandoRecibo, setEnviandoRecibo] = useState(false);
+  // OCR da foto do recibo: o texto lido no aparelho vai junto no upload
+  // e o servidor extrai os campos dele. Se o OCR falhar, o upload segue
+  // com os campos "a preencher" — o OCR nunca trava o envio.
+  const [textoOcr, setTextoOcr] = useState<string | null>(null);
+  const [ocrEstado, setOcrEstado] = useState<OcrProgresso | null>(null);
+  const [ocrFalhou, setOcrFalhou] = useState(false);
+  const ocrRun = useRef(0);
   const [msgRecibo, setMsgRecibo] = useState("");
   const [erroRecibo, setErroRecibo] = useState("");
   const [expandirRecibo, setExpandirRecibo] = useState<number | null>(null);
@@ -876,6 +891,10 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
   function escolherArquivoRecibo(file: File | undefined) {
     setErroRecibo("");
     setMsgRecibo("");
+    setTextoOcr(null);
+    setOcrEstado(null);
+    setOcrFalhou(false);
+    ocrRun.current += 1;
     if (!file) {
       setArquivoRecibo(null);
       return;
@@ -886,7 +905,25 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setArquivoRecibo({ dataUrl: String(reader.result), nome: file.name, tipo: file.type });
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      const tipo = file.type;
+      setArquivoRecibo({ dataUrl, nome: file.name, tipo });
+      // Foto: lê o texto por OCR no aparelho, em segundo plano. Se a
+      // leitura falhar, o envio segue com os campos "a preencher".
+      if (tipo.startsWith("image/")) {
+        const run = ocrRun.current;
+        void (async () => {
+          const res = await lerTextoRecibo(dataUrl, (p) => {
+            if (ocrRun.current === run) setOcrEstado(p);
+          });
+          if (ocrRun.current !== run) return;
+          setOcrEstado(null);
+          if (res.texto) setTextoOcr(res.texto);
+          else setOcrFalhou(true);
+        })();
+      }
+    };
     reader.onerror = () => setErroRecibo("Não consegui ler o arquivo.");
     reader.readAsDataURL(file);
   }
@@ -900,10 +937,18 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
       const data = await apiJson<{ recibo: ReciboView }>("/api/financeiro/recibos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "upload", dataUrl: arquivoRecibo.dataUrl, nome: arquivoRecibo.nome }),
+        body: JSON.stringify({
+          action: "upload",
+          dataUrl: arquivoRecibo.dataUrl,
+          nome: arquivoRecibo.nome,
+          textoOcr: textoOcr ?? undefined,
+        }),
       });
       setRecibos((atuais) => [data.recibo, ...atuais]);
       setArquivoRecibo(null);
+      setTextoOcr(null);
+      setOcrEstado(null);
+      setOcrFalhou(false);
       setMsgRecibo(`Recibo “${data.recibo.arquivoNome}” entrou na fila para conferir. Nada foi baixado.`);
     } catch (e) {
       setErroRecibo(e instanceof Error ? e.message : "Não foi possível enviar o recibo.");
@@ -1346,8 +1391,9 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
             <h3 className="font-display text-2xl text-lago">Enviar recibo</h3>
             <p className="mt-2 text-sm text-tinta/65">
               Foto ou PDF do comprovante (até ~2 MB). O recibo entra na fila abaixo para conferir — nada é baixado
-              automaticamente. De PDF com texto legível o site lê valor, data, pagador e referência; de foto, os
-              campos são preenchidos à mão olhando a prévia (não há OCR).
+              automaticamente. De PDF com texto legível o site lê valor, data, pagador e referência; de foto, a
+              leitura é feita por OCR no seu aparelho — pode errar (foto torta, borrada ou com luz ruim), então
+              confira os campos na fila abaixo.
             </p>
             <label className="mt-4 block">
               <span className="field-label">Arquivo do recibo</span>
@@ -1369,6 +1415,23 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
                 )}
                 <p className="mt-2 text-sm font-bold text-tinta">{arquivoRecibo.nome}</p>
               </div>
+            )}
+            {arquivoRecibo?.tipo.startsWith("image/") && ocrEstado && (
+              <p role="status" className="mt-3 rounded-xl bg-lago/10 p-3 text-sm font-bold text-lago">
+                {ocrEstado.fase === "baixando"
+                  ? "Baixando o leitor de texto… (só na primeira vez, depois fica guardado)"
+                  : `Lendo a foto… ${Math.round(ocrEstado.progresso * 100)}%`}
+              </p>
+            )}
+            {arquivoRecibo?.tipo.startsWith("image/") && !ocrEstado && textoOcr && (
+              <p role="status" className="mt-3 rounded-xl bg-lago/10 p-3 text-sm font-bold text-lago">
+                Foto lida — os campos vão preenchidos na fila abaixo. Confira antes de dar baixa: a leitura pode errar.
+              </p>
+            )}
+            {arquivoRecibo?.tipo.startsWith("image/") && !ocrEstado && ocrFalhou && (
+              <p role="status" className="mt-3 rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700">
+                Não consegui ler esta foto — preencha os campos olhando a prévia na fila abaixo.
+              </p>
             )}
             {erroRecibo && <p role="alert" className="mt-3 rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700">{erroRecibo}</p>}
             {msgRecibo && <p role="status" className="mt-3 rounded-xl bg-lago/10 p-3 text-sm font-bold text-lago">{msgRecibo}</p>}
@@ -1445,23 +1508,28 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
                             )}
                             {campos && (
                               <dl className="mt-3 space-y-1 text-sm">
-                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Valor lido</dt><dd className="font-extrabold text-lago">{campos.valorCents ? `${formatBRL(campos.valorCents)} · ${campos.fontes.valor === "arquivo" ? "extraído do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
-                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Data lida</dt><dd className="font-extrabold text-lago">{campos.data ? `${formatDueDate(campos.data)} · ${campos.fontes.data === "arquivo" ? "extraída do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
-                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Pagador lido</dt><dd className="font-extrabold text-lago">{campos.pagador ? `${campos.pagador} · ${campos.fontes.pagador === "arquivo" ? "extraído do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
-                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Referência lida</dt><dd className="font-extrabold text-lago">{campos.referencia ? `${campos.referencia} · ${campos.fontes.referencia === "arquivo" ? "extraída do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Valor lido</dt><dd className="font-extrabold text-lago">{campos.valorCents ? `${formatBRL(campos.valorCents)} · ${rotuloFonteRecibo(campos.fontes.valor)}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Data lida</dt><dd className="font-extrabold text-lago">{campos.data ? `${formatDueDate(campos.data)} · ${rotuloFonteRecibo(campos.fontes.data)}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Pagador lido</dt><dd className="font-extrabold text-lago">{campos.pagador ? `${campos.pagador} · ${rotuloFonteRecibo(campos.fontes.pagador)}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Referência lida</dt><dd className="font-extrabold text-lago">{campos.referencia ? `${campos.referencia} · ${rotuloFonteRecibo(campos.fontes.referencia)}` : "a preencher"}</dd></div>
                               </dl>
                             )}
                             {r.textoExtraido && (
                               <details className="mt-3 text-sm">
-                                <summary className="cursor-pointer font-extrabold text-sol-700">Texto lido do PDF</summary>
+                                <summary className="cursor-pointer font-extrabold text-sol-700">
+                                  {r.arquivoTipo.startsWith("image/") ? "Texto lido da foto (OCR)" : "Texto lido do PDF"}
+                                </summary>
                                 <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white p-3 text-xs text-tinta/75">{r.textoExtraido.slice(0, 2000)}</p>
                               </details>
                             )}
                             {!r.textoExtraido && r.arquivoTipo === "application/pdf" && (
                               <p className="mt-3 text-sm text-tinta/65">Este PDF não tem texto legível (pode ser escaneado): preencha os campos à mão.</p>
                             )}
-                            {r.arquivoTipo.startsWith("image/") && (
-                              <p className="mt-3 text-sm text-tinta/65">Imagem: sem OCR no site — preencha os campos olhando a prévia.</p>
+                            {r.arquivoTipo.startsWith("image/") && r.textoExtraido && (
+                              <p className="mt-3 text-sm text-tinta/65">Texto lido da foto por OCR no aparelho — confira os campos, a leitura pode errar.</p>
+                            )}
+                            {r.arquivoTipo.startsWith("image/") && !r.textoExtraido && (
+                              <p className="mt-3 text-sm text-tinta/65">Não consegui ler esta foto — preencha os campos olhando a prévia.</p>
                             )}
                           </div>
                           <div className="space-y-3">

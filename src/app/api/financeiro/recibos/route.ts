@@ -17,7 +17,11 @@ export const dynamic = "force-dynamic";
  *
  * POST /api/financeiro/recibos — ações (campo "action"):
  * - upload: guarda o recibo na fila como "pendente". Body: { dataUrl
- *   (data:image/... ou data:application/pdf;base64,...), nome, origem? }.
+ *   (data:image/... ou data:application/pdf;base64,...), nome, origem?,
+ *   textoOcr? }. `textoOcr` é o texto lido por OCR no navegador, só
+ *   para imagem — o servidor passa esse texto pelo mesmo extrator do
+ *   PDF e marca os campos como fonte "ocr". Sem ele (OCR falhou), a
+ *   foto entra na fila com os campos "a preencher".
  *   NADA dá baixa aqui: o arquivo só entra na fila para conferir.
  * - confirmar: confere os campos e dá a baixa no alvo escolhido.
  *   Body: { reciboId, memberId, valorCents, data, referencia?,
@@ -55,9 +59,10 @@ export async function POST(req: Request) {
     if (action === "upload") {
       const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl : "";
       const nome = str(body.nome, 200) ?? "recibo";
+      const textoOcr = typeof body.textoOcr === "string" ? body.textoOcr.slice(0, 20_000) : null;
       if (!dataUrl.startsWith("data:") || !dataUrl.includes(";base64,"))
         return json({ error: "Envie o recibo como imagem ou PDF." }, 400);
-      const recibo = await criarRecibo({ dataUrl, nome, origem: "upload" }, user.memberId);
+      const recibo = await criarRecibo({ dataUrl, nome, origem: "upload", textoOcr }, user.memberId);
       return json({ recibo });
     }
 

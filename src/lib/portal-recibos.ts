@@ -7,17 +7,21 @@
  * ao lado) e só então confirma — aí sim a baixa acontece, uma única
  * vez, pelo motor de dedup (src/lib/portal-dedup.ts).
  *
- * O QUE É EXTRAÍDO DE VERDADE (sem dependência pesada, sem OCR):
+ * O QUE É EXTRAÍDO DE VERDADE (sem dependência pesada de servidor):
  * - PDF com texto legível: o texto é lido do arquivo e dele saem valor
  *   (maior "R$ X,XX" encontrado), data (primeira DD/MM/AAAA), pagador
  *   ("Recebemos de ...", "Pagador: ...") e referência (TxId/NSU/
  *   autenticação). Tudo marcado como "extraído do arquivo" na tela, e
  *   o admin pode corrigir antes de confirmar.
- * - Imagem (JPEG/PNG/WebP): NÃO há OCR no site — nenhum campo é
- *   extraído; o admin digita valor, pagador, data e referência olhando
- *   a prévia. O campo fica marcado como "a preencher".
- * - PDF escaneado (só imagem, sem texto): igual à imagem — sem texto
- *   extraível, tudo manual.
+ * - Imagem (JPEG/PNG/WebP): o texto é lido por OCR NO NAVEGADOR
+ *   (Tesseract.js, src/lib/recibo-ocr.ts, em português) e enviado
+ *   junto no upload; o servidor passa esse texto pelo MESMO extrator
+ *   do PDF e marca os campos como fonte "ocr" ("lido da foto —
+ *   confira"). A leitura de foto pode errar — o admin sempre confere
+ *   antes de confirmar. Se o OCR falhar ou não achar texto, o recibo
+ *   entra na fila mesmo assim, com os campos "a preencher".
+ * - PDF escaneado (só imagem, sem texto): igual à imagem quando o OCR não lê nada —
+ *   sem texto extraível, tudo manual.
  *
  * Armazenamento: o arquivo vai para a coluna arquivo_data como data URL
  * base64 — o MESMO padrão das fotos de perfil do integrante
@@ -142,14 +146,15 @@ function parseValorBr(valor: string): number | null {
 }
 
 /**
- * Extrai valor, data, pagador e referência do texto legível de um PDF.
+ * Extrai valor, data, pagador e referência do texto legível de um PDF
+ * (ou do texto lido por OCR de uma foto — `fonte` marca de onde veio).
  * Valor: o MAIOR "R$ X,XX" do texto (o total do comprovante costuma ser
  * o maior valor; tarifas e troco ficam abaixo). Data: a primeira
  * DD/MM/AAAA. Pagador: "Recebemos de ...", "Pagador: ..." ou "Nome: ...".
  * Referência: TxId, NSU, autenticação ou nº do comprovante/recibo.
  * Tudo pode (e deve) ser corrigido na tela antes de confirmar.
  */
-export function extrairCamposRecibo(texto: string): CamposExtraidos {
+export function extrairCamposRecibo(texto: string, fonte: "arquivo" | "ocr" = "arquivo"): CamposExtraidos {
   const campos: CamposExtraidos = {
     valorCents: null,
     data: null,
@@ -164,7 +169,7 @@ export function extrairCamposRecibo(texto: string): CamposExtraidos {
     .filter((v): v is number => v !== null);
   if (valores.length) {
     campos.valorCents = Math.max(...valores);
-    campos.fontes.valor = "arquivo";
+    campos.fontes.valor = fonte;
   }
 
   const dataMatch = texto.match(/(\d{2})\/(\d{2})\/(\d{4})/);
@@ -172,7 +177,7 @@ export function extrairCamposRecibo(texto: string): CamposExtraidos {
     const iso = `${dataMatch[3]}-${dataMatch[2]}-${dataMatch[1]}`;
     if (validYMD(iso)) {
       campos.data = iso;
-      campos.fontes.data = "arquivo";
+      campos.fontes.data = fonte;
     }
   }
 
@@ -184,16 +189,18 @@ export function extrairCamposRecibo(texto: string): CamposExtraidos {
     const nome = pagadorMatch[1].replace(/\s+/g, " ").trim();
     if (nome.length >= 3) {
       campos.pagador = nome;
-      campos.fontes.pagador = "arquivo";
+      campos.fontes.pagador = fonte;
     }
   }
 
+  // "tx[i1l]d" (e não só "txid"): o OCR confunde I com l ou 1 com
+  // frequência ("Txld"), e um PDF nunca traz "Txld:" como rótulo real.
   const refMatch = texto.match(
-    /(?:txid|nsu|autentica[cç][aã]o|n[ºo]\s*(?:do\s*)?(?:comprovante|recibo)|comprovante\s*n[ºo]?)\s*:?\s*([A-Za-z0-9][A-Za-z0-9\-./]{3,40})/i,
+    /(?:tx[i1l]d|nsu|autentica[cç][aã]o|n[ºo]\s*(?:do\s*)?(?:comprovante|recibo)|comprovante\s*n[ºo]?)\s*:?\s*([A-Za-z0-9][A-Za-z0-9\-./]{3,40})/i,
   );
   if (refMatch?.[1]) {
     campos.referencia = refMatch[1].trim();
-    campos.fontes.referencia = "arquivo";
+    campos.fontes.referencia = fonte;
   }
   return campos;
 }
@@ -311,7 +318,14 @@ export async function listarAlvosPendentes(): Promise<{ oficina: AlvoOficina[]; 
 // ------------------------------------------------------------------ intake
 
 export async function criarRecibo(
-  input: { dataUrl: string; nome: string; origem?: string; pagadorNome?: string | null },
+  input: {
+    dataUrl: string;
+    nome: string;
+    origem?: string;
+    pagadorNome?: string | null;
+    /** Texto lido por OCR no navegador (só para imagem); vazio quando o OCR falhou. */
+    textoOcr?: string | null;
+  },
   criadoPor: string,
 ): Promise<ReciboView> {
   const tipo = input.dataUrl.slice(5, input.dataUrl.indexOf(";base64,"));
@@ -336,6 +350,13 @@ export async function criarRecibo(
   if (tipo === "application/pdf") {
     textoExtraido = extrairTextoPdf(Buffer.from(base64, "base64")) || null;
     if (textoExtraido) campos = extrairCamposRecibo(textoExtraido);
+  }
+  // Foto: o texto já vem lido por OCR no navegador — passa pelo MESMO
+  // extrator do PDF, marcado como fonte "ocr". Se o OCR falhou, o
+  // recibo entra na fila mesmo assim, com os campos "a preencher".
+  if (tipo !== "application/pdf" && input.textoOcr?.trim()) {
+    textoExtraido = input.textoOcr.replace(/\s+/g, " ").trim().slice(0, 20_000) || null;
+    if (textoExtraido) campos = extrairCamposRecibo(textoExtraido, "ocr");
   }
   if (input.pagadorNome?.trim()) {
     campos.pagador = input.pagadorNome.trim().slice(0, 120);

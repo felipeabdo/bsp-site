@@ -25,7 +25,7 @@ const nextConfig: NextConfig = {
         key: "Content-Security-Policy",
         value: [
           "default-src 'self'",
-          "script-src 'self' 'unsafe-inline' https://fairmeeting.net https://accounts.google.com",
+          "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://fairmeeting.net https://accounts.google.com",
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: blob: https://images.pexels.com https://*.giphy.com https://cdn.freesound.org",
           "media-src 'self' blob: data: https://cdn.freesound.org",
@@ -45,6 +45,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: security },
       { source: "/mediapipe-wasm/:path*", headers: immutable },
+      { source: "/tesseract/:path*", headers: immutable },
       { source: "/models/:path*", headers: immutable },
       { source: "/audio/:path*", headers: immutable },
       { source: "/fonts/:path*", headers: immutable },
