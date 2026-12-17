@@ -3083,14 +3083,14 @@ export default function MusicCompositionStudio({
    aba absoluta e tapava o texto do centro ("A pauta está vazia nesta
    parte" ficava por baixo da aba "Barra inferior"). Um toque na faixa
    traz a barra de volta (o play volta junto com a topbar). */
-.studio-scope .studio-bar-edge-tab { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 0.25rem; min-height: 1.75rem; padding: 0.25rem 0.75rem; border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.studio-scope .studio-bar-edge-tab { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 0.25rem; height: 1.75rem; min-height: 1.75rem; padding: 0.25rem 0.75rem; border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; white-space: nowrap; overflow: hidden; cursor: pointer; touch-action: manipulation; transition: height 260ms cubic-bezier(0.2, 0.8, 0.2, 1), min-height 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, padding-top 260ms cubic-bezier(0.2, 0.8, 0.2, 1), padding-bottom 260ms cubic-bezier(0.2, 0.8, 0.2, 1), border-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 0s; }
 .studio-scope .studio-bar-edge-tab-top { top: 0; border-top: 0; border-radius: 0 0 0.9rem 0.9rem; }
 .studio-scope .studio-bar-edge-tab-bottom { bottom: 0; border-bottom: 0; border-radius: 0.9rem 0.9rem 0 0; }
 .dark .studio-scope .studio-bar-edge-tab { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
 .studio-scope .studio-status-hide { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin-left: auto; border-radius: 0.85rem; background: transparent; color: inherit; cursor: pointer; }
 .studio-scope .studio-status-hide:hover { background: rgba(23,61,78,0.08); }
 .dark .studio-scope .studio-status-hide:hover { background: rgba(140,200,220,0.15); }
-.studio-scope .studio-rail-edge-tab { display: flex; flex: 0 0 auto; align-self: stretch; align-items: center; justify-content: center; gap: 0.25rem; min-height: 6rem; padding: 0.5rem 0.3rem; border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; writing-mode: vertical-rl; cursor: pointer; touch-action: manipulation; }
+.studio-scope .studio-rail-edge-tab { display: flex; flex: 0 0 auto; align-self: stretch; align-items: center; justify-content: center; gap: 0.25rem; width: 2rem; min-height: 6rem; padding: 0.5rem 0.3rem; border: 1px solid rgba(23,61,78,0.12); background: #F9F9EA; color: #173D4E; font-size: 0.62rem; font-weight: 850; writing-mode: vertical-rl; overflow: hidden; cursor: pointer; touch-action: manipulation; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, padding-left 260ms cubic-bezier(0.2, 0.8, 0.2, 1), padding-right 260ms cubic-bezier(0.2, 0.8, 0.2, 1), border-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 0s; }
 .studio-scope .studio-rail-edge-tab-left { left: 0; border-left: 0; border-radius: 0 0.9rem 0.9rem 0; }
 .studio-scope .studio-rail-edge-tab-right { right: 0; border-right: 0; border-radius: 0.9rem 0 0 0.9rem; }
 .dark .studio-scope .studio-rail-edge-tab { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
@@ -3114,10 +3114,10 @@ export default function MusicCompositionStudio({
 .studio-scope .studio-canvas { display: block; margin-top: 0; }
 @media (min-width: 640px) {
   .studio-scope .studio-canvas-wrap { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
-  .studio-scope .studio-rail-panel { overflow-y: auto; scrollbar-width: thin; }
+  .studio-scope .studio-rail-panel-inner { overflow-y: auto; scrollbar-width: thin; }
 }
-.studio-scope .studio-rail { display: flex; flex: 0 0 auto; align-self: stretch; gap: 0.375rem; }
-.studio-scope .studio-rail-strip { display: flex; flex-direction: column; gap: 0.25rem; overflow-y: auto; scrollbar-width: none; }
+.studio-scope .studio-rail { display: flex; flex: 0 0 auto; align-self: stretch; gap: 0.375rem; transition: gap 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 0s; }
+.studio-scope .studio-rail-strip { display: flex; flex-direction: column; gap: 0.25rem; width: 4.25rem; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 0s; }
 .studio-scope .studio-rail-strip::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .studio-scope .studio-rail-strip-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.15rem; width: 4.25rem; min-height: 3.25rem; padding: 0.4rem 0.2rem; border: 1px solid rgba(23,61,78,0.12); border-radius: 0.9rem; background: #F9F9EA; color: #173D4E; font-size: 0.6rem; font-weight: 850; line-height: 1.1; text-align: center; cursor: pointer; touch-action: manipulation; }
 .studio-scope .studio-rail-strip-btn:hover { background: #FFFFFF; }
@@ -3125,8 +3125,10 @@ export default function MusicCompositionStudio({
 .studio-scope .studio-rail-strip-btn:focus-visible { outline: 3px solid rgba(249,131,78,0.75); outline-offset: 2px; }
 .studio-scope .studio-rail-strip-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .studio-scope .studio-rail-strip-btn .studio-rail-glyph { font-size: 1.15rem; line-height: 1; }
-.studio-scope .studio-rail-panel { width: 17.5rem; max-width: min(17.5rem, calc(100vw - 8rem)); border: 1px solid rgba(23,61,78,0.12); border-radius: 1.1rem; background: #F9F9EA; color: #173D4E; padding: 0.75rem; }
-.studio-scope .studio-rail-panel-wide { width: 22rem; max-width: min(22rem, calc(100vw - 8rem)); }
+.studio-scope .studio-rail-panel { --studio-rail-panel-width: 17.5rem; display: flex; flex-direction: column; width: var(--studio-rail-panel-width); max-width: min(var(--studio-rail-panel-width), calc(100vw - 8rem)); overflow: hidden; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), max-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 0s; }
+.studio-scope .studio-rail-panel-wide { --studio-rail-panel-width: 22rem; }
+.studio-scope .studio-rail-panel-closed { width: 0; max-width: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), max-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 260ms; }
+.studio-scope .studio-rail-panel-inner { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; width: var(--studio-rail-panel-width); max-width: calc(100vw - 8rem); overflow-y: auto; scrollbar-width: thin; border: 1px solid rgba(23,61,78,0.12); border-radius: 1.1rem; background: #F9F9EA; color: #173D4E; padding: 0.75rem; }
 .studio-scope .studio-rail-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; }
 .studio-scope .studio-rail-panel-head h4 { font-size: 1.1rem; }
 .studio-scope .studio-rail-panel .studio-write-rail { position: static; flex: none; width: auto; max-height: none; overflow: visible; border: 0; padding: 0; background: transparent; }
@@ -3135,7 +3137,26 @@ export default function MusicCompositionStudio({
 .dark .studio-scope .studio-rail-strip-btn { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
 .dark .studio-scope .studio-rail-strip-btn:hover { background: #123043; }
 .dark .studio-scope .studio-rail-strip-btn[aria-pressed="true"] { background: #28799F; border-color: #28799F; color: #F9F9EA; }
-.dark .studio-scope .studio-rail-panel { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
+.dark .studio-scope .studio-rail-panel-inner { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
+/* Recolher com a mesma transição de expandir (260ms, mesma curva
+   nos dois sentidos): antes o painel, o trilho e as barras eram
+   desmontados do DOM no clique e sumiam num frame só, enquanto
+   expandir montava o conteúdo — por isso recolher parecia
+   abrupto. Agora tudo fica montado e só encolhe: a largura (ou
+   a altura, nas barras) anima e a pauta cresce junto, sem salto.
+   O visibility com atraso esconde o bloco só depois da animação
+   (e volta na hora ao abrir), para os botões não ficarem
+   focáveis enquanto fechados. */
+.studio-scope .studio-rail-hidden { gap: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: gap 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 260ms; }
+.studio-scope .studio-rail-strip-hidden { width: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 260ms; }
+.studio-scope .studio-rail-edge-tab-hidden { width: 0; padding-left: 0; padding-right: 0; border-width: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, padding-left 260ms cubic-bezier(0.2, 0.8, 0.2, 1), padding-right 260ms cubic-bezier(0.2, 0.8, 0.2, 1), border-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 260ms; }
+.studio-scope .studio-bar-collapse { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 0s; }
+.studio-scope .studio-bar-collapse-closed { grid-template-rows: 0fr; opacity: 0; visibility: hidden; pointer-events: none; transition: grid-template-rows 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 260ms; }
+.studio-scope .studio-bar-collapse-inner { overflow: hidden; min-height: 0; }
+.studio-scope .studio-bar-edge-tab-hidden { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; border-width: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: height 260ms cubic-bezier(0.2, 0.8, 0.2, 1), min-height 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, padding-top 260ms cubic-bezier(0.2, 0.8, 0.2, 1), padding-bottom 260ms cubic-bezier(0.2, 0.8, 0.2, 1), border-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 260ms; }
+@media (prefers-reduced-motion: reduce) {
+  .studio-scope .studio-rail, .studio-scope .studio-rail-hidden, .studio-scope .studio-rail-panel, .studio-scope .studio-rail-panel-closed, .studio-scope .studio-rail-strip, .studio-scope .studio-rail-strip-hidden, .studio-scope .studio-rail-edge-tab, .studio-scope .studio-rail-edge-tab-hidden, .studio-scope .studio-bar-collapse, .studio-scope .studio-bar-collapse-closed, .studio-scope .studio-bar-edge-tab, .studio-scope .studio-bar-edge-tab-hidden { transition: none; }
+}
 .studio-scope .studio-statusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.5rem; border-radius: 1rem; background: #F9F9EA; border: 1px solid rgba(23,61,78,0.12); color: #173D4E; padding: 0.4rem 0.75rem; font-size: 0.78rem; font-weight: 700; }
 .dark .studio-scope .studio-statusbar { background: #0F2C3E; border-color: rgba(140,200,220,0.2); color: #F2EFE3; }
 .studio-scope .studio-status-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; }
@@ -3194,9 +3215,10 @@ export default function MusicCompositionStudio({
   .studio-scope .studio-topbar .studio-top-btn-play { width: 2.75rem; min-width: 2.75rem; }
   .studio-scope .studio-topbar .studio-topbar-menu-btn { display: inline-flex; }
   .studio-scope .studio-rail { display: flex; }
+  .studio-scope .studio-rail-strip { width: 3.25rem; }
   .studio-scope .studio-rail-strip-btn { width: 3.25rem; min-height: 2.75rem; font-size: 0.55rem; }
   .studio-scope .studio-rail-strip-btn .studio-rail-label { display: none; }
-  .studio-scope .studio-rail-panel { position: fixed; top: 0.5rem; bottom: 4.5rem; z-index: 76; overflow-y: auto; box-shadow: 0 24px 60px rgba(14,46,62,0.35); }
+  .studio-scope .studio-rail-panel { position: fixed; top: 0.5rem; bottom: 4.5rem; z-index: 76; box-shadow: 0 24px 60px rgba(14,46,62,0.35); }
   .studio-scope .studio-rail-left .studio-rail-panel { left: 0.5rem; }
   .studio-scope .studio-rail-right .studio-rail-panel { right: 0.5rem; }
   .studio-scope .studio-statusbar { display: flex; padding: 0.3rem 0.6rem; font-size: 0.72rem; }
@@ -3335,7 +3357,7 @@ export default function MusicCompositionStudio({
       )
     ) : (
       <div className="studio-layout">
-        {panels.topVisible ? (<header className="studio-topbar" aria-label="Transporte e nome da composição">
+        <div className={`studio-bar-collapse${panels.topVisible ? "" : " studio-bar-collapse-closed"}`}><div className="studio-bar-collapse-inner"><header className="studio-topbar" aria-hidden={!panels.topVisible} aria-label="Transporte e nome da composição">
           <h3 id="full-song-title" className="sr-only">{destinationMeta.label}{title.trim() ? ` · ${title.trim()}` : ""}</h3>
           <button type="button" data-studio-home-button="true" onClick={goToEntryOrHome} aria-haspopup="dialog" className="studio-top-btn studio-top-btn-primary" title={studyMode ? "Voltar para a escolha de modo do estúdio" : "Voltar para a tela inicial do estúdio: Base pronta, nova partitura, instrumentos e suas partituras"}>
                     <span className="studio-hamburger" aria-hidden="true"><span /><span /><span /></span><span className="studio-top-btn-label">Início</span>
@@ -3375,15 +3397,11 @@ export default function MusicCompositionStudio({
                     </button>}
           <button type="button" onClick={() => setMobileMenuOpen(true)} aria-haspopup="dialog" aria-expanded={mobileMenuOpen} className="studio-top-btn studio-topbar-menu-btn"><ListIcon className="h-5 w-5" /><span className="studio-top-btn-label">Menu</span></button>
           <button type="button" onClick={() => panels.setTopVisible(false)} className="studio-top-btn" title="Ocultar a barra superior — volta pela aba na borda superior"><ChevronUpIcon className="h-5 w-5" /><span className="studio-top-btn-label">Ocultar</span></button>
-        </header>) : (
-          /* Barra superior oculta por completo: só a aba fina na borda
-             superior traz ela de volta — nada flutua sobre a pauta. O
-             play volta junto com a barra (um toque na aba). */
-          <button type="button" onClick={() => panels.setTopVisible(true)} className="studio-bar-edge-tab studio-bar-edge-tab-top" aria-label="Mostrar a barra superior (transporte, nome, Ouvir, desfazer)" title="Mostrar a barra superior"><ChevronDownIcon className="h-4 w-4" /> Barra superior</button>
-        )}
+        </header></div></div>
+        <button type="button" onClick={() => panels.setTopVisible(true)} className={`studio-bar-edge-tab studio-bar-edge-tab-top${panels.topVisible ? " studio-bar-edge-tab-hidden" : ""}`} aria-hidden={!panels.topVisible} aria-label="Mostrar a barra superior (transporte, nome, Ouvir, desfazer)" title="Mostrar a barra superior"><ChevronDownIcon className="h-4 w-4" /> Barra superior</button>
         <div className="studio-body">
-          {panels.leftMode !== "hidden" ? (<aside className="studio-rail studio-rail-left" aria-label="Ferramentas de escrita, instrumentos e áudio">
-            <div className="studio-rail-strip" role="tablist" aria-label="Painéis do estúdio">
+          <aside className={`studio-rail studio-rail-left${panels.leftMode === "hidden" ? " studio-rail-hidden" : ""}`} aria-hidden={panels.leftMode === "hidden"} aria-label="Ferramentas de escrita, instrumentos e áudio">
+            <div className={`studio-rail-strip${panels.leftMode === "hidden" ? " studio-rail-strip-hidden" : ""}`} role="tablist" aria-label="Painéis do estúdio">
               {!studyMode && <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>}
               {!studyMode && <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>}
               <button type="button" role="tab" aria-selected={panels.leftPanel === "instrumentos" && panels.leftOpen} onClick={() => toggleLeftPanel("instrumentos")} className="studio-rail-strip-btn" title="Instrumentos: estrutura da música e naipes desta parte"><SurdoIcon className="h-5 w-5" /><span className="studio-rail-label">Instrumentos</span></button>
@@ -3392,8 +3410,8 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-rail-strip-btn" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="h-5 w-5" /><span className="studio-rail-label">Refazer</span></button>
               <button type="button" onClick={() => panels.cycleLeft()} aria-label={panels.leftOpen ? "Recolher o painel esquerdo para a tira de ícones" : "Ocultar o trilho esquerdo por completo (volta pela aba na borda da tela)"} title={panels.leftOpen ? "Recolher para a tira de ícones" : "Ocultar o trilho por completo"} className="studio-rail-strip-btn" aria-pressed={panels.leftOpen}>{panels.leftOpen ? <ChevronLeftIcon className="h-5 w-5" /> : <ChevronLeftIcon className="h-5 w-5" />}</button>
             </div>
-            {panels.leftOpen && (
-              <div className="studio-rail-panel">
+            <div className={`studio-rail-panel${panels.leftOpen ? "" : " studio-rail-panel-closed"}`} aria-hidden={!panels.leftOpen}>
+              <div className="studio-rail-panel-inner">
                 <div className="studio-rail-panel-head">
                   <div className="min-w-0">
                     <h4 className="font-display text-lago">{leftPanelMeta.title}</h4>
@@ -3556,12 +3574,9 @@ export default function MusicCompositionStudio({
                             </div>
                 </>}
               </div>
-            )}
-          </aside>) : (
-            /* Trilho oculto por completo: só a aba fina na borda esquerda
-               traz ele de volta (um toque volta para a tira de ícones). */
-            <button type="button" onClick={() => panels.setLeftMode("strip")} className="studio-rail-edge-tab studio-rail-edge-tab-left" aria-label="Mostrar o trilho esquerdo (ferramentas, instrumentos e áudio)" title="Mostrar o trilho esquerdo"><ChevronRightIcon className="h-5 w-5" />Ferramentas</button>
-          )}
+              </div>
+          </aside>
+          <button type="button" onClick={() => panels.setLeftMode("strip")} className={`studio-rail-edge-tab studio-rail-edge-tab-left${panels.leftMode === "hidden" ? "" : " studio-rail-edge-tab-hidden"}`} aria-hidden={panels.leftMode !== "hidden"} aria-label="Mostrar o trilho esquerdo (ferramentas, instrumentos e áudio)" title="Mostrar o trilho esquerdo"><ChevronRightIcon className="h-5 w-5" />Ferramentas</button>
           <div className="studio-canvas-wrap">
                 {message && <div className="mt-3">
                   <p role={isError ? "alert" : "status"} className={`break-words rounded-2xl p-3 text-sm font-semibold ${isError ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>
@@ -4021,8 +4036,8 @@ export default function MusicCompositionStudio({
       </main>
     </div>
         </div>
-          {panels.rightMode !== "hidden" ? (<aside className="studio-rail studio-rail-right" aria-label="Arquivo e detalhes">
-            <div className="studio-rail-strip" role="tablist" aria-label="Ações do estúdio">
+          <aside className={`studio-rail studio-rail-right${panels.rightMode === "hidden" ? " studio-rail-hidden" : ""}`} aria-hidden={panels.rightMode === "hidden"} aria-label="Arquivo e detalhes">
+            <div className={`studio-rail-strip${panels.rightMode === "hidden" ? " studio-rail-strip-hidden" : ""}`} role="tablist" aria-label="Ações do estúdio">
               <button type="button" onClick={startFreshComposition} className="studio-rail-strip-btn" title="Criar uma nova composição vazia"><PlusIcon className="h-5 w-5" /><span className="studio-rail-label">Nova</span></button>
               {showSavedSongs && <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Abrir composição salva"><BookIcon className="h-5 w-5" /><span className="studio-rail-label">Abrir</span></button>}
               <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="studio-rail-strip-btn" title={destinationAction ? destinationAction.label : destinationMeta.actionLabel}><SaveIcon className="h-5 w-5" /><span className="studio-rail-label">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}</span></button>
@@ -4033,8 +4048,9 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={goToEntryOrHome} aria-haspopup="dialog" className="studio-rail-strip-btn" title={studyMode ? "Voltar para a escolha de modo do estúdio" : "Início do estúdio: Base pronta, nova partitura e suas partituras"}><HomeIcon className="h-5 w-5" /><span className="studio-rail-label">Início</span></button>
               <button type="button" onClick={() => panels.cycleRight()} aria-label={panels.rightOpen ? "Recolher o painel direito para a tira de ícones" : "Ocultar o trilho direito por completo (volta pela aba na borda da tela)"} title={panels.rightOpen ? "Recolher para a tira de ícones" : "Ocultar o trilho por completo"} className="studio-rail-strip-btn" aria-pressed={panels.rightOpen}>{panels.rightOpen ? <ChevronRightIcon className="h-5 w-5" /> : <ChevronRightIcon className="h-5 w-5" />}</button>
             </div>
-            {!studyMode && panels.rightOpen && panels.rightPanel === "exportar" && (
-              <div className="studio-rail-panel">
+            {!studyMode && panels.rightPanel === "exportar" && (
+              <div className={`studio-rail-panel${panels.rightOpen ? "" : " studio-rail-panel-closed"}`} aria-hidden={!panels.rightOpen}>
+              <div className="studio-rail-panel-inner">
                 <div className="studio-rail-panel-head">
                   <div className="min-w-0">
                     <h4 className="font-display text-lago">Exportar</h4>
@@ -4051,9 +4067,11 @@ export default function MusicCompositionStudio({
                   <p className="text-[11px] leading-relaxed text-tinta/60">MusicXML leva notas, cifras, claves, armadura, fórmula, dinâmicas, articulações, repetições e casas; MIDI leva notas, acordes, dinâmica, swing e repetições expandidas. A importação traz a primeira parte e os símbolos principais para o naipe selecionado.</p>
                 </div>
               </div>
+              </div>
             )}
-            {!studyMode && panels.rightOpen && panels.rightPanel === "detalhes" && (
-              <div className="studio-rail-panel studio-rail-panel-wide">
+            {!studyMode && panels.rightPanel === "detalhes" && (
+              <div className={`studio-rail-panel studio-rail-panel-wide${panels.rightOpen ? "" : " studio-rail-panel-closed"}`} aria-hidden={!panels.rightOpen}>
+              <div className="studio-rail-panel-inner">
                 <div className="studio-rail-panel-head">
                   <div className="min-w-0">
                     <h4 className="font-display text-lago">Detalhes</h4>
@@ -4162,14 +4180,12 @@ export default function MusicCompositionStudio({
                 </div>}
                 </div>
               </div>
+              </div>
             )}
-          </aside>) : (
-            /* Trilho oculto por completo: só a aba fina na borda direita
-               traz ele de volta (um toque volta para a tira de ícones). */
-            <button type="button" onClick={() => panels.setRightMode("strip")} className="studio-rail-edge-tab studio-rail-edge-tab-right" aria-label="Mostrar o trilho direito (arquivo, exportar e detalhes)" title="Mostrar o trilho direito"><ChevronLeftIcon className="h-5 w-5" />Arquivo</button>
-          )}
+          </aside>
+          <button type="button" onClick={() => panels.setRightMode("strip")} className={`studio-rail-edge-tab studio-rail-edge-tab-right${panels.rightMode === "hidden" ? "" : " studio-rail-edge-tab-hidden"}`} aria-hidden={panels.rightMode !== "hidden"} aria-label="Mostrar o trilho direito (arquivo, exportar e detalhes)" title="Mostrar o trilho direito"><ChevronLeftIcon className="h-5 w-5" />Arquivo</button>
       </div>
-        {panels.bottomVisible ? (<footer className="studio-statusbar" aria-label="Modo de edição e andamento">
+        <div className={`studio-bar-collapse${panels.bottomVisible ? "" : " studio-bar-collapse-closed"}`}><div className="studio-bar-collapse-inner"><footer className="studio-statusbar" aria-hidden={!panels.bottomVisible} aria-label="Modo de edição e andamento">
           <div className="studio-status-tabs" role="tablist" aria-label="Modo de edição">
             <span className="ml-auto flex flex-wrap gap-1" role="tablist" aria-label="Modo de edição">
                           {editorTabs.map((item) => <button key={item.key} type="button" role="tab" aria-selected={visibleTab === item.key} onClick={() => setEditorTab(item.key)} className={`studio-sheet-tab ${visibleTab === item.key ? "studio-sheet-tab-active" : ""}`}>{item.label}</button>)}
@@ -4198,11 +4214,8 @@ export default function MusicCompositionStudio({
             </select>
           </label>
           <button type="button" onClick={() => panels.setBottomVisible(false)} className="studio-status-hide" aria-label="Ocultar a barra inferior — volta pela aba na borda inferior" title="Ocultar a barra inferior"><ChevronDownIcon className="h-5 w-5" /></button>
-        </footer>) : (
-          /* Barra inferior oculta por completo: só a aba fina na borda
-             inferior traz ela de volta — nada flutua sobre a pauta. */
-          <button type="button" onClick={() => panels.setBottomVisible(true)} className="studio-bar-edge-tab studio-bar-edge-tab-bottom" aria-label="Mostrar a barra inferior (abas, compassos, repetição)" title="Mostrar a barra inferior"><ChevronUpIcon className="h-4 w-4" /> Barra inferior</button>
-        )}
+        </footer></div></div>
+        <button type="button" onClick={() => panels.setBottomVisible(true)} className={`studio-bar-edge-tab studio-bar-edge-tab-bottom${panels.bottomVisible ? " studio-bar-edge-tab-hidden" : ""}`} aria-hidden={!panels.bottomVisible} aria-label="Mostrar a barra inferior (abas, compassos, repetição)" title="Mostrar a barra inferior"><ChevronUpIcon className="h-4 w-4" /> Barra inferior</button>
     </div>
   )}
 
