@@ -316,6 +316,20 @@ export default function NotificationBell() {
                         )}
                       </span>
                     </Link>
+                    {kindOf(item) === "estudo" && (
+                      <div className={`px-4 pb-3 ${item.readAt ? "" : "bg-sol-100/60"}`}>
+                        <Link
+                          href={`/estudio?notificacao=${item.id}`}
+                          onClick={() => {
+                            markOne(item);
+                            setOpen(false);
+                          }}
+                          className="inline-block rounded-full border border-lago/25 px-3 py-1.5 text-xs font-extrabold text-lago transition hover:bg-lago/5"
+                        >
+                          Abrir no estúdio
+                        </Link>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -548,6 +562,15 @@ export function NotificationList() {
                           : kindOf(item) === "video"
                             ? "Ver vídeo na conversa"
                             : "Abrir conversa"}
+                    </Link>
+                  )}
+                  {kindOf(item) === "estudo" && (
+                    <Link
+                      href={`/estudio?notificacao=${item.id}`}
+                      onClick={() => markOne(item)}
+                      className="ml-2 mt-2.5 inline-block rounded-full border border-lago/25 px-4 py-2 text-sm font-extrabold text-lago transition hover:-translate-y-0.5 hover:bg-lago/5"
+                    >
+                      Abrir no estúdio
                     </Link>
                   )}
                 </div>

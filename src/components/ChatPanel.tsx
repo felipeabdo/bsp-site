@@ -7798,6 +7798,16 @@ export default function ChatPanel({
                 </>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopArrangement();
+                router.push(`/estudio?compartilhamento=${arrangementShare.shareId}`, { scroll: false });
+              }}
+              className="mt-3 w-full rounded-full border border-lago/25 px-5 py-3 font-extrabold text-lago transition hover:-translate-y-0.5 hover:bg-lago/5 sm:ml-3 sm:mt-4 sm:w-auto"
+            >
+              Abrir no estúdio
+            </button>
 
             <div className="mt-4 space-y-2">
               {arrangementShare.arrangement.sections.map((section, index) => {

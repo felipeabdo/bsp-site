@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import nextDynamic from "next/dynamic";
 import MusicCompositionStudio from "@/components/MusicCompositionStudio";
+import StudyViewer, { type StudyLink } from "@/components/StudyViewer";
 import type { StudioDestination } from "@/components/StudioChrome";
 import { EMPTY_COMPOSITION, INSTRUMENTS, createDefaultSoundSlot } from "@/lib/music";
 
@@ -29,6 +30,24 @@ function urlForDestination(destination: StudioDestination) {
 }
 
 /**
+ * Deep link de um estudo recebido:
+ * - ?estudo=<id do music_assignments> (painel do admin / "Meus estudos")
+ * - ?compartilhamento=<id do chat_arrangement_shares> (estudo na conversa)
+ * - ?notificacao=<id da notificação kind=estudo> (sino / /notificacoes)
+ * Em todos os casos o estudo abre em visualização somente leitura.
+ */
+function studyFromUrl(): StudyLink | null {
+  const params = new URLSearchParams(window.location.search);
+  const estudo = params.get("estudo");
+  if (estudo && /^\d+$/.test(estudo)) return { kind: "assignment", id: Number(estudo) };
+  const share = params.get("compartilhamento");
+  if (share && /^\d+$/.test(share)) return { kind: "share", shareId: Number(share) };
+  const notification = params.get("notificacao");
+  if (notification && /^\d+$/.test(notification)) return { kind: "notification", notificationId: Number(notification) };
+  return null;
+}
+
+/**
  * Um espaço só de compositor, que abre na pauta. O destino é escolhido
  * num dropdown dentro do menu azul: integrante comum só compõe música
  * inteira; admin também publica o exemplo público e envia estudo
@@ -37,6 +56,7 @@ function urlForDestination(destination: StudioDestination) {
 export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
   const [destination, setDestination] = useState<StudioDestination>("composition");
   const [destinationFromUrlFlag, setDestinationFromUrlFlag] = useState(false);
+  const [studyLink, setStudyLink] = useState<StudyLink | null>(null);
   useEffect(() => {
     if (!isAdmin) return;
     const fromUrl = destinationFromUrl();
@@ -45,6 +65,14 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
       setDestinationFromUrlFlag(true);
     }
   }, [isAdmin]);
+  useEffect(() => {
+    setStudyLink(studyFromUrl());
+  }, []);
+
+  function exitStudy() {
+    setStudyLink(null);
+    window.history.replaceState(null, "", "/estudio");
+  }
 
   function changeDestination(next: StudioDestination) {
     if (!isAdmin && next !== "composition") return;
@@ -60,6 +88,12 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
     soundSlots: [createDefaultSoundSlot(item)],
     composition: EMPTY_COMPOSITION,
   }));
+
+  if (studyLink) {
+    // Estudo recebido: visualização somente leitura, sem entrar no
+    // editor editável (nem no espaço do admin).
+    return <StudyViewer link={studyLink} onExit={exitStudy} />;
+  }
 
   if (isAdmin) {
     return <MusicStudioAdmin

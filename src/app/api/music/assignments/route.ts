@@ -1,8 +1,8 @@
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { musicAssignments, users } from "@/db/schema";
+import { musicAssignments, notificationRecipients, notifications, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { createNotification } from "@/lib/communications";
+import { createNotification, parsePositiveInt } from "@/lib/communications";
 import { displayName } from "@/lib/member-utils";
 import { isMusicAdmin } from "@/lib/music-admin";
 import {
@@ -42,7 +42,7 @@ function slotsFromPattern(instrument: Instrument, pattern: number[]): SoundSlot[
   return normalizeSoundSlots([{ ...base, pattern: [...pattern] }], instrument, beatSteps);
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Entre na sua conta para ver seus estudos." }, 401);
   const columns = {
@@ -59,12 +59,57 @@ export async function GET() {
     recipientMemberId: musicAssignments.recipientMemberId,
     createdAt: musicAssignments.createdAt,
   };
-  const rows = isMusicAdmin(user)
-    ? await db.select(columns).from(musicAssignments).orderBy(desc(musicAssignments.createdAt)).limit(100)
-    : await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt));
+  // ?notificacao=<id>: resolve o estudo daquela notificação kind=estudo
+  // para quem a recebeu — o deep link do sino (/estudio?notificacao=<id>).
+  // Uma notificação serve a vários destinatários e cada um tem sua
+  // própria linha em music_assignments: o título vem do corpo da
+  // notificação ("<remetente> enviou um estudo: <título>") e vale o
+  // estudo mais recente daquele título criado até a notificação (o
+  // envio cria as linhas e só depois a notificação, na mesma requisição).
+  const notificationId = parsePositiveInt(new URL(req.url).searchParams.get("notificacao") ?? undefined);
+  let rows;
+  if (notificationId) {
+    const [notification] = await db
+      .select({ body: notifications.body, kind: notifications.kind, createdAt: notifications.createdAt })
+      .from(notifications)
+      .where(eq(notifications.id, notificationId))
+      .limit(1);
+    if (!notification || notification.kind !== "estudo") {
+      return json({ error: "Notificação não encontrada." }, 404);
+    }
+    const [recipient] = await db
+      .select({ userId: notificationRecipients.userId })
+      .from(notificationRecipients)
+      .where(
+        and(
+          eq(notificationRecipients.notificationId, notificationId),
+          eq(notificationRecipients.userId, user.id),
+        ),
+      )
+      .limit(1);
+    if (!recipient) return json({ error: "Notificação não encontrada." }, 404);
+    const titleMatch = /^.*enviou um estudo:\s*(.+?)\s*$/.exec(notification.body);
+    if (!titleMatch) return json({ assignments: [] });
+    rows = await db
+      .select(columns)
+      .from(musicAssignments)
+      .where(
+        and(
+          eq(musicAssignments.recipientMemberId, user.memberId),
+          eq(musicAssignments.title, titleMatch[1]),
+          lte(musicAssignments.createdAt, notification.createdAt),
+        ),
+      )
+      .orderBy(desc(musicAssignments.createdAt))
+      .limit(1);
+  } else {
+    rows = isMusicAdmin(user)
+      ? await db.select(columns).from(musicAssignments).orderBy(desc(musicAssignments.createdAt)).limit(100)
+      : await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt));
+  }
   const assignments = rows.map((row) => {
     const instrumentDefinition = instrumentForVoice(row.instrument);
-    if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [] };
+    if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [], assignedByName: null as string | null };
     const maxPatternValue = instrumentDefinition.id === "timbau" ? 27 : instrumentDefinition.id === "guira" ? 3 : 2;
     // Sem cortar para 16: o trecho pode ter 32 ou 64 passos.
     const legacyPattern = Array.isArray(row.pattern) && row.pattern.length
@@ -79,8 +124,19 @@ export async function GET() {
       pattern: soundSlots[0]?.pattern ?? legacyPattern,
       soundSlots,
       composition: normalizeComposition(row.composition),
+      assignedByName: null as string | null,
     };
   });
+  // Nome de quem enviou, para a visualização do estudo ("enviado por").
+  const senderIds = [...new Set(assignments.map((item) => item.assignedBy).filter(Boolean))];
+  if (senderIds.length) {
+    const senders = await db
+      .select({ memberId: users.memberId, firstName: users.firstName, lastName: users.lastName, stageName: users.stageName })
+      .from(users)
+      .where(inArray(users.memberId, senderIds));
+    const names = new Map(senders.map((sender) => [sender.memberId, displayName(sender)]));
+    for (const item of assignments) item.assignedByName = names.get(item.assignedBy) ?? null;
+  }
   return json({ assignments });
 }
 
