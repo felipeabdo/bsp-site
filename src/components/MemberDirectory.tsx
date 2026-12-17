@@ -22,11 +22,16 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
     (instrument === "todos" || member.instrument === instrument)
     && (year === "todos" || String(member.joinYear) === year)
     // Vinculo: todo mundo listado no diretorio e integrante do bloco;
-    // "Aluno da oficina" restringe a quem tem matricula na Oficina BSP.
-    // Quem e os dois aparece nos dois filtros.
+    // "Aluno da oficina" restringe a quem tem matricula na Oficina BSP;
+    // "So integrante" restringe a quem NAO tem matricula na oficina
+    // (inclui os antigos, de antes da oficina existir, e musicos
+    // profissionais contratados que pulam a etapa da oficina).
+    // Quem e os dois aparece nos dois primeiros filtros, mas nao no
+    // "so integrante".
     && (vinculo === "todos"
       || vinculo === "integrante"
-      || (vinculo === "oficina" && member.isOficinaStudent)),
+      || (vinculo === "oficina" && member.isOficinaStudent)
+      || (vinculo === "so-integrante" && !member.isOficinaStudent)),
   );
 
   return (
@@ -61,6 +66,7 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
             <option value="todos">Todos os vínculos</option>
             <option value="integrante">Integrante do bloco</option>
             <option value="oficina">Aluno da oficina</option>
+            <option value="so-integrante">Só integrante (sem oficina)</option>
           </select>
         </label>
       </div>
