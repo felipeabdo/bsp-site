@@ -1271,18 +1271,15 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           if (sample) {
             if (eventType === 3) {
               // 3 secos no espaço de 2 passos: ataques a cada 2 ticks
-              // (ticks 0, 2 e 4). Cada hit é cortado após 1 tick: o seco
-              // tem ataque forte e cauda longa, e com o hit ocupando os
-              // 2 ticks inteiros a cauda preenchia o intervalo e os 2
-              // primeiros ataques pareciam grudados num passo só, com o
-              // terceiro solto no passo seguinte. Corto, cada ataque
-              // fica nítido e os 3 soam distribuídos. Só o último hit
-              // ganha a sobra do trecho (2 ticks): a cauda dele decai
-              // até o próximo passo, sem o corte seco e robótico.
-              const hitSeconds = beatSeconds / 12;
+              // (ticks 0, 2 e 4). Cada hit ganha a sobra do trecho
+              // (2 ticks): a cauda de cada seco decai até o ataque
+              // seguinte, sem o corte seco e robótico — os ataques
+              // continuam nos ticks 0, 2 e 4, então o ritmo não muda.
+              // (Antes só o último hit tinha a sobra; os 2 primeiros
+              // eram cortados após 1 tick. Felipe pediu a sobra nos 3
+              // em 2026-12-17.)
               for (let hit = 0; hit < 3; hit++) {
-                const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
-                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, duration * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
+                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, (beatSeconds / 6) * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
               }
             } else {
               triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
@@ -1823,11 +1820,10 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
             if (sample && eventType === 3) {
               // Tercina no arranjo: 3 secos em 2 passos (ticks 0/2/4),
-              // igual à prévia da voz — não um seco só.
-              const hitSeconds = beatSeconds / 12;
+              // igual à prévia da voz — não um seco só. Cada hit ganha
+              // a sobra do trecho (2 ticks), como na prévia da voz.
               for (let hit = 0; hit < 3; hit++) {
-                const duration = hit === 2 ? beatSeconds / 6 : hitSeconds;
-                triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, activeSources, duration * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
+                triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, activeSources, (beatSeconds / 6) * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
               }
             } else if (sample) {
               triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
