@@ -128,12 +128,39 @@ export const oficinaCharges = pgTable(
     paidAt: timestamp("paid_at"),
     paidMethod: text("paid_method"), // pix | boleto | cartao | dinheiro | outro
     paidReference: text("paid_reference"), // txid / comprovante
+    origem: text("origem").notNull().default("manual"), // manual | automatica
+    referenciaMes: text("referencia_mes"), // YYYY-MM da cobrança automática
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [index("oficina_charges_member_idx").on(t.memberId)],
+  (t) => [
+    index("oficina_charges_member_idx").on(t.memberId),
+    // No máximo uma cobrança automática por aluno/mês (o manual não entra).
+    uniqueIndex("oficina_charges_auto_mes_idx")
+      .on(t.memberId, t.referenciaMes)
+      .where(sql`origem = 'automatica' AND referencia_mes IS NOT NULL`),
+  ],
 );
+
+// Cobrança mensal padrão da Oficina BSP (migração 0014): uma única linha
+// (id = 1) com valor, dia do mês, tipo e descrição. Todo mês, no dia
+// configurado (ou depois, quando alguém abrir a Oficina), o site gera a
+// cobrança para cada aluno matriculado até aquele dia — ver
+// src/lib/oficina-cobranca-padrao.ts. A suspensão continua pausada
+// (COBRANCA_ATIVA=false); gerar a cobrança não suspende ninguém.
+export const oficinaCobrancaPadrao = pgTable("oficina_cobranca_padrao", {
+  id: integer("id").primaryKey(), // sempre 1: configuração única
+  amountCents: integer("amount_cents").notNull().default(15000),
+  dueDay: integer("due_day").notNull().default(10), // 1 a 28
+  kind: text("kind").notNull().default("mensalidade"), // mensalidade | matricula | outro
+  descriptionTemplate: text("description_template")
+    .notNull()
+    .default("Mensalidade — {mes}/{ano}"),
+  ativa: boolean("ativa").notNull().default(true),
+  updatedBy: text("updated_by"), // memberId do admin que salvou por último
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
 
 // Pagadores lembrados na conciliação por extrato da Oficina BSP:
 // cada linha liga um pagador (nome como aparece no extrato) a um aluno.

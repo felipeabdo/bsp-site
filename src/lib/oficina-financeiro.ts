@@ -23,6 +23,8 @@ export type OficinaChargeView = {
   paidAt: string | null;
   paidMethod: string | null;
   paidReference: string | null;
+  origin: string; // manual | automatica
+  referenceMonth: string | null; // YYYY-MM da cobrança automática
   createdAt: string;
 };
 
@@ -97,6 +99,8 @@ export function toChargeView(row: {
   paidAt: Date | null;
   paidMethod: string | null;
   paidReference: string | null;
+  origem: string;
+  referenciaMes: string | null;
   createdAt: Date;
 }): OficinaChargeView {
   return {
@@ -110,6 +114,8 @@ export function toChargeView(row: {
     paidAt: row.paidAt ? row.paidAt.toISOString() : null,
     paidMethod: row.paidMethod,
     paidReference: row.paidReference,
+    origin: row.origem,
+    referenceMonth: row.referenciaMes,
     createdAt: row.createdAt.toISOString(),
   };
 }

@@ -1,10 +1,15 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { oficinaCharges, oficinaEnrollments, users } from "@/db/schema";
+import { oficinaCharges, oficinaCobrancaPadrao, oficinaEnrollments, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { json, readBody, str } from "@/lib/api";
 import { isMusicAdmin } from "@/lib/music-admin";
 import { displayName } from "@/lib/member-utils";
+import {
+  gerarCobrancasMensaisPadrao,
+  lerCobrancaPadrao,
+} from "@/lib/oficina-cobranca-padrao-server";
+import type { OficinaCobrancaPadraoConfig } from "@/lib/oficina-cobranca-padrao";
 import {
   studentStatus,
   toChargeView,
@@ -33,6 +38,16 @@ export async function GET(req: Request) {
 
   if (url.searchParams.get("todos") === "1") {
     if (!isMusicAdmin(user)) return json({ error: "Apenas administradores." }, 403);
+    // Cobrança mensal padrão (geração preguiçosa): se já passou do dia
+    // configurado, cria as cobranças do mês que ainda não existam. Nunca
+    // quebra a listagem: falha silenciosa se a migração 0014 não foi aplicada.
+    await gerarCobrancasMensaisPadrao(today);
+    let config: OficinaCobrancaPadraoConfig | null = null;
+    try {
+      config = await lerCobrancaPadrao();
+    } catch {
+      config = null;
+    }
     const [enrolls, charges, memberRows] = await Promise.all([
       db.select().from(oficinaEnrollments).orderBy(asc(oficinaEnrollments.createdAt)),
       db.select().from(oficinaCharges).orderBy(asc(oficinaCharges.dueDate)),
@@ -58,7 +73,7 @@ export async function GET(req: Request) {
         status: studentStatus(list, today),
       };
     });
-    return json({ students });
+    return json({ students, config });
   }
 
   const enrollRows = await db
@@ -101,6 +116,48 @@ export async function POST(req: Request) {
     return json({ ok: true });
   }
 
+  if (action === "salvar-cobranca-padrao") {
+    const amountCents =
+      typeof body.amountCents === "number" && Number.isInteger(body.amountCents) ? body.amountCents : null;
+    const dueDay =
+      typeof body.dueDay === "number" && Number.isInteger(body.dueDay) ? body.dueDay : null;
+    const kindRaw = typeof body.kind === "string" ? body.kind : "";
+    const kind = (KINDS as readonly string[]).includes(kindRaw) ? kindRaw : null;
+    const descriptionTemplate = str(body.descriptionTemplate, 200);
+    const ativa = body.ativa === true;
+    if (amountCents === null || amountCents <= 0 || amountCents > 10_000_000)
+      return json({ error: "Valor inválido." }, 400);
+    if (dueDay === null || dueDay < 1 || dueDay > 28)
+      return json({ error: "O dia do mês vai de 1 a 28." }, 400);
+    if (!kind) return json({ error: "Tipo de cobrança inválido." }, 400);
+    if (!descriptionTemplate)
+      return json({ error: "Descreva a cobrança (ex.: Mensalidade — {mes}/{ano})." }, 400);
+    await db
+      .insert(oficinaCobrancaPadrao)
+      .values({
+        id: 1,
+        amountCents,
+        dueDay,
+        kind,
+        descriptionTemplate,
+        ativa,
+        updatedBy: user.memberId,
+      })
+      .onConflictDoUpdate({
+        target: oficinaCobrancaPadrao.id,
+        set: {
+          amountCents,
+          dueDay,
+          kind,
+          descriptionTemplate,
+          ativa,
+          updatedBy: user.memberId,
+          updatedAt: new Date(),
+        },
+      });
+    return json({ ok: true });
+  }
+
   if (action === "lancar") {
     if (!memberId) return json({ error: "Escolha um aluno." }, 400);
     const kindRaw = typeof body.kind === "string" ? body.kind : "";
@@ -122,7 +179,7 @@ export async function POST(req: Request) {
     if (!enroll[0]) return json({ error: "Essa pessoa não é aluna da oficina." }, 400);
     await db
       .insert(oficinaCharges)
-      .values({ memberId, kind, description, amountCents, dueDate, createdBy: user.memberId });
+      .values({ memberId, kind, description, amountCents, dueDate, origem: "manual", createdBy: user.memberId });
     return json({ ok: true });
   }
 

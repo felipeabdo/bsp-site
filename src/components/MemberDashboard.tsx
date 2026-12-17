@@ -17,6 +17,7 @@ import type {
   OficinaEnrollmentView,
   OficinaStudentView,
 } from "@/lib/oficina-financeiro";
+import type { OficinaCobrancaPadraoConfig } from "@/lib/oficina-cobranca-padrao";
 import type { PayerAliasView } from "@/lib/oficina-conciliacao";
 
 type MemberProfile = PublicMember & {
@@ -103,6 +104,7 @@ export default function MemberDashboard({
   oficinaCharges,
   oficinaStudents,
   oficinaAliases,
+  oficinaConfig,
 }: {
   user: MemberProfile;
   events: EventItem[];
@@ -116,6 +118,7 @@ export default function MemberDashboard({
   oficinaCharges: OficinaChargeView[];
   oficinaStudents: OficinaStudentView[];
   oficinaAliases: PayerAliasView[];
+  oficinaConfig: OficinaCobrancaPadraoConfig | null;
 }) {
   const router = useRouter();
   // Navegacao por secao: um painel por vez, sem rolagem longa.
@@ -513,6 +516,7 @@ export default function MemberDashboard({
           isAdmin={isAdmin}
           students={oficinaStudents}
           initialAliases={oficinaAliases}
+          initialConfig={oficinaConfig}
           members={members}
         />
       )}

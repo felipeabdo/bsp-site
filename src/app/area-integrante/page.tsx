@@ -14,6 +14,8 @@ import {
 import { getCurrentUser } from "@/lib/auth";
 import { listMembers, publishedUpcomingEvents } from "@/lib/members";
 import { displayName } from "@/lib/member-utils";
+import { gerarCobrancasMensaisPadrao, lerCobrancaPadrao } from "@/lib/oficina-cobranca-padrao-server";
+import type { OficinaCobrancaPadraoConfig } from "@/lib/oficina-cobranca-padrao";
 import {
   studentStatus,
   toChargeView,
@@ -79,8 +81,19 @@ export default async function AreaIntegrantePage() {
   let oficinaChargesList: OficinaChargeView[] = [];
   let oficinaStudents: OficinaStudentView[] = [];
   let oficinaAliases: PayerAliasView[] = [];
+  let oficinaConfig: OficinaCobrancaPadraoConfig | null = null;
   try {
     const today = todayYMD();
+    // Cobrança mensal padrão (geração preguiçosa): ao abrir a Oficina em
+    // dia igual ou posterior ao dia configurado, cria as cobranças do mês
+    // que ainda não existam. Nunca quebra a página: falha silenciosa se a
+    // migração 0014 ainda não foi aplicada no banco.
+    await gerarCobrancasMensaisPadrao(today);
+    try {
+      oficinaConfig = await lerCobrancaPadrao();
+    } catch {
+      oficinaConfig = null;
+    }
     const enrollmentRows = await db
       .select()
       .from(oficinaEnrollments)
@@ -175,6 +188,7 @@ export default async function AreaIntegrantePage() {
           oficinaCharges={oficinaChargesList}
           oficinaStudents={oficinaStudents}
           oficinaAliases={oficinaAliases}
+          oficinaConfig={oficinaConfig}
         />
       </div>
     </section>

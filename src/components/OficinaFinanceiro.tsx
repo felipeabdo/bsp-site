@@ -18,6 +18,10 @@ import {
   type OficinaStudentView,
 } from "@/lib/oficina-financeiro";
 import type { PayerAliasView } from "@/lib/oficina-conciliacao";
+import {
+  DEFAULT_COBRANCA_PADRAO,
+  type OficinaCobrancaPadraoConfig,
+} from "@/lib/oficina-cobranca-padrao";
 
 type Props = {
   enrollment: OficinaEnrollmentView | null;
@@ -25,6 +29,7 @@ type Props = {
   isAdmin: boolean;
   students: OficinaStudentView[];
   initialAliases: PayerAliasView[];
+  initialConfig: OficinaCobrancaPadraoConfig | null;
   members: PublicMember[];
 };
 
@@ -124,15 +129,20 @@ function ChargeRow({
 }) {
   const state = chargeState(charge, today);
   const overdue = state === "vencido";
+  // A descrição costuma já começar com o tipo ("Mensalidade — dezembro/2026"):
+  // nesse caso não repete o rótulo no título.
+  const kindLabel = CHARGE_KIND_LABELS[charge.kind] ?? "Cobrança";
+  const title =
+    charge.description === kindLabel || charge.description.startsWith(`${kindLabel} —`)
+      ? charge.description
+      : `${kindLabel} — ${charge.description}`;
   return (
     <li
       className={`rounded-2xl border p-4 ${overdue ? "border-sol/40 bg-sol/10" : "border-lago/10 bg-white"}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-extrabold text-lago">
-            {CHARGE_KIND_LABELS[charge.kind] ?? "Cobrança"} — {charge.description}
-          </p>
+          <p className="font-extrabold text-lago">{title}</p>
           <p className="mt-1 text-sm text-tinta/70">
             Vencimento: <strong>{formatDueDate(charge.dueDate)}</strong> · Valor:{" "}
             <strong>{formatBRL(charge.amountCents)}</strong>
@@ -145,19 +155,28 @@ function ChargeRow({
             </p>
           )}
         </div>
-        <span
-          className={`shrink-0 rounded-full px-3 py-1 text-xs font-extrabold ${
-            state === "pago"
-              ? "bg-lago/10 text-lago"
-              : overdue
-                ? "bg-sol px-3 py-1 text-creme"
-                : state === "cancelado"
-                  ? "bg-tinta/10 text-tinta/60"
-                  : "bg-sol-100 text-sol-700"
-          }`}
-        >
-          {stateLabel(charge, today)}
-        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+              charge.origin === "automatica" ? "bg-lago/10 text-lago" : "bg-tinta/10 text-tinta/60"
+            }`}
+          >
+            {charge.origin === "automatica" ? "Automática" : "Manual"}
+          </span>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+              state === "pago"
+                ? "bg-lago/10 text-lago"
+                : overdue
+                  ? "bg-sol px-3 py-1 text-creme"
+                  : state === "cancelado"
+                    ? "bg-tinta/10 text-tinta/60"
+                    : "bg-sol-100 text-sol-700"
+            }`}
+          >
+            {stateLabel(charge, today)}
+          </span>
+        </div>
       </div>
       {admin && charge.status === "pendente" && (
         <div className="mt-3">
@@ -219,11 +238,13 @@ export default function OficinaFinanceiro({
   isAdmin,
   students: initialStudents,
   initialAliases,
+  initialConfig,
   members,
 }: Props) {
   const router = useRouter();
   const [charges, setCharges] = useState(initialCharges);
   const [students, setStudents] = useState(initialStudents);
+  const [config, setConfig] = useState<OficinaCobrancaPadraoConfig | null>(initialConfig);
   const [enrolled, setEnrolled] = useState(!!enrollment);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -241,6 +262,17 @@ export default function OficinaFinanceiro({
   const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
 
   const [aliases, setAliases] = useState(initialAliases);
+  const [configAmount, setConfigAmount] = useState(
+    ((initialConfig ?? DEFAULT_COBRANCA_PADRAO).amountCents / 100).toFixed(2).replace(".", ","),
+  );
+  const [configDueDay, setConfigDueDay] = useState(
+    String((initialConfig ?? DEFAULT_COBRANCA_PADRAO).dueDay),
+  );
+  const [configKind, setConfigKind] = useState((initialConfig ?? DEFAULT_COBRANCA_PADRAO).kind);
+  const [configDescription, setConfigDescription] = useState(
+    (initialConfig ?? DEFAULT_COBRANCA_PADRAO).descriptionTemplate,
+  );
+  const [configAtiva, setConfigAtiva] = useState((initialConfig ?? DEFAULT_COBRANCA_PADRAO).ativa);
   const [analise, setAnalise] = useState<AnaliseConciliacao | null>(null);
   const [decisoes, setDecisoes] = useState<Record<string, DecisaoConciliacao>>({});
   const [analisando, setAnalisando] = useState(false);
@@ -281,10 +313,12 @@ export default function OficinaFinanceiro({
         enrollment?: OficinaEnrollmentView | null;
         charges?: OficinaChargeView[];
         students?: OficinaStudentView[];
+        config?: OficinaCobrancaPadraoConfig | null;
       };
       if (data.charges) setCharges(data.charges);
       if (data.enrollment !== undefined) setEnrolled(!!data.enrollment);
       if (data.students) setStudents(data.students);
+      if (data.config !== undefined) setConfig(data.config);
       if (isAdmin) {
         const aliasResponse = await fetch("/api/oficina/conciliacao");
         if (aliasResponse.ok) {
@@ -335,6 +369,25 @@ export default function OficinaFinanceiro({
     setChargeDescription("");
     setChargeAmount("");
     setChargeDueDate("");
+  }
+
+  async function saveConfigPadrao() {
+    const amount = Number(configAmount.replace(",", "."));
+    const dueDay = Number(configDueDay);
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28)
+      return;
+    if (!configDescription.trim()) return;
+    await run(
+      {
+        action: "salvar-cobranca-padrao",
+        amountCents: Math.round(amount * 100),
+        dueDay,
+        kind: configKind,
+        descriptionTemplate: configDescription.trim(),
+        ativa: configAtiva,
+      },
+      "Cobrança mensal padrão salva.",
+    );
   }
 
   async function payCharge(charge: OficinaChargeView) {
@@ -615,6 +668,96 @@ export default function OficinaFinanceiro({
             </p>
           )}
 
+          <div className="mt-5 rounded-2xl border border-lago/10 p-4">
+            <h3 className="font-display text-xl text-lago">Cobrança mensal padrão</h3>
+            <p className="mt-2 text-sm text-tinta/65">
+              Todo mês, no dia configurado, ao abrir esta tela a cobrança é criada para todos os alunos
+              matriculados até aquele dia — uma por aluno, sem duplicar. Não há um relógio no servidor: as
+              cobranças aparecem no dia quando alguém abre a Oficina. Aluno matriculado depois do dia só
+              entra no mês seguinte. Para uma condição especial de uma pessoa, use o “Lançar cobrança”
+              abaixo — o lançamento manual continua valendo junto com a automática.
+            </p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="block">
+                <span className="field-label">Valor padrão (R$)</span>
+                <input
+                  className="input"
+                  type="text"
+                  inputMode="decimal"
+                  value={configAmount}
+                  onChange={(e) => setConfigAmount(e.target.value)}
+                  placeholder="150,00"
+                />
+              </label>
+              <label className="block">
+                <span className="field-label">Dia do mês (1 a 28)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min="1"
+                  max="28"
+                  step="1"
+                  inputMode="numeric"
+                  value={configDueDay}
+                  onChange={(e) => setConfigDueDay(e.target.value)}
+                />
+              </label>
+              <label className="block">
+                <span className="field-label">Tipo</span>
+                <select className="input" value={configKind} onChange={(e) => setConfigKind(e.target.value)}>
+                  {Object.entries(CHARGE_KIND_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="field-label">Descrição</span>
+                <input
+                  className="input"
+                  value={configDescription}
+                  onChange={(e) => setConfigDescription(e.target.value)}
+                  placeholder="Mensalidade — {mes}/{ano}"
+                  maxLength={200}
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-tinta/60">
+              Na descrição, {"{mes}"} vira o nome do mês e {"{ano}"} vira o ano — ex.: “Mensalidade —
+              dezembro/2026”.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-sm font-bold text-lago">
+                <input
+                  type="checkbox"
+                  checked={configAtiva}
+                  onChange={(e) => setConfigAtiva(e.target.checked)}
+                />
+                Gerar todo mês
+              </label>
+              <button
+                type="button"
+                className="btn btn-sol"
+                disabled={
+                  busy ||
+                  !configAmount ||
+                  !configDueDay ||
+                  !configDescription.trim()
+                }
+                onClick={() => void saveConfigPadrao()}
+              >
+                Salvar cobrança padrão
+              </button>
+              {config && (
+                <span className="text-xs font-semibold text-tinta/60">
+                  Em vigor: {formatBRL(config.amountCents)} · dia {config.dueDay} ·{" "}
+                  {config.ativa ? "gerando todo mês" : "pausada"}
+                </span>
+              )}
+            </div>
+          </div>
+
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
             <div className="rounded-2xl border border-lago/10 p-4">
               <h3 className="font-display text-xl text-lago">Matricular aluno</h3>
@@ -643,6 +786,9 @@ export default function OficinaFinanceiro({
 
             <div className="rounded-2xl border border-lago/10 p-4">
               <h3 className="font-display text-xl text-lago">Lançar cobrança</h3>
+              <p className="mt-1 text-xs text-tinta/60">
+                Lançamento manual, para condições especiais de um aluno — vale junto com a automática do mês.
+              </p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <label className="block">
                   <span className="field-label">Aluno</span>
