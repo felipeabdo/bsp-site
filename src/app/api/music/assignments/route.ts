@@ -1,7 +1,9 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { musicAssignments, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import { createNotification } from "@/lib/communications";
+import { displayName } from "@/lib/member-utils";
 import { isMusicAdmin } from "@/lib/music-admin";
 import {
   INSTRUMENTS,
@@ -150,5 +152,36 @@ export async function POST(req: Request) {
     audience,
     assignedBy: user.memberId,
   }))).returning({ id: musicAssignments.id, recipientMemberId: musicAssignments.recipientMemberId });
+  // Notificação do estudo: antes o envio só gravava a linha em
+  // music_assignments e ninguém era avisado — o estudo aparecia em
+  // "Meus estudos" sem tocar o sino. Uma só notificação por envio,
+  // com todos os destinatários, nunca o próprio remetente (o
+  // resolveAudience já exclui o autor e contas demo).
+  try {
+    const recipientUsers = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          inArray(users.memberId, recipients),
+          eq(users.isDemo, false),
+          ne(users.id, user.id),
+        ),
+      );
+    if (recipientUsers.length > 0) {
+      const senderName = displayName(user);
+      const notified = await createNotification(
+        user,
+        senderName,
+        `${senderName} enviou um estudo: ${title}`,
+        { type: "users", userIds: recipientUsers.map((row) => row.id) },
+        { kind: "estudo", linkUrl: "/area-integrante#estudos" },
+      );
+      if (!notified.ok) console.error("Estudo enviado sem notificação:", notified.error);
+    }
+  } catch (err) {
+    // O estudo já foi enviado; a notificação não pode desfazer o envio.
+    console.error("Estudo enviado sem notificação:", err);
+  }
   return json({ ok: true, created: created.length, recipients: created.map((item) => item.recipientMemberId) });
 }

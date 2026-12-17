@@ -3311,6 +3311,7 @@ export async function createNotification(
   title: string,
   body: string,
   audience: AudienceInput,
+  options: { kind?: NotificationKind; linkUrl?: string | null } = {},
 ): Promise<CreateNotificationResult> {
   await ensureCommunicationsSchema();
   const resolved = await resolveAudience(author.id, audience);
@@ -3333,7 +3334,8 @@ export async function createNotification(
         body,
         audienceType: audience.type,
         audienceLabel: resolved.label,
-        kind: "aviso",
+        kind: options.kind ?? "aviso",
+        linkUrl: options.linkUrl ?? null,
       })
       .returning({ id: notifications.id });
     await tx.insert(notificationRecipients).values(
