@@ -12,6 +12,7 @@ import {
   type ExtratoTransacao,
   type PayerAliasView,
 } from "@/lib/oficina-conciliacao";
+import { buscarBaixaExistente, descreverDuplicata } from "@/lib/portal-dedup";
 
 export const dynamic = "force-dynamic";
 
@@ -101,6 +102,31 @@ export async function POST(req: Request) {
       memberId: row.memberId,
     }));
     const { sugestoes, ignoradas } = analisarTransacoes(transacoes, alunos, pendentes, aliases);
+    // Dedup (Fase 2): o mesmo pagamento pode já ter entrado por recibo
+    // (ou baixa manual). A sugestão automática vira "duplicata": ela não
+    // pode ser aplicada daqui, porque a baixa única já existe.
+    for (const sugestao of sugestoes) {
+      // Qualquer sugestão com pagador identificado pode ser duplicata:
+      // quando o recibo já pagou a cobrança, ela some dos pendentes e a
+      // sugestão vira "sem-cobranca" — mas o pagamento já entrou. Só
+      // "sem-pagador" (ninguém identificado) não tem o que verificar.
+      if (sugestao.tipo === "sem-pagador") continue;
+      for (const candidato of sugestao.candidatos) {
+        const duplicata = await buscarBaixaExistente({
+          memberId: candidato.memberId,
+          valorCents: sugestao.transacao.valorCentavos,
+          data: sugestao.transacao.data,
+          referencia: sugestao.transacao.id,
+        });
+        if (duplicata) {
+          sugestao.tipo = "duplicata";
+          sugestao.cobrancaIds = [];
+          sugestao.duplicataDe = { via: duplicata.via, descricao: descreverDuplicata(duplicata) };
+          sugestao.motivo = `Pagamento já baixado: ${descreverDuplicata(duplicata)} Não aplique de novo.`;
+          break;
+        }
+      }
+    }
     return json({ sugestoes, ignoradas, total: transacoes.length });
   }
 
@@ -110,6 +136,7 @@ export async function POST(req: Request) {
     let aplicadas = 0;
     let aliasesCriados = 0;
     let ignoradas = 0;
+    let duplicatas = 0;
     const erros: string[] = [];
     for (const decisao of decisoes) {
       if (decisao.ignorar) {
@@ -125,6 +152,24 @@ export async function POST(req: Request) {
         continue;
       }
       const rows = await db.select().from(oficinaCharges).where(inArray(oficinaCharges.id, chargeIds));
+      // Dedup (Fase 2), ANTES de qualquer substituição: se este
+      // pagamento já entrou por recibo (ou já foi baixado), pula a
+      // duplicata em vez de pagar outra cobrança do mesmo valor.
+      if (rows.length) {
+        const duplicata = await buscarBaixaExistente({
+          memberId: rows[0].memberId,
+          valorCents: tx.valorCentavos,
+          data: tx.data,
+          referencia: tx.id,
+        });
+        if (duplicata) {
+          duplicatas++;
+          erros.push(
+            `Pagamento de ${tx.data} (${tx.descricao.slice(0, 60)}): ${descreverDuplicata(duplicata)}`,
+          );
+          continue;
+        }
+      }
       // Se uma cobrança sugerida já foi baixada (ex.: o mesmo extrato
       // aplicado 2x), tenta substituir pela em aberto mais antiga do
       // mesmo aluno e do mesmo valor, em vez de falhar.
@@ -210,7 +255,7 @@ export async function POST(req: Request) {
         }
       }
     }
-    return json({ ok: true, aplicadas, aliasesCriados, ignoradas, erros });
+    return json({ ok: true, aplicadas, aliasesCriados, ignoradas, duplicatas, erros });
   }
 
   if (action === "adicionar-alias") {

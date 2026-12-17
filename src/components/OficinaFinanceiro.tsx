@@ -52,10 +52,11 @@ type AnaliseSugestao = {
     pagador: string | null;
     origem: string;
   };
-  tipo: "automatico" | "dividir" | "escolher-aluno" | "sem-pagador" | "sem-cobranca";
+  tipo: "automatico" | "dividir" | "escolher-aluno" | "sem-pagador" | "sem-cobranca" | "duplicata";
   candidatos: AnaliseCandidato[];
   cobrancaIds: number[];
   motivo: string;
+  duplicataDe?: { via: string; descricao: string };
 };
 
 type AnaliseConciliacao = { sugestoes: AnaliseSugestao[]; ignoradas: number; total: number };
@@ -906,8 +907,10 @@ export default function OficinaFinanceiro({
                   {analise.total} recebimento(s) no extrato ·{" "}
                   {analise.sugestoes.filter((s) => s.tipo === "automatico" || s.tipo === "dividir").length}{" "}
                   pronto(s) para baixar ·{" "}
-                  {analise.sugestoes.filter((s) => s.tipo !== "automatico" && s.tipo !== "dividir").length}{" "}
-                  precisando da sua decisão · {analise.ignoradas} linha(s) ignorada(s) (saídas e tarifas).
+                  {analise.sugestoes.filter((s) => s.tipo !== "automatico" && s.tipo !== "dividir" && s.tipo !== "duplicata").length}{" "}
+                  precisando da sua decisão ·{" "}
+                  {analise.sugestoes.filter((s) => s.tipo === "duplicata").length} já baixado(s) por outra via ·{" "}
+                  {analise.ignoradas} linha(s) ignorada(s) (saídas e tarifas).
                 </p>
                 <ul className="space-y-3">
                   {analise.sugestoes.map((sugestao) => {

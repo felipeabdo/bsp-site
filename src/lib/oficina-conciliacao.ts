@@ -43,7 +43,13 @@ export interface CandidatoConciliacao {
   cobrancas: CobrancaPendente[];
 }
 
-export type TipoSugestao = "automatico" | "dividir" | "escolher-aluno" | "sem-pagador" | "sem-cobranca";
+export type TipoSugestao =
+  | "automatico"
+  | "dividir"
+  | "escolher-aluno"
+  | "sem-pagador"
+  | "sem-cobranca"
+  | "duplicata"; // Fase 2: o pagamento já entrou por recibo ou baixa manual
 
 export interface SugestaoConciliacao {
   transacao: ExtratoTransacao;
@@ -51,6 +57,8 @@ export interface SugestaoConciliacao {
   candidatos: CandidatoConciliacao[];
   cobrancaIds: number[];
   motivo: string;
+  /** Fase 2: quando tipo === "duplicata", onde o pagamento já foi baixado. */
+  duplicataDe?: { via: string; descricao: string };
 }
 
 export interface PayerAliasView {

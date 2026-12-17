@@ -118,6 +118,54 @@ type RelatorioInadimplente = {
   portao: { cobrancaAtiva: boolean; aviso: string };
 };
 
+type ReciboView = {
+  id: number;
+  origem: string;
+  status: string;
+  memberId: string | null;
+  nome: string | null;
+  pagadorNome: string | null;
+  valorCents: number | null;
+  data: string | null;
+  referencia: string | null;
+  alvoTipo: string | null;
+  alvoId: number | null;
+  alvoDescricao: string | null;
+  arquivoNome: string;
+  arquivoTipo: string;
+  arquivoData: string;
+  textoExtraido: string | null;
+  camposExtraidos: {
+    valorCents: number | null;
+    data: string | null;
+    pagador: string | null;
+    referencia: string | null;
+    fontes: { valor: string; data: string; pagador: string; referencia: string };
+  } | null;
+  observacao: string | null;
+  criadoPor: string;
+  criadoEm: string;
+  confirmadoPor: string | null;
+  confirmadoEm: string | null;
+};
+
+type AlvoRecibo = {
+  tipo: string;
+  id: number;
+  memberId: string;
+  nome: string;
+  descricao: string;
+  valorCents: number;
+  vencimento: string;
+};
+
+const RECIBO_STATUS_LABELS: Record<string, string> = {
+  pendente: "Na fila",
+  confirmado: "Confirmado",
+  "ja-baixado": "Já baixado",
+  descartado: "Descartado",
+};
+
 type DistribuicaoInput =
   | { tipo: "membros"; memberIds: string[] }
   | { tipo: "grupo"; filtro: { instrumento?: string; joinYear?: number; category?: string; isOficinaStudent?: boolean } }
@@ -488,7 +536,7 @@ function DistribuicaoForm({
 /* ------------------------------------------------------------- componente */
 
 export default function PortalFinanceiro({ members }: { members: PublicMember[] }) {
-  const [aba, setAba] = useState<"resumo" | "compras" | "inadimplentes" | "estatisticas">("resumo");
+  const [aba, setAba] = useState<"resumo" | "compras" | "inadimplentes" | "estatisticas" | "recibos">("resumo");
   const [carregando, setCarregando] = useState(true);
   const [erroGeral, setErroGeral] = useState("");
   const [resumo, setResumo] = useState<ResumoPortal | null>(null);
@@ -525,6 +573,22 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
   const [acaoId, setAcaoId] = useState<number | null>(null);
   const [erroAcao, setErroAcao] = useState("");
 
+  // Recibos (Fase 2): fila para conferir + confirmação manual.
+  const [recibos, setRecibos] = useState<ReciboView[]>([]);
+  const [alvos, setAlvos] = useState<{ oficina: AlvoRecibo[]; compras: AlvoRecibo[] }>({ oficina: [], compras: [] });
+  const [whatsapp, setWhatsapp] = useState<{ conectado: boolean; configurado: boolean; falta: string[] } | null>(null);
+  const [arquivoRecibo, setArquivoRecibo] = useState<{ dataUrl: string; nome: string; tipo: string } | null>(null);
+  const [enviandoRecibo, setEnviandoRecibo] = useState(false);
+  const [msgRecibo, setMsgRecibo] = useState("");
+  const [erroRecibo, setErroRecibo] = useState("");
+  const [expandirRecibo, setExpandirRecibo] = useState<number | null>(null);
+  const [confMemberId, setConfMemberId] = useState("");
+  const [confValor, setConfValor] = useState("");
+  const [confData, setConfData] = useState("");
+  const [confRef, setConfRef] = useState("");
+  const [confAlvo, setConfAlvo] = useState("");
+  const [confirmandoRecibo, setConfirmandoRecibo] = useState(false);
+
   // Modal de inadimplente.
   const [relatorioId, setRelatorioId] = useState("");
   const [relatorio, setRelatorio] = useState<RelatorioInadimplente | null>(null);
@@ -550,13 +614,32 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
     setInadimplentes(data.inadimplentes);
   }, []);
 
+  const carregarRecibos = useCallback(async () => {
+    const data = await apiJson<{ recibos: ReciboView[]; alvos: { oficina: AlvoRecibo[]; compras: AlvoRecibo[] } }>(
+      "/api/financeiro/recibos",
+    );
+    setRecibos(data.recibos);
+    setAlvos(data.alvos);
+  }, []);
+
+  const carregarWhatsapp = useCallback(async () => {
+    try {
+      const data = await apiJson<{ conectado: boolean; configurado: boolean; falta: string[] }>(
+        "/api/whatsapp/financeiro/webhook",
+      );
+      setWhatsapp(data);
+    } catch {
+      setWhatsapp(null);
+    }
+  }, []);
+
   useEffect(() => {
     let cancelado = false;
     (async () => {
       setCarregando(true);
       setErroGeral("");
       try {
-        await Promise.all([carregarResumo(), carregarCompras(), carregarInadimplentes()]);
+        await Promise.all([carregarResumo(), carregarCompras(), carregarInadimplentes(), carregarRecibos(), carregarWhatsapp()]);
       } catch (e) {
         if (!cancelado) setErroGeral(e instanceof Error ? e.message : "Não foi possível carregar o portal financeiro.");
       } finally {
@@ -566,7 +649,7 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
     return () => {
       cancelado = true;
     };
-  }, [carregarResumo, carregarCompras, carregarInadimplentes]);
+  }, [carregarResumo, carregarCompras, carregarInadimplentes, carregarRecibos, carregarWhatsapp]);
 
   const carregarEstatisticas = useCallback(async (p: string, d: string, a: string) => {
     setErroEstat("");
@@ -762,6 +845,123 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
     }
   }
 
+  function escolherArquivoRecibo(file: File | undefined) {
+    setErroRecibo("");
+    setMsgRecibo("");
+    if (!file) {
+      setArquivoRecibo(null);
+      return;
+    }
+    if (file.size > 2_000_000) {
+      setErroRecibo("Arquivo grande demais (limite de ~2 MB).");
+      setArquivoRecibo(null);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setArquivoRecibo({ dataUrl: String(reader.result), nome: file.name, tipo: file.type });
+    reader.onerror = () => setErroRecibo("Não consegui ler o arquivo.");
+    reader.readAsDataURL(file);
+  }
+
+  async function enviarRecibo() {
+    if (!arquivoRecibo) return;
+    setEnviandoRecibo(true);
+    setErroRecibo("");
+    setMsgRecibo("");
+    try {
+      const data = await apiJson<{ recibo: ReciboView }>("/api/financeiro/recibos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "upload", dataUrl: arquivoRecibo.dataUrl, nome: arquivoRecibo.nome }),
+      });
+      setRecibos((atuais) => [data.recibo, ...atuais]);
+      setArquivoRecibo(null);
+      setMsgRecibo(`Recibo “${data.recibo.arquivoNome}” entrou na fila para conferir. Nada foi baixado.`);
+    } catch (e) {
+      setErroRecibo(e instanceof Error ? e.message : "Não foi possível enviar o recibo.");
+    } finally {
+      setEnviandoRecibo(false);
+    }
+  }
+
+  function abrirRecibo(r: ReciboView) {
+    setExpandirRecibo(r.id);
+    setErroRecibo("");
+    setMsgRecibo("");
+    setConfMemberId(r.memberId ?? "");
+    const valor = r.valorCents ?? r.camposExtraidos?.valorCents ?? null;
+    setConfValor(valor ? (valor / 100).toFixed(2) : "");
+    setConfData(r.data ?? r.camposExtraidos?.data ?? hojeYMD());
+    setConfRef(r.referencia ?? r.camposExtraidos?.referencia ?? "");
+    const alvo = [...alvos.oficina, ...alvos.compras].find(
+      (a) => a.memberId === (r.memberId ?? "") && valor !== null && a.valorCents === valor,
+    );
+    setConfAlvo(alvo ? `${alvo.tipo}:${alvo.id}` : "");
+  }
+
+  async function confirmarRecibo() {
+    if (!expandirRecibo) return;
+    const valorCents = reaisParaCents(confValor);
+    const [alvoTipo, alvoIdRaw] = confAlvo.split(":");
+    const alvoId = Number(alvoIdRaw);
+    setErroRecibo("");
+    setMsgRecibo("");
+    if (!confMemberId) return setErroRecibo("Escolha quem pagou.");
+    if (valorCents === null) return setErroRecibo("Informe um valor maior que zero.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(confData)) return setErroRecibo("Informe a data do pagamento.");
+    if ((alvoTipo !== "oficina" && alvoTipo !== "compra") || !Number.isInteger(alvoId))
+      return setErroRecibo("Escolha a cobrança ou parte para dar baixa.");
+    setConfirmandoRecibo(true);
+    try {
+      const data = await apiJson<{ recibo: ReciboView; duplicata: { descricao: string } | null }>(
+        "/api/financeiro/recibos",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "confirmar",
+            reciboId: expandirRecibo,
+            memberId: confMemberId,
+            valorCents,
+            data: confData,
+            referencia: confRef.trim() || undefined,
+            alvoTipo,
+            alvoId,
+          }),
+        },
+      );
+      setRecibos((atuais) => atuais.map((r) => (r.id === data.recibo.id ? data.recibo : r)));
+      if (data.duplicata) {
+        setMsgRecibo(`Já baixado — ${data.recibo.observacao ?? "esse pagamento já tinha entrado por outra via."} Nenhuma baixa nova foi feita.`);
+      } else {
+        setMsgRecibo(`Baixa feita: ${formatBRL(valorCents)} de ${data.recibo.nome ?? confMemberId}.`);
+      }
+      setExpandirRecibo(null);
+      await Promise.all([carregarCompras(), carregarResumo(), carregarRecibos()]);
+    } catch (e) {
+      setErroRecibo(e instanceof Error ? e.message : "Não foi possível confirmar o recibo.");
+    } finally {
+      setConfirmandoRecibo(false);
+    }
+  }
+
+  async function descartarRecibo(id: number) {
+    setErroRecibo("");
+    setMsgRecibo("");
+    try {
+      const data = await apiJson<{ recibo: ReciboView }>("/api/financeiro/recibos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "descartar", reciboId: id }),
+      });
+      setRecibos((atuais) => atuais.map((r) => (r.id === data.recibo.id ? data.recibo : r)));
+      setExpandirRecibo(null);
+      setMsgRecibo("Recibo descartado da fila.");
+    } catch (e) {
+      setErroRecibo(e instanceof Error ? e.message : "Não foi possível descartar o recibo.");
+    }
+  }
+
   const topCategorias = useMemo(() => {
     if (!estatMes) return [];
     return Object.entries(estatMes.saidasPorCategoria)
@@ -813,6 +1013,7 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
     { key: "compras", label: "Compras do bloco" },
     { key: "inadimplentes", label: "Inadimplentes" },
     { key: "estatisticas", label: "Estatísticas" },
+    { key: "recibos", label: "Recibos" },
   ] as const;
 
   return (
@@ -821,7 +1022,7 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
         <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Só para a diretoria</p>
         <h2 id="portal-financeiro-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Portal financeiro</h2>
         <p className="mt-2 max-w-2xl text-sm text-tinta/65">
-          Compras do bloco, quem pagou e quem falta, inadimplentes e estatísticas — tudo do dinheiro do bloco num só lugar.
+          Compras do bloco, quem pagou e quem falta, inadimplentes e estatísticas — tudo do dinheiro do bloco num só lugar. Recibos recebidos entram na fila para conferir antes de dar baixa.
         </p>
       </div>
 
@@ -1072,6 +1273,198 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
               </p>
             )}
           </div>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------------- recibos */}
+      {aba === "recibos" && (
+        <div className="space-y-5">
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-6">
+            <h3 className="font-display text-2xl text-lago">Enviar recibo</h3>
+            <p className="mt-2 text-sm text-tinta/65">
+              Foto ou PDF do comprovante (até ~2 MB). O recibo entra na fila abaixo para conferir — nada é baixado
+              automaticamente. De PDF com texto legível o site lê valor, data, pagador e referência; de foto, os
+              campos são preenchidos à mão olhando a prévia (não há OCR).
+            </p>
+            <label className="mt-4 block">
+              <span className="field-label">Arquivo do recibo</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+                onChange={(e) => escolherArquivoRecibo(e.target.files?.[0])}
+                className="input"
+              />
+            </label>
+            {arquivoRecibo && (
+              <div className="mt-4">
+                {arquivoRecibo.tipo.startsWith("image/") ? (
+                  <img src={arquivoRecibo.dataUrl} alt={`Prévia de ${arquivoRecibo.nome}`} className="max-h-80 w-auto rounded-xl ring-1 ring-lago/10" />
+                ) : (
+                  <a href={arquivoRecibo.dataUrl} target="_blank" rel="noreferrer" className="font-extrabold text-sol-700 underline underline-offset-4">
+                    Abrir a prévia do PDF ({arquivoRecibo.nome})
+                  </a>
+                )}
+                <p className="mt-2 text-sm font-bold text-tinta">{arquivoRecibo.nome}</p>
+              </div>
+            )}
+            {erroRecibo && <p role="alert" className="mt-3 rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700">{erroRecibo}</p>}
+            {msgRecibo && <p role="status" className="mt-3 rounded-xl bg-lago/10 p-3 text-sm font-bold text-lago">{msgRecibo}</p>}
+            <button type="button" onClick={() => void enviarRecibo()} disabled={!arquivoRecibo || enviandoRecibo} className="btn btn-sol mt-4 disabled:opacity-50">
+              {enviandoRecibo ? "Enviando…" : "Enviar para a fila"}
+            </button>
+          </article>
+
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-6">
+            <h3 className="font-display text-2xl text-lago">WhatsApp do financeiro</h3>
+            {whatsapp === null ? (
+              <p className="mt-2 text-sm text-tinta/65">Verificando o estado do WhatsApp…</p>
+            ) : (
+              <>
+                <p className="mt-2 text-sm font-bold text-tinta">
+                  {whatsapp.conectado
+                    ? "WhatsApp conectado."
+                    : "WhatsApp não conectado — o endpoint está pronto para receber, mas a conexão ao vivo ainda não foi ligada."}
+                </p>
+                {whatsapp.falta.length > 0 && (
+                  <>
+                    <p className="mt-2 text-sm text-tinta/65">Para ligar de verdade, ainda falta:</p>
+                    <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-tinta/75">
+                      {whatsapp.falta.map((item) => <li key={item}>{item}</li>)}
+                      <li>Número de WhatsApp Business do bloco e registro desta URL como webhook na Meta.</li>
+                    </ul>
+                  </>
+                )}
+              </>
+            )}
+          </article>
+
+          <article className="rounded-[2rem] bg-white p-5 shadow-sm ring-1 ring-tinta/10 sm:p-6">
+            <h3 className="font-display text-2xl text-lago">Fila de recibos para conferir</h3>
+            {recibos.length ? (
+              <ul className="mt-4 space-y-4">
+                {recibos.map((r) => {
+                  const expandido = expandirRecibo === r.id;
+                  const campos = r.camposExtraidos;
+                  return (
+                    <li key={r.id} className="rounded-2xl bg-areia p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <p className="font-extrabold text-lago">
+                            Recibo #{r.id} · {r.arquivoNome}{" "}
+                            <span className="font-normal text-tinta/55">· {r.origem === "whatsapp" ? "WhatsApp" : "Upload"} · {formatDueDate(r.criadoEm.slice(0, 10))}</span>
+                          </p>
+                          <p className="mt-1 text-sm font-bold text-tinta/75">
+                            {r.valorCents ? formatBRL(r.valorCents) : "valor a conferir"}
+                            {r.data ? ` · ${formatDueDate(r.data)}` : ""}
+                            {r.nome ? ` · ${r.nome}` : r.pagadorNome ? ` · ${r.pagadorNome}` : ""}
+                            {r.alvoDescricao ? ` · ${r.alvoDescricao}` : ""}
+                          </p>
+                          {r.observacao && <p className="mt-1 text-sm font-bold text-lago">{r.observacao}</p>}
+                        </div>
+                        <span className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${r.status === "confirmado" ? "bg-lago text-creme" : r.status === "ja-baixado" ? "bg-[#28799F]/15 text-lago" : r.status === "descartado" ? "bg-tinta/10 text-tinta/55" : "bg-sol/15 text-sol-700"}`}>
+                          {RECIBO_STATUS_LABELS[r.status] ?? r.status}
+                        </span>
+                      </div>
+                      {r.status === "pendente" && (
+                        <button type="button" onClick={() => (expandido ? setExpandirRecibo(null) : abrirRecibo(r))} aria-expanded={expandido} className="mt-3 font-extrabold text-sol-700 underline underline-offset-4">
+                          {expandido ? "Fechar conferência" : "Conferir e dar baixa"}
+                        </button>
+                      )}
+                      {expandido && r.status === "pendente" && (
+                        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                          <div>
+                            {r.arquivoTipo.startsWith("image/") ? (
+                              <img src={r.arquivoData} alt={`Recibo #${r.id}`} className="max-h-96 w-auto rounded-xl ring-1 ring-lago/10" />
+                            ) : (
+                              <a href={r.arquivoData} target="_blank" rel="noreferrer" className="font-extrabold text-sol-700 underline underline-offset-4">
+                                Abrir o PDF do recibo
+                              </a>
+                            )}
+                            {campos && (
+                              <dl className="mt-3 space-y-1 text-sm">
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Valor lido</dt><dd className="font-extrabold text-lago">{campos.valorCents ? `${formatBRL(campos.valorCents)} · ${campos.fontes.valor === "arquivo" ? "extraído do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Data lida</dt><dd className="font-extrabold text-lago">{campos.data ? `${formatDueDate(campos.data)} · ${campos.fontes.data === "arquivo" ? "extraída do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Pagador lido</dt><dd className="font-extrabold text-lago">{campos.pagador ? `${campos.pagador} · ${campos.fontes.pagador === "arquivo" ? "extraído do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
+                                <div className="flex justify-between gap-2"><dt className="font-bold text-tinta/65">Referência lida</dt><dd className="font-extrabold text-lago">{campos.referencia ? `${campos.referencia} · ${campos.fontes.referencia === "arquivo" ? "extraída do arquivo" : "a preencher"}` : "a preencher"}</dd></div>
+                              </dl>
+                            )}
+                            {r.textoExtraido && (
+                              <details className="mt-3 text-sm">
+                                <summary className="cursor-pointer font-extrabold text-sol-700">Texto lido do PDF</summary>
+                                <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white p-3 text-xs text-tinta/75">{r.textoExtraido.slice(0, 2000)}</p>
+                              </details>
+                            )}
+                            {!r.textoExtraido && r.arquivoTipo === "application/pdf" && (
+                              <p className="mt-3 text-sm text-tinta/65">Este PDF não tem texto legível (pode ser escaneado): preencha os campos à mão.</p>
+                            )}
+                            {r.arquivoTipo.startsWith("image/") && (
+                              <p className="mt-3 text-sm text-tinta/65">Imagem: sem OCR no site — preencha os campos olhando a prévia.</p>
+                            )}
+                          </div>
+                          <div className="space-y-3">
+                            <label className="block">
+                              <span className="field-label">Quem pagou</span>
+                              <select value={confMemberId} onChange={(e) => setConfMemberId(e.target.value)} className="input">
+                                <option value="">Escolha o integrante…</option>
+                                {members.map((m) => (
+                                  <option key={m.memberId} value={m.memberId}>{displayName(m)} · {m.memberId}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <div className="grid grid-cols-2 gap-3">
+                              <label className="block">
+                                <span className="field-label">Valor (R$)</span>
+                                <input type="number" min="0.01" step="0.01" inputMode="decimal" value={confValor} onChange={(e) => setConfValor(e.target.value)} className="input" placeholder="0,00" />
+                              </label>
+                              <label className="block">
+                                <span className="field-label">Data do pagamento</span>
+                                <input type="date" value={confData} onChange={(e) => setConfData(e.target.value)} className="input" />
+                              </label>
+                            </div>
+                            <label className="block">
+                              <span className="field-label">Referência (opcional)</span>
+                              <input value={confRef} onChange={(e) => setConfRef(e.target.value)} maxLength={120} className="input" placeholder="Ex.: TxId do Pix" />
+                            </label>
+                            <label className="block">
+                              <span className="field-label">Dar baixa em</span>
+                              <select value={confAlvo} onChange={(e) => setConfAlvo(e.target.value)} className="input">
+                                <option value="">Escolha a cobrança ou parte…</option>
+                                <optgroup label="Cobranças da oficina">
+                                  {alvos.oficina.map((a) => (
+                                    <option key={`oficina-${a.id}`} value={`oficina:${a.id}`}>{a.nome} · {a.descricao} · {formatBRL(a.valorCents)} · vence {formatDueDate(a.vencimento)}</option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Partes de compras do bloco">
+                                  {alvos.compras.map((a) => (
+                                    <option key={`compra-${a.id}`} value={`compra:${a.id}`}>{a.nome} · {a.descricao} · {formatBRL(a.valorCents)} · {formatDueDate(a.vencimento)}</option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                            </label>
+                            <p className="text-sm text-tinta/65">
+                              A baixa só acontece quando você confirma aqui — e uma única vez: se esse pagamento já
+                              entrou pelo extrato ou manualmente, o recibo é marcado como “Já baixado” e nada se duplica.
+                            </p>
+                            {erroRecibo && <p role="alert" className="rounded-xl bg-sol/10 p-3 text-sm font-bold text-sol-700">{erroRecibo}</p>}
+                            <div className="flex flex-wrap gap-2">
+                              <button type="button" onClick={() => void confirmarRecibo()} disabled={confirmandoRecibo} className="btn btn-sol disabled:opacity-50">
+                                {confirmandoRecibo ? "Confirmando…" : "Confirmar e dar baixa"}
+                              </button>
+                              <button type="button" onClick={() => void descartarRecibo(r.id)} disabled={confirmandoRecibo} className="btn btn-lago disabled:opacity-50">
+                                Descartar recibo
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-tinta/65">Nenhum recibo na fila ainda. Envie o primeiro acima.</p>
+            )}
+          </article>
         </div>
       )}
 

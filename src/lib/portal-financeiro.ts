@@ -25,6 +25,7 @@ import { and, asc, count, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { oficinaCharges, oficinaEnrollments, users, blocoCompraDistribuicoes, blocoCompras } from "@/db/schema";
 import { COBRANCA_ATIVA, todayYMD } from "@/lib/oficina-financeiro";
+import { buscarBaixaExistente, descreverDuplicata } from "@/lib/portal-dedup";
 import { displayName } from "@/lib/member-utils";
 import { listMembers } from "@/lib/members";
 
@@ -416,6 +417,20 @@ export async function darBaixaDistribuicao(
     .limit(1);
   if (!row) throw new Error("Parte não encontrada.");
   if (row.status !== "pendente") throw new Error("Essa parte já foi resolvida.");
+  // Dedup (Fase 2): a baixa manual é a terceira via — se esse pagamento
+  // já entrou por recibo ou pelo extrato (mesmo pagador, mesmo valor e
+  // mesma data de hoje, ou mesma referência), não duplica: avisa qual
+  // baixa já existe e não baixa nada.
+  const duplicata = await buscarBaixaExistente(
+    {
+      memberId: row.memberId,
+      valorCents: row.valorCents,
+      data: todayYMD(),
+      referencia: baixaId ?? null,
+    },
+    { alvoTipo: "compra", alvoId: distribuicaoId },
+  );
+  if (duplicata) throw new Error(`${descreverDuplicata(duplicata)} Nada foi baixado.`);
   const [updated] = await db
     .update(blocoCompraDistribuicoes)
     .set({

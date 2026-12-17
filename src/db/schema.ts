@@ -223,6 +223,44 @@ export const blocoCompraDistribuicoes = pgTable(
   ],
 );
 
+// Recibos do Portal Financeiro (migração drizzle/0016, Fase 2): um
+// comprovante recebido (upload ou WhatsApp) que entra na fila como
+// "pendente" para conferir. Só a confirmação manual dá baixa — nunca
+// automática. O arquivo vai em arquivo_data como data URL base64, o
+// mesmo padrão das fotos de perfil. Imagem não tem OCR: os campos são
+// preenchidos à mão pelo admin olhando a prévia; PDF com texto legível
+// tem o texto em texto_extraido e os campos em campos_extraidos.
+export const blocoRecibos = pgTable(
+  "bloco_recibos",
+  {
+    id: serial("id").primaryKey(),
+    origem: text("origem").notNull().default("upload"), // upload | whatsapp
+    status: text("status").notNull().default("pendente"), // pendente | confirmado | ja-baixado | descartado
+    memberId: text("member_id").references(() => users.memberId, { onDelete: "set null" }),
+    pagadorNome: text("pagador_nome"),
+    valorCents: integer("valor_cents"),
+    data: text("data"), // YYYY-MM-DD do pagamento
+    referencia: text("referencia"), // txid / nº do comprovante
+    alvoTipo: text("alvo_tipo"), // oficina | compra
+    alvoId: integer("alvo_id"),
+    arquivoNome: text("arquivo_nome").notNull(),
+    arquivoTipo: text("arquivo_tipo").notNull(),
+    arquivoData: text("arquivo_data").notNull(), // data URL base64
+    textoExtraido: text("texto_extraido"),
+    camposExtraidos: jsonb("campos_extraidos").$type<Record<string, unknown> | null>(),
+    observacao: text("observacao"),
+    criadoPor: text("criado_por").notNull(),
+    criadoEm: timestamp("criado_em").notNull().defaultNow(),
+    confirmadoPor: text("confirmado_por"),
+    confirmadoEm: timestamp("confirmado_em"),
+  },
+  (t) => [
+    index("bloco_recibos_status_idx").on(t.status),
+    index("bloco_recibos_member_idx").on(t.memberId),
+    index("bloco_recibos_data_idx").on(t.data),
+  ],
+);
+
 // Sequencer patterns and uploaded one-shot audio samples for the public music studio.
 export const musicInstrumentSettings = pgTable("music_instrument_settings", {
   voice: text("voice").primaryKey(),
