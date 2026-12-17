@@ -3246,7 +3246,7 @@ export default function MusicCompositionStudio({
         <p className="text-[11px] font-extrabold uppercase tracking-widest text-tinta/55">Estúdio do Bloco Santo Pecado</p>
         <h3 className="font-display">Criar estudo</h3>
         <p className="max-w-md text-sm leading-relaxed text-tinta/65">Batida rápida para mandar para o bloco. Escolha o instrumento e o tamanho, monte a batida na grade e envie quando estiver pronta.</p>
-        <button type="button" onClick={() => setEntryMode("choose")} className="text-xs font-bold text-lago underline">← Trocar de modo</button>
+        <button type="button" onClick={() => setEntryMode("choose")} className="inline-flex items-center gap-1.5 text-xs font-bold text-lago underline"><BackArrow /> Trocar de modo</button>
         <div className="w-full max-w-2xl text-left">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Instrumento</p>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Instrumento do estudo">
@@ -3267,7 +3267,7 @@ export default function MusicCompositionStudio({
       </div>
       ) : (
       <div className="studio-empty" aria-label="Estúdio vazio">
-        <button type="button" onClick={() => setEntryMode("choose")} className="text-xs font-bold text-lago underline">← Trocar de modo</button>
+        <button type="button" onClick={() => setEntryMode("choose")} className="inline-flex items-center gap-1.5 text-xs font-bold text-lago underline"><BackArrow /> Trocar de modo</button>
         <p className="text-[11px] font-extrabold uppercase tracking-widest text-tinta/55">Estúdio do Bloco Santo Pecado</p>
         <h3 className="font-display">Comece uma música do zero</h3>
         <p className="max-w-md text-sm leading-relaxed text-tinta/65">Nada aberto por aqui ainda. Crie uma composição vazia e adicione os instrumentos um a um — ou abra uma composição salva.</p>
@@ -3678,7 +3678,7 @@ export default function MusicCompositionStudio({
           )}
 
           {visibleTab === "grade" && currentTrack && <div className="mt-3">
-            {!studyMode && <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura">← Voltar à pauta</button>}
+            {!studyMode && <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura"><BackArrow /> Voltar à pauta</button>}
             {currentTrack.soundSlots.length > 0 ? <>
               {selectedVoice === "guira"
                 ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">{selectedLabel} · seco (1 tempo) + arrastado (2 tempos) + tercina (3 secos em 2 tempos)</span></p>
@@ -4005,7 +4005,7 @@ export default function MusicCompositionStudio({
           </>}
 
           {visibleTab === "acordes" && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && <div className="mt-3">
-            <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme mb-3 !px-3 !py-1.5 text-xs font-extrabold" title="Fechar os acordes e voltar à folha da partitura">← Voltar à pauta</button>
+            <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme mb-3 !px-3 !py-1.5 text-xs font-extrabold" title="Fechar os acordes e voltar à folha da partitura"><BackArrow /> Voltar à pauta</button>
             <ChordBuilder
               composition={currentTrack.composition}
               selectedStep={selectedStep}

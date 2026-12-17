@@ -18,7 +18,8 @@ import {
   type TimbauStaffNote,
   type TimbauStaffSound,
 } from "@/lib/music";
-import { CloseIcon } from "@/components/BspIcons";
+import { ArrowRightIcon, CloseIcon } from "@/components/BspIcons";
+import { BackArrow } from "@/components/BackArrow";
 import { auditionTimbauStaffNote } from "@/lib/music-preview";
 import { timbauStaffSoundingDurationTicks } from "@/lib/music";
 import type { WritingTool } from "@/components/NotationTools";
@@ -1009,8 +1010,8 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           </select>
         </label>
         <div className="flex gap-1.5">
-          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick - (selectedNote.triplet ? selectedNote.durationTicks : 3) })}>← Mover</button>
-          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick + (selectedNote.triplet ? selectedNote.durationTicks : 3) })}>Mover →</button>
+          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick - (selectedNote.triplet ? selectedNote.durationTicks : 3) })}><BackArrow /> Mover</button>
+          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick + (selectedNote.triplet ? selectedNote.durationTicks : 3) })}>Mover <ArrowRightIcon className="h-4 w-4" /></button>
           <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" disabled={selectedNote.sound === "rest" || (!selectedNote.tieStart && !notes.some((note) => note.tick === selectedNote.tick + selectedNote.durationTicks && note.sound === selectedNote.sound))} onClick={toggleTie}>{selectedNote.tieStart ? "Desligar" : "Ligar à próxima"}</button>
           <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs text-sol-700" onClick={deleteSelected}>
             <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Apagar
