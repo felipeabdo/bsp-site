@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { ComponentType, RefObject } from "react";
 import { LogoMark } from "@/components/art";
 import {
   BookIcon,
   ChatBubbleIcon,
   ChevronLeftIcon,
-  ChevronRightIcon,
   CoinIcon,
   CloseIcon,
   GroupIcon,
@@ -55,6 +54,11 @@ export default function MemberRail({
   const pathname = usePathname();
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
+  // Tooltip "Expandir menu" só depois que o recolhimento termina: ele
+  // é montado com atraso (260ms, o tempo da animação) para não aparecer
+  // no instante do clique nem no meio do recolhimento.
+  const [collapseSettled, setCollapseSettled] = useState(true);
+  const collapseTimer = useRef<number | null>(null);
   const [unread, setUnread] = useState(0);
   const [showOficina, setShowOficina] = useState(false);
   const [showFinanceiro, setShowFinanceiro] = useState(false);
@@ -140,16 +144,42 @@ export default function MemberRail({
   }, [pathname]);
 
   function toggleExpanded() {
-    setExpanded((current) => {
-      const next = !current;
-      try {
-        window.localStorage.setItem(RAIL_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // Sem armazenamento: vale só a sessão.
-      }
-      return next;
-    });
+    const next = !expanded;
+    try {
+      window.localStorage.setItem(RAIL_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // Sem armazenamento: vale só a sessão.
+    }
+    if (collapseTimer.current !== null) {
+      window.clearTimeout(collapseTimer.current);
+      collapseTimer.current = null;
+    }
+    if (next) {
+      // Expandindo: o tooltip some na hora (o rail já não é mais tira).
+      setCollapseSettled(false);
+    } else {
+      // Recolhendo: o tooltip "Expandir menu" só aparece depois que o
+      // recolhimento termina (260ms, o tempo da animação), nunca no
+      // instante do clique nem no meio do caminho.
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      collapseTimer.current = window.setTimeout(
+        () => {
+          collapseTimer.current = null;
+          setCollapseSettled(true);
+        },
+        reduced ? 0 : 260,
+      );
+    }
+    setExpanded(next);
   }
+
+  // Cancela o atraso do tooltip se o rail sair da tela no meio do recolhimento.
+  useEffect(
+    () => () => {
+      if (collapseTimer.current !== null) window.clearTimeout(collapseTimer.current);
+    },
+    [],
+  );
 
   async function logout() {
     try {
@@ -220,15 +250,45 @@ export default function MemberRail({
     ariaLabel?: string;
     ariaExpanded?: boolean;
     isExpanded: boolean;
+    rotateIcon?: boolean;
   }) {
-    const { label, icon: Icon, active, badge, href, onClick, ariaLabel, ariaExpanded, isExpanded } = props;
-    const classes = `group relative flex shrink-0 items-center gap-3 rounded-full font-extrabold transition-colors ${
-      isExpanded ? "h-11 w-full px-3 text-sm" : "h-11 w-11 justify-center"
+    const { label, icon: Icon, active, badge, href, onClick, ariaLabel, ariaExpanded, isExpanded, rotateIcon } = props;
+    // Recolher com a mesma animação de expandir (260ms, mesma curva nos
+    // dois sentidos — padrão do commit a9652e7 no estúdio): antes o rótulo
+    // era desmontado do DOM no clique e o botão saltava de w-full para
+    // w-11 num quadro só, então recolher parecia instantâneo enquanto
+    // expandir animava a largura. Agora nada desmonta: o botão fica
+    // sempre w-full (a largura vem do rail, que anima), o rótulo fica
+    // montado e some em fade (opacity 200ms + visibility com atraso de
+    // 260ms ao fechar, na hora ao abrir), e o padding acompanha para o
+    // ícone terminar centrado na tira. O tooltip só existe depois que o
+    // recolhimento termina (collapseSettled), nunca no meio do caminho.
+    const classes = `group relative flex h-11 w-full shrink-0 items-center gap-3 overflow-visible rounded-full font-extrabold text-sm transition-[background-color,padding-left,padding-right] duration-[260ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none ${
+      isExpanded ? "px-3" : "px-2.5"
     } ${active ? "bg-sol text-creme shadow-[0_8px_20px_rgba(249,131,78,0.35)]" : "text-lago-800 hover:bg-sol-100"}`;
     const content = (
       <>
-        <Icon className="h-6 w-6 shrink-0" />
-        {isExpanded && <span className="min-w-0 flex-1 truncate text-left">{label}</span>}
+        {rotateIcon ? (
+          <span
+            className={`flex shrink-0 transition-transform duration-[260ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none ${
+              isExpanded ? "" : " rotate-180"
+            }`}
+          >
+            <Icon className="h-6 w-6" />
+          </span>
+        ) : (
+          <Icon className="h-6 w-6 shrink-0" />
+        )}
+        <span
+          aria-hidden="true"
+          className={`min-w-0 flex-1 truncate text-left ${
+            isExpanded
+              ? "visible opacity-100 transition-[opacity_200ms_ease,visibility_0s] motion-reduce:transition-none"
+              : "invisible opacity-0 transition-[opacity_200ms_ease,visibility_0s_linear_260ms] motion-reduce:transition-none"
+          }`}
+        >
+          {label}
+        </span>
         {badge &&
           (isExpanded ? (
             <span
@@ -247,7 +307,7 @@ export default function MemberRail({
               {badge}
             </span>
           ))}
-        {!isExpanded && (
+        {!isExpanded && collapseSettled && (
           <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-full bg-lago px-3 py-1.5 text-xs font-extrabold text-creme opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
             {label}
           </span>
@@ -363,7 +423,7 @@ export default function MemberRail({
   return (
     <nav
       aria-label="Área do integrante"
-      className={`relative z-30 hidden shrink-0 flex-col border-r border-tinta/10 bg-white py-3 transition-[width] duration-200 ease-out lg:flex ${
+      className={`relative z-30 hidden shrink-0 flex-col border-r border-tinta/10 bg-white py-3 transition-[width] duration-[260ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none lg:flex ${
         expanded ? "w-[216px]" : "w-16"
       }`}
     >
@@ -373,7 +433,8 @@ export default function MemberRail({
       <div className="mt-2 flex flex-col items-center gap-1 border-t border-tinta/10 px-2.5 pt-2">
         {railControl({
           label: expanded ? "Recolher" : "Expandir menu",
-          icon: expanded ? ChevronLeftIcon : ChevronRightIcon,
+          icon: ChevronLeftIcon,
+          rotateIcon: true,
           ariaLabel: expanded ? "Recolher menu lateral" : "Expandir menu lateral",
           ariaExpanded: expanded,
           isExpanded: expanded,
