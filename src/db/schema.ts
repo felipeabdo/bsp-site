@@ -181,6 +181,48 @@ export const oficinaPayerAliases = pgTable(
   ],
 );
 
+// Portal Financeiro do bloco (migração drizzle/0015) — compras do bloco
+// e a parte de cada integrante numa compra. A parte vence na data da
+// compra (não há vencimento próprio por parte): parte pendente cuja compra
+// tem data anterior a hoje está vencida — ver o cálculo em
+// src/lib/portal-financeiro.ts.
+export const blocoCompras = pgTable(
+  "bloco_compras",
+  {
+    id: serial("id").primaryKey(),
+    descricao: text("descricao").notNull(),
+    valorTotalCents: integer("valor_total_cents").notNull(),
+    data: text("data").notNull(), // YYYY-MM-DD, data da compra
+    categoria: text("categoria").notNull().default("outro"), // instrumento | figurino | transporte | evento | manutencao | outro
+    comprovante: text("comprovante"), // URL ou referência do comprovante
+    criadoPor: text("criado_por").notNull(), // memberId do admin que lançou
+    criadoEm: timestamp("criado_em").notNull().defaultNow(),
+  },
+  (t) => [index("bloco_compras_data_idx").on(t.data)],
+);
+
+export const blocoCompraDistribuicoes = pgTable(
+  "bloco_compra_distribuicoes",
+  {
+    id: serial("id").primaryKey(),
+    compraId: integer("compra_id")
+      .notNull()
+      .references(() => blocoCompras.id, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => users.memberId, { onDelete: "cascade" }),
+    valorCents: integer("valor_cents").notNull(),
+    status: text("status").notNull().default("pendente"), // pendente | pago
+    pagoEm: timestamp("pago_em"),
+    baixaId: text("baixa_id"), // txid / comprovante da baixa
+  },
+  (t) => [
+    uniqueIndex("bloco_compra_distribuicoes_compra_member_idx").on(t.compraId, t.memberId),
+    index("bloco_compra_distribuicoes_compra_idx").on(t.compraId),
+    index("bloco_compra_distribuicoes_member_idx").on(t.memberId),
+  ],
+);
+
 // Sequencer patterns and uploaded one-shot audio samples for the public music studio.
 export const musicInstrumentSettings = pgTable("music_instrument_settings", {
   voice: text("voice").primaryKey(),
