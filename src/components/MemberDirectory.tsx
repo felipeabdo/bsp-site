@@ -8,6 +8,7 @@ import type { PublicMember } from "@/lib/members";
 export default function MemberDirectory({ members }: { members: PublicMember[] }) {
   const [instrument, setInstrument] = useState("todos");
   const [year, setYear] = useState("todos");
+  const [vinculo, setVinculo] = useState("todos");
 
   const instruments = useMemo(
     () => [...new Set(members.map((member) => member.instrument).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b, "pt-BR")),
@@ -19,7 +20,13 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
   );
   const filtered = members.filter((member) =>
     (instrument === "todos" || member.instrument === instrument)
-    && (year === "todos" || String(member.joinYear) === year),
+    && (year === "todos" || String(member.joinYear) === year)
+    // Vinculo: todo mundo listado no diretorio e integrante do bloco;
+    // "Aluno da oficina" restringe a quem tem matricula na Oficina BSP.
+    // Quem e os dois aparece nos dois filtros.
+    && (vinculo === "todos"
+      || vinculo === "integrante"
+      || (vinculo === "oficina" && member.isOficinaStudent)),
   );
 
   return (
@@ -28,12 +35,12 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
         <div>
           <p className="text-xs font-black uppercase tracking-[0.16em] text-sol-700">Nossa comunidade</p>
           <h2 id="member-directory-title" className="font-display mt-2 text-3xl text-lago sm:text-4xl">Diretório de integrantes</h2>
-          <p className="mt-2 text-sm text-lago-800">Encontre a galera por naipe ou ano de entrada.</p>
+          <p className="mt-2 text-sm text-lago-800">Encontre a galera por naipe, ano de entrada ou vínculo.</p>
         </div>
         <p className="font-display text-3xl text-sol">{filtered.length} <span className="font-sans text-sm font-extrabold text-lago-800">integrantes</span></p>
       </div>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
         <label className="block">
           <span className="field-label">Filtrar por naipe</span>
           <select className="input" value={instrument} onChange={(event) => setInstrument(event.target.value)}>
@@ -46,6 +53,14 @@ export default function MemberDirectory({ members }: { members: PublicMember[] }
           <select className="input" value={year} onChange={(event) => setYear(event.target.value)}>
             <option value="todos">Todos os anos</option>
             {years.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="field-label">Filtrar por vínculo</span>
+          <select className="input" value={vinculo} onChange={(event) => setVinculo(event.target.value)}>
+            <option value="todos">Todos os vínculos</option>
+            <option value="integrante">Integrante do bloco</option>
+            <option value="oficina">Aluno da oficina</option>
           </select>
         </label>
       </div>

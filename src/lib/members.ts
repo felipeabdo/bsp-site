@@ -1,7 +1,7 @@
 import { unstable_cache } from "next/cache";
-import { and, asc, count, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { events, users } from "@/db/schema";
+import { events, oficinaEnrollments, users } from "@/db/schema";
 
 export const memberColumns = {
   id: users.id,
@@ -17,6 +17,16 @@ export const memberColumns = {
   silhouette: users.silhouette,
   bodyPhotoType: users.bodyPhotoType,
   hasBody: sql<boolean>`(${users.photoBody} is not null)`.as("has_body"),
+  // Aluno da Oficina BSP: tem matricula em oficina_enrollments.
+  // Todo mundo listado no diretorio e integrante do bloco; a oficina e
+  // um vinculo adicional, nao exclusivo (quem e os dois aparece nos dois).
+  // exists() do Drizzle qualifica as colunas (oficina_enrollments.member_id
+  // = users.member_id). Escrever o exists em SQL cru com ${coluna} gera
+  // "member_id" sem tabela nos dois lados e o Postgres resolve os dois
+  // para a tabela interna, marcando todo mundo como aluno.
+  isOficinaStudent: sql<boolean>`${exists(
+    db.select().from(oficinaEnrollments).where(eq(oficinaEnrollments.memberId, users.memberId)),
+  )}`.as("is_oficina_student"),
   hasPortrait: sql<boolean>`(${users.photoPortrait} is not null)`.as("has_portrait"),
   photoVersion: users.photoVersion,
   instagram: users.instagram,
@@ -38,6 +48,7 @@ export type PublicMember = {
   silhouette: string;
   bodyPhotoType: string;
   hasBody: boolean;
+  isOficinaStudent: boolean;
   hasPortrait: boolean;
   photoVersion: number;
   instagram: string | null;
