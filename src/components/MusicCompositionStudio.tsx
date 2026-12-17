@@ -13,9 +13,10 @@ import {
   type WritingTool,
 } from "@/components/NotationTools";
 import { STUDIO_DESTINATIONS, StudioDestinationSelect, StudioMenu, StudioRotateGate, studioDestinationMeta, useStudioFullscreen, useStudioLandscape, useStudioMaximized, useStudioPanels, type StudioDestination, type StudioLeftPanel, type StudioRightPanel } from "@/components/StudioChrome";
-import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, ScoreLibraryList, type NewScoreConfig } from "@/components/StudioScoreFlow";
+import { MelodicKeyboard, NewScoreWizard, ScoreLibraryList, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
 import ReceivedStudies from "@/components/ReceivedStudies";
+import MyLibrary from "@/components/MyLibrary";
 import { BackArrow } from "@/components/BackArrow";
 import {
   CheckIcon,
@@ -516,6 +517,9 @@ export default function MusicCompositionStudio({
   const [bpm, setBpm] = useState(initialDocument?.bpm ?? BPM_DEFAULT);
   const [arrangement, setArrangement] = useState<SongArrangement>(() => initialDocument?.arrangement ? normalizeSongArrangement(initialDocument.arrangement) : initialScoreArrangement());
   const [savedSongs, setSavedSongs] = useState<SavedSong[]>([]);
+  // Biblioteca propria: so as criacoes de quem esta logado. O admin ve
+  // todas em savedSongs; aqui nunca entra composicao alheia.
+  const [mySongs, setMySongs] = useState<SavedSong[]>([]);
   const [selectedSongId, setSelectedSongId] = useState<number | null>(initialSongId ?? null);
   const [activeSectionId, setActiveSectionId] = useState(initialDocument?.activeSectionId ?? initialDocument?.arrangement?.sections[0]?.id ?? "section-intro");
   const [selectedTrackId, setSelectedTrackId] = useState<string>(initialDocument?.selectedTrackId ?? initialDocument?.selectedVoice ?? "surdo");
@@ -554,7 +558,7 @@ export default function MusicCompositionStudio({
   // Organização tipo Flat: fluxo de nova partitura e lista organizada.
   const [newScoreOpen, setNewScoreOpen] = useState(false);
   const [homeOpen, setHomeOpen] = useState(false);
-  const [scoreLibraryOpen, setScoreLibraryOpen] = useState(false);
+  const [myLibraryOpen, setMyLibraryOpen] = useState(false);
   // Biblioteca local de trechos/padrões (neste aparelho, sem servidor).
   const [libraryOpen, setLibraryOpen] = useState(false);
   // Coleção de estudos recebidos (trilho direito / Menu).
@@ -907,7 +911,10 @@ export default function MusicCompositionStudio({
 
   const loadSavedSongs = useCallback(async (attempt = 1): Promise<boolean> => {
     try {
-      const response = await fetch("/api/music/compositions", { cache: "no-store" });
+      const [response, mineResponse] = await Promise.all([
+        fetch("/api/music/compositions", { cache: "no-store" }),
+        fetch("/api/music/compositions?minhas=1", { cache: "no-store" }),
+      ]);
       if (response.status === 401) {
         setSavedSessionExpired(true);
         savedLoadFailedRef.current = false;
@@ -917,6 +924,15 @@ export default function MusicCompositionStudio({
       if (!response.ok) throw new Error("Não foi possível carregar suas composições salvas.");
       const data = await response.json() as { compositions?: SavedSong[] };
       setSavedSongs(data.compositions ?? []);
+      // Biblioteca propria: so as criacoes de quem pede. Se a lista
+      // propria falhar, quem nao e admin ja so ve as proprias em
+      // savedSongs; para o admin, melhor lista vazia do que alheia.
+      if (mineResponse.ok) {
+        const mineData = await mineResponse.json() as { compositions?: SavedSong[] };
+        setMySongs(mineData.compositions ?? []);
+      } else {
+        setMySongs(canUseAdminDestinations ? [] : (data.compositions ?? []));
+      }
       setSavedSessionExpired(false);
       savedLoadFailedRef.current = false;
       setSavedLoadFailed(false);
@@ -934,7 +950,7 @@ export default function MusicCompositionStudio({
       setSavedLoadFailed(true);
       return false;
     }
-  }, []);
+  }, [canUseAdminDestinations]);
 
   const refreshSaved = useCallback(() => loadSavedSongs(1), [loadSavedSongs]);
 
@@ -1690,7 +1706,7 @@ export default function MusicCompositionStudio({
     setEditorTab("pauta");
     setStarted(true);
     setNewScoreOpen(false);
-    setScoreLibraryOpen(false);
+    setMyLibraryOpen(false);
     setMessage(`Partitura “${config.title}” criada neste aparelho, com ${Object.keys(tracks).length} pauta(s) vazia(s) em ${config.bars} compasso(s)${config.pickupSteps > 0 ? ` e anacruse de ${config.pickupSteps} passo(s)` : ""}. Nada foi enviado ao servidor; ${destinationMeta.actionLabel.toLocaleLowerCase("pt-BR")} continua no botão do destino.`);
     setIsError(false);
   }
@@ -2912,7 +2928,7 @@ export default function MusicCompositionStudio({
     };
   }, [mixerOpen]);
   useEffect(() => {
-    if (!homeOpen && !panels.leftOpen && !panels.rightOpen && !nameOpen && !mobileMenuOpen && !libraryOpen && !scoreLibraryOpen && !receivedOpen) return;
+    if (!homeOpen && !panels.leftOpen && !panels.rightOpen && !nameOpen && !mobileMenuOpen && !libraryOpen && !myLibraryOpen && !receivedOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
@@ -2923,7 +2939,7 @@ export default function MusicCompositionStudio({
       setNameOpen(false);
       setMobileMenuOpen(false);
       setLibraryOpen(false);
-      setScoreLibraryOpen(false);
+      setMyLibraryOpen(false);
       setReceivedOpen(false);
     };
     window.addEventListener("keydown", onKey);
@@ -2931,7 +2947,7 @@ export default function MusicCompositionStudio({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [homeOpen, panels.leftOpen, panels.rightOpen, nameOpen, mobileMenuOpen, libraryOpen, scoreLibraryOpen, receivedOpen]);
+  }, [homeOpen, panels.leftOpen, panels.rightOpen, nameOpen, mobileMenuOpen, libraryOpen, myLibraryOpen, receivedOpen]);
   const laneEntries = arrangementEntries;
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
@@ -3330,7 +3346,7 @@ export default function MusicCompositionStudio({
               </div>
             ) : (
               <ScoreLibraryList
-                songs={savedSongs.map((song) => ({
+                songs={mySongs.map((song) => ({
                   id: song.id,
                   title: song.title,
                   bpm: song.bpm,
@@ -3343,19 +3359,19 @@ export default function MusicCompositionStudio({
                 draftTitle={draftAvailable ? (draftTitle || "Rascunho local") : null}
                 duplicatingId={duplicatingSongId}
                 onOpen={(songId) => {
-                  const song = savedSongs.find((item) => item.id === songId);
+                  const song = mySongs.find((item) => item.id === songId);
                   if (song) loadSong(song);
                 }}
                 onDuplicate={(songId) => {
-                  const song = savedSongs.find((item) => item.id === songId);
+                  const song = mySongs.find((item) => item.id === songId);
                   if (song) void duplicateSong(song);
                 }}
                 onDelete={(songId) => {
-                  const song = savedSongs.find((item) => item.id === songId);
+                  const song = mySongs.find((item) => item.id === songId);
                   if (song) void deleteSong(song);
                 }}
                 onShare={(songId) => {
-                  const song = savedSongs.find((item) => item.id === songId);
+                  const song = mySongs.find((item) => item.id === songId);
                   if (song) void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement });
                 }}
                 onRefresh={() => void refreshSaved()}
@@ -4050,10 +4066,10 @@ export default function MusicCompositionStudio({
           <aside className={`studio-rail studio-rail-right${panels.rightMode === "hidden" ? " studio-rail-hidden" : ""}`} aria-hidden={panels.rightMode === "hidden"} aria-label="Arquivo e detalhes">
             <div className={`studio-rail-strip${panels.rightMode === "hidden" ? " studio-rail-strip-hidden" : ""}`} role="tablist" aria-label="Ações do estúdio">
               <button type="button" onClick={startFreshComposition} className="studio-rail-strip-btn" title="Criar uma nova composição vazia"><PlusIcon className="h-5 w-5" /><span className="studio-rail-label">Nova</span></button>
-              {showSavedSongs && <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Abrir composição salva"><BookIcon className="h-5 w-5" /><span className="studio-rail-label">Abrir</span></button>}
               <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="studio-rail-strip-btn" title={destinationAction ? destinationAction.label : destinationMeta.actionLabel}><SaveIcon className="h-5 w-5" /><span className="studio-rail-label">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}</span></button>
               {studyMode && <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="h-5 w-5" /><span className="studio-rail-label">Enviar estudo</span></button>}
               <button type="button" onClick={() => setLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Biblioteca de trechos e padrões"><FolderIcon className="h-5 w-5" /><span className="studio-rail-label">Biblioteca</span></button>
+              {showSavedSongs && <button type="button" onClick={() => setMyLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Minha biblioteca: suas partituras salvas e seus trechos neste aparelho — só o que você criou"><BookIcon className="h-5 w-5" /><span className="studio-rail-label">Minha biblioteca</span></button>}
               <button type="button" onClick={() => setReceivedOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Estudos recebidos: quem mandou, quando e do que se trata"><MailIcon className="h-5 w-5" /><span className="studio-rail-label">Recebidos</span></button>
               {!studyMode && <button type="button" role="tab" aria-selected={panels.rightPanel === "exportar" && panels.rightOpen} onClick={() => toggleRightPanel("exportar")} className="studio-rail-strip-btn" title="Exportar: MusicXML, MIDI, partes em PDF e envio"><DownloadIcon className="h-5 w-5" /><span className="studio-rail-label">Exportar</span></button>}
               {!studyMode && <button type="button" role="tab" aria-selected={panels.rightPanel === "detalhes" && panels.rightOpen} onClick={() => toggleRightPanel("detalhes")} className="studio-rail-strip-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas"><ListIcon className="h-5 w-5" /><span className="studio-rail-label">Detalhes</span></button>}
@@ -4170,13 +4186,13 @@ export default function MusicCompositionStudio({
                   <h4 className="font-display text-xl text-lago">Minhas partituras</h4>
                   <p className="text-xs text-tinta/55">Composições salvas na sua conta, separadas dos instrumentos públicos.</p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => setScoreLibraryOpen(true)} aria-haspopup="dialog" className="btn btn-sol !px-3 !py-2 text-xs font-extrabold">Abrir lista{savedSongs.length ? ` (${savedSongs.length})` : ""}</button>
+                    <button type="button" onClick={() => setMyLibraryOpen(true)} aria-haspopup="dialog" className="btn btn-sol !px-3 !py-2 text-xs font-extrabold">Abrir lista{mySongs.length ? ` (${mySongs.length})` : ""}</button>
                     <button type="button" onClick={() => setNewScoreOpen(true)} aria-haspopup="dialog" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold"><PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Nova partitura…</button>
                   </div>
                   {loading ? <p className="mt-3 text-sm text-tinta/55">Carregando…</p>
-                    : savedSongs.length ? <div className="mt-3 space-y-2">
+                    : mySongs.length ? <div className="mt-3 space-y-2">
                         <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/50">Recentes</p>
-                        {savedSongs.slice(0, 3).map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}>
+                        {mySongs.slice(0, 3).map((song) => <div key={song.id} className={`flex items-center gap-2 rounded-xl p-3 ${selectedSongId === song.id ? "bg-lago/10" : "bg-areia/60"}`}>
                           <button type="button" onClick={() => loadSong(song)} className="min-w-0 flex-1 text-left">
                             <span className="block truncate text-sm font-bold text-tinta">{song.title}</span>
                             <span className="text-xs text-tinta/55">{song.bpm} BPM · {song.arrangement.sections.length} partes{selectedSongId === song.id ? " · aberta agora" : ""}</span>
@@ -4289,11 +4305,11 @@ export default function MusicCompositionStudio({
               <span className="block text-xs font-semibold text-tinta/60">Abre o painel de instrumentos para incluir os naipes um a um, com o ＋.</span>
             </span>
           </button>
-          {showSavedSongs && <button type="button" data-studio-home-action="minhas-partituras" onClick={() => { setHomeOpen(false); setScoreLibraryOpen(true); }} aria-haspopup="dialog" className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
+          {showSavedSongs && <button type="button" data-studio-home-action="minha-biblioteca" onClick={() => { setHomeOpen(false); setMyLibraryOpen(true); }} aria-haspopup="dialog" className="flex w-full min-w-0 items-center gap-3 rounded-3xl border border-tinta/10 bg-creme/70 p-3 text-left">
             <BookIcon className="h-6 w-6 shrink-0 text-lago" />
             <span className="min-w-0 flex-1">
-              <span className="block font-extrabold text-tinta">Minhas partituras…</span>
-              <span className="block text-xs font-semibold text-tinta/60">Buscar, abrir, duplicar ou apagar as partituras salvas na sua conta.</span>
+              <span className="block font-extrabold text-tinta">Minha biblioteca…</span>
+              <span className="block text-xs font-semibold text-tinta/60">Suas partituras salvas e seus trechos neste aparelho — só o que você criou.</span>
             </span>
           </button>}
         </div>
@@ -4308,8 +4324,8 @@ export default function MusicCompositionStudio({
       onClose={() => setNewScoreOpen(false)}
       onCreate={createScoreFromWizard}
     />}
-    {scoreLibraryOpen && showSavedSongs && <ScoreLibrary
-      songs={savedSongs.map((song) => ({
+    {myLibraryOpen && showSavedSongs && <MyLibrary
+      songs={mySongs.map((song) => ({
         id: song.id,
         title: song.title,
         bpm: song.bpm,
@@ -4321,23 +4337,24 @@ export default function MusicCompositionStudio({
       selectedSongId={selectedSongId}
       draftTitle={selectedSongId === null ? (title.trim() || "Partitura sem título") : null}
       duplicatingId={duplicatingSongId}
-      onClose={() => setScoreLibraryOpen(false)}
-      onNew={() => { setScoreLibraryOpen(false); setNewScoreOpen(true); }}
+      libraryCount={libraryItems.length}
+      onClose={() => setMyLibraryOpen(false)}
+      onNew={() => { setMyLibraryOpen(false); setNewScoreOpen(true); }}
       onOpen={(songId) => {
-        const song = savedSongs.find((item) => item.id === songId);
-        if (song) { loadSong(song); setScoreLibraryOpen(false); }
+        const song = mySongs.find((item) => item.id === songId);
+        if (song) { loadSong(song); setMyLibraryOpen(false); }
       }}
       onDuplicate={(songId) => {
-        const song = savedSongs.find((item) => item.id === songId);
+        const song = mySongs.find((item) => item.id === songId);
         if (song) void duplicateSong(song);
       }}
       onDelete={(songId) => {
-        const song = savedSongs.find((item) => item.id === songId);
+        const song = mySongs.find((item) => item.id === songId);
         if (song) void deleteSong(song);
       }}
       onShare={(songId) => {
-        const song = savedSongs.find((item) => item.id === songId);
-        if (song) { setScoreLibraryOpen(false); void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement }); }
+        const song = mySongs.find((item) => item.id === songId);
+        if (song) { setMyLibraryOpen(false); void openShareStudy({ title: song.title, bpm: song.bpm, arrangement: song.arrangement }); }
       }}
       onRefresh={() => void refreshSaved().then((ok) => {
         if (!ok) {
@@ -4345,6 +4362,8 @@ export default function MusicCompositionStudio({
           setIsError(true);
         }
       })}
+      onDraftOpen={() => setMyLibraryOpen(false)}
+      onOpenDeviceLibrary={() => { setMyLibraryOpen(false); setLibraryOpen(true); }}
     />}
 
     {confirmDialog && <div className="studio-mixer-backdrop" onClick={closeConfirm}>
@@ -4537,7 +4556,7 @@ export default function MusicCompositionStudio({
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-tinta/55">Arquivo</p>
             <div className="mt-1.5 space-y-1.5">
               <button type="button" onClick={() => { setMobileMenuOpen(false); setNewScoreOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><PlusIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Nova partitura…</button>
-              {showSavedSongs && <button type="button" onClick={() => { setMobileMenuOpen(false); setScoreLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><BookIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Minhas partituras…</button>}
+              {showSavedSongs && <button type="button" onClick={() => { setMobileMenuOpen(false); setMyLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><BookIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Minha biblioteca…</button>}
               <button type="button" onClick={() => { setMobileMenuOpen(false); setLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><FolderIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Biblioteca de trechos e padrões{libraryItems.length ? ` (${libraryItems.length})` : ""}…</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); setReceivedOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><MailIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Estudos recebidos…</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); exportMusicXml(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Exportar MusicXML da parte</button>

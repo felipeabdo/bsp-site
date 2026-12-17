@@ -8,11 +8,15 @@ import { normalizeSongArrangement } from "@/lib/music";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Entre na sua conta para acessar as composições." }, 401);
+  // ?minhas=1: so as criacoes de quem pede — a biblioteca propria do
+  // estudio nunca mistura composicoes de outras pessoas, nem para o
+  // admin (sem o parametro, o admin continua vendo todas, como antes).
+  const onlyMine = new URL(req.url).searchParams.get("minhas") === "1";
   // Admin ve todas; integrante ve so as proprias (createdBy = seu memberId).
-  const admin = isMusicAdmin(user);
+  const admin = !onlyMine && isMusicAdmin(user);
   const base = db.select({
     id: musicCompositions.id,
     title: musicCompositions.title,
