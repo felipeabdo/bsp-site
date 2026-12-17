@@ -6,6 +6,7 @@ import { MusicNoteIcon, PlayIcon, StopIcon } from "@/components/BspIcons";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import {
+  DEFAULT_SONG_MIXER,
   beatStepsForLength,
   createDefaultSoundSlot,
   hasTimbauStaff,
@@ -23,18 +24,22 @@ import {
   timbauEventSoundIndex,
   type InstrumentComposition,
   type SongArrangement,
+  type SongTrack,
   type SoundSlot,
   type Voice,
 } from "@/lib/music";
 import { startMusicPreview, startSongArrangementPreview } from "@/lib/music-preview";
+import { saveStudioDraft } from "@/lib/studio-draft";
+import type { StudioDocumentSnapshot } from "@/components/MusicCompositionStudio";
 
 /**
  * Visualização somente leitura de um estudo recebido, dentro do
  * estúdio. O estudo nunca entra no editor editável: não há botões de
  * editar/salvar sobre ele, nenhum autosave, nenhuma escrita no
  * servidor — só leitura (GET) e reprodução. O botão "Usar este
- * trecho", que transpõe o trecho para uma área editável, chega na
- * próxima etapa (Parte 3): aqui ele só marca o lugar, desativado.
+ * trecho" copia/transpõe o trecho para uma área editável nova
+ * (estudo próprio ou composição completa) sem tocar no original:
+ * a cópia abre no editor e só lá a pessoa edita.
  */
 
 export type StudyLink =
@@ -210,6 +215,46 @@ async function loadStudy(link: StudyLink): Promise<ViewerStudy> {
     ],
     arrangement: null,
   };
+}
+
+/** Para onde vai a cópia do trecho: estudo próprio (modo estudo)
+ *  ou composição completa (vira uma parte nova numa composição).
+ *  `songId` é a composição criada no servidor (só no segundo caso);
+ *  no estudo próprio a cópia vive no rascunho local "estudo", como
+ *  todo estudo criado no estúdio, até a pessoa enviar. */
+export type TransposedStudy = {
+  document: StudioDocumentSnapshot;
+  study: boolean;
+  songId: number | null;
+};
+
+/** Arranjo editável a partir do estudo em visualização: o
+ *  compartilhamento da conversa já traz o arranjo completo; o estudo
+ *  privado traz um só naipe e vira uma parte com ele. O original não
+ *  é tocado — isto aqui é uma cópia nova, normalizada. */
+function arrangementFromStudy(study: ViewerStudy): SongArrangement {
+  if (study.arrangement) return normalizeSongArrangement(study.arrangement);
+  return normalizeSongArrangement({
+    sections: study.sections.map((section, sectionIndex) => ({
+      id: `section-${sectionIndex + 1}`,
+      name: section.name,
+      bars: section.bars,
+      tracks: Object.fromEntries(
+        section.tracks.map((track) => {
+          const songTrack: SongTrack = {
+            id: track.voice,
+            voice: track.voice,
+            label: track.label,
+            beatSteps: beatStepsForLength(track.beatSteps),
+            soundSlots: track.soundSlots,
+            composition: track.composition,
+          };
+          return [track.voice, songTrack];
+        }),
+      ),
+    })),
+    mixer: DEFAULT_SONG_MIXER,
+  });
 }
 
 const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
@@ -406,13 +451,25 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
   );
 }
 
-export default function StudyViewer({ link, onExit }: { link: StudyLink; onExit: () => void }) {
+export default function StudyViewer({
+  link,
+  onExit,
+  onTransposed,
+}: {
+  link: StudyLink;
+  onExit: () => void;
+  /** A cópia pronta: quem chama abre o editor editável com ela. */
+  onTransposed?: (transposed: TransposedStudy) => void;
+}) {
   const [study, setStudy] = useState<ViewerStudy | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [view, setView] = useState<"ritmo" | "pauta">("ritmo");
   const [playing, setPlaying] = useState(false);
   const [active, setActive] = useState<{ sectionIndex: number; step: number } | null>(null);
+  const [transposeOpen, setTransposeOpen] = useState(false);
+  const [transposing, setTransposing] = useState(false);
+  const [transposeError, setTransposeError] = useState("");
   const stopRef = useRef<(() => void) | null>(null);
   const playRequestRef = useRef(0);
 
@@ -523,6 +580,88 @@ export default function StudyViewer({ link, onExit }: { link: StudyLink; onExit:
     }
   }
 
+  /** Documento editável da cópia: título marcado como cópia,
+   *  primeira parte/naipe selecionados. */
+  function transposedDocument(study: ViewerStudy, arrangement: SongArrangement): StudioDocumentSnapshot {
+    const firstSection = arrangement.sections[0];
+    const firstTrack = firstSection ? sectionTrackEntries(firstSection)[0] : undefined;
+    return {
+      title: `Cópia de ${study.title}`.slice(0, 100),
+      bpm: study.bpm,
+      arrangement,
+      activeSectionId: firstSection?.id ?? "section-1",
+      selectedVoice: firstTrack?.voice ?? "surdo",
+      selectedTrackId: firstTrack?.id ?? "surdo",
+      selectedSlotId: firstTrack?.track.soundSlots[0]?.id ?? "sound-1",
+    };
+  }
+
+  /** Rascunho local da cópia, para ela sobreviver a um recarregar
+   *  antes do autosave do editor: mesma forma do rascunho do
+   *  estúdio, na chave do destino. */
+  function saveTransposedDraft(document: StudioDocumentSnapshot, studyMode: boolean, songId: number | null) {
+    saveStudioDraft(studyMode ? "estudo" : "composicao", {
+      title: document.title,
+      bpm: document.bpm,
+      arrangement: document.arrangement,
+      selectedSongId: songId,
+      activeSectionId: document.activeSectionId,
+      selectedVoice: document.selectedVoice,
+      selectedTrackId: document.selectedTrackId,
+      selectedSlotId: document.selectedSlotId,
+      editorTab: studyMode ? "grade" : "pauta",
+    });
+  }
+
+  /** Estudo próprio: a cópia vira um estudo novo da pessoa, na área
+   *  de estudos (modo estudo, grade de batidas). Não chama o servidor. */
+  function transposeToStudy() {
+    if (!study || transposing) return;
+    setTransposing(true);
+    setTransposeError("");
+    const arrangement = arrangementFromStudy(study);
+    const document = transposedDocument(study, arrangement);
+    saveTransposedDraft(document, true, null);
+    stop();
+    setTransposing(false);
+    onTransposed?.({ document, study: true, songId: null });
+  }
+
+  /** Composição completa: a cópia vira uma parte nova numa
+   *  composição nova, salva na conta da pessoa — e só então abre no
+   *  editor. O estudo recebido original segue intocado. */
+  async function transposeToComposition() {
+    if (!study || transposing) return;
+    setTransposing(true);
+    setTransposeError("");
+    try {
+      const arrangement = arrangementFromStudy(study);
+      const document = transposedDocument(study, arrangement);
+      const response = await fetch("/api/music/compositions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: document.title, bpm: document.bpm, arrangement }),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: unknown; id?: unknown } | null;
+      if (!response.ok) {
+        const message =
+          data && typeof data.error === "string" && data.error
+            ? data.error
+            : "Não foi possível criar a composição com este trecho.";
+        throw new Error(message);
+      }
+      const songId = typeof data?.id === "number" ? data.id : null;
+      if (!songId) throw new Error("Não foi possível criar a composição com este trecho.");
+      saveTransposedDraft(document, false, songId);
+      stop();
+      onTransposed?.({ document, study: false, songId });
+    } catch (err) {
+      setTransposeError(err instanceof Error ? err.message : "Não foi possível criar a composição com este trecho.");
+    } finally {
+      setTransposing(false);
+    }
+  }
+
   const canPlay = Boolean(
     study?.sections.some((section) =>
       section.tracks.some(
@@ -593,19 +732,55 @@ export default function StudyViewer({ link, onExit }: { link: StudyLink; onExit:
                 </>
               )}
             </button>
-            {/* Lugar do "Usar este trecho" (Parte 3): transpõe o trecho
-                para uma área editável sem tocar no original. Aqui só o
-                lugar, desativado, sem inventar o comportamento. */}
+            {/* "Usar este trecho": copia/transpõe o trecho para uma
+                área editável nova, sem tocar no original. A pessoa
+                escolhe o destino — estudo próprio ou composição
+                completa — e só lá edita. */}
             <button
               type="button"
-              disabled
-              title="Disponível na próxima etapa: copia este trecho para uma área editável, sem tocar no original."
-              className="btn btn-creme disabled:opacity-60"
+              onClick={() => {
+                setTransposeError("");
+                setTransposeOpen((open) => !open);
+              }}
+              aria-expanded={transposeOpen}
+              className="btn btn-creme"
             >
               Usar este trecho
             </button>
-            <span className="text-xs font-semibold text-tinta/55">“Usar este trecho” chega na próxima etapa.</span>
+            <span className="text-xs font-semibold text-tinta/55">
+              Copia o trecho para uma área editável, sem tocar no original.
+            </span>
           </div>
+
+          {transposeOpen && (
+            <div className="mt-4 rounded-2xl border border-sol/40 bg-sol-100/60 p-4" data-transpose-destination="true">
+              <p className="text-sm font-extrabold text-tinta">Onde vai a cópia deste trecho?</p>
+              <p className="mt-1 text-xs leading-relaxed text-tinta/70">
+                O estudo recebido continua igualzinho — a cópia abre numa área editável nova, e só lá você edita,
+                complementa ou altera.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={transposeToStudy} disabled={transposing} className="btn btn-lago disabled:opacity-60">
+                  {transposing ? "Copiando…" : "Estudo próprio"}
+                </button>
+                <button type="button" onClick={() => void transposeToComposition()} disabled={transposing} className="btn btn-lago disabled:opacity-60">
+                  {transposing ? "Copiando…" : "Composição completa"}
+                </button>
+                <button type="button" onClick={() => setTransposeOpen(false)} disabled={transposing} className="btn btn-creme disabled:opacity-60">
+                  Voltar
+                </button>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-tinta/60">
+                Estudo próprio: vira um estudo novo seu, na área de estudos (grade de batidas). Composição completa:
+                vira uma parte nova numa composição salva na sua conta (pauta).
+              </p>
+              {transposeError && (
+                <p role="alert" className="mt-2 rounded-xl bg-white/80 p-2 text-sm font-semibold text-sol-700">
+                  {transposeError}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="mt-5 flex gap-2" role="tablist" aria-label="Ver o estudo como">
             <button

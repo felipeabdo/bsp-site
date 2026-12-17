@@ -15,6 +15,7 @@ import {
 import { STUDIO_DESTINATIONS, StudioDestinationSelect, StudioMenu, StudioRotateGate, studioDestinationMeta, useStudioFullscreen, useStudioLandscape, useStudioMaximized, useStudioPanels, type StudioDestination, type StudioLeftPanel, type StudioRightPanel } from "@/components/StudioChrome";
 import { MelodicKeyboard, NewScoreWizard, ScoreLibrary, ScoreLibraryList, type NewScoreConfig } from "@/components/StudioScoreFlow";
 import StudioLibrary from "@/components/StudioLibrary";
+import ReceivedStudies from "@/components/ReceivedStudies";
 import { BackArrow } from "@/components/BackArrow";
 import {
   CheckIcon,
@@ -29,6 +30,7 @@ import {
   FolderIcon,
   HomeIcon,
   ListIcon,
+  MailIcon,
   MetronomeIcon,
   MusicNoteIcon,
   PencilIcon,
@@ -197,6 +199,10 @@ type MusicCompositionStudioProps = {
   destinationPanel?: (context: StudioDestinationPanelContext) => ReactNode;
   draftKey?: string;
   initialDocument?: Partial<StudioDocumentSnapshot>;
+  /** Começar no modo estudo (cópia de um estudo recebido). */
+  initialStudyMode?: boolean;
+  /** Composição já salva no servidor (cópia transposta). */
+  initialSongId?: number | null;
   restoreDraft?: boolean;
   persistDraft?: boolean;
   showSavedSongs?: boolean;
@@ -498,6 +504,8 @@ export default function MusicCompositionStudio({
   destinationPanel,
   draftKey = "composicao",
   initialDocument,
+  initialStudyMode,
+  initialSongId,
   restoreDraft = true,
   persistDraft = true,
   showSavedSongs = destination === "composition",
@@ -508,7 +516,7 @@ export default function MusicCompositionStudio({
   const [bpm, setBpm] = useState(initialDocument?.bpm ?? BPM_DEFAULT);
   const [arrangement, setArrangement] = useState<SongArrangement>(() => initialDocument?.arrangement ? normalizeSongArrangement(initialDocument.arrangement) : initialScoreArrangement());
   const [savedSongs, setSavedSongs] = useState<SavedSong[]>([]);
-  const [selectedSongId, setSelectedSongId] = useState<number | null>(null);
+  const [selectedSongId, setSelectedSongId] = useState<number | null>(initialSongId ?? null);
   const [activeSectionId, setActiveSectionId] = useState(initialDocument?.activeSectionId ?? initialDocument?.arrangement?.sections[0]?.id ?? "section-intro");
   const [selectedTrackId, setSelectedTrackId] = useState<string>(initialDocument?.selectedTrackId ?? initialDocument?.selectedVoice ?? "surdo");
   const selectedVoice: Voice = voiceFromTrackId(selectedTrackId) ?? "surdo";
@@ -549,6 +557,8 @@ export default function MusicCompositionStudio({
   const [scoreLibraryOpen, setScoreLibraryOpen] = useState(false);
   // Biblioteca local de trechos/padrões (neste aparelho, sem servidor).
   const [libraryOpen, setLibraryOpen] = useState(false);
+  // Coleção de estudos recebidos (trilho direito / Menu).
+  const [receivedOpen, setReceivedOpen] = useState(false);
   const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
   const [libraryPreviewId, setLibraryPreviewId] = useState<string | null>(null);
   const [librarySave, setLibrarySave] = useState<{ kind: "trecho" | "padrao" } | null>(null);
@@ -599,7 +609,7 @@ export default function MusicCompositionStudio({
   // prop (admin atravessando destinos); senão interno. O rascunho do
   // estudo usa a chave própria "estudo" e NUNCA sobrescreve o
   // rascunho da composição — nem vice-versa.
-  const [studyModeInternal, setStudyModeInternal] = useState(false);
+  const [studyModeInternal, setStudyModeInternal] = useState(initialStudyMode ?? false);
   const studyMode = studyModeProp ?? studyModeInternal;
   const setStudyMode = (value: boolean) => { setStudyModeInternal(value); onStudyModeChange?.(value); };
   const effectiveDraftKey = studyMode ? "estudo" : draftKey;
@@ -2902,7 +2912,7 @@ export default function MusicCompositionStudio({
     };
   }, [mixerOpen]);
   useEffect(() => {
-    if (!homeOpen && !panels.leftOpen && !panels.rightOpen && !nameOpen && !mobileMenuOpen && !libraryOpen && !scoreLibraryOpen) return;
+    if (!homeOpen && !panels.leftOpen && !panels.rightOpen && !nameOpen && !mobileMenuOpen && !libraryOpen && !scoreLibraryOpen && !receivedOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
@@ -2914,13 +2924,14 @@ export default function MusicCompositionStudio({
       setMobileMenuOpen(false);
       setLibraryOpen(false);
       setScoreLibraryOpen(false);
+      setReceivedOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [homeOpen, panels.leftOpen, panels.rightOpen, nameOpen, mobileMenuOpen, libraryOpen, scoreLibraryOpen]);
+  }, [homeOpen, panels.leftOpen, panels.rightOpen, nameOpen, mobileMenuOpen, libraryOpen, scoreLibraryOpen, receivedOpen]);
   const laneEntries = arrangementEntries;
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
@@ -4043,6 +4054,7 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="studio-rail-strip-btn" title={destinationAction ? destinationAction.label : destinationMeta.actionLabel}><SaveIcon className="h-5 w-5" /><span className="studio-rail-label">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}</span></button>
               {studyMode && <button type="button" onClick={() => void openShareStudy({ title: title.trim() || "Estudo sem título", bpm, arrangement })} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Enviar este estudo em privado para uma pessoa"><MusicNoteIcon className="h-5 w-5" /><span className="studio-rail-label">Enviar estudo</span></button>}
               <button type="button" onClick={() => setLibraryOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Biblioteca de trechos e padrões"><FolderIcon className="h-5 w-5" /><span className="studio-rail-label">Biblioteca</span></button>
+              <button type="button" onClick={() => setReceivedOpen(true)} aria-haspopup="dialog" className="studio-rail-strip-btn" title="Estudos recebidos: quem mandou, quando e do que se trata"><MailIcon className="h-5 w-5" /><span className="studio-rail-label">Recebidos</span></button>
               {!studyMode && <button type="button" role="tab" aria-selected={panels.rightPanel === "exportar" && panels.rightOpen} onClick={() => toggleRightPanel("exportar")} className="studio-rail-strip-btn" title="Exportar: MusicXML, MIDI, partes em PDF e envio"><DownloadIcon className="h-5 w-5" /><span className="studio-rail-label">Exportar</span></button>}
               {!studyMode && <button type="button" role="tab" aria-selected={panels.rightPanel === "detalhes" && panels.rightOpen} onClick={() => toggleRightPanel("detalhes")} className="studio-rail-strip-btn" title="Detalhes da parte, destino, mapa da música e partituras salvas"><ListIcon className="h-5 w-5" /><span className="studio-rail-label">Detalhes</span></button>}
               <button type="button" onClick={goToEntryOrHome} aria-haspopup="dialog" className="studio-rail-strip-btn" title={studyMode ? "Voltar para a escolha de modo do estúdio" : "Início do estúdio: Base pronta, nova partitura e suas partituras"}><HomeIcon className="h-5 w-5" /><span className="studio-rail-label">Início</span></button>
@@ -4381,6 +4393,8 @@ export default function MusicCompositionStudio({
       </div>
     </div>}
 
+    {receivedOpen && <ReceivedStudies onClose={() => setReceivedOpen(false)} />}
+
     {libraryOpen && <StudioLibrary
       items={libraryItems}
       previewingId={previewing && previewMode === "library" ? libraryPreviewId : null}
@@ -4525,6 +4539,7 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={() => { setMobileMenuOpen(false); setNewScoreOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><PlusIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Nova partitura…</button>
               {showSavedSongs && <button type="button" onClick={() => { setMobileMenuOpen(false); setScoreLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><BookIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Minhas partituras…</button>}
               <button type="button" onClick={() => { setMobileMenuOpen(false); setLibraryOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><FolderIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Biblioteca de trechos e padrões{libraryItems.length ? ` (${libraryItems.length})` : ""}…</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); setReceivedOpen(true); }} aria-haspopup="dialog" className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta"><MailIcon className="mr-2 inline h-4 w-4 shrink-0 align-[-2px]" /> Estudos recebidos…</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); exportMusicXml(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Exportar MusicXML da parte</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); exportMidi(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Exportar MIDI da parte</button>
               <button type="button" onClick={() => { setMobileMenuOpen(false); importFileRef.current?.click(); }} className="flex min-h-11 w-full items-center rounded-2xl bg-areia px-3 py-2.5 text-left text-sm font-extrabold text-tinta">Importar MusicXML</button>

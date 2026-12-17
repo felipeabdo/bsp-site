@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import nextDynamic from "next/dynamic";
 import MusicCompositionStudio from "@/components/MusicCompositionStudio";
-import StudyViewer, { type StudyLink } from "@/components/StudyViewer";
+import StudyViewer, { type StudyLink, type TransposedStudy } from "@/components/StudyViewer";
 import type { StudioDestination } from "@/components/StudioChrome";
 import { EMPTY_COMPOSITION, INSTRUMENTS, createDefaultSoundSlot } from "@/lib/music";
 
@@ -57,6 +57,10 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
   const [destination, setDestination] = useState<StudioDestination>("composition");
   const [destinationFromUrlFlag, setDestinationFromUrlFlag] = useState(false);
   const [studyLink, setStudyLink] = useState<StudyLink | null>(null);
+  // Cópia de um estudo recebido ("Usar este trecho"): o editor abre
+  // já com ela, no destino pedido — estudo próprio ou composição
+  // completa. O estudo recebido original segue intocado.
+  const [transposed, setTransposed] = useState<TransposedStudy | null>(null);
   useEffect(() => {
     if (!isAdmin) return;
     const fromUrl = destinationFromUrl();
@@ -71,6 +75,16 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
 
   function exitStudy() {
     setStudyLink(null);
+    window.history.replaceState(null, "", "/estudio");
+  }
+
+  function handleTransposed(next: TransposedStudy) {
+    setTransposed(next);
+    setStudyLink(null);
+    // A cópia sempre abre no compositor de composição completa (a
+    // área de estudos é um modo dele); o destino anterior não vale.
+    setDestination("composition");
+    setDestinationFromUrlFlag(false);
     window.history.replaceState(null, "", "/estudio");
   }
 
@@ -92,7 +106,7 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
   if (studyLink) {
     // Estudo recebido: visualização somente leitura, sem entrar no
     // editor editável (nem no espaço do admin).
-    return <StudyViewer link={studyLink} onExit={exitStudy} />;
+    return <StudyViewer link={studyLink} onExit={exitStudy} onTransposed={handleTransposed} />;
   }
 
   if (isAdmin) {
@@ -100,6 +114,7 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
       destination={destination}
       onDestinationChange={changeDestination}
       destinationFromUrl={destinationFromUrlFlag}
+      transposed={transposed}
     />;
   }
   return <MusicCompositionStudio
@@ -107,5 +122,8 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
     showShare={false}
     destination="composition"
     canUseAdminDestinations={false}
+    initialDocument={transposed?.document}
+    initialStudyMode={transposed?.study}
+    initialSongId={transposed?.songId ?? undefined}
   />;
 }

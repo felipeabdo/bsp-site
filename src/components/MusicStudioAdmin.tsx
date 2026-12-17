@@ -28,6 +28,7 @@ import {
 } from "@/lib/music";
 import { PlayIcon, RefreshIcon } from "@/components/BspIcons";
 import MusicCompositionStudio, { type StudioDestinationPanelContext, type StudioDocumentSnapshot } from "@/components/MusicCompositionStudio";
+import type { TransposedStudy } from "@/components/StudyViewer";
 import type { StudioDestination } from "@/components/StudioChrome";
 import { startMusicPreview } from "@/lib/music-preview";
 import { loadStudioDraft, saveStudioDraft } from "@/lib/studio-draft";
@@ -108,16 +109,19 @@ function itemFromConfig(
   };
 }
 
-export default function MusicStudioAdmin({ destination, onDestinationChange }: {
+export default function MusicStudioAdmin({ destination, onDestinationChange, transposed }: {
   destination: StudioDestination;
   onDestinationChange: (destination: StudioDestination) => void;
   destinationFromUrl: boolean;
+  /** Cópia de um estudo recebido ("Usar este trecho"): o editor de
+   *  composição abre já com ela, no modo pedido. */
+  transposed?: TransposedStudy | null;
 }) {
   const [items, setItems] = useState<StudioItem[]>(() => INSTRUMENTS.map((instrument) => emptyItem(instrument)));
   // Modo estudo atravessando destinos: o admin alterna entre a
   // batida e o exemplo público sem perder o estudo — ao voltar para
   // "composition", o compositor remonta direto no estudo.
-  const [studyMode, setStudyMode] = useState(false);
+  const [studyMode, setStudyMode] = useState(transposed?.study ?? false);
   const [selected, setSelected] = useState<string>("surdo");
   const selectedRef = useRef(selected);
   const [selectedSlotId, setSelectedSlotId] = useState("sound-1");
@@ -1025,6 +1029,8 @@ export default function MusicStudioAdmin({ destination, onDestinationChange }: {
     {message && <p role={error ? "alert" : "status"} className={`mt-3 break-words rounded-2xl p-3 text-sm font-semibold ${error ? "bg-sol-100 text-sol-700" : "bg-lago-100 text-lago-700"}`}>{message}</p>}
     {destination === "composition" ? <MusicCompositionStudio
       key="composition"
+      initialDocument={transposed?.document}
+      initialSongId={transposed?.songId ?? undefined}
       instruments={items.map((item) => ({ id: item.voice, trackId: item.id, name: item.name, family: item.family, soundSlots: item.soundSlots, composition: item.composition }))}
       destination={destination}
       onDestinationChange={onDestinationChange}

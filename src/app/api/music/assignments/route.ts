@@ -103,9 +103,15 @@ export async function GET(req: Request) {
       .orderBy(desc(musicAssignments.createdAt))
       .limit(1);
   } else {
-    rows = isMusicAdmin(user)
-      ? await db.select(columns).from(musicAssignments).orderBy(desc(musicAssignments.createdAt)).limit(100)
-      : await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt));
+    // ?recebidos=1 (coleção do estúdio): só o que foi enviado para
+    // quem pede — o admin também só vê o que recebeu, nunca o que
+    // ele mesmo mandou para os outros.
+    const onlyReceived = new URL(req.url).searchParams.get("recebidos") === "1";
+    rows = onlyReceived
+      ? await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt))
+      : isMusicAdmin(user)
+        ? await db.select(columns).from(musicAssignments).orderBy(desc(musicAssignments.createdAt)).limit(100)
+        : await db.select(columns).from(musicAssignments).where(eq(musicAssignments.recipientMemberId, user.memberId)).orderBy(desc(musicAssignments.createdAt));
   }
   const assignments = rows.map((row) => {
     const instrumentDefinition = instrumentForVoice(row.instrument);
