@@ -10,6 +10,7 @@ import {
   ChatBubbleIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CoinIcon,
   CloseIcon,
   GroupIcon,
   HomeIcon,
@@ -21,7 +22,7 @@ import {
   TridentHaloIcon,
 } from "@/components/BspIcons";
 
-type RailSection = "visao" | "mural" | "compromissos" | "estudos" | "oficina" | "diretorio";
+type RailSection = "visao" | "mural" | "compromissos" | "estudos" | "oficina" | "financeiro" | "diretorio";
 type RailTarget = { kind: "section"; section: RailSection } | { kind: "route"; href: string };
 type IconComponent = ComponentType<{ className?: string }>;
 type RailItem = {
@@ -56,6 +57,7 @@ export default function MemberRail({
   const [expanded, setExpanded] = useState(false);
   const [unread, setUnread] = useState(0);
   const [showOficina, setShowOficina] = useState(false);
+  const [showFinanceiro, setShowFinanceiro] = useState(false);
   const [hash, setHash] = useState("");
 
   // Preferência de expandir/recolher guardada no aparelho, como os
@@ -90,6 +92,24 @@ export default function MemberRail({
       cancelled = true;
       window.clearInterval(timer);
       window.removeEventListener("bsp:chat-changed", refresh);
+    };
+  }, []);
+
+  // "Financeiro" só aparece para admin (portal financeiro do bloco).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch("/api/me/admin", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = (await response.json()) as { isAdmin?: boolean };
+        if (!cancelled) setShowFinanceiro(data.isAdmin === true);
+      } catch {
+        // Sem o item Financeiro se a consulta falhar.
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -157,6 +177,12 @@ export default function MemberRail({
     onClose?.();
   }
 
+  const financeiroItem: RailItem = {
+    key: "financeiro",
+    label: "Financeiro",
+    icon: CoinIcon,
+    target: { kind: "section", section: "financeiro" },
+  };
   const oficinaItem: RailItem = {
     key: "oficina",
     label: "Oficina",
@@ -171,6 +197,7 @@ export default function MemberRail({
     { key: "compromissos", label: "Compromissos", icon: ListIcon, target: { kind: "section", section: "compromissos" } },
     { key: "estudos", label: "Estudos", icon: BookIcon, target: { kind: "section", section: "estudos" } },
     ...(showOficina ? [oficinaItem] : []),
+    ...(showFinanceiro ? [financeiroItem] : []),
     { key: "diretorio", label: "Diretório", icon: GroupIcon, target: { kind: "section", section: "diretorio" } },
     { key: "configuracoes", label: "Configurações", icon: SlidersIcon, target: { kind: "route", href: "/configuracoes" } },
   ];

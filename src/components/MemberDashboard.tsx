@@ -9,6 +9,7 @@ import { IDCardExportButton } from "@/components/IDCardExport";
 import PrivateAssignments from "@/components/PrivateAssignments";
 import MemberDirectory from "@/components/MemberDirectory";
 import OficinaFinanceiro from "@/components/OficinaFinanceiro";
+import PortalFinanceiro from "@/components/PortalFinanceiro";
 import { displayName, fullName } from "@/lib/member-utils";
 import { ArrowRightIcon } from "@/components/BspIcons";
 import type { PublicMember } from "@/lib/members";
@@ -130,6 +131,7 @@ export default function MemberDashboard({
     { key: "compromissos", label: "Compromissos" },
     { key: "estudos", label: "Estudos" },
     ...(showOficina ? [{ key: "oficina", label: "Oficina" }] : []),
+    ...(isAdmin ? [{ key: "financeiro", label: "Financeiro" }] : []),
     { key: "diretorio", label: "Diretório" },
   ] as const;
   const [secao, setSecao] = useState("visao");
@@ -520,6 +522,9 @@ export default function MemberDashboard({
           members={members}
         />
       )}
+
+      {/* Portal financeiro do bloco — só admin (a aba só existe quando isAdmin) */}
+      {secao === "financeiro" && isAdmin && <PortalFinanceiro members={members} />}
 
       {/* Diretório */}
       {secao === "diretorio" && <MemberDirectory members={members} />}

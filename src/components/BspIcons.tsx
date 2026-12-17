@@ -156,6 +156,18 @@ export function PlusIcon({ className = "" }: IconProps) {
   );
 }
 
+/** Moeda: círculo com cifrão — aba Financeiro do portal. Mesmo traço
+ *  do PlusIcon; o cifrão é o detalhe em laranja do manual. */
+export function CoinIcon({ className = "" }: IconProps) {
+  return (
+    <Base className={className}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M15 9.2c0-1.1-1.3-1.9-3-1.9s-3 .8-3 1.9c0 2.6 6 1.3 6 3.9 0 1.1-1.3 1.9-3 1.9s-3-.8-3-1.9" stroke="#F9834E" />
+      <path d="M12 6.5v11" stroke="#F9834E" />
+    </Base>
+  );
+}
+
 /** Menos / excluir um pedaço. Mesmo traço do PlusIcon. */
 export function MinusIcon({ className = "" }: IconProps) {
   return (
