@@ -69,7 +69,11 @@ export type CompraView = {
   data: string; // YYYY-MM-DD
   categoria: string;
   comprovante: string | null;
+  imagem: string | null; // data URL base64 da foto do item
+  local: string | null; // onde foi feita
+  motivo: string | null; // motivo da compra
   criadoPor: string;
+  criadoPorNome: string;
   criadoEm: string;
   distribuicoes: DistribuicaoView[];
   totalDistribuidoCents: number;
@@ -96,6 +100,9 @@ export type CriarCompraInput = {
   data: string; // YYYY-MM-DD
   categoria?: string;
   comprovante?: string | null;
+  imagem?: string | null; // data URL base64 da foto do item
+  local?: string | null; // onde foi feita
+  motivo?: string | null; // motivo da compra
   distribuicao?: DistribuicaoInput | null;
 };
 
@@ -224,7 +231,11 @@ function toCompraView(
     data: compra.data,
     categoria: compra.categoria,
     comprovante: compra.comprovante,
+    imagem: compra.imagem,
+    local: compra.local,
+    motivo: compra.motivo,
     criadoPor: compra.criadoPor,
+    criadoPorNome: nomes.get(compra.criadoPor) ?? compra.criadoPor,
     criadoEm: compra.criadoEm.toISOString(),
     distribuicoes,
     totalDistribuidoCents,
@@ -306,6 +317,26 @@ async function resolverPartes(
   return memberIds.map((memberId, i) => ({ memberId, valorCents: valores[i] ?? 0 }));
 }
 
+/**
+ * Valida a foto do item: data URL de imagem (JPEG, PNG ou WebP),
+ * até ~2 MB em base64 — mesmo padrão dos recibos (src/lib/portal-recibos.ts).
+ */
+const COMPRA_IMAGEM_TIPOS = ["image/jpeg", "image/png", "image/webp"] as const;
+const COMPRA_IMAGEM_MAX_CHARS = 2_800_000; // ~2 MB de arquivo em base64
+function validarImagemCompra(dataUrl?: string | null): string | null {
+  if (!dataUrl?.trim()) return null;
+  const url = dataUrl.trim();
+  const tipo = url.slice(5, url.indexOf(";base64,"));
+  if (!(COMPRA_IMAGEM_TIPOS as readonly string[]).includes(tipo))
+    throw new Error("A imagem da compra precisa ser JPEG, PNG ou WebP.");
+  if (url.length > COMPRA_IMAGEM_MAX_CHARS)
+    throw new Error("Imagem grande demais (limite de ~2 MB).");
+  const base64 = url.slice(url.indexOf(";base64,") + 8);
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64) || !base64.length)
+    throw new Error("Imagem inválida.");
+  return url;
+}
+
 export async function criarCompra(input: CriarCompraInput, criadoPor: string): Promise<CompraView> {
   const descricao = input.descricao?.trim();
   if (!descricao || descricao.length > 200)
@@ -317,6 +348,9 @@ export async function criarCompra(input: CriarCompraInput, criadoPor: string): P
     ? (input.categoria as CompraCategoria)
     : "outro";
   const comprovante = input.comprovante?.trim() ? input.comprovante.trim().slice(0, 500) : null;
+  const local = input.local?.trim() ? input.local.trim().slice(0, 200) : null;
+  const motivo = input.motivo?.trim() ? input.motivo.trim().slice(0, 500) : null;
+  const imagem = validarImagemCompra(input.imagem);
   const partes = input.distribuicao ? await resolverPartes(input.valorTotalCents, input.distribuicao) : [];
   const [compra] = await db.transaction(async (tx) => {
     const rows = await tx
@@ -327,6 +361,9 @@ export async function criarCompra(input: CriarCompraInput, criadoPor: string): P
         data: input.data,
         categoria,
         comprovante,
+        imagem,
+        local,
+        motivo,
         criadoPor,
       })
       .returning();

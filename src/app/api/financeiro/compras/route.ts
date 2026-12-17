@@ -22,7 +22,9 @@ export const dynamic = "force-dynamic";
  * POST /api/financeiro/compras — ações (campo "action"):
  * - criar (ou sem action): cria a compra e já distribui (opcional).
  *   Body: { descricao, valorTotalCents, data, categoria?, comprovante?,
- *           distribuicao? }
+ *           imagem?, local?, motivo?, distribuicao? }
+ *   imagem é a foto do item (data URL JPEG/PNG/WebP, ~2 MB); local é
+ *   onde foi feita; motivo é o motivo da compra. Os três são opcionais.
  * - distribuir: (re)distribui uma compra existente.
  *   Body: { action: "distribuir", compraId, distribuicao }
  * - dar-baixa: marca uma parte como paga.
@@ -112,6 +114,9 @@ export async function POST(req: Request) {
         ? categoriaRaw
         : "outro";
       const comprovante = str(body.comprovante, 500);
+      const imagem = typeof body.imagem === "string" ? body.imagem : null;
+      const local = str(body.local, 200);
+      const motivo = str(body.motivo, 500);
       const distribuicao = parseDistribuicao(body.distribuicao);
       if (!descricao) return json({ error: "Descreva a compra." }, 400);
       if (valorTotalCents === null) return json({ error: "Valor inválido." }, 400);
@@ -119,7 +124,7 @@ export async function POST(req: Request) {
       if (body.distribuicao !== undefined && !distribuicao)
         return json({ error: "Distribuição inválida." }, 400);
       const compra = await criarCompra(
-        { descricao, valorTotalCents, data, categoria, comprovante, distribuicao },
+        { descricao, valorTotalCents, data, categoria, comprovante, imagem, local, motivo, distribuicao },
         user.memberId,
       );
       return json({ compra });

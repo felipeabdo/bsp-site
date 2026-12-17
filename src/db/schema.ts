@@ -195,6 +195,9 @@ export const blocoCompras = pgTable(
     data: text("data").notNull(), // YYYY-MM-DD, data da compra
     categoria: text("categoria").notNull().default("outro"), // instrumento | figurino | transporte | evento | manutencao | outro
     comprovante: text("comprovante"), // URL ou referência do comprovante
+    imagem: text("imagem"), // data URL base64 da foto do item (migração 0017)
+    local: text("local"), // onde foi feita (loja/local)
+    motivo: text("motivo"), // motivo da compra
     criadoPor: text("criado_por").notNull(), // memberId do admin que lançou
     criadoEm: timestamp("criado_em").notNull().defaultNow(),
   },

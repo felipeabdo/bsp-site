@@ -47,7 +47,11 @@ type CompraView = {
   data: string;
   categoria: string;
   comprovante: string | null;
+  imagem: string | null;
+  local: string | null;
+  motivo: string | null;
   criadoPor: string;
+  criadoPorNome: string;
   criadoEm: string;
   distribuicoes: DistribuicaoView[];
   totalDistribuidoCents: number;
@@ -561,6 +565,10 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
   const [dataCompra, setDataCompra] = useState(hojeYMD());
   const [categoria, setCategoria] = useState("outro");
   const [comprovante, setComprovante] = useState("");
+  const [localCompra, setLocalCompra] = useState("");
+  const [motivoCompra, setMotivoCompra] = useState("");
+  const [imagemCompra, setImagemCompra] = useState<{ dataUrl: string; nome: string } | null>(null);
+  const [imagemAmpliada, setImagemAmpliada] = useState<number | null>(null);
   const [comDistribuicao, setComDistribuicao] = useState(false);
   const [salvandoCompra, setSalvandoCompra] = useState(false);
   const [msgCompra, setMsgCompra] = useState("");
@@ -738,6 +746,20 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
     return () => window.removeEventListener("keydown", aoTeclar);
   }, [relatorio]);
 
+  function escolherImagemCompra(file: File | undefined) {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+      return setErroCompra("A imagem da compra precisa ser JPEG, PNG ou WebP.");
+    if (file.size > 2_000_000)
+      return setErroCompra("Imagem grande demais (limite de ~2 MB).");
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string")
+        setImagemCompra({ dataUrl: reader.result, nome: file.name });
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function criarCompra(distribuicao: DistribuicaoInput | null) {
     setErroCompra("");
     setMsgCompra("");
@@ -757,6 +779,9 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
           data: dataCompra,
           categoria,
           comprovante: comprovante.trim() || undefined,
+          ...(imagemCompra ? { imagem: imagemCompra.dataUrl } : {}),
+          ...(localCompra.trim() ? { local: localCompra.trim() } : {}),
+          ...(motivoCompra.trim() ? { motivo: motivoCompra.trim() } : {}),
           ...(distribuicao ? { distribuicao } : {}),
         }),
       });
@@ -764,6 +789,9 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
       setDescricao("");
       setValorReais("");
       setComprovante("");
+      setLocalCompra("");
+      setMotivoCompra("");
+      setImagemCompra(null);
       setComDistribuicao(false);
       setMsgCompra(`Compra “${data.compra.descricao}” criada (${formatBRL(data.compra.valorTotalCents)}).`);
       await carregarResumo();
@@ -1103,7 +1131,7 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
               <ul className="mt-3 divide-y divide-tinta/10">
                 {resumo.ultimasCompras.map((c) => (
                   <li key={c.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-sm">
-                    <span className="font-bold text-tinta">{c.descricao} <span className="font-normal text-tinta/55">· {formatDueDate(c.data)} · {CATEGORIA_LABELS[c.categoria] ?? c.categoria}</span></span>
+                    <span className="font-bold text-tinta">{c.descricao} <span className="font-normal text-tinta/55">· {formatDueDate(c.data)} · {CATEGORIA_LABELS[c.categoria] ?? c.categoria}</span>{(c.local || c.motivo) && (<span className="block font-normal text-tinta/55">{c.local ? `Onde: ${c.local}` : ""}{c.local && c.motivo ? " · " : ""}{c.motivo ? `Motivo: ${c.motivo}` : ""}</span>)}</span>
                     <span className="font-extrabold text-lago">{formatBRL(c.valorTotalCents)}</span>
                   </li>
                 ))}
@@ -1146,7 +1174,28 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
                 <span className="field-label">Comprovante (link, opcional)</span>
                 <input value={comprovante} onChange={(e) => setComprovante(e.target.value)} maxLength={500} className="input" placeholder="https://…" />
               </label>
+              <label className="block">
+                <span className="field-label">Onde foi feita (opcional)</span>
+                <input value={localCompra} onChange={(e) => setLocalCompra(e.target.value)} maxLength={200} className="input" placeholder="Ex.: Loja do Zé, feira livre" />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="field-label">Motivo da compra (opcional)</span>
+                <textarea value={motivoCompra} onChange={(e) => setMotivoCompra(e.target.value)} maxLength={500} rows={2} className="input" placeholder="Ex.: O surdo antigo rachou e não tem conserto" />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="field-label">Foto da compra (opcional, até ~2 MB)</span>
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => escolherImagemCompra(e.target.files?.[0])} className="input" />
+              </label>
             </div>
+            {imagemCompra && (
+              <div className="mt-3 flex items-start gap-3">
+                <img src={imagemCompra.dataUrl} alt={`Foto de ${imagemCompra.nome}`} className="h-24 w-auto rounded-xl ring-1 ring-lago/10" />
+                <div>
+                  <p className="text-sm font-bold text-tinta">{imagemCompra.nome}</p>
+                  <button type="button" onClick={() => setImagemCompra(null)} className="font-extrabold text-sol-700 underline underline-offset-4">Remover foto</button>
+                </div>
+              </div>
+            )}
             <label className="mt-4 flex items-center gap-2 text-sm font-bold text-tinta">
               <input type="checkbox" checked={comDistribuicao} onChange={(e) => setComDistribuicao(e.target.checked)} className="h-4 w-4 accent-[#F9834E]" />
               Distribuir o valor entre os integrantes já na criação
@@ -1191,6 +1240,20 @@ export default function PortalFinanceiro({ members }: { members: PublicMember[] 
                       </p>
                     </div>
                     <p className="font-display text-2xl text-lago">{formatBRL(compra.valorTotalCents)}</p>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-start gap-3 text-sm">
+                    {compra.imagem ? (
+                      <button type="button" onClick={() => setImagemAmpliada(imagemAmpliada === compra.id ? null : compra.id)} aria-label={imagemAmpliada === compra.id ? "Ver foto menor" : "Ampliar foto da compra"} className="shrink-0">
+                        <img src={compra.imagem} alt={`Foto de ${compra.descricao}`} className={imagemAmpliada === compra.id ? "max-h-96 w-auto rounded-xl ring-1 ring-lago/10" : "h-20 w-auto rounded-xl ring-1 ring-lago/10"} />
+                      </button>
+                    ) : (
+                      <span className="shrink-0 rounded-xl bg-areia px-3 py-2 font-bold text-tinta/55">Sem foto</span>
+                    )}
+                    <dl className="min-w-0 flex-1 space-y-1">
+                      <div className="flex gap-2"><dt className="shrink-0 font-black text-sol-700">Onde:</dt><dd className="font-bold text-tinta">{compra.local ?? "não informado"}</dd></div>
+                      <div className="flex gap-2"><dt className="shrink-0 font-black text-sol-700">Motivo:</dt><dd className="font-bold text-tinta">{compra.motivo ?? "não informado"}</dd></div>
+                      <div className="flex gap-2"><dt className="shrink-0 font-black text-sol-700">Criada por:</dt><dd className="font-bold text-tinta">{compra.criadoPorNome}</dd></div>
+                    </dl>
                   </div>
                   <dl className="mt-3 grid grid-cols-3 gap-2 text-center text-sm">
                     <div className="rounded-xl bg-areia p-2"><dt className="text-[10px] font-black uppercase tracking-wider text-sol-700">Distribuído</dt><dd className="font-extrabold text-lago">{formatBRL(compra.totalDistribuidoCents)}</dd></div>
