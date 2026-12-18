@@ -50,6 +50,18 @@ function windowRms(channels: Float32Array[], start: number, end: number): number
  * corte) ou quando não há intervalo conhecido; caso contrário,
  * devolve um buffer estendido (cacheado por sample + intervalo)
  * cuja duração audível é o intervalo até o próximo toque.
+ *
+ * Opções:
+ * - endRmsFloor: piso do envelope no fim da extensão (padrão
+ *   0,00035). O envelope vai de desiredStartRms até
+ *   max(piso, startRms * 0,006).
+ * - junctionCrossfadeSeconds: fade da gravação original nos últimos
+ *   milissegundos antes do fim dela. A gravação termina no meio da
+ *   onda (a dobra em ~0,046, o surdo 1 em ~0,030) e a extensão não
+ *   continua esse valor — sem o fade, o buffer dá um degrau audível
+ *   bem no fim do som natural. Com o fade, a gravação desce até zero
+ *   e a extensão (grãos com Hann, contínua por construção) segue
+ *   por cima, sem degrau.
  */
 export function sustainedTimbauBuffer(
   ctx: AudioContext,
@@ -57,6 +69,7 @@ export function sustainedTimbauBuffer(
   onsetSeconds: number,
   intervalSeconds: number,
   playbackRate = 1,
+  options?: { endRmsFloor?: number; junctionCrossfadeSeconds?: number },
 ): AudioBuffer {
   const target = timbauSustainTargetSeconds(intervalSeconds);
   if (target <= 0) return buffer;
@@ -92,6 +105,27 @@ export function sustainedTimbauBuffer(
     output.push(dest);
   }
 
+  // Crossfade da junção (só quando pedido): desce a gravação até
+  // zero nos últimos milissegundos dela, antes de a extensão assumir
+  // sozinha. Sem ele, o fim da gravação no meio da onda vira um
+  // degrau no buffer — o "som de corte" no fim do som natural.
+  const junctionFrames = options?.junctionCrossfadeSeconds
+    ? Math.min(
+        Math.round(sampleRate * options.junctionCrossfadeSeconds),
+        Math.max(1, Math.floor(originalFrames * 0.25)),
+      )
+    : 0;
+  if (junctionFrames > 0) {
+    for (let channel = 0; channel < channels; channel++) {
+      const dest = output[channel];
+      for (let i = 0; i < junctionFrames; i++) {
+        const frame = originalFrames - junctionFrames + i;
+        if (frame < 0 || frame >= dest.length) continue;
+        dest[frame] *= 0.5 + 0.5 * Math.cos((Math.PI * i) / junctionFrames);
+      }
+    }
+  }
+
   // A extensão começa ainda com a cauda natural soando (55% da
   // gravação) e só preenche o que falta para o envelope desejado:
   // onde a gravação já está acima do envelope, nenhum grão entra.
@@ -102,7 +136,7 @@ export function sustainedTimbauBuffer(
     0.008,
     windowRms(original, extensionStart - sampleRate * 0.025, extensionStart + sampleRate * 0.025),
   );
-  const desiredEndRms = Math.max(0.00035, desiredStartRms * 0.006);
+  const desiredEndRms = Math.max(options?.endRmsFloor ?? 0.00035, desiredStartRms * 0.006);
   const logRatio = Math.log(desiredEndRms / desiredStartRms);
   const desiredRmsAt = (frame: number) => {
     const progress = Math.min(1, Math.max(0, (frame - extensionStart) / Math.max(1, frames - extensionStart)));
@@ -210,4 +244,96 @@ export function sustainedTimbauBuffer(
   }
   byKey.set(cacheKey, out);
   return out;
+}
+
+const UNTIL_SILENT_FLOOR_RMS = 0.0002;
+const UNTIL_SILENT_MIN_SECONDS = 0.4;
+const UNTIL_SILENT_MAX_SECONDS = 2.2;
+
+/**
+ * Inclinação do decaimento natural da gravação (Np/s, negativa):
+ * regressão linear de ln(RMS) em janelas de 10 ms na cauda (55% a
+ * 92% da região audível). Se a cauda não decai de forma limpa
+ * (poucos pontos, inclinação fora da faixa), devolve o padrão
+ * -6 Np/s — o valor medido nos surdos (-5,8) e na dobra (-6,5).
+ */
+function measureNaturalDecaySlope(
+  channels: Float32Array[],
+  onsetFrame: number,
+  audibleFrames: number,
+  sampleRate: number,
+): number {
+  const start = onsetFrame + Math.floor(audibleFrames * 0.55);
+  const end = onsetFrame + Math.floor(audibleFrames * 0.92);
+  const win = Math.max(1, Math.floor(sampleRate * 0.01));
+  const points: { t: number; y: number }[] = [];
+  for (let frame = start; frame + win <= end; frame += win) {
+    const rms = windowRms(channels, frame, frame + win);
+    if (rms > 0.001) points.push({ t: frame / sampleRate, y: Math.log(rms) });
+  }
+  if (points.length < 4) return -6;
+  let n = points.length;
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  for (const p of points) {
+    sx += p.t;
+    sy += p.y;
+    sxx += p.t * p.t;
+    sxy += p.t * p.y;
+  }
+  const denom = n * sxx - sx * sx;
+  if (denom <= 0) return -6;
+  const slope = (n * sxy - sx * sy) / denom;
+  if (!Number.isFinite(slope) || slope > -0.5 || slope < -30) return -6;
+  return slope;
+}
+
+/**
+ * Buffer do toque sustentado até o som acabar de soar — Surdo 1,
+ * Surdo 2 e Dobra. A duração deixa de ser um número fixo de tempos:
+ * a extensão com grãos segue a inclinação do decaimento natural da
+ * própria gravação até o nível chegar perto de zero (RMS 0,0002),
+ * sem fade final curto que corte o som. O toque só é interrompido
+ * pelo próximo toque do mesmo instrumento (corte monofônico, ver
+ * music-preview.ts). Sem síntese: só a gravação, estendida.
+ *
+ * O fim da gravação original ganha um crossfade de 8 ms (ver
+ * junctionCrossfadeSeconds acima): sem ele, o buffer dá um degrau
+ * audível bem no fim do som natural — o "som de corte" que se ouvia
+ * na dobra (degrau de 0,046 no buffer) e no surdo 1 (0,030).
+ */
+export function sustainedUntilSilentBuffer(
+  ctx: AudioContext,
+  buffer: AudioBuffer,
+  onsetSeconds: number,
+  playbackRate = 1,
+): AudioBuffer {
+  const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const onset = Math.min(Math.max(0, onsetSeconds), Math.max(0, buffer.duration - 0.001));
+  const sampleRate = buffer.sampleRate;
+  const onsetFrame = Math.floor(onset * sampleRate);
+  const audibleFrames = Math.max(1, buffer.length - onsetFrame);
+  const channels: Float32Array[] = [];
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    channels.push(buffer.getChannelData(channel));
+  }
+  const extensionStartFrame = onsetFrame + Math.floor(audibleFrames * 0.55);
+  const startRms = Math.max(
+    0.008,
+    windowRms(channels, extensionStartFrame - sampleRate * 0.025, extensionStartFrame + sampleRate * 0.025),
+  );
+  const slope = measureNaturalDecaySlope(channels, onsetFrame, audibleFrames, sampleRate);
+  // Tempo (em segundos de buffer) da extensão até o silêncio,
+  // seguindo a inclinação natural a partir do nível da extensão.
+  let silenceSeconds = Math.log(UNTIL_SILENT_FLOOR_RMS / startRms) / slope;
+  if (!Number.isFinite(silenceSeconds)) silenceSeconds = 1;
+  silenceSeconds = Math.min(UNTIL_SILENT_MAX_SECONDS, Math.max(UNTIL_SILENT_MIN_SECONDS, silenceSeconds));
+  const totalBufferSeconds = (extensionStartFrame - onsetFrame) / sampleRate + silenceSeconds;
+  const targetAudibleSeconds = totalBufferSeconds / rate;
+  return sustainedTimbauBuffer(ctx, buffer, onsetSeconds, targetAudibleSeconds, rate, {
+    endRmsFloor: UNTIL_SILENT_FLOOR_RMS,
+    junctionCrossfadeSeconds: 0.008,
+  });
 }
