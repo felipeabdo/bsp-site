@@ -363,7 +363,7 @@ export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { 
   },
   timbau: {
     "sound-1": { file: "/audio/timbau/timbau-open-v2.mp3", onsetSeconds: 0.005, name: "Open" },
-    "sound-2": { file: "/audio/timbau/timbau-slap-v2.mp3", onsetSeconds: 0.005, name: "Slap" },
+    "sound-2": { file: "/audio/timbau/timbau-slap-v3.mp3", onsetSeconds: 0.005, name: "Slap" },
     "sound-3": { file: "/audio/timbau/timbau-grave-v2.mp3", onsetSeconds: 0.005, name: "Grave" },
   },
 };
