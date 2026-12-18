@@ -315,8 +315,10 @@ export type GuiraSubdivision = "straight" | "triplet" | "sextuplet";
 // Antes eles existiam só no banco local; no banco publicado os slots
 // guardavam a textura antiga do kit CC0, e era ela que soava.
 // A Guira veio primeiro (wavs aprovados do Felipe); os surdos 1 e 2
-// são as gravações reais dele (grave ~80 Hz, agudo ~97 Hz — medidos
-// nos arquivos novos, dez/2026).
+// são um só arquivo novo dele (Surdo.wav, ~64 Hz, dez/2026): o
+// Surdo 1 é o arquivo como ele é e o Surdo 2 é o mesmo arquivo com
+// +3 semitons (~76 Hz). A cauda completa já vem pré-renderizada no
+// mp3 (ver BAKED_TAIL_VOICES em music-preview.ts).
 // O timbau tem 3 gravações reais do próprio Felipe (dez/2026):
 // open, slap e grave.
 /** Nome antigo da voz do timbau: o instrumento se chamava "timbal" até
@@ -353,10 +355,10 @@ export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { 
     "sound-2": { file: "/audio/guira/2%20tempos%20arrastado.wav", onsetSeconds: 0.002, name: "Arrastado · 2 tempos" },
   },
   surdo: {
-    "sound-1": { file: "/audio/surdo/surdo-1-grave-v2.mp3", onsetSeconds: 0.008, name: "Surdo 1 · grave" },
+    "sound-1": { file: "/audio/surdo/surdo-1-grave-v3.mp3", onsetSeconds: 0, name: "Surdo 1 · grave" },
   },
   surdo2: {
-    "sound-1": { file: "/audio/surdo/surdo-2-agudo-v2.mp3", onsetSeconds: 0.006, name: "Surdo 2 · agudo" },
+    "sound-1": { file: "/audio/surdo/surdo-2-agudo-v3.mp3", onsetSeconds: 0, name: "Surdo 2 · agudo" },
   },
   dobra: {
     "sound-1": { file: "/audio/surdo/dobra-v2.mp3", onsetSeconds: 0, name: "Dobra · gravação do Felipe" },
@@ -374,8 +376,9 @@ export function bundledSampleUrl(voice: Voice, slotId: string): string | null {
 
 // Onset real dentro de cada arquivo embarcado (medido nos arquivos):
 // a Guira seca tem ~57 ms de silêncio antes do transiente, o arrasto
-// já começa a raspar em ~2 ms e os surdos 1 e 2 têm ~8 ms e ~6 ms
-// (gravações novas, dez/2026; as antigas tinham ~23 ms). Sem pular esse
+// já começa a raspar em ~2 ms e os surdos 1 e 2 começam em 0 ms
+// (o Surdo.wav soa desde o primeiro sample; as gravações anteriores
+// tinham ~8 ms e ~6 ms). Sem pular esse
 // trecho inicial, o ataque cai atrasado no passo (o seco da Guira
 // soava ~55 ms atrasado e o arrasto seguinte parecia adiantado).
 // A reprodução pula esse trecho para o ataque cair no passo.

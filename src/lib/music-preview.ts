@@ -253,12 +253,14 @@ function triggerSampleVoice(
 
 /**
  * Surdo 1, Surdo 2 e Dobra: cada toque soa até o som acabar de soar
- * de verdade — a cauda se alonga seguindo o decaimento natural da
- * própria gravação até perto do silêncio (ver
- * sustainedUntilSilentBuffer em timbau-sustain.ts), sem duração fixa
- * em tempos. O toque representa 1 tempo; a cauda passa dele. Só o
- * próximo toque do mesmo instrumento interrompe a cauda: cada voz é
- * monofônica (o surdo 1 não corta o surdo 2, e vice-versa).
+ * de verdade — sem duração fixa em tempos. O toque representa
+ * 1 tempo; a cauda passa dele. Só o próximo toque do mesmo
+ * instrumento interrompe a cauda: cada voz é monofônica (o surdo 1
+ * não corta o surdo 2, e vice-versa).
+ *
+ * Surdo 1 e 2 trazem a cauda completa pré-renderizada no mp3; a
+ * Dobra continua com a cauda estendida em tempo real (ver
+ * sustainedUntilSilentBuffer em timbau-sustain.ts).
  *
  * O corte não dá salto de ganho: cancela o fade agendado e desce
  * exponencialmente a partir do nível em que a cauda está
@@ -269,6 +271,17 @@ type TailVoiceState = { source: AudioBufferSourceNode; gain: GainNode; level: nu
 const tailVoiceByContext = new WeakMap<AudioContext, Map<Voice, TailVoiceState>>();
 
 const TAIL_VOICES: ReadonlySet<Voice> = new Set(["surdo", "surdo2", "dobra"]);
+
+/**
+ * Surdo 1 e Surdo 2: o mp3 já traz a cauda completa pré-renderizada
+ * offline (a gravação do Felipe + extensão da própria cauda, feita
+ * com time-stretch de qualidade) — nada de re-síntese por grãos em
+ * tempo real aqui: ela degradava a qualidade e deixava artefatos que
+ * a medição não pegava mas o ouvido pegava. O sample toca cru, com
+ * o corte monofônico de sempre. A dobra continua com o mecanismo
+ * atual (aprovado).
+ */
+const BAKED_TAIL_VOICES: ReadonlySet<Voice> = new Set(["surdo", "surdo2"]);
 
 /** Corta a cauda do toque anterior da mesma voz no instante `when`. */
 function cutPreviousTailVoice(ctx: AudioContext, voice: Voice, when: number): void {
@@ -1139,15 +1152,19 @@ function triggerPercussionStaffNote(
       // valor); o próximo toque da mesma voz corta a cauda. Nas
       // demais vozes vale o valor escrito.
       const isTailVoice = TAIL_VOICES.has(voice);
-      const sustained = isTailVoice
+      const sustained = isTailVoice && !BAKED_TAIL_VOICES.has(voice)
         ? sustainedUntilSilentBuffer(ctx, sample, onset, rate, { junctionFill: voice === "surdo" || voice === "surdo2", smoothTail: voice === "surdo" || voice === "surdo2" ? "both" : undefined })
-        : sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, rate);
+        : isTailVoice
+          ? sample
+          : sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, rate);
       const extended = sustained !== sample;
       const hitDuration = extended
         ? isTailVoice
           ? (sustained.duration - onset) / rate
           : durationSeconds
-        : undefined;
+        : isTailVoice
+          ? (sample.duration - onset) / rate
+          : undefined;
       const playedSlot = { ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: transpose } };
       if (isTailVoice) {
         triggerTailSampleVoice(ctx, voice, when, sustained, playedSlot,
@@ -1348,7 +1365,7 @@ export async function auditionBeatCell(options: {
     const isTailVoice = TAIL_VOICES.has(options.voice);
     const onset = bundledSampleOnsetSeconds(options.voice, slot.id);
     const rate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
-    const hit = isTailVoice
+    const hit = isTailVoice && !BAKED_TAIL_VOICES.has(options.voice)
       ? sustainedUntilSilentBuffer(ctx, sample, onset, rate, { junctionFill: options.voice === "surdo" || options.voice === "surdo2", smoothTail: options.voice === "surdo" || options.voice === "surdo2" ? "both" : undefined })
       : sample;
     const hitDuration = isTailVoice ? (hit.duration - onset) / rate : undefined;
@@ -1563,7 +1580,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const isTailVoice = TAIL_VOICES.has(options.voice);
         const surdoOnset = bundledSampleOnsetSeconds(options.voice, sampleSlotId);
         const hitRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
-        const hitSample = sample && isTailVoice
+        const hitSample = sample && isTailVoice && !BAKED_TAIL_VOICES.has(options.voice)
           ? sustainedUntilSilentBuffer(ctx, sample, surdoOnset, hitRate, { junctionFill: options.voice === "surdo" || options.voice === "surdo2", smoothTail: options.voice === "surdo" || options.voice === "surdo2" ? "both" : undefined })
           : sample;
         const hitDuration = hitSample && isTailVoice
@@ -2181,7 +2198,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const isTailVoice = TAIL_VOICES.has(voice);
           const surdoOnset = bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id);
           const hitRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
-          const hitSample = sample && isTailVoice
+          const hitSample = sample && isTailVoice && !BAKED_TAIL_VOICES.has(voice)
             ? sustainedUntilSilentBuffer(ctx, sample, surdoOnset, hitRate, { junctionFill: voice === "surdo" || voice === "surdo2", smoothTail: voice === "surdo" || voice === "surdo2" ? "both" : undefined })
             : sample;
           const hitDuration = hitSample && isTailVoice
