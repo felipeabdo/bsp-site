@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import MemberStudio from "@/components/MemberStudio";
 import { getCurrentUser } from "@/lib/auth";
@@ -31,7 +32,9 @@ export default async function EstudioPage() {
           </p>
         </div>
         <div className="mt-2 lg:mt-4">
-          <MemberStudio isAdmin={isMusicAdmin(user)} />
+          <Suspense fallback={<p className="text-sm text-tinta/70">Carregando estúdio…</p>}>
+            <MemberStudio isAdmin={isMusicAdmin(user)} />
+          </Suspense>
         </div>
       </div>
     </section>

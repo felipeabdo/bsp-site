@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import nextDynamic from "next/dynamic";
 import MusicCompositionStudio from "@/components/MusicCompositionStudio";
 import StudyViewer, { type StudyLink, type TransposedStudy } from "@/components/StudyViewer";
@@ -36,8 +37,7 @@ function urlForDestination(destination: StudioDestination) {
  * - ?notificacao=<id da notificação kind=estudo> (sino / /notificacoes)
  * Em todos os casos o estudo abre em visualização somente leitura.
  */
-function studyFromUrl(): StudyLink | null {
-  const params = new URLSearchParams(window.location.search);
+function studyFromParams(params: URLSearchParams): StudyLink | null {
   const estudo = params.get("estudo");
   if (estudo && /^\d+$/.test(estudo)) return { kind: "assignment", id: Number(estudo) };
   const share = params.get("compartilhamento");
@@ -69,9 +69,13 @@ export default function MemberStudio({ isAdmin }: { isAdmin: boolean }) {
       setDestinationFromUrlFlag(true);
     }
   }, [isAdmin]);
+  const searchParams = useSearchParams();
+  // O estudo muda junto com a URL: ao clicar noutra notificação com
+  // um estudo já aberto, a navegação client-side só troca o parâmetro
+  // (sem remontar a página) e o estudo novo tem que carregar.
   useEffect(() => {
-    setStudyLink(studyFromUrl());
-  }, []);
+    setStudyLink(studyFromParams(searchParams));
+  }, [searchParams]);
 
   function exitStudy() {
     setStudyLink(null);

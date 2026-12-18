@@ -503,6 +503,10 @@ export default function StudyViewer({
 
   useEffect(() => {
     let cancelled = false;
+    // Trocar de estudo com um já aberto: para o áudio do anterior e
+    // volta à aba Ritmo, para o estudo novo abrir do zero.
+    stop();
+    setView("ritmo");
     setLoading(true);
     setError("");
     setStudy(null);
