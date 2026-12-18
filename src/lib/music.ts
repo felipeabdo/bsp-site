@@ -357,6 +357,9 @@ export const BUNDLED_PERCUSSION_SAMPLES: Partial<Record<Voice, Record<string, { 
   surdo2: {
     "sound-1": { file: "/audio/surdo/surdo-2-agudo.mp3", onsetSeconds: 0.023, name: "Surdo 2 · agudo" },
   },
+  dobra: {
+    "sound-1": { file: "/audio/surdo/dobra-v2.mp3", onsetSeconds: 0, name: "Dobra · gravação do Felipe" },
+  },
   timbau: {
     "sound-1": { file: "/audio/timbau/timbau-open-v2.mp3", onsetSeconds: 0.005, name: "Open" },
     "sound-2": { file: "/audio/timbau/timbau-slap-v2.mp3", onsetSeconds: 0.005, name: "Slap" },
@@ -376,6 +379,7 @@ export function bundledSampleUrl(voice: Voice, slotId: string): string | null {
 // A reprodução pula esse trecho para o ataque cair no passo.
 // e os 3 sons do timbau têm ~5 ms (o corte já começa 5 ms antes do
 // transiente, com fade-in de 5 ms).
+// a dobra começa no transiente (0 ms).
 export function bundledSampleOnsetSeconds(voice: Voice, slotId: string): number {
   return BUNDLED_PERCUSSION_SAMPLES[resolveVoiceId(voice) ?? voice]?.[slotId]?.onsetSeconds ?? 0;
 }

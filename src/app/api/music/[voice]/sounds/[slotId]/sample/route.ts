@@ -26,13 +26,14 @@ async function adminError() {
   const user = await getCurrentUser();
   return isMusicAdmin(user) ? null : json({ error: "Apenas administradores autorizados podem gerenciar gravações." }, user ? 403 : 401);
 }
-// Sons base embarcados no repositório (Guira e surdos): a gravação
+// Sons base embarcados no repositório (Guira, surdos e dobra): a gravação
 // real do Felipe, com prioridade sobre qualquer sample antigo
 // guardado no banco publicado (era a textura antiga do kit CC0).
 const BUNDLED_BASE_FILES: Partial<Record<Voice, { dir: string; files: Record<string, { file: string; mime: string }> }>> = {
   guira: { dir: "guira", files: { "sound-1": { file: "1 tempo curto seco.wav", mime: "audio/wav" }, "sound-2": { file: "2 tempos arrastado.wav", mime: "audio/wav" } } },
   surdo: { dir: "surdo", files: { "sound-1": { file: "surdo-1-grave.mp3", mime: "audio/mpeg" } } },
   surdo2: { dir: "surdo", files: { "sound-1": { file: "surdo-2-agudo.mp3", mime: "audio/mpeg" } } },
+  dobra: { dir: "surdo", files: { "sound-1": { file: "dobra-v2.mp3", mime: "audio/mpeg" } } },
 };
 
 function bundledBaseFile(target: { voice: Voice; slotId: string }): { dir: string; file: string; mime: string } | null {
@@ -43,7 +44,7 @@ function bundledBaseFile(target: { voice: Voice; slotId: string }): { dir: strin
 export async function GET(_req: Request, ctx: Ctx) {
   const target = await resolve(ctx);
   if (!target) return json({ error: "Som não encontrado." }, 404);
-  // Sons base embarcados no repositório (Guira e surdos): têm
+  // Sons base embarcados no repositório (Guira, surdos e dobra): têm
   // prioridade sobre qualquer sample antigo guardado no banco
   // publicado (era a textura antiga do kit CC0 que soava lá).
   const bundled = bundledBaseFile(target);
