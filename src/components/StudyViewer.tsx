@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BackArrow } from "@/components/BackArrow";
 import { MusicNoteIcon, PlayIcon, StopIcon } from "@/components/BspIcons";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
@@ -18,6 +18,7 @@ import {
   normalizeSongArrangement,
   normalizeSoundSlots,
   sectionTrackEntries,
+  staffCompositionFromBeatGrid,
   timbauCellEvent,
   timbauContinuationEvent,
   timbauEventLabel,
@@ -429,23 +430,42 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
 }
 
 function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: number; activeStep: number }) {
-  const empty = track.voice === "timbau" ? !hasTimbauStaff(track.composition) : !hasWrittenStaff(track.composition);
+  // A pauta de um estudo só de ritmo é traduzida da grade (cópia só
+  // para mostrar): cada toque vira sua nota na pauta, no instrumento
+  // certo. O estudo original não é tocado — a tradução vive só
+  // nesta tela e o play continua vindo da grade original.
+  const derived = useMemo(() => staffCompositionFromBeatGrid(track), [track]);
+  const composition = derived?.composition ?? track.composition;
+  const fromGrid = Boolean(derived);
+  const empty = track.voice === "timbau" ? !hasTimbauStaff(composition) : !hasWrittenStaff(composition);
+  const barsRepeat = derived?.barsRepeat ?? true;
+  const hasAccent = fromGrid && track.voice !== "timbau" && composition.dynamics.some((level) => level === 4);
   return (
     <div className="mt-3">
-      {empty && (
+      {fromGrid ? (
+        <p className="mb-2 rounded-2xl bg-white/80 p-3 text-xs font-semibold text-tinta/60">
+          Pauta traduzida da grade, só para ver: cada toque virou uma nota na pauta, no som natural do instrumento.
+          {track.voice === "guira"
+            ? " A tercina aparece com o colchete 3 (3 secos em 2 passos); o arrasto vira uma colcheia de 2 passos."
+            : ""}
+          {track.voice === "timbau" ? " O som (open, slap ou grave) e a figura de cada toque estão na pauta." : ""}
+          {hasAccent ? " O acento aparece mais forte (f)." : ""}
+          {!barsRepeat ? " A pauta mostra o 1º compasso; os outros compassos estão na aba Ritmo." : ""}
+        </p>
+      ) : empty ? (
         <p className="mb-2 rounded-2xl bg-white/80 p-3 text-xs font-semibold text-tinta/60">
           Este estudo é só ritmo: a pauta está vazia e o som vem da grade.
         </p>
-      )}
+      ) : null}
       {/* compact = só a pauta, sem controles de edição; o clique na
           pauta é desativado nesse modo e onChange nunca é chamado. */}
       <MusicStaveEditor
         compact
         instrument={track.voice}
-        composition={track.composition}
+        composition={composition}
         onChange={() => undefined}
         currentStep={activeStep < 0 ? -1 : activeStep % 16}
-        barCount={bars}
+        barCount={fromGrid && !barsRepeat ? 1 : bars}
       />
     </div>
   );

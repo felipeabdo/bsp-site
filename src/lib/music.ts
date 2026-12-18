@@ -962,6 +962,157 @@ export function timbauStaffFromGridCells(cells: readonly number[], startTick = 0
   return normalizeTimbauStaff(notes, startTick + normalized.length * 3);
 }
 
+/** Um compasso da pauta genérica de percussão traduzido da grade
+ *  (só leitura): um toque por passo, na linha do meio (C4 = som
+ *  natural do instrumento), com a duração da figura — mesmo desenho
+ *  do "Transpor pra pauta" do editor. A tercina tem 3 ataques em 2
+ *  passos e a pauta genérica só guarda 1 nota por passo: as 2
+ *  cabeças cobrem os 2 passos e o colchete 3 marca a tercina. */
+function genericPercussionBarFromGrid(
+  voice: Voice,
+  slot: SoundSlot,
+  barStart: number,
+): {
+  notes: string[];
+  durations: number[];
+  dynamics: number[];
+  marks: NotationMark[];
+} {
+  const notes = Array(16).fill("");
+  const durations = Array(16).fill(1);
+  const dynamics = Array(16).fill(3);
+  const marks: NotationMark[] = [];
+  const hasGuiraEvents = Array.isArray(slot.guiraEvents) && slot.guiraEvents.length >= 48;
+  for (let step = 0; step < 16; step++) {
+    const index = barStart + step;
+    const addTripletMark = () => {
+      // No último passo a tercina não cabe e vira seco, como no
+      // Timbau (a figura que não cabe vira o toque simples).
+      if (step > 14) return;
+      if (!notes[step + 1]) notes[step + 1] = "C4";
+      marks.push({
+        id: `grid-triplet-${step}`,
+        kind: "triplet",
+        value: "triplet",
+        tick: step * 3,
+        durationTicks: 6,
+      });
+    };
+    if (voice === "guira") {
+      if (hasGuiraEvents) {
+        const event = slot.guiraEvents?.[index * 3] ?? 0;
+        const previous = index > 0 ? slot.guiraEvents?.[(index - 1) * 3] ?? 0 : 0;
+        // Arrasto e tercina ocupam 2 passos: o 2º passo é
+        // continuação, sem som próprio — igual à grade.
+        if (previous === 2 || previous === 3) continue;
+        if (event === 1) {
+          notes[step] = "C4";
+        } else if (event === 2) {
+          notes[step] = "C4";
+          durations[step] = 2;
+        } else if (event === 3) {
+          notes[step] = "C4";
+          addTripletMark();
+        }
+        continue;
+      }
+      // Sem guiraEvents (estudo antigo): o pattern guarda o toque
+      // (1 seco, 2 arrasto, 3 tercina), como no painel do admin.
+      const coded = slot.pattern?.[index] ?? 0;
+      if (coded === 1) {
+        notes[step] = "C4";
+      } else if (coded === 2) {
+        notes[step] = "C4";
+        durations[step] = 2;
+      } else if (coded === 3) {
+        notes[step] = "C4";
+        addTripletMark();
+      }
+      continue;
+    }
+    const value = slot.pattern?.[index] === 2 ? 2 : slot.pattern?.[index] === 1 ? 1 : 0;
+    const scrape = slot.scrapeSteps?.[index] ?? 0;
+    if (scrape === 3) {
+      // Tercina (3 secos em 2 passos) vinda dos estudos antigos.
+      notes[step] = "C4";
+      addTripletMark();
+      continue;
+    }
+    if (value <= 0 && scrape <= 0) continue;
+    notes[step] = "C4";
+    durations[step] = scrape > 0 ? 2 : 1;
+    dynamics[step] = value === 2 ? 4 : 3;
+  }
+  return { notes, durations, dynamics, marks };
+}
+
+export type GridStaffTranslation = {
+  /** Pauta derivada (cópia; o estudo original não é tocado). */
+  composition: InstrumentComposition;
+  /** O 1º compasso transcrito se repete igual nos demais? A pauta
+   *  genérica guarda 1 compasso repetindo, por isso só o 1º é
+   *  transcrito. */
+  barsRepeat: boolean;
+};
+
+/** Pauta (só para mostrar) traduzida da grade de batidas de um
+ *  naipe. Quando o estudo já tem pauta escrita, devolve null e quem
+ *  chama mostra a pauta original; quando o estudo é só ritmo,
+ *  devolve a pauta traduzida. Vozes melódicas sem pauta escrita não
+ *  têm altura na grade para transcrever e devolvem null. O play não
+ *  muda: continua vindo da grade original. */
+export function staffCompositionFromBeatGrid(track: {
+  voice: Voice;
+  soundSlots: SoundSlot[];
+  composition: InstrumentComposition;
+  beatSteps: number;
+}): GridStaffTranslation | null {
+  if (!PERCUSSION_VOICES.has(track.voice)) return null;
+  if (track.voice === "timbau" ? hasTimbauStaff(track.composition) : hasWrittenStaff(track.composition)) return null;
+  const slot = track.soundSlots[0];
+  if (!slot) return null;
+  const totalSteps = beatStepsForLength(slot.pattern.length);
+  if (track.voice === "timbau") {
+    const cells = Array.from({ length: totalSteps }, (_, index) => timbauCellEvent(slot, index));
+    if (!cells.some((event) => event > 0)) return null;
+    return {
+      composition: normalizeComposition({
+        ...track.composition,
+        notes: Array(16).fill(""),
+        durations: Array(16).fill(1),
+        timbauStaff: timbauStaffFromGridCells(cells),
+        timbauStaffBars: Math.max(1, totalSteps / 16),
+        trebleClef: "percussion",
+      }),
+      barsRepeat: true,
+    };
+  }
+  const firstBar = genericPercussionBarFromGrid(track.voice, slot, 0);
+  const bars = Math.max(1, totalSteps / 16);
+  const signature = (bar: { notes: string[]; durations: number[]; dynamics: number[]; marks: NotationMark[] }) =>
+    JSON.stringify([bar.notes, bar.durations, bar.dynamics, bar.marks.map((mark) => [mark.tick, mark.durationTicks])]);
+  const firstSignature = signature(firstBar);
+  let barsRepeat = true;
+  for (let bar = 1; bar < bars; bar++) {
+    if (signature(genericPercussionBarFromGrid(track.voice, slot, bar * 16)) !== firstSignature) {
+      barsRepeat = false;
+      break;
+    }
+  }
+  if (!firstBar.notes.some((note) => note)) return null;
+  return {
+    composition: normalizeComposition({
+      ...track.composition,
+      notes: firstBar.notes,
+      durations: firstBar.durations,
+      dynamics: firstBar.dynamics,
+      notationMarks: [...(track.composition.notationMarks ?? []), ...firstBar.marks],
+      trebleClef: "percussion",
+    }),
+    barsRepeat,
+  };
+}
+
 /** Duração que soa de uma nota da pauta, somando a cadeia de
  *  ligaduras (notas seguintes do mesmo som, encostadas e com
  *  tieStop). Nota com tieStop não ataca: quem soa é a primeira. */
