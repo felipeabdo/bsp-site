@@ -11,6 +11,7 @@ import {
   createDefaultSoundSlot,
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
+  isValidTimbauEvent,
   timbauAttackTicks,
   timbauCellEvent,
   timbauEventAttackTicks,
@@ -1163,6 +1164,100 @@ export async function auditionStaffNote(options: {
   triggerSynthVoice(ctx, when, slot.synth, dynamic >= 4 ? 2 : 1,
     midi !== null ? midiToFrequency(midi) : undefined, undefined,
     Math.max(slot.synth.decay, durationSeconds * 0.8));
+  return true;
+}
+
+
+/** Audição de uma célula do editor de batidas ao clicar nela: toca o
+ *  som do estado resultante da célula (a cor que ficou) como
+ *  referência — um toque só, sem dar play na grade e sem mexer no que
+ *  já estava tocando. O som é o mesmo que a reprodução usaria para
+ *  aquela célula (mesmo sample/voz e mesma duração no BPM atual):
+ *  Guira seco/arrasto/tercina, Timbau com a figura inteira
+ *  (simples, duplo e tercinas) e, nas demais vozes, o toque normal
+ *  (valor 1) ou o acento (valor 2) do slot da grade. Célula vazia
+ *  não toca nada. Sem síntese fingindo gravação: onde a reprodução
+ *  usa sample real, a audição usa o mesmo sample. */
+export async function auditionBeatCell(options: {
+  voice: Voice;
+  slot: SoundSlot;
+  soundSlots: SoundSlot[];
+  bpm: number;
+  sourceMode?: SourceMode;
+  guiraKind?: "dry" | "drag" | "triplet";
+  timbauEvent?: number;
+  value?: number;
+}): Promise<boolean> {
+  const ctx = getAudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const bpm = Math.min(260, Math.max(40, options.bpm || 92));
+  const beatSeconds = 60 / bpm;
+  const stepSeconds = beatSeconds / 4;
+  const tickSeconds = beatSeconds / 12;
+  const when = ctx.currentTime + 0.02;
+  const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
+  const useReal = usesRealSamples(sourceMode);
+
+  if (options.voice === "guira") {
+    const kind = options.guiraKind;
+    if (!kind) return false;
+    const slotId = kind === "drag" ? "sound-2" : "sound-1";
+    const slot = options.soundSlots.find((item) => item.id === slotId) ?? options.slot;
+    const sample = slot.source === "sample" ? await loadPreviewSample(ctx, "guira", slot.id) : null;
+    if (!sample) return false;
+    const onset = bundledSampleOnsetSeconds("guira", slot.id);
+    if (kind === "triplet") {
+      // 3 secos em 2 passos (ataques nos ticks 0, 2 e 4), cada hit com
+      // a sobra de 2 ticks — igual à reprodução.
+      for (let hit = 0; hit < 3; hit++) {
+        triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, undefined, beatSeconds / 6, false, undefined, onset);
+      }
+    } else {
+      triggerSampleVoice(ctx, when, sample, slot, 1, undefined, beatSeconds * (kind === "drag" ? 0.5 : 0.25), false, undefined, onset);
+    }
+    return true;
+  }
+
+  if (options.voice === "timbau") {
+    const event = options.timbauEvent ?? 0;
+    if (!isValidTimbauEvent(event)) return false;
+    const slotId = timbauEventSlotId(event);
+    const slot = options.soundSlots.find((item) => item.id === slotId) ?? options.slot;
+    const sample = slot.source === "sample" ? await loadPreviewSample(ctx, "timbau", slotId) : null;
+    // Cada ataque sustenta até o próximo ataque da figura; o último,
+    // até o fim da figura — como na reprodução, sem o próximo toque
+    // da grade para sustentar até ele.
+    const spanTicks = timbauEventSpanSteps(event) * 3;
+    const attacks = timbauEventAttackTicks(event);
+    const sustainIntervals = attacks.map((attack, attackIndex) => {
+      const nextAttack = attacks[attackIndex + 1] ?? spanTicks;
+      return (nextAttack - attack) * tickSeconds;
+    });
+    triggerTimbauEvent(
+      ctx, when, event,
+      (id) => options.soundSlots.find((item) => item.id === id),
+      (id) => (id === slotId ? sample : null),
+      tickSeconds, new Set(), 1, undefined, sustainIntervals, 1,
+    );
+    return true;
+  }
+
+  const value = options.value ?? 0;
+  if (value <= 0) return false;
+  const slot = options.slot;
+  const velocity = value >= 2 ? 2 : 1;
+  const sample = useReal && slot.source === "sample" ? await loadPreviewSample(ctx, options.voice, slot.id) : null;
+  if (sample) {
+    triggerSampleVoice(ctx, when, sample, slot, velocity, undefined, undefined, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id));
+    return true;
+  }
+  if (useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
+    const midi = frequencyToMidi(slot.synth.pitch);
+    const dynamic = velocity === 2 ? 4 : 3;
+    const loaded = await loadRealNotes(ctx, [{ voice: options.voice, midi, technique: "none", dynamic }], allowsExperimental(sourceMode));
+    if (triggerRealNote(ctx, when, loaded, options.voice, midi, "none", dynamic, slot.synth.decay, undefined, {})) return true;
+  }
+  triggerSynthVoice(ctx, when, slot.synth, velocity, undefined, undefined, undefined, undefined, false, undefined, 1);
   return true;
 }
 

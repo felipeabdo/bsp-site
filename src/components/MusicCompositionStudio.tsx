@@ -106,7 +106,7 @@ import {
   type TrackMixer,
   type Voice,
 } from "@/lib/music";
-import { auditionStaffNote, outOfRangeNotes, startSongArrangementPreview, type MusicPreviewHandle } from "@/lib/music-preview";
+import { auditionBeatCell, auditionStaffNote, outOfRangeNotes, startSongArrangementPreview, type MusicPreviewHandle } from "@/lib/music-preview";
 import { musicXmlToComposition, sectionToMidi, sectionToMusicXml } from "@/lib/music-export";
 import { loadStudioDraft, saveStudioDraft } from "@/lib/studio-draft";
 import {
@@ -1353,6 +1353,17 @@ export default function MusicCompositionStudio({
           };
         }),
       }));
+      // Referência de ouvido: toca o som do estado que ficou na célula.
+      if (next > 0) {
+        void auditionBeatCell({
+          voice: "guira",
+          slot: gridSlot,
+          soundSlots: currentTrack?.soundSlots ?? [],
+          bpm,
+          sourceMode,
+          guiraKind: nextScrape === GUIRA_TRIPLET_SCRAPE_STEPS ? "triplet" : nextScrape > 0 ? "drag" : "dry",
+        });
+      }
       return;
     }
     if (selectedVoice === "timbau") {
@@ -1361,7 +1372,21 @@ export default function MusicCompositionStudio({
       // ciclando pelos 9 toques originais, como antes do painel; uma
       // variante nova de tercina volta para silêncio no clique.
       if (timbauBrush !== null) {
+        // Só toca a referência se a figura couber no passo (senão o
+        // placeTimbauEvent só avisa e não coloca nada).
+        const brushTarget = timbauContinuationStart(gridSlot, index) ?? index;
+        const brushFits = timbauBrush === 0 || timbauEventFitsAt(timbauBrush, brushTarget, currentTrack?.beatSteps ?? 16);
         placeTimbauEvent(index, timbauBrush);
+        if (brushFits && timbauBrush > 0) {
+          void auditionBeatCell({
+            voice: "timbau",
+            slot: gridSlot,
+            soundSlots: currentTrack?.soundSlots ?? [],
+            bpm,
+            sourceMode,
+            timbauEvent: timbauBrush,
+          });
+        }
         return;
       }
       if (isTimbauContinuation(gridSlot, index)) return;
@@ -1376,18 +1401,40 @@ export default function MusicCompositionStudio({
         next = order[nextPos];
       }
       placeTimbauEvent(index, next);
+      if (next > 0) {
+        void auditionBeatCell({
+          voice: "timbau",
+          slot: gridSlot,
+          soundSlots: currentTrack?.soundSlots ?? [],
+          bpm,
+          sourceMode,
+          timbauEvent: next,
+        });
+      }
       return;
     }
     const value = gridSlot.pattern[index] ?? 0;
+    const nextValue = (value + 1) % 3;
     updateTrack((track) => ({
       ...track,
       soundSlots: track.soundSlots.map((slot) => slot.id === gridSlot.id
         ? {
             ...slot,
-            pattern: slot.pattern.map((old, cell) => cell === index ? (value + 1) % 3 : old),
+            pattern: slot.pattern.map((old, cell) => cell === index ? nextValue : old),
           }
         : slot),
     }));
+    // Referência de ouvido: toca o som da cor que ficou na célula.
+    if (nextValue > 0) {
+      void auditionBeatCell({
+        voice: selectedVoice,
+        slot: gridSlot,
+          soundSlots: currentTrack?.soundSlots ?? [],
+          bpm,
+          sourceMode,
+        value: nextValue,
+      });
+    }
   }
 
   function updateComposition<K extends "notes" | "bassNotes" | "techniques" | "bassTechniques" | "techniqueAmounts" | "bassTechniqueAmounts" | "durations" | "bassDurations" | "ties" | "bassTies" | "dynamics" | "bassDynamics" | "chords" | "guitarBase" | "chordVoicings">(key: K, index: number, value: InstrumentComposition[K][number]) {
