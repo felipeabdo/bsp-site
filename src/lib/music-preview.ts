@@ -1140,7 +1140,7 @@ function triggerPercussionStaffNote(
       // demais vozes vale o valor escrito.
       const isTailVoice = TAIL_VOICES.has(voice);
       const sustained = isTailVoice
-        ? sustainedUntilSilentBuffer(ctx, sample, onset, rate)
+        ? sustainedUntilSilentBuffer(ctx, sample, onset, rate, { junctionFill: voice === "surdo" || voice === "surdo2" })
         : sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, rate);
       const extended = sustained !== sample;
       const hitDuration = extended
@@ -1349,7 +1349,7 @@ export async function auditionBeatCell(options: {
     const onset = bundledSampleOnsetSeconds(options.voice, slot.id);
     const rate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
     const hit = isTailVoice
-      ? sustainedUntilSilentBuffer(ctx, sample, onset, rate)
+      ? sustainedUntilSilentBuffer(ctx, sample, onset, rate, { junctionFill: options.voice === "surdo" || options.voice === "surdo2" })
       : sample;
     const hitDuration = isTailVoice ? (hit.duration - onset) / rate : undefined;
     if (isTailVoice) {
@@ -1564,7 +1564,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const surdoOnset = bundledSampleOnsetSeconds(options.voice, sampleSlotId);
         const hitRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
         const hitSample = sample && isTailVoice
-          ? sustainedUntilSilentBuffer(ctx, sample, surdoOnset, hitRate)
+          ? sustainedUntilSilentBuffer(ctx, sample, surdoOnset, hitRate, { junctionFill: options.voice === "surdo" || options.voice === "surdo2" })
           : sample;
         const hitDuration = hitSample && isTailVoice
           ? (hitSample.duration - surdoOnset) / hitRate
@@ -2182,7 +2182,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const surdoOnset = bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id);
           const hitRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
           const hitSample = sample && isTailVoice
-            ? sustainedUntilSilentBuffer(ctx, sample, surdoOnset, hitRate)
+            ? sustainedUntilSilentBuffer(ctx, sample, surdoOnset, hitRate, { junctionFill: voice === "surdo" || voice === "surdo2" })
             : sample;
           const hitDuration = hitSample && isTailVoice
             ? (hitSample.duration - surdoOnset) / hitRate

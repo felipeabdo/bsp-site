@@ -33,6 +33,26 @@ export function timbauSustainTargetSeconds(intervalSeconds: number): number {
   return Math.min(intervalSeconds, MAX_SUSTAIN_SECONDS);
 }
 
+/**
+ * RMS de uma janela contando como zero o que cai fora da gravação:
+ * divide pela janela inteira, sem encolher o denominador. Sem isso,
+ * uma janela que passa do fim da gravação mede só o restinho que
+ * sobrou e conclui que "já tem som ali" — e o grão que deveria
+ * cobrir a junção é pulado (foi o buraco dos surdos).
+ */
+function windowRmsZeroPadded(channels: Float32Array[], start: number, end: number): number {
+  const from = Math.floor(start);
+  const to = Math.ceil(end);
+  const length = Math.max(1, to - from);
+  let sum = 0;
+  for (const data of channels) {
+    const lo = Math.max(0, from);
+    const hi = Math.min(data.length, to);
+    for (let i = lo; i < hi; i++) sum += data[i] * data[i];
+  }
+  return Math.sqrt(sum / (length * channels.length));
+}
+
 function windowRms(channels: Float32Array[], start: number, end: number): number {
   const from = Math.max(0, Math.floor(start));
   const to = Math.min(channels[0]?.length ?? 0, Math.ceil(end));
@@ -69,7 +89,7 @@ export function sustainedTimbauBuffer(
   onsetSeconds: number,
   intervalSeconds: number,
   playbackRate = 1,
-  options?: { endRmsFloor?: number; junctionCrossfadeSeconds?: number },
+  options?: { endRmsFloor?: number; junctionCrossfadeSeconds?: number; peakDeficitFill?: boolean },
 ): AudioBuffer {
   const target = timbauSustainTargetSeconds(intervalSeconds);
   if (target <= 0) return buffer;
@@ -152,10 +172,46 @@ export function sustainedTimbauBuffer(
   const maxOffset = Math.max(0, tailEnd - tailStart - grainFrames);
   let grainIndex = 0;
   for (let grainStart = extensionStart; grainStart < frames; grainStart += hop, grainIndex++) {
-    const desired = desiredRmsAt(grainStart + hop / 2);
-    const natural = grainStart < originalFrames
-      ? windowRms(original, grainStart - hop / 2, grainStart + hop / 2)
-      : 0;
+    // Com peakDeficitFill (só Surdo 1 e 2): só os grãos cuja
+    // janela de pico cruza o fim da gravação — ou cuja janela de
+    // medida passa dele — usam a medida estreita no pico. Nos demais
+    // grãos vale a medida original (o comportamento já aprovado):
+    // medir o déficit no pico em todo grão colocava grãos a mais no
+    // meio da cauda e inchava o som até +4 dB antes da junção. O
+    // grão da junção é medido numa janela estreita (±5 ms) ao redor
+    // do pico, sobre a saída já com o crossfade: o batimento da
+    // cauda põe um pico dentro de uma janela larga e esconde que,
+    // no instante do pico, já não há som nenhum — era o buraco.
+    // Sem a opção, o comportamento antigo (dobra e timbau).
+    //
+    // O grão que cruza o fim da gravação tem o pico deslocado
+    // hop/4 para depois da junção: o pico cai onde o som falta
+    // (e não onde o natural ainda soa alto), e a rampa da janela
+    // deixa de vazar energia para antes da junção — sem o deslocamento,
+    // o grão inchava o som até +4 dB nos 25 ms antes do fim da
+    // gravação. Só ele é deslocado; os demais grãos ficam na grade.
+    const peakFrame0 = grainStart + hop;
+    const peakWindowOverlapsJunction =
+      peakFrame0 - hop / 2 < originalFrames &&
+      peakFrame0 + hop / 2 > originalFrames - junctionFrames;
+    const measureWindowPastEnd = grainStart + hop / 2 > originalFrames;
+    const junctionAffected =
+      options?.peakDeficitFill === true &&
+      (peakWindowOverlapsJunction || measureWindowPastEnd);
+    const placedStart =
+      options?.peakDeficitFill === true && peakWindowOverlapsJunction
+        ? grainStart + Math.floor(hop / 4)
+        : grainStart;
+    const peakFrame = placedStart + hop;
+    const narrowFrames = Math.round(sampleRate * 0.005);
+    const desired = junctionAffected
+      ? desiredRmsAt(peakFrame)
+      : desiredRmsAt(grainStart + hop / 2);
+    const natural = junctionAffected
+      ? windowRmsZeroPadded(output, peakFrame - narrowFrames, peakFrame + narrowFrames)
+      : grainStart < originalFrames
+        ? windowRms(original, grainStart - hop / 2, grainStart + hop / 2)
+        : 0;
     const fillRms = Math.sqrt(Math.max(0, desired * desired - natural * natural));
     if (fillRms < desired * 0.08) continue;
 
@@ -186,7 +242,7 @@ export function sustainedTimbauBuffer(
     const gain = Math.min(2.5, fillRms / (grainRms * 0.82));
 
     for (let i = 0; i < grainFrames; i++) {
-      const destFrame = grainStart + i;
+      const destFrame = placedStart + i;
       if (destFrame >= frames) break;
       const window = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / Math.max(1, grainFrames - 1));
       const envelopeRatio = desiredRmsAt(destFrame) / Math.max(desired, 1e-9);
@@ -309,6 +365,7 @@ export function sustainedUntilSilentBuffer(
   buffer: AudioBuffer,
   onsetSeconds: number,
   playbackRate = 1,
+  options?: { junctionFill?: boolean },
 ): AudioBuffer {
   const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
   const onset = Math.min(Math.max(0, onsetSeconds), Math.max(0, buffer.duration - 0.001));
@@ -335,5 +392,6 @@ export function sustainedUntilSilentBuffer(
   return sustainedTimbauBuffer(ctx, buffer, onsetSeconds, targetAudibleSeconds, rate, {
     endRmsFloor: UNTIL_SILENT_FLOOR_RMS,
     junctionCrossfadeSeconds: 0.008,
+    peakDeficitFill: options?.junctionFill ?? false,
   });
 }
