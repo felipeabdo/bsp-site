@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { musicAssignments, notificationRecipients, notifications, users } from "@/db/schema";
+import { chatMessages, musicAssignments, notificationRecipients, notifications, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { createNotification, parsePositiveInt } from "@/lib/communications";
 import { displayName } from "@/lib/member-utils";
@@ -61,16 +61,20 @@ export async function GET(req: Request) {
   };
   // ?notificacao=<id>: resolve o estudo daquela notificação kind=estudo
   // para quem a recebeu — o deep link do sino (/estudio?notificacao=<id>).
-  // Uma notificação serve a vários destinatários e cada um tem sua
-  // própria linha em music_assignments: o título vem do corpo da
-  // notificação ("<remetente> enviou um estudo: <título>") e vale o
-  // estudo mais recente daquele título criado até a notificação (o
-  // envio cria as linhas e só depois a notificação, na mesma requisição).
+  // Dois caminhos, conforme a origem do estudo:
+  // - conversa: a mensagem da notificação guarda o compartilhamento
+  //   (chat_messages.arrangement_share_id) — resolve direto por ele;
+  // - painel do admin: uma notificação serve a vários destinatários e
+  //   cada um tem sua própria linha em music_assignments: o título vem
+  //   do corpo da notificação ("<remetente> enviou um estudo: <título>")
+  //   e vale o estudo mais recente daquele título criado até a
+  //   notificação (o envio cria as linhas e só depois a notificação,
+  //   na mesma requisição).
   const notificationId = parsePositiveInt(new URL(req.url).searchParams.get("notificacao") ?? undefined);
   let rows;
   if (notificationId) {
     const [notification] = await db
-      .select({ body: notifications.body, kind: notifications.kind, createdAt: notifications.createdAt })
+      .select({ body: notifications.body, kind: notifications.kind, messageId: notifications.messageId, createdAt: notifications.createdAt })
       .from(notifications)
       .where(eq(notifications.id, notificationId))
       .limit(1);
@@ -88,6 +92,23 @@ export async function GET(req: Request) {
       )
       .limit(1);
     if (!recipient) return json({ error: "Notificação não encontrada." }, 404);
+    // Estudo enviado pela conversa: o estudo não tem linha em
+    // music_assignments (vive em chat_arrangement_shares) e o corpo da
+    // notificação ("enviou o estudo ... para você.") não casa com o
+    // padrão do painel — sem este atalho o sino sempre caía em
+    // "Não encontrei este estudo". Resolve pelo compartilhamento da
+    // mensagem; o StudyViewer abre pelo caminho de share, que já
+    // confere remetente/destinatário e mensagem apagada.
+    if (notification.messageId) {
+      const [message] = await db
+        .select({ arrangementShareId: chatMessages.arrangementShareId })
+        .from(chatMessages)
+        .where(eq(chatMessages.id, notification.messageId))
+        .limit(1);
+      if (message?.arrangementShareId) {
+        return json({ assignments: [], shareId: message.arrangementShareId });
+      }
+    }
     const titleMatch = /^.*enviou um estudo:\s*(.+?)\s*$/.exec(notification.body);
     if (!titleMatch) return json({ assignments: [] });
     rows = await db

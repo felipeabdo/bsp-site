@@ -151,44 +151,52 @@ function slotsForAssignment(row: AssignmentRow): SoundSlot[] {
   return [fallback];
 }
 
+/** Abre um compartilhamento da conversa (o estudo já traz o arranjo completo). */
+async function loadShare(shareId: number): Promise<ViewerStudy> {
+  const data = await fetchJson<{ share: ShareView }>(`/api/chat/arrangements/${shareId}`);
+  const share = data.share;
+  const arrangement = normalizeSongArrangement(share.arrangement);
+  const sections: ViewerSection[] = arrangement.sections.map((section) => ({
+    name: section.name,
+    bars: Math.max(1, section.bars),
+    tracks: sectionTrackEntries(section).flatMap((entry) => {
+      const instrument = instrumentForVoice(entry.voice);
+      if (!instrument) return [];
+      return [
+        {
+          voice: entry.voice,
+          label: entry.label,
+          soundSlots: normalizeSoundSlots(entry.track.soundSlots, instrument, entry.track.beatSteps),
+          composition: normalizeComposition(entry.track.composition),
+          beatSteps: entry.track.beatSteps,
+        },
+      ];
+    }),
+  }));
+  return {
+    title: share.title,
+    bpm: share.bpm,
+    senderName: share.sender?.displayName ?? null,
+    createdAt: share.createdAt,
+    description: null,
+    sourceLabel: "Estudo enviado na conversa",
+    sections,
+    arrangement,
+  };
+}
+
 async function loadStudy(link: StudyLink): Promise<ViewerStudy> {
   if (link.kind === "share") {
-    const data = await fetchJson<{ share: ShareView }>(`/api/chat/arrangements/${link.shareId}`);
-    const share = data.share;
-    const arrangement = normalizeSongArrangement(share.arrangement);
-    const sections: ViewerSection[] = arrangement.sections.map((section) => ({
-      name: section.name,
-      bars: Math.max(1, section.bars),
-      tracks: sectionTrackEntries(section).flatMap((entry) => {
-        const instrument = instrumentForVoice(entry.voice);
-        if (!instrument) return [];
-        return [
-          {
-            voice: entry.voice,
-            label: entry.label,
-            soundSlots: normalizeSoundSlots(entry.track.soundSlots, instrument, entry.track.beatSteps),
-            composition: normalizeComposition(entry.track.composition),
-            beatSteps: entry.track.beatSteps,
-          },
-        ];
-      }),
-    }));
-    return {
-      title: share.title,
-      bpm: share.bpm,
-      senderName: share.sender?.displayName ?? null,
-      createdAt: share.createdAt,
-      description: null,
-      sourceLabel: "Estudo enviado na conversa",
-      sections,
-      arrangement,
-    };
+    return loadShare(link.shareId);
   }
   const url =
     link.kind === "notification"
       ? `/api/music/assignments?notificacao=${link.notificationId}`
       : "/api/music/assignments";
-  const data = await fetchJson<{ assignments: AssignmentRow[] }>(url);
+  const data = await fetchJson<{ assignments: AssignmentRow[]; shareId?: number }>(url);
+  // Notificação de estudo enviado pela conversa: o servidor resolveu o
+  // compartilhamento pela mensagem — abre pelo caminho de share.
+  if (typeof data.shareId === "number") return loadShare(data.shareId);
   const row =
     link.kind === "assignment"
       ? data.assignments.find((item) => item.id === link.id)
