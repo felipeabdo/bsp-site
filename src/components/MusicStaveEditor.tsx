@@ -41,6 +41,9 @@ type Props = {
   onWriteRest?: (step: number, staff: "treble" | "bass" | "percussion") => void;
   onApplyWriting?: (step: number, staff: "treble" | "bass" | "percussion") => void;
   barCount?: number;
+  /** Rótulo do compasso exibido no topo da pauta (ex.: "Compasso 2
+   *  de 2"). Sem ele, vale o rótulo padrão do `barCount`. */
+  barLabel?: string;
   timbauBrushDuration?: number;
   onTimbauBrushDurationChange?: (durationTicks: number) => void;
   timbauBrushSound?: string;
@@ -176,7 +179,7 @@ function useContainerWidth() {
   return [ref, width] as const;
 }
 
-function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false, scoreSelection = null, marks = [], staffName = "treble", barCount = 1, writingTool, onAuditionNote, onWriteRest, onApplyWriting }: {
+function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chords, keySignature, currentStep, selectedStep, onSelectStep, onNote, onTechnique, accidental, setAccidental, instrument, mobile, timeSignature, onClef, hideAccidental, compactView = false, scoreSelection = null, marks = [], staffName = "treble", barCount = 1, barLabel, writingTool, onAuditionNote, onWriteRest, onApplyWriting }: {
   clef: StaffClef;
   timeSignature: string;
   onClef?: (clef: StaffClef) => void;
@@ -203,6 +206,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
   marks?: NotationMark[];
   staffName?: "treble" | "bass" | "percussion";
   barCount?: number;
+  barLabel?: string;
   writingTool?: WritingTool;
   onAuditionNote?: (step: number, note: string, staff: "treble" | "bass" | "percussion") => void;
   onWriteRest?: (step: number, staff: "treble" | "bass" | "percussion") => void;
@@ -387,7 +391,7 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
         )}
 
         <text x={left + 10} y="18" fontSize="11" fontWeight="800" fill="#28799F">
-          {barCount > 1 ? `Compasso 1 de ${barCount} · repete` : "Compasso 1"}
+          {barLabel ?? (barCount > 1 ? `Compasso 1 de ${barCount} · repete` : "Compasso 1")}
         </text>
         {staffMarks.map((mark) => {
           const localTick = mark.tick % 48;
@@ -584,7 +588,7 @@ export function StaffSourceIndicator({ composition, className = "" }: {
   </span>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null, writingTool, onAccidentalChange, onAuditionNote, onWriteRest, onApplyWriting, barCount = 1, timbauBrushDuration, onTimbauBrushDurationChange, timbauBrushSound, onTimbauBrushSoundChange }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null, writingTool, onAccidentalChange, onAuditionNote, onWriteRest, onApplyWriting, barCount = 1, barLabel, timbauBrushDuration, onTimbauBrushDurationChange, timbauBrushSound, onTimbauBrushSoundChange }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
@@ -598,7 +602,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
     setBassAccidental(value);
     onAccidentalChange?.(value);
   };
-  const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact, scoreSelection, marks: composition.notationMarks ?? [], barCount, writingTool, onAuditionNote, onWriteRest, onApplyWriting };
+  const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact, scoreSelection, marks: composition.notationMarks ?? [], barCount, barLabel, writingTool, onAuditionNote, onWriteRest, onApplyWriting };
   const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(instrument);
   const hasGrid = Boolean(isPercussion && gridPattern && gridPattern.some((step) => step > 0));
   const step = Math.min(15, Math.max(0, selectedStep));

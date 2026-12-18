@@ -288,15 +288,19 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
               Compasso {barIndex + 1} de {all.length}
             </p>
           )}
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(8, minmax(0, 1fr))" }}>
+          <div className="music-step-grid">
             {bar.map((index) => cell(index))}
           </div>
         </div>
       ))}
     </div>
   );
+  // Mesmo tamanho do editor de batidas do estúdio: a grade
+  // `.music-step-grid` limita a 720px e as linhas a 48px no mínimo;
+  // sem `aspect-square` a célula deixa de ser um quadradão e fica
+  // com a altura do estúdio.
   const cellClass = (active: boolean, filled: string) =>
-    `relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${
+    `relative flex min-h-12 flex-col items-center justify-center rounded-lg text-xs font-bold ${
       active ? "ring-2 ring-tinta ring-offset-2" : ""
     } ${filled}`;
 
@@ -442,11 +446,16 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
   // para mostrar): cada toque vira sua nota na pauta, no instrumento
   // certo. O estudo original não é tocado — a tradução vive só
   // nesta tela e o play continua vindo da grade original.
-  const derived = useMemo(() => staffCompositionFromBeatGrid(track), [track]);
+  // A pauta cobre o maior tempo do estudo (`bars`): o naipe mais
+  // longo mostra todos os seus compassos e os mais curtos têm o
+  // padrão repetido por escrito — porque sonoramente eles repetem.
+  const derived = useMemo(() => staffCompositionFromBeatGrid(track, bars), [track, bars]);
   const composition = derived?.composition ?? track.composition;
   const fromGrid = Boolean(derived);
   const empty = track.voice === "timbau" ? !hasTimbauStaff(composition) : !hasWrittenStaff(composition);
-  const barsRepeat = derived?.barsRepeat ?? true;
+  const trackBars = Math.max(1, track.beatSteps / 16);
+  const repeats = fromGrid && trackBars < bars;
+  const barCompositions = derived?.bars ?? [composition];
   const hasAccent = fromGrid && track.voice !== "timbau" && composition.dynamics.some((level) => level === 4);
   return (
     <div className="mt-3">
@@ -458,7 +467,7 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
             : ""}
           {track.voice === "timbau" ? " O som (open, slap ou grave) e a figura de cada toque estão na pauta." : ""}
           {hasAccent ? " O acento aparece mais forte (f)." : ""}
-          {!barsRepeat ? " A pauta mostra o 1º compasso; os outros compassos estão na aba Ritmo." : ""}
+          {repeats ? ` O padrão de ${track.beatSteps} passos deste naipe se repete por escrito até os ${bars * 16} passos do estudo.` : ""}
         </p>
       ) : empty ? (
         <p className="mb-2 rounded-2xl bg-white/80 p-3 text-xs font-semibold text-tinta/60">
@@ -467,14 +476,28 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
       ) : null}
       {/* compact = só a pauta, sem controles de edição; o clique na
           pauta é desativado nesse modo e onChange nunca é chamado. */}
-      <MusicStaveEditor
-        compact
-        instrument={track.voice}
-        composition={composition}
-        onChange={() => undefined}
-        currentStep={activeStep < 0 ? -1 : activeStep % 16}
-        barCount={fromGrid && !barsRepeat ? 1 : bars}
-      />
+      {fromGrid && track.voice !== "timbau" ? (
+        barCompositions.map((barComposition, barIndex) => (
+          <MusicStaveEditor
+            key={barIndex}
+            compact
+            instrument={track.voice}
+            composition={barComposition}
+            onChange={() => undefined}
+            currentStep={activeStep < 0 || Math.floor(activeStep / 16) !== barIndex ? -1 : activeStep % 16}
+            barLabel={`Compasso ${barIndex + 1}${bars > 1 ? ` de ${bars}` : ""}`}
+          />
+        ))
+      ) : (
+        <MusicStaveEditor
+          compact
+          instrument={track.voice}
+          composition={composition}
+          onChange={() => undefined}
+          currentStep={track.voice === "timbau" ? activeStep : activeStep < 0 ? -1 : activeStep % 16}
+          barCount={bars}
+        />
+      )}
     </div>
   );
 }

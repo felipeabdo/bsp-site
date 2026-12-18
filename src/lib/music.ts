@@ -1058,9 +1058,14 @@ function genericPercussionBarFromGrid(
 export type GridStaffTranslation = {
   /** Pauta derivada (cópia; o estudo original não é tocado). */
   composition: InstrumentComposition;
-  /** O 1º compasso transcrito se repete igual nos demais? A pauta
-   *  genérica guarda 1 compasso repetindo, por isso só o 1º é
-   *  transcrito. */
+  /** Um compasso transcrito por compasso do estudo (1 item por
+   *  compasso): o naipe mais longo mostra todos os seus compassos e
+   *  os mais curtos repetem o padrão por escrito até o maior tempo —
+   *  porque sonoramente eles repetem. A pauta genérica guarda 1
+   *  compasso repetindo, então cada item é uma composição de 1
+   *  compasso; o Timbau guarda a pauta inteira numa só composição. */
+  bars: InstrumentComposition[];
+  /** Todos os compassos transcritos são iguais entre si? */
   barsRepeat: boolean;
 };
 
@@ -1069,57 +1074,60 @@ export type GridStaffTranslation = {
  *  chama mostra a pauta original; quando o estudo é só ritmo,
  *  devolve a pauta traduzida. Vozes melódicas sem pauta escrita não
  *  têm altura na grade para transcrever e devolvem null. O play não
- *  muda: continua vindo da grade original. */
+ *  muda: continua vindo da grade original. `targetBars` é o tamanho
+ *  do estudo em compassos (o maior tempo entre os naipes): o naipe
+ *  mais longo mostra todos os seus compassos e os mais curtos têm o
+ *  padrão repetido por escrito até lá — porque sonoramente eles
+ *  repetem. Sem ele, usa só o tamanho do próprio naipe. */
 export function staffCompositionFromBeatGrid(track: {
   voice: Voice;
   soundSlots: SoundSlot[];
   composition: InstrumentComposition;
   beatSteps: number;
-}): GridStaffTranslation | null {
+}, targetBars?: number): GridStaffTranslation | null {
   if (!PERCUSSION_VOICES.has(track.voice)) return null;
   if (track.voice === "timbau" ? hasTimbauStaff(track.composition) : hasWrittenStaff(track.composition)) return null;
   const slot = track.soundSlots[0];
   if (!slot) return null;
   const totalSteps = beatStepsForLength(slot.pattern.length);
+  const trackBars = Math.max(1, totalSteps / 16);
+  const bars = Math.max(trackBars, targetBars ?? trackBars);
   if (track.voice === "timbau") {
-    const cells = Array.from({ length: totalSteps }, (_, index) => timbauCellEvent(slot, index));
+    const cells = Array.from({ length: bars * 16 }, (_, index) => timbauCellEvent(slot, index % totalSteps));
     if (!cells.some((event) => event > 0)) return null;
-    return {
-      composition: normalizeComposition({
-        ...track.composition,
-        notes: Array(16).fill(""),
-        durations: Array(16).fill(1),
-        timbauStaff: timbauStaffFromGridCells(cells),
-        timbauStaffBars: Math.max(1, totalSteps / 16),
-        trebleClef: "percussion",
-      }),
-      barsRepeat: true,
-    };
+    const composition = normalizeComposition({
+      ...track.composition,
+      notes: Array(16).fill(""),
+      durations: Array(16).fill(1),
+      timbauStaff: timbauStaffFromGridCells(cells),
+      timbauStaffBars: bars,
+      trebleClef: "percussion",
+    });
+    const barsRepeat = Array.from({ length: totalSteps }, (_, index) => timbauCellEvent(slot, index))
+      .every((event, index, own) => event === own[index % 16]);
+    return { composition, bars: [composition], barsRepeat };
   }
-  const firstBar = genericPercussionBarFromGrid(track.voice, slot, 0);
-  const bars = Math.max(1, totalSteps / 16);
   const signature = (bar: { notes: string[]; durations: number[]; dynamics: number[]; marks: NotationMark[] }) =>
     JSON.stringify([bar.notes, bar.durations, bar.dynamics, bar.marks.map((mark) => [mark.tick, mark.durationTicks])]);
-  const firstSignature = signature(firstBar);
+  const barCompositions: InstrumentComposition[] = [];
   let barsRepeat = true;
-  for (let bar = 1; bar < bars; bar++) {
-    if (signature(genericPercussionBarFromGrid(track.voice, slot, bar * 16)) !== firstSignature) {
-      barsRepeat = false;
-      break;
-    }
-  }
-  if (!firstBar.notes.some((note) => note)) return null;
-  return {
-    composition: normalizeComposition({
+  let firstSignature = "";
+  for (let barIndex = 0; barIndex < bars; barIndex++) {
+    const bar = genericPercussionBarFromGrid(track.voice, slot, (barIndex % trackBars) * 16);
+    const barSignature = signature(bar);
+    if (barIndex === 0) firstSignature = barSignature;
+    else if (barSignature !== firstSignature) barsRepeat = false;
+    barCompositions.push(normalizeComposition({
       ...track.composition,
-      notes: firstBar.notes,
-      durations: firstBar.durations,
-      dynamics: firstBar.dynamics,
-      notationMarks: [...(track.composition.notationMarks ?? []), ...firstBar.marks],
+      notes: bar.notes,
+      durations: bar.durations,
+      dynamics: bar.dynamics,
+      notationMarks: [...(barIndex === 0 ? (track.composition.notationMarks ?? []) : []), ...bar.marks],
       trebleClef: "percussion",
-    }),
-    barsRepeat,
-  };
+    }));
+  }
+  if (!barCompositions[0].notes.some((note) => note)) return null;
+  return { composition: barCompositions[0], bars: barCompositions, barsRepeat };
 }
 
 /** Duração que soa de uma nota da pauta, somando a cadeia de
