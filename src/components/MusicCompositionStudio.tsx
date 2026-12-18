@@ -3745,18 +3745,26 @@ export default function MusicCompositionStudio({
           )}
           {/* Cabeçalho do estudo: alternância rápida (só admin) entre
               a batida e o exemplo público + chips dos naipes para
-              trocar rápido, com ＋ instrumento. Fica sempre visível
-              no estudo, mesmo sem naipe nenhum, para re-adicionar. */}
+              trocar rápido, com ＋ instrumento e × para remover.
+              Fica sempre visível no estudo, mesmo sem naipe nenhum,
+              para re-adicionar. */}
           {studyMode && activeSection && <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Estudo de batida">
             {canUseAdminDestinations && <span className="inline-flex rounded-full bg-areia p-1" role="group" aria-label="Editar a batida ou o exemplo público">
               <button type="button" aria-pressed="true" className="min-h-9 rounded-full bg-lago px-3 py-1.5 text-xs font-black text-creme">Batida</button>
               <button type="button" onClick={() => { stopPreview(); onDestinationChange?.("public"); }} className="min-h-9 rounded-full px-3 py-1.5 text-xs font-black text-tinta/70">Exemplo público</button>
             </span>}
             <span className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Naipes do estudo">
-              {activeEntries.map((entry) => <button key={entry.id} type="button" aria-pressed={selectedTrackId === entry.id} onClick={() => selectTrack(entry.id)} className={`inline-flex min-h-9 items-center rounded-full px-3 py-1.5 text-xs font-black ${selectedTrackId === entry.id ? "bg-sol text-creme" : "bg-areia text-tinta/70"}`}>{entry.label}</button>)}
+              {activeEntries.map((entry) => {
+                const selected = selectedTrackId === entry.id;
+                return <span key={entry.id} className={`inline-flex items-center rounded-full py-1 pl-3 pr-1 text-xs font-black ${selected ? "bg-sol text-creme" : "bg-areia text-tinta/70"}`}>
+                  <button type="button" aria-pressed={selected} onClick={() => selectTrack(entry.id)} className="inline-flex min-h-7 items-center">{entry.label}</button>
+                  <button type="button" onClick={() => removeTrack(entry.id)} aria-label={`Remover ${entry.label} do estudo`} title={`Remover ${entry.label} do estudo (dá para desfazer)`} className="ml-1 grid h-7 w-7 shrink-0 place-items-center rounded-full hover:bg-black/10"><CloseIcon className="h-3.5 w-3.5" /></button>
+                </span>;
+              })}
               <button type="button" onClick={() => openLeftPanel("instrumentos")} className="inline-flex min-h-9 items-center rounded-full bg-areia px-3 py-1.5 text-xs font-black text-tinta/70">＋ instrumento</button>
             </span>
           </div>}
+          {studyMode && activeSection && activeEntries.length === 0 && <p className="mt-2 text-xs font-bold text-tinta/60">Nenhum instrumento no estudo ainda — toque em ＋ instrumento para adicionar um naipe.</p>}
           {!studyMode && currentTrack && (selectedVoice === "baixo" || selectedVoice === "guitarra") && visibleTab === "grade" && (
             <div className="mt-4">
               <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">Acordes da parte</p>
