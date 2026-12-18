@@ -21,19 +21,22 @@
  *   estava — sem navegar. Sair da chamada volta para a mesma tela.
  * - Várias pessoas ao mesmo tempo empilham lado a lado (até 3 no desktop;
  *   no celular só a mais recente vira uma barrinha embaixo).
- * - Fechar (×) ou responder marca a conversa como lida, como abrir a
- *   conversa faria. Expandir sozinho não marca: a pessoa lê quando quer.
+ * - Expandir a janelinha marca a conversa como lida — as mensagens estão
+ *   na tela — e o selo some na lista de Conversas (e vice-versa: ler na
+ *   conversa principal zera o selo da janelinha). Fechar (×) ou responder
+ *   também marca, como abrir a conversa faria.
  * - Não aparece para a conversa que já está aberta em Conversas.
  *
  * O servidor aqui é só correio, como no resto do chat: o corpo cifrado é
  * decifrado neste aparelho (chave da conversa no IndexedDB) e os anexos
  * são baixados e decifrados uma vez, guardados no cache do aparelho.
- * Buscar o histórico marca as mensagens como entregues (✓✓); "lida" só
- * no fechar/responder, nunca por este polling.
+ * Buscar o histórico marca as mensagens como entregues (✓✓); "lida" ao
+ * expandir, fechar ou responder — nunca só por este polling.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   decryptBytes,
   decryptText,
@@ -83,8 +86,8 @@ import { EMOJI_CATEGORIES } from "@/lib/emoji";
 import { baseMimeType, checkFileMagic } from "@/lib/chat-files";
 // Chamada de vídeo: o convite é um JSON no corpo da mensagem — a janelinha
 // mostra o rótulo ("Chamada de vídeo") no lugar, nunca o JSON cru.
-import { ChevronDownIcon, PlayIcon, SmileIcon, VideoRecordIcon } from "@/components/BspIcons";
-import { previewIconKind, PreviewLabel } from "@/components/ChatPreview";
+import { ChevronDownIcon, MusicNoteIcon, PlayIcon, SmileIcon, VideoRecordIcon } from "@/components/BspIcons";
+import { isMediaLabel, previewIconKind, PreviewLabel } from "@/components/ChatPreview";
 import {
   displayPreviewText,
   parseVideoCallInvite,
@@ -131,7 +134,15 @@ type PopupMessage = {
   kind: string;
   stickerId: string | null;
   attachment: PopupAttachment | null;
-  arrangement: { title: string } | null;
+  /** Estudo enviado: o servidor já devolve o cartão completo (o mesmo do
+      painel de Conversas) — shareId para abrir no estúdio. */
+  arrangement: {
+    shareId: number;
+    title: string;
+    bpm: number;
+    sectionCount: number;
+    voices: string[];
+  } | null;
   createdAt: string;
   deliveryStatus: string;
   readByUserIds: number[];
@@ -345,6 +356,7 @@ function PopupStickerCell({
 }
 
 export default function ChatPopups() {
+  const router = useRouter();
   const [meId, setMeId] = useState<number | null>(null);
   const [popups, setPopups] = useState<PopupState[]>([]);
   const meIdRef = useRef<number | null>(null);
@@ -365,6 +377,51 @@ export default function ChatPopups() {
     popupsRef.current = next;
     setPopups(next);
   }, []);
+
+  const markRead = useCallback(async (conversationId: number) => {
+    try {
+      await fetch(`/api/chat/conversations/${conversationId}/read`, {
+        method: "POST",
+        cache: "no-store",
+      });
+    } catch {
+      // Silencioso; o próximo ciclo tenta de novo.
+    }
+  }, []);
+
+  /**
+   * Marca como lida e apaga o selo nos dois lados na hora: zera o contador
+   * local da janelinha e avisa a lista de Conversas e o sino pelo evento.
+   * Os eventos só disparam depois que o servidor confirma a leitura:
+   * avisar antes fazia a lista reler o servidor com o dado ainda velho e
+   * o selo só sumia no próximo polling (5 s).
+   */
+  const markPopupRead = useCallback(
+    (conversationId: number) => {
+      updatePopups((current) =>
+        current.map((item) =>
+          item.conv.id === conversationId && item.conv.unreadCount > 0
+            ? { ...item, conv: { ...item.conv, unreadCount: 0 } }
+            : item,
+        ),
+      );
+      return markRead(conversationId).then(() => {
+        window.dispatchEvent(new Event("bsp:chat-changed"));
+        // O servidor também limpa as notificações dessa conversa no sino:
+        // avisa o sino para atualizar na hora, sem esperar o poll de 30 s.
+        window.dispatchEvent(new Event("bsp:notifications-changed"));
+      });
+    },
+    [markRead, updatePopups],
+  );
+
+  /** Abre o estudo só para ver, no estúdio — o mesmo deep link do painel. */
+  const openStudyInStudio = useCallback(
+    (shareId: number) => {
+      router.push(`/estudio?compartilhamento=${shareId}`);
+    },
+    [router],
+  );
 
   const getConvKey = useCallback(async (conversationId: number): Promise<CryptoKey | null> => {
     const cached = convKeysRef.current.get(conversationId);
@@ -516,8 +573,22 @@ export default function ChatPopups() {
       const incomingIds = new Set(incoming.map((conv) => conv.id));
       // Saiu da lista: lida em outro lugar (ou a conversa aberta) — some,
       // a não ser que a pessoa tenha respondido por aqui e ainda não fechou.
+      // A fixada fica, mas com o selo atualizado: ler na conversa principal
+      // zera o selo da janelinha também (antes ela guardava o número velho).
+      // A expandida também fica: expandir marca como lida, então sem isso o
+      // próximo ciclo fecharia a janelinha no meio da leitura. Minimizada,
+      // lida e sem resposta, ela some no próximo ciclo (nada para ver).
+      const freshUnread = new Map(
+        data.conversations.map((item) => [item.id, item.unreadCount]),
+      );
       updatePopups((current) =>
-        current.filter((popup) => popup.pinned || incomingIds.has(popup.conv.id)),
+        current
+          .filter((popup) => popup.pinned || !popup.minimized || incomingIds.has(popup.conv.id))
+          .map((popup) => {
+            const fresh = freshUnread.get(popup.conv.id);
+            if (fresh === undefined || fresh === popup.conv.unreadCount) return popup;
+            return { ...popup, conv: { ...popup.conv, unreadCount: fresh } };
+          }),
       );
       for (const conv of incoming) {
         const existing = popupsRef.current.find((popup) => popup.conv.id === conv.id);
@@ -552,6 +623,11 @@ export default function ChatPopups() {
               ...current,
             ];
           });
+          // A janelinha já estava expandida com as mensagens na tela: a
+          // pessoa acabou de ler as novas — marca como lida para o selo
+          // sumir na lista de Conversas também. Minimizada, não marca: só
+          // a barrinha foi vista, não as mensagens.
+          if (existing && !existing.minimized) void markPopupRead(conv.id);
         } catch {
           // Uma conversa com erro não some com as outras janelinhas.
         }
@@ -587,7 +663,7 @@ export default function ChatPopups() {
     } finally {
       busyRef.current = false;
     }
-  }, [fetchPopupMessages, updatePopups]);
+  }, [fetchPopupMessages, markPopupRead, updatePopups]);
 
   // Primeira conferência ao montar (descobre se há sessão). O polling de
   // 5 s só existe enquanto alguém está logado: sem sessão o intervalo nem
@@ -633,30 +709,25 @@ export default function ChatPopups() {
     };
   }, [refresh, updatePopups]);
 
-  const markRead = useCallback(async (conversationId: number) => {
-    try {
-      await fetch(`/api/chat/conversations/${conversationId}/read`, {
-        method: "POST",
-        cache: "no-store",
-      });
-    } catch {
-      // Silencioso; o próximo ciclo tenta de novo.
-    }
-  }, []);
 
   const closePopup = useCallback(
     (conversationId: number) => {
       // Fechar marca como lido, como abrir a conversa faria.
-      void markRead(conversationId);
+      void markPopupRead(conversationId);
       updatePopups((current) =>
         current.filter((popup) => popup.conv.id !== conversationId),
       );
     },
-    [markRead, updatePopups],
+    [markPopupRead, updatePopups],
   );
 
   const toggleMinimized = useCallback(
     (conversationId: number) => {
+      // Expandir = ler: as mensagens ficam na tela, então marca como lida
+      // e o selo some na lista de Conversas. Minimizar não marca nada.
+      const expanding =
+        popupsRef.current.find((item) => item.conv.id === conversationId)
+          ?.minimized === true;
       updatePopups((current) =>
         current.map((popup) =>
           popup.conv.id === conversationId
@@ -664,8 +735,9 @@ export default function ChatPopups() {
             : popup,
         ),
       );
+      if (expanding) void markPopupRead(conversationId);
     },
-    [updatePopups],
+    [markPopupRead, updatePopups],
   );
 
   const sendReply = useCallback(
@@ -716,7 +788,7 @@ export default function ChatPopups() {
           ),
         );
         // Responder marca como lido, como abrir a conversa faria.
-        await markRead(conversationId);
+        await markPopupRead(conversationId);
         window.dispatchEvent(new Event("bsp:notifications-changed"));
       } catch (error) {
         updatePopups((current) =>
@@ -735,7 +807,7 @@ export default function ChatPopups() {
         );
       }
     },
-    [decryptPopupMessage, getConvKey, markRead, updatePopups],
+    [decryptPopupMessage, getConvKey, markPopupRead, updatePopups],
   );
 
   /** Menção com @: recalcula a lista da janelinha a partir do texto e do cursor. */
@@ -962,10 +1034,10 @@ export default function ChatPopups() {
             : item,
         ),
       );
-      await markRead(conversationId);
+      await markPopupRead(conversationId);
       window.dispatchEvent(new Event("bsp:notifications-changed"));
     },
-    [decryptPopupMessage, getConvKey, markRead, resolveMediaUrl, updatePopups],
+    [decryptPopupMessage, getConvKey, markPopupRead, resolveMediaUrl, updatePopups],
   );
 
   /**
@@ -1589,13 +1661,47 @@ export default function ChatPopups() {
                                 loading="lazy"
                               />
                             ) : null}
-                            <p className="whitespace-pre-wrap break-words text-[0.9rem] font-semibold leading-snug">
-                              {previewIconKind(message.text, message.kind) ? (
-                                <PreviewLabel text={message.text} kind={message.kind} />
-                              ) : (
-                                renderPopupText(message, conv, mine)
-                              )}
-                            </p>
+                            {message.kind === "arrangement" && message.arrangement ? (
+                              <div className="rounded-2xl border border-[#0E2E3E]/10 border-l-4 border-l-sol bg-white p-3 text-tinta">
+                                <p>
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-sol px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-tinta">
+                                    <MusicNoteIcon className="h-3 w-3" /> Estudo
+                                  </span>
+                                  <span className="ml-2 text-[0.65rem] font-bold text-tinta/60">
+                                    só para ver
+                                  </span>
+                                </p>
+                                <p className="mt-1.5 break-words font-display text-base leading-tight text-lago-800">
+                                  {message.arrangement.title}
+                                </p>
+                                <p className="mt-0.5 text-xs font-semibold text-tinta/70">
+                                  {message.arrangement.bpm} BPM ·{" "}
+                                  {message.arrangement.sectionCount}{" "}
+                                  {message.arrangement.sectionCount === 1 ? "parte" : "partes"}
+                                  {message.arrangement.voices.length
+                                    ? ` · ${message.arrangement.voices.join(", ")}`
+                                    : ""}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => openStudyInStudio(message.arrangement!.shareId)}
+                                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-lago px-3.5 py-2 text-xs font-extrabold text-creme transition hover:-translate-y-0.5"
+                                >
+                                  Abrir no estúdio
+                                </button>
+                              </div>
+                            ) : null}
+                            {message.kind === "arrangement" &&
+                            message.arrangement &&
+                            isMediaLabel(message.text, "arrangement") ? null : (
+                              <p className="whitespace-pre-wrap break-words text-[0.9rem] font-semibold leading-snug">
+                                {previewIconKind(message.text, message.kind) ? (
+                                  <PreviewLabel text={message.text} kind={message.kind} />
+                                ) : (
+                                  renderPopupText(message, conv, mine)
+                                )}
+                              </p>
+                            )}
                             {invite && (
                               <div className="mt-1.5">
                                 {popup.activeCallId === invite.callId ? (

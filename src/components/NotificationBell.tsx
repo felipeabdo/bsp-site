@@ -78,6 +78,17 @@ function kindOf(item: NotificationItem): NotificationKind {
   return item.kind ?? "aviso";
 }
 
+/**
+ * Selo do tipo: estudo usa laranja sólido com texto escuro (o mesmo do
+ * cartão de estudo no chat — 5,67:1, igual ao .btn-sol), para identificar
+ * na hora; os outros mantêm o selo discreto.
+ */
+function kindPillClassName(kind: NotificationKind): string {
+  return kind === "estudo"
+    ? "shrink-0 rounded-full bg-sol px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-tinta"
+    : "shrink-0 rounded-full bg-lago/10 px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-lago";
+}
+
 function initialsOf(name: string) {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return "?";
@@ -115,8 +126,15 @@ function NotificationAvatar({ item }: { item: NotificationItem }) {
           <NotificationKindIcon kind={kind} className="h-5 w-5" />
         )}
       </span>
-      <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white bg-sol-100">
-        <NotificationKindIcon kind={kind} className="h-3.5 w-3.5 text-lago" />
+      <span
+        className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white ${
+          kind === "estudo" ? "bg-sol" : "bg-sol-100"
+        }`}
+      >
+        <NotificationKindIcon
+          kind={kind}
+          className={`h-3.5 w-3.5 ${kind === "estudo" ? "text-tinta" : "text-lago"}`}
+        />
       </span>
     </span>
   );
@@ -287,7 +305,12 @@ export default function NotificationBell() {
             ) : (
               <ul>
                 {items.map((item) => (
-                  <li key={item.id} className="border-b border-[#0E2E3E]/10 last:border-b-0">
+                  <li
+                    key={item.id}
+                    className={`border-b border-[#0E2E3E]/10 last:border-b-0 ${
+                      kindOf(item) === "estudo" ? "border-l-4 border-l-sol" : ""
+                    }`}
+                  >
                     <Link
                       href={item.linkUrl ?? "/notificacoes"}
                       onClick={() => {
@@ -301,7 +324,7 @@ export default function NotificationBell() {
                         <span className="min-w-0 flex-1">
                           <span className="flex items-baseline gap-2">
                             <span className="min-w-0 flex-1 truncate font-extrabold">{item.title}</span>
-                            <span className="shrink-0 rounded-full bg-lago/10 px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-lago">
+                            <span className={kindPillClassName(kindOf(item))}>
                               {NOTIFICATION_KIND_LABEL[kindOf(item)]}
                             </span>
                           </span>
@@ -526,14 +549,14 @@ export function NotificationList() {
               key={item.id}
               className={`border-b border-[#0E2E3E]/10 p-5 last:border-b-0 ${
                 item.readAt ? "" : "bg-sol-100/60"
-              }`}
+              } ${kindOf(item) === "estudo" ? "border-l-4 border-l-sol" : ""}`}
             >
               <div className="flex min-w-0 items-start gap-3">
                 <NotificationAvatar item={item} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <h3 className="min-w-0 font-extrabold">{item.title}</h3>
-                    <span className="shrink-0 rounded-full bg-lago/10 px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-lago">
+                    <span className={kindPillClassName(kindOf(item))}>
                       {NOTIFICATION_KIND_LABEL[kindOf(item)]}
                     </span>
                     {!item.readAt && (

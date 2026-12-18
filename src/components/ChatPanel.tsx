@@ -1478,6 +1478,8 @@ export default function ChatPanel({
         method: "POST",
         cache: "no-store",
       });
+      // O servidor também limpa as notificações dessa conversa no sino.
+      window.dispatchEvent(new Event("bsp:notifications-changed"));
     } catch {
       // Silencioso; o próximo ciclo tenta de novo.
     } finally {
@@ -2697,6 +2699,16 @@ export default function ChatPanel({
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [refreshConversations, refreshActiveCall, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread, dismissIntro]);
+
+  // A janelinha marcou como lida (ou outra aba): a lista atualiza na hora,
+  // sem esperar o polling de 5 s — é o outro sentido da sincronização.
+  useEffect(() => {
+    const onChatChanged = () => {
+      void refreshConversations();
+    };
+    window.addEventListener("bsp:chat-changed", onChatChanged);
+    return () => window.removeEventListener("bsp:chat-changed", onChatChanged);
+  }, [refreshConversations]);
 
   // Troquei de conversa (ou fechei): busca a chamada ativa da nova
   // conversa. Fechar não limpa o estado aqui (o aviso só existe dentro da
@@ -6021,18 +6033,19 @@ export default function ChatPanel({
                               </button>
                             )}
                             {message.arrangement && (
-                              <div
-                                className={`rounded-2xl p-3 ${
-                                  mine ? "bg-creme/15" : "bg-sol-100/80"
-                                }`}
-                              >
-                                <p className="text-xs font-extrabold uppercase tracking-wide opacity-75">
-                                  <MusicNoteIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Estudo privado
+                              <div className="rounded-2xl border border-[#0E2E3E]/10 border-l-4 border-l-sol bg-white p-3 text-tinta">
+                                <p>
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-sol px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-tinta">
+                                    <MusicNoteIcon className="h-3 w-3" /> Estudo
+                                  </span>
+                                  <span className="ml-2 text-[0.65rem] font-bold text-tinta/60">
+                                    só para ver
+                                  </span>
                                 </p>
-                                <p className="mt-0.5 break-words font-display text-lg leading-tight">
+                                <p className="mt-1.5 break-words font-display text-lg leading-tight text-lago-800">
                                   {message.arrangement.title}
                                 </p>
-                                <p className="mt-1 text-xs font-semibold opacity-80">
+                                <p className="mt-1 text-xs font-semibold text-tinta/70">
                                   {message.arrangement.bpm} BPM ·{" "}
                                   {message.arrangement.sectionCount}{" "}
                                   {message.arrangement.sectionCount === 1 ? "parte" : "partes"}
