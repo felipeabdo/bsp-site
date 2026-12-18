@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { notifyPendingToastLoggedOut } from "@/components/PendingDataToast";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ComponentType, RefObject } from "react";
 import { LogoMark } from "@/components/art";
@@ -187,6 +188,7 @@ export default function MemberRail({
     } catch {
       // Sai mesmo se a rede falhar.
     }
+    notifyPendingToastLoggedOut();
     onClose?.();
     router.push("/");
     router.refresh();

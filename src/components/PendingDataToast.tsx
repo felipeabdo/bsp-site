@@ -15,8 +15,28 @@ import type { MissingItem } from "@/lib/id-card-export";
  * navegador. A checagem roda de novo a cada mudança de rota: o login
  * navega client-side (sem remontar o layout), então sem isso o efeito
  * rodava só em /entrar ainda deslogado e o toast nunca aparecia.
+ *
+ * O toast vive no layout raiz e NUNCA remonta na navegação client-side:
+ * por isso o efeito sempre sincroniza o estado com o que a API devolve
+ * — lista vazia (deslogado ou cadastro completo) LIMPA o aviso, em vez
+ * de deixar o estado da sessão anterior na tela. E o logout avisa por
+ * evento (notifyPendingToastLoggedOut): quando se sai sem trocar de rota
+ * (ex.: Sair estando na home), o efeito nem rodaria, então o evento
+ * esconde o aviso na hora.
  */
 const DISMISSED_KEY = "bsp-dismiss-pending";
+const LOGGED_OUT_EVENT = "bsp:logged-out";
+
+/** Avisa o toast de que houve logout: esconde o aviso na hora, sem
+ *  esperar a próxima troca de rota. Chamado pelos pontos de logout
+ *  (MemberRail, Header, SettingsClient). */
+export function notifyPendingToastLoggedOut() {
+  try {
+    window.dispatchEvent(new Event(LOGGED_OUT_EVENT));
+  } catch {
+    // Sem window (SSR), nada a avisar.
+  }
+}
 
 export function clearPendingDismissal() {
   try {
@@ -30,6 +50,13 @@ export function PendingDataToast() {
   const [missing, setMissing] = useState<MissingItem[] | null>(null);
   const pathname = usePathname();
 
+  // Logout sem troca de rota não dispara o efeito abaixo: o evento esconde.
+  useEffect(() => {
+    const onLoggedOut = () => setMissing(null);
+    window.addEventListener(LOGGED_OUT_EVENT, onLoggedOut);
+    return () => window.removeEventListener(LOGGED_OUT_EVENT, onLoggedOut);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     try {
@@ -42,7 +69,10 @@ export function PendingDataToast() {
       .then((j) => {
         if (!alive) return;
         const list = (j?.missing ?? []) as MissingItem[];
-        if (list.length > 0) setMissing(list);
+        // Sempre sincroniza: lista vazia (deslogado ou cadastro completo)
+        // LIMPA o aviso — antes só preenchia, e o estado da sessão
+        // anterior ficava na tela depois do logout.
+        setMissing(list.length > 0 ? list : null);
       })
       .catch(() => {});
     return () => {

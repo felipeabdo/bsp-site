@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { notifyPendingToastLoggedOut } from "@/components/PendingDataToast";
 import { useEffect, useRef, useState } from "react";
 import { LogoMark, Spiral, Wordmark } from "@/components/art";
 import NotificationBell from "@/components/NotificationBell";
@@ -96,6 +97,7 @@ export default function Header({ user }: { user: HeaderUser }) {
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    notifyPendingToastLoggedOut();
     setMenu(false);
     setOpen(false);
     router.push("/");

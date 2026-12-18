@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { notifyPendingToastLoggedOut } from "@/components/PendingDataToast";
 import { useEffect, useRef, useState } from "react";
 import { MemberImage } from "@/components/silhouettes";
 import { INSTRUMENT_OPTIONS } from "@/lib/site";
@@ -550,6 +551,7 @@ export function AccountPanel({ email }: { email: string | null }) {
   }
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    notifyPendingToastLoggedOut();
     router.push("/");
     router.refresh();
   }
