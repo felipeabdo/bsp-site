@@ -212,7 +212,7 @@ function triggerSampleVoice(
   sampleOffsetSeconds = 0,
   destination?: AudioNode,
   gainScale = 1,
-) {
+): { source: AudioBufferSourceNode; gain: GainNode } {
   const source = ctx.createBufferSource();
   const gain = ctx.createGain();
   const pitchRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
@@ -248,7 +248,75 @@ function triggerSampleVoice(
   const offset = Math.min(Math.max(0, sampleOffsetSeconds), Math.max(0, buffer.duration - 0.001));
   source.start(when, offset);
   if (safeDuration > 0) source.stop(when + safeDuration);
+  return { source, gain };
 }
+
+/**
+ * Dobra: o toque representa 1 tempo e soa só um pouco além disso —
+ * 1,25 tempo, com o volume caindo aos poucos até desaparecer. O
+ * próximo toque da dobra interrompe a cauda do anterior: a voz é
+ * monofônica, só a dobra corta a si mesma (outros instrumentos não
+ * são afetados). A cauda é estendida com grãos da própria gravação
+ * sob envelope exponencial (mesmo mecanismo do timbau e dos surdos,
+ * ver timbau-sustain.ts) — sem síntese.
+ */
+const DOBRA_SUSTAIN_BEATS = 1.25;
+
+type DobraVoiceState = { source: AudioBufferSourceNode; gain: GainNode; level: number };
+const dobraVoiceByContext = new WeakMap<AudioContext, DobraVoiceState>();
+
+/** Corta a cauda do toque anterior da dobra no instante `when`. */
+function cutPreviousDobra(ctx: AudioContext, when: number): void {
+  const prev = dobraVoiceByContext.get(ctx);
+  if (!prev) return;
+  dobraVoiceByContext.delete(ctx);
+  try {
+    // A cauda ainda está no nível cheio (o fade final só começa nos
+    // últimos 45 ms da duração agendada): cancela o fade agendado e
+    // desce em 12 ms para não estalar no corte.
+    prev.gain.gain.cancelScheduledValues(when);
+    prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.level), when);
+    prev.gain.gain.linearRampToValueAtTime(0.0001, when + 0.012);
+    prev.source.stop(when + 0.03);
+  } catch { /* fonte já encerrada */ }
+}
+
+/**
+ * Dispara um toque da dobra como triggerSampleVoice, mas antes corta
+ * a cauda do toque anterior dela no mesmo instante. A assinatura
+ * espelha a de triggerSampleVoice e devolve a fonte disparada.
+ */
+function triggerDobraSampleVoice(
+  ctx: AudioContext,
+  when: number,
+  buffer: AudioBuffer,
+  slot: SoundSlot,
+  velocity: number,
+  activeSources?: Set<AudioScheduledSourceNode>,
+  durationOverrideSeconds?: number,
+  loopForDuration = false,
+  baseDurationSeconds?: number,
+  sampleOffsetSeconds = 0,
+  destination?: AudioNode,
+  gainScale = 1,
+): { source: AudioBufferSourceNode; gain: GainNode } {
+  cutPreviousDobra(ctx, when);
+  const played = triggerSampleVoice(ctx, when, buffer, slot, velocity, activeSources,
+    durationOverrideSeconds, loopForDuration, baseDurationSeconds, sampleOffsetSeconds,
+    destination, gainScale);
+  const level = (velocity === 2 ? 0.92 : 0.62) * Math.max(0, gainScale);
+  dobraVoiceByContext.set(ctx, { source: played.source, gain: played.gain, level });
+  played.source.addEventListener("ended", () => {
+    if (dobraVoiceByContext.get(ctx)?.source === played.source) dobraVoiceByContext.delete(ctx);
+  }, { once: true });
+  return played;
+}
+
+/** Dobra: duração alvo da cauda — 1,25 tempo, escalando com o BPM. */
+function dobraSustainSeconds(beatSeconds: number, durationScale = 1): number {
+  return beatSeconds * DOBRA_SUSTAIN_BEATS * durationScale;
+}
+
 /**
  * Surdo 1 e 2: cada toque soa um tempo inteiro (escala com o BPM),
  * com fade-out orgânico ao longo do tempo. A gravação nova é curta
@@ -1079,15 +1147,28 @@ function triggerPercussionStaffNote(
         + slot.samplePlayback.pitchSemitones;
       const rate = Math.pow(2, transpose / 12);
       const onset = bundledSampleOnsetSeconds(voice, slot.id);
-      const sustained = sustainedTimbauBuffer(ctx, sample, onset, durationSeconds, rate);
+      // Dobra: o valor escrito representa o tempo, e o toque soa um
+      // pouco além dele (1,25×) — nas demais vozes vale o valor.
+      const targetSeconds = voice === "dobra" ? durationSeconds * DOBRA_SUSTAIN_BEATS : durationSeconds;
+      const sustained = sustainedTimbauBuffer(ctx, sample, onset, targetSeconds, rate);
       const extended = sustained !== sample;
-      triggerSampleVoice(ctx, when, sustained,
-        { ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: transpose } },
-        velocity, activeSources,
-        // Estendida: fecha com fade no fim do valor escrito.
-        // Natural mais longa que o valor: sobra cheia sem corte.
-        extended ? durationSeconds : undefined,
-        false, undefined, onset, destination, gainScale);
+      const hitDuration = extended ? targetSeconds : undefined;
+      const playedSlot = { ...slot, samplePlayback: { ...slot.samplePlayback, pitchSemitones: transpose } };
+      if (voice === "dobra") {
+        triggerDobraSampleVoice(ctx, when, sustained, playedSlot,
+          velocity, activeSources,
+          // Estendida: fecha com fade no fim do valor escrito.
+          // Natural mais longa que o valor: sobra cheia sem corte.
+          hitDuration,
+          false, undefined, onset, destination, gainScale);
+      } else {
+        triggerSampleVoice(ctx, when, sustained, playedSlot,
+          velocity, activeSources,
+          // Estendida: fecha com fade no fim do valor escrito.
+          // Natural mais longa que o valor: sobra cheia sem corte.
+          hitDuration,
+          false, undefined, onset, destination, gainScale);
+      }
       return true;
     }
   }
@@ -1269,13 +1350,23 @@ export async function auditionBeatCell(options: {
   if (sample) {
     // Surdo 1 e 2: a audição do tempo soa um tempo inteiro, com o
     // mesmo fade-out orgânico da reprodução — a referência que se
-    // ouve no clique é o som que soa na grade.
+    // ouve no clique é o som que soa na grade. Dobra: representa 1
+    // tempo e soa um pouco além (1,25 tempo).
     const isSurdo = options.voice === "surdo" || options.voice === "surdo2";
+    const isDobra = options.voice === "dobra";
     const onset = bundledSampleOnsetSeconds(options.voice, slot.id);
+    const rate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+    const hitDuration = isSurdo ? beatSeconds : isDobra ? dobraSustainSeconds(beatSeconds) : undefined;
     const hit = isSurdo
-      ? surdoBeatSustain(ctx, sample, onset, beatSeconds, Math.pow(2, slot.samplePlayback.pitchSemitones / 12))
-      : sample;
-    triggerSampleVoice(ctx, when, hit, slot, velocity, undefined, isSurdo ? beatSeconds : undefined, false, undefined, onset);
+      ? surdoBeatSustain(ctx, sample, onset, beatSeconds, rate)
+      : isDobra && hitDuration !== undefined
+        ? sustainedTimbauBuffer(ctx, sample, onset, hitDuration, rate)
+        : sample;
+    if (isDobra && hitDuration !== undefined) {
+      triggerDobraSampleVoice(ctx, when, hit, slot, velocity, undefined, hitDuration, false, undefined, onset);
+    } else {
+      triggerSampleVoice(ctx, when, hit, slot, velocity, undefined, hitDuration, false, undefined, onset);
+    }
     return true;
   }
   if (useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
@@ -1476,15 +1567,24 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
         // Surdo 1 e 2: cada toque soa um tempo inteiro, com fade-out
-        // orgânico até o fim do tempo (escala com o BPM); os demais
-        // seguem como antes (sem duração = sample inteiro).
+        // orgânico até o fim do tempo (escala com o BPM). Dobra: o
+        // toque representa 1 tempo e soa um pouco além (1,25 tempo),
+        // com o próximo toque cortando a cauda do anterior. Os
+        // demais seguem como antes (sem duração = sample inteiro).
         const isSurdo = options.voice === "surdo" || options.voice === "surdo2";
+        const isDobra = options.voice === "dobra";
         const surdoOnset = bundledSampleOnsetSeconds(options.voice, sampleSlotId);
         const surdoDuration = isSurdo ? beatSeconds * effect.durationScale : undefined;
-        const surdoSample = sample && surdoDuration !== undefined
-          ? surdoBeatSustain(ctx, sample, surdoOnset, surdoDuration, Math.pow(2, slot.samplePlayback.pitchSemitones / 12))
+        const dobraDuration = isDobra ? dobraSustainSeconds(beatSeconds, effect.durationScale) : undefined;
+        const hitDuration = surdoDuration ?? dobraDuration;
+        const hitRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+        const hitSample = sample && hitDuration !== undefined
+          ? isSurdo
+            ? surdoBeatSustain(ctx, sample, surdoOnset, hitDuration, hitRate)
+            : sustainedTimbauBuffer(ctx, sample, surdoOnset, hitDuration, hitRate)
           : sample;
-        if (sample) triggerSampleVoice(ctx, when, surdoSample ?? sample, slot, accentVelocity, activeSources, surdoDuration ?? scrapeDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
+        if (sample && isDobra && dobraDuration !== undefined) triggerDobraSampleVoice(ctx, when, hitSample ?? sample, slot, accentVelocity, activeSources, dobraDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
+        else if (sample) triggerSampleVoice(ctx, when, hitSample ?? sample, slot, accentVelocity, activeSources, hitDuration ?? scrapeDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
         else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
           // Grade de voz melódica no modo real: sample real da raiz
           // mais próxima do pitch do synth do slot; sem sample no
@@ -2090,14 +2190,23 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
           // Surdo 1 e 2: cada toque soa um tempo inteiro, com fade-out
-          // orgânico até o fim do tempo (escala com o BPM).
+          // orgânico até o fim do tempo (escala com o BPM). Dobra: o
+          // toque representa 1 tempo e soa um pouco além (1,25 tempo),
+          // com o próximo toque cortando a cauda do anterior.
           const isSurdo = voice === "surdo" || voice === "surdo2";
+          const isDobra = voice === "dobra";
           const surdoOnset = bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id);
           const surdoDuration = isSurdo ? beatSeconds * effect.durationScale : undefined;
-          const surdoSample = sample && surdoDuration !== undefined
-            ? surdoBeatSustain(ctx, sample, surdoOnset, surdoDuration, Math.pow(2, slot.samplePlayback.pitchSemitones / 12))
+          const dobraDuration = isDobra ? dobraSustainSeconds(beatSeconds, effect.durationScale) : undefined;
+          const hitDuration = surdoDuration ?? dobraDuration;
+          const hitRate = Math.pow(2, slot.samplePlayback.pitchSemitones / 12);
+          const hitSample = sample && hitDuration !== undefined
+            ? isSurdo
+              ? surdoBeatSustain(ctx, sample, surdoOnset, hitDuration, hitRate)
+              : sustainedTimbauBuffer(ctx, sample, surdoOnset, hitDuration, hitRate)
             : sample;
-          if (sample) triggerSampleVoice(ctx, when, surdoSample ?? sample, slot, accentVelocity, activeSources, surdoDuration ?? scrapeDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
+          if (sample && isDobra && dobraDuration !== undefined) triggerDobraSampleVoice(ctx, when, hitSample ?? sample, slot, accentVelocity, activeSources, dobraDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
+          else if (sample) triggerSampleVoice(ctx, when, hitSample ?? sample, slot, accentVelocity, activeSources, hitDuration ?? scrapeDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
           else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
             // Grade de voz melódica no modo real: sample real da raiz
             // mais próxima do pitch do synth do slot; sem sample no
