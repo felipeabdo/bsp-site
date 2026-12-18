@@ -3389,11 +3389,16 @@ function notificationKind(value: string): NotificationKind {
 
 /** Notificações da própria pessoa (somente as dela), mais recentes primeiro.
  *
- * Mensagens de conversa NÃO entram aqui: texto, foto, vídeo, figurinha,
- * áudio e estudo compartilhado no chat chegam na janelinha do canto
- * inferior direito (ChatPopups), não na lista nem no sino. O corte é
- * conversation_id — toda notificação de mensagem de conversa tem um; os
- * avisos da administração não têm e continuam aparecendo aqui. */
+ * Mensagens de conversa NÃO entram aqui: texto, foto, vídeo, figurinha
+ * e áudio chegam na janelinha do canto inferior direito (ChatPopups),
+ * não na lista nem no sino. A exceção é o ESTUDO compartilhado no
+ * chat: o sino é o lugar dos estudos (filtro "Estudos", selo "Estudo",
+ * botão "Abrir no estúdio"), e sem a exceção o estudo enviado pela
+ * conversa criava a notificação mas o sino nunca a mostrava — o corte
+ * era conversation_id, e toda notificação de conversa tem um. O estudo
+ * do painel do admin já aparecia (sem conversation_id); com a exceção,
+ * o estudo aparece no sino pelos dois caminhos, uma só notificação por
+ * envio, sem duplicar nada. */
 export async function listMyNotifications(
   userId: number,
   options: { limit?: number; since?: Date | null } = {},
@@ -3401,9 +3406,14 @@ export async function listMyNotifications(
   await ensureCommunicationsSchema();
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
   // Sem mensagens de conversa: só avisos e notificações fora do chat.
+  // Exceção: estudo compartilhado no chat (kind "estudo" com
+  // conversation_id) ENTRA no sino — ver o comentário acima.
   const conditions = [
     eq(notificationRecipients.userId, userId),
-    isNull(notifications.conversationId),
+    or(
+      isNull(notifications.conversationId),
+      eq(notifications.kind, "estudo"),
+    ),
   ];
   if (options.since) conditions.push(gt(notifications.createdAt, options.since));
 
@@ -3455,8 +3465,12 @@ export async function listMyNotifications(
         and(
           eq(notificationRecipients.userId, userId),
           isNull(notificationRecipients.readAt),
-          // O sino conta só o que a lista mostra: sem mensagens de conversa.
-          isNull(notifications.conversationId),
+          // O sino conta só o que a lista mostra: sem mensagens de
+          // conversa — com a mesma exceção do estudo (ver acima).
+          or(
+            isNull(notifications.conversationId),
+            eq(notifications.kind, "estudo"),
+          ),
         ),
       ),
   ]);
