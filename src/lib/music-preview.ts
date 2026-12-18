@@ -249,6 +249,25 @@ function triggerSampleVoice(
   source.start(when, offset);
   if (safeDuration > 0) source.stop(when + safeDuration);
 }
+/**
+ * Surdo 1 e 2: cada toque soa um tempo inteiro (escala com o BPM),
+ * com fade-out orgânico ao longo do tempo. A gravação nova é curta
+ * (0,374 s) e ainda soa no fim; a cauda é estendida com grãos da
+ * própria gravação sob envelope de decaimento exponencial (o mesmo
+ * mecanismo do timbau, ver timbau-sustain.ts) — sem síntese, sem
+ * buraco seco e sem corte brusco: o som some aos poucos até o fim
+ * do tempo, mesmo quando o próximo toque já entrou (sobra cheia).
+ */
+function surdoBeatSustain(
+  ctx: AudioContext,
+  sample: AudioBuffer,
+  onsetSeconds: number,
+  beatSeconds: number,
+  playbackRate = 1,
+): AudioBuffer {
+  return sustainedTimbauBuffer(ctx, sample, onsetSeconds, beatSeconds, playbackRate);
+}
+
 /* ------------------------------------------------------------------ */
 /* Playback melódico por sample (baixo/guitarra/metais)               */
 /* ------------------------------------------------------------------ */
@@ -1248,7 +1267,15 @@ export async function auditionBeatCell(options: {
   const velocity = value >= 2 ? 2 : 1;
   const sample = useReal && slot.source === "sample" ? await loadPreviewSample(ctx, options.voice, slot.id) : null;
   if (sample) {
-    triggerSampleVoice(ctx, when, sample, slot, velocity, undefined, undefined, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id));
+    // Surdo 1 e 2: a audição do tempo soa um tempo inteiro, com o
+    // mesmo fade-out orgânico da reprodução — a referência que se
+    // ouve no clique é o som que soa na grade.
+    const isSurdo = options.voice === "surdo" || options.voice === "surdo2";
+    const onset = bundledSampleOnsetSeconds(options.voice, slot.id);
+    const hit = isSurdo
+      ? surdoBeatSustain(ctx, sample, onset, beatSeconds, Math.pow(2, slot.samplePlayback.pitchSemitones / 12))
+      : sample;
+    triggerSampleVoice(ctx, when, hit, slot, velocity, undefined, isSurdo ? beatSeconds : undefined, false, undefined, onset);
     return true;
   }
   if (useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
@@ -1448,7 +1475,16 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
-        if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(options.voice, sampleSlotId), trackDestination, effect.gainScale);
+        // Surdo 1 e 2: cada toque soa um tempo inteiro, com fade-out
+        // orgânico até o fim do tempo (escala com o BPM); os demais
+        // seguem como antes (sem duração = sample inteiro).
+        const isSurdo = options.voice === "surdo" || options.voice === "surdo2";
+        const surdoOnset = bundledSampleOnsetSeconds(options.voice, sampleSlotId);
+        const surdoDuration = isSurdo ? beatSeconds * effect.durationScale : undefined;
+        const surdoSample = sample && surdoDuration !== undefined
+          ? surdoBeatSustain(ctx, sample, surdoOnset, surdoDuration, Math.pow(2, slot.samplePlayback.pitchSemitones / 12))
+          : sample;
+        if (sample) triggerSampleVoice(ctx, when, surdoSample ?? sample, slot, accentVelocity, activeSources, surdoDuration ?? scrapeDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
         else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(options.voice)) {
           // Grade de voz melódica no modo real: sample real da raiz
           // mais próxima do pitch do synth do slot; sem sample no
@@ -2053,7 +2089,15 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) * effect.durationScale : undefined;
           if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
-          if (sample) triggerSampleVoice(ctx, when, sample, slot, accentVelocity, activeSources, scrapeDuration, false, undefined, bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id), trackDestination, effect.gainScale);
+          // Surdo 1 e 2: cada toque soa um tempo inteiro, com fade-out
+          // orgânico até o fim do tempo (escala com o BPM).
+          const isSurdo = voice === "surdo" || voice === "surdo2";
+          const surdoOnset = bundledSampleOnsetSeconds(voice, isScrape ? "sound-2" : slot.id);
+          const surdoDuration = isSurdo ? beatSeconds * effect.durationScale : undefined;
+          const surdoSample = sample && surdoDuration !== undefined
+            ? surdoBeatSustain(ctx, sample, surdoOnset, surdoDuration, Math.pow(2, slot.samplePlayback.pitchSemitones / 12))
+            : sample;
+          if (sample) triggerSampleVoice(ctx, when, surdoSample ?? sample, slot, accentVelocity, activeSources, surdoDuration ?? scrapeDuration, false, undefined, surdoOnset, trackDestination, effect.gainScale);
           else if (!isGuira && useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
             // Grade de voz melódica no modo real: sample real da raiz
             // mais próxima do pitch do synth do slot; sem sample no
