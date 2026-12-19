@@ -8,6 +8,8 @@ import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import {
   DEFAULT_SONG_MIXER,
   beatStepsForLength,
+  cellsPerBarFor,
+  cellStepLabel,
   createDefaultSoundSlot,
   hasTimbauStaff,
   hasWrittenStaff,
@@ -23,10 +25,15 @@ import {
   timbauContinuationEvent,
   timbauEventLabel,
   timbauEventSoundIndex,
+  timbauEventSpanCells,
+  ticksPerCellFor,
+  trackSizeLabel,
+  trackSubdivision,
   type InstrumentComposition,
   type SongArrangement,
   type SongTrack,
   type SoundSlot,
+  type Subdivision,
   type Voice,
 } from "@/lib/music";
 import { startMusicPreview, startSongArrangementPreview } from "@/lib/music-preview";
@@ -54,6 +61,7 @@ type ViewerTrack = {
   soundSlots: SoundSlot[];
   composition: InstrumentComposition;
   beatSteps: number;
+  subdivision?: Subdivision;
 };
 
 type ViewerSection = {
@@ -87,6 +95,7 @@ type AssignmentRow = {
   assignedBy: string;
   assignedByName?: string | null;
   createdAt: string;
+  subdivision?: Subdivision;
 };
 
 type ShareView = {
@@ -127,25 +136,27 @@ function normalizePattern(value: unknown, fallback: number[] = Array(16).fill(0)
 function slotsForAssignment(row: AssignmentRow): SoundSlot[] {
   const instrument = instrumentForVoice(row.instrument);
   if (!instrument || instrument.id === "voz") return [];
+  const sub = row.subdivision ?? trackSubdivision({ soundSlots: row.soundSlots, composition: row.composition });
   if (Array.isArray(row.soundSlots) && row.soundSlots.length) {
-    const normalized = normalizeSoundSlots(row.soundSlots, instrument);
+    const normalized = normalizeSoundSlots(row.soundSlots, instrument, undefined, undefined, sub);
     if (normalized.length) return normalized;
   }
   const fallback = createDefaultSoundSlot(instrument);
-  const maxValue = instrument.id === "timbau" ? 27 : instrument.id === "guira" ? 3 : 2;
+  const maxValue = instrument.id === "timbau" ? 30 : instrument.id === "guira" ? 3 : 2;
   const pattern = normalizePattern(row.pattern, instrument.pattern, maxValue);
   if (instrument.id === "guira" || instrument.id === "timbau") {
     // Pattern guarda o toque/código: vira evento direto para a
     // tercina da Guira e as figuras do Timbau não se perderem.
-    const events = Array(pattern.length * 6).fill(0);
+    const ticksPerCell = ticksPerCellFor(sub);
+    const events = Array(pattern.length * ticksPerCell).fill(0);
     pattern.forEach((value, index) => {
-      events[index * 6] = value;
+      events[index * ticksPerCell] = value;
     });
     const slot =
       instrument.id === "guira"
         ? { ...fallback, pattern, guiraEvents: events }
         : { ...fallback, pattern, timbauEvents: events };
-    return normalizeSoundSlots([slot], instrument, beatStepsForLength(pattern.length));
+    return normalizeSoundSlots([slot], instrument, beatStepsForLength(pattern.length), undefined, sub);
   }
   fallback.pattern = pattern;
   return [fallback];
@@ -166,9 +177,10 @@ async function loadShare(shareId: number): Promise<ViewerStudy> {
         {
           voice: entry.voice,
           label: entry.label,
-          soundSlots: normalizeSoundSlots(entry.track.soundSlots, instrument, entry.track.beatSteps),
+          soundSlots: normalizeSoundSlots(entry.track.soundSlots, instrument, entry.track.beatSteps, undefined, entry.track.subdivision),
           composition: normalizeComposition(entry.track.composition),
           beatSteps: entry.track.beatSteps,
+          subdivision: trackSubdivision(entry.track),
         },
       ];
     }),
@@ -206,6 +218,7 @@ async function loadStudy(link: StudyLink): Promise<ViewerStudy> {
   const slots = slotsForAssignment(row);
   const composition = normalizeComposition(row.composition);
   const beatSteps = beatStepsForLength(slots[0]?.pattern.length ?? row.pattern?.length ?? 16);
+  const sub = row.subdivision ?? trackSubdivision({ soundSlots: slots, composition });
   return {
     title: row.title,
     bpm: row.bpm,
@@ -216,9 +229,9 @@ async function loadStudy(link: StudyLink): Promise<ViewerStudy> {
     sections: [
       {
         name: instrument?.name ?? row.instrument,
-        bars: Math.max(1, beatSteps / 16),
+        bars: Math.max(1, beatSteps / cellsPerBarFor(sub)),
         tracks: instrument
-          ? [{ voice: row.instrument, label: instrument.name, soundSlots: slots, composition, beatSteps }]
+          ? [{ voice: row.instrument, label: instrument.name, soundSlots: slots, composition, beatSteps, subdivision: sub }]
           : [],
       },
     ],
@@ -257,6 +270,7 @@ function arrangementFromStudy(study: ViewerStudy): SongArrangement {
             beatSteps: beatStepsForLength(track.beatSteps),
             soundSlots: track.soundSlots,
             composition: track.composition,
+            ...(track.subdivision ? { subdivision: track.subdivision } : {}),
           };
           return [track.voice, songTrack];
         }),
@@ -266,22 +280,37 @@ function arrangementFromStudy(study: ViewerStudy): SongArrangement {
   });
 }
 
-const STEP_NAMES = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
-
-/** Agrupa os passos em compassos de 16 para a leitura no celular. */
-function barsOf<T>(items: T[]): T[][] {
+/** Agrupa as células em compassos (16 passos ou 32 fusas) para a leitura no celular. */
+function barsOf<T>(items: T[], perBar = 16): T[][] {
   const bars: T[][] = [];
-  for (let start = 0; start < items.length; start += 16) bars.push(items.slice(start, start + 16));
+  for (let start = 0; start < items.length; start += perBar) bars.push(items.slice(start, start + perBar));
   return bars.length ? bars : [[]];
+}
+
+/** Célula ativa de um naipe: o cursor do arranjo vem em semicolcheias
+ *  (com o compasso); o do naipe único já vem em células absolutas. */
+function activeStepFor(
+  active: { sectionIndex: number; step: number; bar: number; absolute: boolean } | null,
+  sectionIndex: number,
+  subdivision: Subdivision,
+): number {
+  if (!active || active.sectionIndex !== sectionIndex) return -1;
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  return active.absolute
+    ? active.step
+    : active.bar * cellsPerBar + active.step * (cellsPerBar / 16);
 }
 
 function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: number }) {
   const slot = track.soundSlots[0];
   if (!slot) return <p className="mt-3 text-sm font-semibold text-tinta/60">Sem ritmo neste estudo.</p>;
   const totalSteps = beatStepsForLength(slot.pattern.length);
+  const subdivision = track.subdivision ?? trackSubdivision(track);
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const renderBars = (cell: (index: number) => ReactNode) => (
     <div className="mt-2 space-y-3">
-      {barsOf(Array.from({ length: totalSteps }, (_, index) => index)).map((bar, barIndex, all) => (
+      {barsOf(Array.from({ length: totalSteps }, (_, index) => index), cellsPerBar).map((bar, barIndex, all) => (
         <div key={barIndex}>
           {all.length > 1 && (
             <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-tinta/45">
@@ -308,30 +337,34 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
     return (
       <div className="mt-4">
         <p className="text-[11px] font-bold text-tinta/55">
-          Guira · {totalSteps} passos ({totalSteps / 16} {totalSteps === 16 ? "compasso" : "compassos"}) · seco ocupa 1 passo ·
-          arrasto e tercina ocupam 2 passos (a tercina toca 3 secos)
+          Guira · {trackSizeLabel(totalSteps, subdivision)} · seco ocupa 1 {subdivision === 32 ? "célula" : "passo"} ·
+          arrasto ocupa {subdivision === 32 ? "4 células" : "2 passos"}{subdivision === 32 ? " (a tercina não cabe em fusa e fica preservada na pauta)" : " · tercina ocupa 2 passos (toca 3 secos)"}
         </p>
         {renderBars((index) => {
-          const event = slot.guiraEvents?.[index * 6] ?? 0;
-          const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 6] ?? 0 : 0;
-          const isContinuation = prevEvent === 2 || prevEvent === 3;
+          const event = slot.guiraEvents?.[index * ticksPerCell] ?? 0;
+          let continuationEvent = 0;
+          for (let back = 1; back <= (subdivision === 32 ? 3 : 1) && index - back >= 0; back++) {
+            const prev = slot.guiraEvents?.[(index - back) * ticksPerCell] ?? 0;
+            if (prev === 2 || prev === 3) { continuationEvent = prev; break; }
+          }
+          const isContinuation = continuationEvent > 0;
           const active = activeStep === index;
           const title =
             event === 2
-              ? "Arrasto de 2 passos"
+              ? `Arrasto de ${subdivision === 32 ? "4 células" : "2 passos"}`
               : event === 3
                 ? "Tercina · 3 secos em 2 passos"
                 : event === 1
-                  ? "Seco de 1 passo"
+                  ? `Seco de 1 ${subdivision === 32 ? "célula" : "passo"}`
                   : isContinuation
-                    ? prevEvent === 3
+                    ? continuationEvent === 3
                       ? "Continuação da tercina, sem som próprio"
                       : "Continuação do arrasto, sem som próprio"
                     : "Silêncio";
           return (
             <div
               key={index}
-              title={`Compasso ${Math.floor(index / 16) + 1}, passo ${(index % 16) + 1}: ${title}`}
+              title={`Compasso ${Math.floor(index / cellsPerBar) + 1}, ${subdivision === 32 ? "célula" : "passo"} ${(index % cellsPerBar) + 1}: ${title}`}
               className={cellClass(
                 active,
                 event === 2
@@ -345,7 +378,7 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
                         : "bg-white/80 text-tinta/25",
               )}
             >
-              <span>{STEP_NAMES[index % 16]}</span>
+              <span>{cellStepLabel(index, subdivision)}</span>
             </div>
           );
         })}
@@ -356,12 +389,12 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
     return (
       <div className="mt-4">
         <p className="text-[11px] font-bold text-tinta/55">
-          Timbau · {totalSteps} passos ({totalSteps / 16} {totalSteps === 16 ? "compasso" : "compassos"}) · open, slap e grave ·
-          simples ocupa 1 passo · tercinas (cheia, com pausa ou só uma nota) ocupam 2 passos · duplo ocupa um tempo inteiro (4 passos)
+          Timbau · {trackSizeLabel(totalSteps, subdivision)} · open, slap e grave ·
+          {subdivision === 32 ? "fusa ocupa 1 célula · simples ocupa 2 células · duplo ocupa um tempo inteiro (8 células) · sem tercina (não alinha com as células de fusa)" : "simples ocupa 1 passo · tercinas (cheia, com pausa ou só uma nota) ocupam 2 passos · duplo ocupa um tempo inteiro (4 passos)"}
         </p>
         {renderBars((index) => {
-          const event = timbauCellEvent(slot, index);
-          const continuationEvent = timbauContinuationEvent(slot, index);
+          const event = timbauCellEvent(slot, index, ticksPerCell);
+          const continuationEvent = timbauContinuationEvent(slot, index, ticksPerCell);
           const isContinuation = continuationEvent > 0;
           const isTriplet = isTimbauTripletEvent(event);
           const isDouble = isTimbauDoubleEvent(event);
@@ -376,6 +409,7 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
               : event > 0
                 ? "bg-lago text-creme"
                 : "bg-white/80 text-tinta/25";
+          const spanCells = event > 0 ? timbauEventSpanCells(event, subdivision) : 0;
           const title = isContinuation
             ? isTimbauDoubleEvent(continuationEvent)
               ? "Continuação do duplo, sem som próprio"
@@ -385,15 +419,15 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
               : isTriplet
                 ? `${timbauEventLabel(event)} · figura de tercina em 2 passos`
                 : isDouble
-                  ? `${timbauEventLabel(event)} · 2 ataques espaçados em um tempo inteiro (4 passos)`
-                  : `${timbauEventLabel(event)} · 1 passo`;
+                  ? `${timbauEventLabel(event)} · 2 ataques espaçados em um tempo inteiro (${subdivision === 32 ? "8 células" : "4 passos"})`
+                  : `${timbauEventLabel(event)} · ${spanCells === 1 && subdivision === 32 ? "1 célula" : subdivision === 32 ? `${spanCells} células` : "1 passo"}`;
           return (
             <div
               key={index}
-              title={`Compasso ${Math.floor(index / 16) + 1}, passo ${(index % 16) + 1}: ${title}`}
+              title={`Compasso ${Math.floor(index / cellsPerBar) + 1}, ${subdivision === 32 ? "célula" : "passo"} ${(index % cellsPerBar) + 1}: ${title}`}
               className={`${cellClass(active, isContinuation ? "bg-sol text-creme opacity-60" : color)} ${isTriplet ? "ring-2 ring-sol" : ""}`}
             >
-              <span>{STEP_NAMES[index % 16]}</span>
+              <span>{cellStepLabel(index, subdivision)}</span>
               {event > 0 ? <TimbauPatternIcon event={event} className="timbau-assignment-icon" /> : null}
             </div>
           );
@@ -411,11 +445,11 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
         return (
           <div
             key={index}
-            title={`Compasso ${Math.floor(index / 16) + 1}, passo ${(index % 16) + 1}: ${
+            title={`Compasso ${Math.floor(index / cellsPerBar) + 1}, ${subdivision === 32 ? "célula" : "passo"} ${(index % cellsPerBar) + 1}: ${
               scrape === 3
                 ? "Tercina · 3 secos em 2 passos"
                 : scrape > 0
-                  ? "Arrasto de 2 passos"
+                  ? `Arrasto de ${subdivision === 32 ? "2 células" : "2 passos"}`
                   : value === 2
                     ? "Acento"
                     : value === 1
@@ -433,7 +467,7 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
                     : "bg-white/80 text-tinta/25",
             )}
           >
-            <span>{STEP_NAMES[index % 16]}</span>
+            <span>{cellStepLabel(index, subdivision)}</span>
           </div>
         );
       })}
@@ -449,11 +483,13 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
   // A pauta cobre o maior tempo do estudo (`bars`): o naipe mais
   // longo mostra todos os seus compassos e os mais curtos têm o
   // padrão repetido por escrito — porque sonoramente eles repetem.
+  const subdivision = track.subdivision ?? trackSubdivision(track);
+  const cellsPerBar = cellsPerBarFor(subdivision);
   const derived = useMemo(() => staffCompositionFromBeatGrid(track, bars), [track, bars]);
   const composition = derived?.composition ?? track.composition;
   const fromGrid = Boolean(derived);
   const empty = track.voice === "timbau" ? !hasTimbauStaff(composition) : !hasWrittenStaff(composition);
-  const trackBars = Math.max(1, track.beatSteps / 16);
+  const trackBars = Math.max(1, track.beatSteps / cellsPerBar);
   const repeats = fromGrid && trackBars < bars;
   const barCompositions = derived?.bars ?? [composition];
   const hasAccent = fromGrid && track.voice !== "timbau" && composition.dynamics.some((level) => level === 4);
@@ -467,7 +503,7 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
             : ""}
           {track.voice === "timbau" ? " O som (open, slap ou grave) e a figura de cada toque estão na pauta." : ""}
           {hasAccent ? " O acento aparece mais forte (f)." : ""}
-          {repeats ? ` O padrão de ${track.beatSteps} passos deste naipe se repete por escrito até os ${bars * 16} passos do estudo.` : ""}
+          {repeats ? ` O padrão de ${trackSizeLabel(track.beatSteps, subdivision)} deste naipe se repete por escrito até ${bars * cellsPerBar} ${subdivision === 32 ? "células" : "passos"} do estudo.` : ""}
         </p>
       ) : empty ? (
         <p className="mb-2 rounded-2xl bg-white/80 p-3 text-xs font-semibold text-tinta/60">
@@ -484,7 +520,7 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
             instrument={track.voice}
             composition={barComposition}
             onChange={() => undefined}
-            currentStep={activeStep < 0 || Math.floor(activeStep / 16) !== barIndex ? -1 : activeStep % 16}
+            currentStep={activeStep < 0 || Math.floor(activeStep / cellsPerBar) !== barIndex ? -1 : activeStep % cellsPerBar}
             barLabel={`Compasso ${barIndex + 1}${bars > 1 ? ` de ${bars}` : ""}`}
           />
         ))
@@ -494,7 +530,7 @@ function TrackStaff({ track, bars, activeStep }: { track: ViewerTrack; bars: num
           instrument={track.voice}
           composition={composition}
           onChange={() => undefined}
-          currentStep={track.voice === "timbau" ? activeStep : activeStep < 0 ? -1 : activeStep % 16}
+          currentStep={track.voice === "timbau" ? activeStep : activeStep < 0 ? -1 : activeStep % cellsPerBar}
           barCount={bars}
         />
       )}
@@ -517,7 +553,7 @@ export default function StudyViewer({
   const [error, setError] = useState("");
   const [view, setView] = useState<"ritmo" | "pauta">("ritmo");
   const [playing, setPlaying] = useState(false);
-  const [active, setActive] = useState<{ sectionIndex: number; step: number } | null>(null);
+  const [active, setActive] = useState<{ sectionIndex: number; step: number; bar: number; absolute: boolean } | null>(null);
   const [transposeOpen, setTransposeOpen] = useState(false);
   const [transposing, setTransposing] = useState(false);
   const [transposeError, setTransposeError] = useState("");
@@ -584,13 +620,13 @@ export default function StudyViewer({
           bpm: study.bpm,
           sourceMode: "real",
           loopMode: "none",
-          onPosition: (sectionIndex, step) => {
+          onPosition: (sectionIndex, step, bar) => {
             if (playRequestRef.current !== requestId) return;
             if (sectionIndex < 0 || step < 0) {
               setActive(null);
               return;
             }
-            setActive({ sectionIndex, step });
+            setActive({ sectionIndex, step, bar: bar ?? 0, absolute: false });
           },
         });
         if (playRequestRef.current !== requestId) {
@@ -617,7 +653,7 @@ export default function StudyViewer({
               stopRef.current = null;
               setPlaying(false);
             }
-            setActive(currentStep < 0 ? null : { sectionIndex: 0, step: currentStep });
+            setActive(currentStep < 0 ? null : { sectionIndex: 0, step: currentStep, bar: 0, absolute: true });
           },
         });
         if (playRequestRef.current !== requestId) {
@@ -877,18 +913,18 @@ export default function StudyViewer({
                   {section.tracks.map((track) => (
                     <article key={track.label} className="rounded-3xl bg-areia/70 p-5">
                       <p className="text-xs font-bold uppercase tracking-wider text-lago">
-                        {track.label} · {track.beatSteps} passos
+                        {track.label} · {trackSizeLabel(track.beatSteps, track.subdivision ?? trackSubdivision(track))}
                       </p>
                       {view === "ritmo" ? (
                         <TrackBeatGrid
                           track={track}
-                          activeStep={active?.sectionIndex === sectionIndex ? active.step : -1}
+                          activeStep={activeStepFor(active, sectionIndex, track.subdivision ?? trackSubdivision(track))}
                         />
                       ) : (
                         <TrackStaff
                           track={track}
                           bars={section.bars}
-                          activeStep={active?.sectionIndex === sectionIndex ? active.step : -1}
+                          activeStep={activeStepFor(active, sectionIndex, track.subdivision ?? trackSubdivision(track))}
                         />
                       )}
                     </article>

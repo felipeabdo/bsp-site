@@ -1,17 +1,21 @@
 import {
+  cellsPerBarFor,
   hasTimbauStaff,
   normalizeComposition,
   normalizeTimbauStaff,
   sectionTrackEntries,
+  ticksPerCellFor,
   timbauCellEvent,
   timbauStaffBars,
   timbauStaffFromGridCells,
   timbauStaffTicks,
+  trackSubdivision,
   type InstrumentComposition,
   type NotationMark,
   type SongSection,
   type SongTrack,
   type SoundSlot,
+  type Subdivision,
   type TimbauStaffNote,
   type Voice,
 } from "./music";
@@ -229,29 +233,33 @@ function timbauOccurrenceNotes(track: SongTrack, sectionBars: number): TimbauSta
     }
     return normalizeTimbauStaff(notes, Math.max(96, sectionTicks));
   }
+  const subdivision = trackSubdivision(track);
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
   const cells = Array.from(
     { length: track.beatSteps },
-    (_, index) => master ? timbauCellEvent(master, index) : 0,
+    (_, index) => master ? timbauCellEvent(master, index, ticksPerCell) : 0,
   );
   const notes: TimbauStaffNote[] = [];
   for (let bar = 0; bar < sectionBars; bar++) {
     const barCells = Array.from(
-      { length: 16 },
-      (_, index) => cells[(bar * 16 + index) % track.beatSteps] ?? 0,
+      { length: cellsPerBar },
+      (_, index) => cells[(bar * cellsPerBar + index) % track.beatSteps] ?? 0,
     );
-    notes.push(...timbauStaffFromGridCells(barCells, bar * 96));
+    notes.push(...timbauStaffFromGridCells(barCells, bar * 96, ticksPerCell));
   }
   return normalizeTimbauStaff(notes, Math.max(96, sectionTicks));
 }
 
 function clearTimbauGrid(track: SongTrack): SoundSlot[] {
+  const ticksPerCell = ticksPerCellFor(trackSubdivision(track));
   return track.soundSlots.map((slot) => ({
     ...slot,
     pattern: Array(track.beatSteps).fill(0),
     scrapeSteps: Array(track.beatSteps).fill(0),
-    timbauEvents: Array(track.beatSteps * 6).fill(0),
-    timbauDurations: Array(track.beatSteps * 6).fill(0),
+    timbauEvents: Array(track.beatSteps * ticksPerCell).fill(0),
+    timbauDurations: Array(track.beatSteps * ticksPerCell).fill(0),
   }));
 }
 
@@ -302,8 +310,9 @@ function withTimbauNotes(
   };
 }
 
-function genericLimitWarning(label: string): string {
-  return `${label}: a pauta melódica/genérica ainda guarda 1 compasso repetindo, então copiar vale para ouvir o trecho, mas apagar/colar só entra no compasso 1 e com até 16 passos. Nada foi alterado nesse instrumento.`;
+function genericLimitWarning(label: string, subdivision: Subdivision = 16): string {
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  return `${label}: a pauta melódica/genérica ainda guarda 1 compasso repetindo, então copiar vale para ouvir o trecho, mas apagar/colar só entra no compasso 1 e com até ${cellsPerBar} ${subdivision === 32 ? "células" : "passos"}. Nada foi alterado nesse instrumento.`;
 }
 
 function genericEditable(selection: ScoreSelection): boolean {
@@ -315,29 +324,40 @@ function copyGenericTrack(
   label: string,
   selection: ScoreSelection,
 ): StaffClipboardTrack {
+  // Notas/durações em células (fusa = 1 em 32); cifras, base de
+  // guitarra e voicings continuam em semicolcheias (16 por compasso).
+  const subdivision = trackSubdivision(track);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const columns = cellsPerBarFor(subdivision);
   const durationTicks = selection.endTick - selection.startTick;
-  const durationSteps = durationTicks / 6;
-  const startStep = selection.startTick / 6;
+  const durationCells = durationTicks / ticksPerCell;
+  const startCell = selection.startTick / ticksPerCell;
+  const durationSixteenths = durationTicks / 6;
+  const startSixteenth = selection.startTick / 6;
   const composition = normalizeComposition(track.composition);
   const slice = {} as GenericCompositionSlice;
   for (const key of COMPOSITION_KEYS) {
     const source = composition[key] as unknown[];
+    const isChordKey = key === "chords" || key === "guitarBase" || key === "chordVoicings";
+    const length = isChordKey ? durationSixteenths : durationCells;
+    const start = isChordKey ? startSixteenth : startCell;
+    const modulo = isChordKey ? 16 : columns;
     (slice as Record<string, unknown[]>)[key] = Array.from(
-      { length: durationSteps },
-      (_, offset) => clone(source[(startStep + offset) % 16]),
+      { length },
+      (_, offset) => clone(source[(start + offset) % modulo]),
     );
   }
   // Cifra ativa vinda de antes do trecho acompanha a cópia, para o
   // trecho colado soar com o acorde certo desde o primeiro passo.
   if (!slice.chords[0]) {
     for (let back = 1; back <= 16; back++) {
-      const chord = composition.chords[((startStep - back) % 16 + 16) % 16];
+      const chord = composition.chords[((startSixteenth - back) % 16 + 16) % 16];
       if (chord) { slice.chords[0] = chord; break; }
     }
   }
   if (!slice.chordVoicings[0]?.length) {
     for (let back = 1; back <= 16; back++) {
-      const voicing = composition.chordVoicings[((startStep - back) % 16 + 16) % 16];
+      const voicing = composition.chordVoicings[((startSixteenth - back) % 16 + 16) % 16];
       if (voicing?.length) { slice.chordVoicings[0] = clone(voicing); break; }
     }
   }
@@ -345,18 +365,18 @@ function copyGenericTrack(
     const eventSlice = (events?: number[]) => events
       ? Array.from(
           { length: durationTicks },
-          (_, offset) => events[(selection.startTick + offset) % (track.beatSteps * 6)] ?? 0,
+          (_, offset) => events[(selection.startTick + offset) % (track.beatSteps * ticksPerCell)] ?? 0,
         )
       : undefined;
     return {
       id: slot.id,
       pattern: Array.from(
-        { length: durationSteps },
-        (_, offset) => slot.pattern[(startStep + offset) % track.beatSteps] ?? 0,
+        { length: durationCells },
+        (_, offset) => slot.pattern[(startCell + offset) % track.beatSteps] ?? 0,
       ),
       scrapeSteps: Array.from(
-        { length: durationSteps },
-        (_, offset) => slot.scrapeSteps?.[(startStep + offset) % track.beatSteps] ?? 0,
+        { length: durationCells },
+        (_, offset) => slot.scrapeSteps?.[(startCell + offset) % track.beatSteps] ?? 0,
       ),
       guiraEvents: eventSlice(slot.guiraEvents),
       guiraDurations: eventSlice(slot.guiraDurations),
@@ -442,14 +462,17 @@ export function copyScoreSelection(
   };
 }
 
-function rebuildGuiraSlot(slot: SoundSlot, beatSteps: number): SoundSlot {
+function rebuildGuiraSlot(slot: SoundSlot, beatSteps: number, subdivision: Subdivision = 16): SoundSlot {
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  // Arrasto cobre 2 células em 16 e 4 em 32: nada pode soar dentro dele.
+  const dragSpan = subdivision === 32 ? 4 : 2;
   if (slot.id !== "sound-1") {
     return {
       ...slot,
       pattern: Array(beatSteps).fill(0),
       scrapeSteps: Array(beatSteps).fill(0),
-      guiraEvents: Array(beatSteps * 6).fill(0),
-      guiraDurations: Array(beatSteps * 6).fill(0),
+      guiraEvents: Array(beatSteps * ticksPerCell).fill(0),
+      guiraDurations: Array(beatSteps * ticksPerCell).fill(0),
     };
   }
   const pattern = Array.from({ length: beatSteps }, (_, index) => slot.pattern[index] ?? 0);
@@ -459,29 +482,41 @@ function rebuildGuiraSlot(slot: SoundSlot, beatSteps: number): SoundSlot {
     return scrape === 3 ? 3 : 2;
   });
   for (let index = 1; index < beatSteps; index++) {
-    if (pattern[index - 1] && scrapeSteps[index - 1] > 0) {
-      pattern[index] = 0;
-      scrapeSteps[index] = 0;
+    for (let back = 1; back < dragSpan && index - back >= 0; back++) {
+      if (pattern[index - back] && scrapeSteps[index - back] > 0) {
+        pattern[index] = 0;
+        scrapeSteps[index] = 0;
+        break;
+      }
     }
   }
-  const guiraEvents = Array(beatSteps * 6).fill(0);
-  const guiraDurations = Array(beatSteps * 6).fill(0);
+  const guiraEvents = Array(beatSteps * ticksPerCell).fill(0);
+  const guiraDurations = Array(beatSteps * ticksPerCell).fill(0);
   pattern.forEach((value, index) => {
     if (!value) return;
     const event = scrapeSteps[index] === 3 ? 3 : scrapeSteps[index] > 0 ? 2 : 1;
-    guiraEvents[index * 6] = event;
-    guiraDurations[index * 6] = event === 1 ? 0.25 : 0.5;
+    guiraEvents[index * ticksPerCell] = event;
+    guiraDurations[index * ticksPerCell] = event === 1 ? ticksPerCell / 24 : 0.5;
   });
   return { ...slot, pattern, scrapeSteps, guiraEvents, guiraDurations, guiraSubdivision: "straight" };
 }
 
 function deleteGenericInterval(track: SongTrack, selection: ScoreSelection): SongTrack {
-  const startStep = selection.startTick / 6;
-  const endStep = selection.endTick / 6;
+  // A pauta é contada em células (fusa = 1 em 32); cifras, base e
+  // voicings continuam em semicolcheias (16 por compasso).
+  const subdivision = trackSubdivision(track);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const startCell = selection.startTick / ticksPerCell;
+  const endCell = selection.endTick / ticksPerCell;
+  const startSixteenth = selection.startTick / 6;
+  const endSixteenth = selection.endTick / 6;
   const composition = clone(normalizeComposition(track.composition));
   for (const key of COMPOSITION_KEYS) {
     const values = composition[key] as unknown[];
-    for (let step = startStep; step < endStep; step++) {
+    const isChordKey = key === "chords" || key === "guitarBase" || key === "chordVoicings";
+    const start = isChordKey ? startSixteenth : startCell;
+    const end = isChordKey ? endSixteenth : endCell;
+    for (let step = start; step < end; step++) {
       values[step] = key === "notes" || key === "bassNotes" || key === "chords" ? ""
         : key === "techniques" || key === "bassTechniques" ? "none"
         : key === "techniqueAmounts" || key === "bassTechniqueAmounts" || key === "durations" || key === "bassDurations" ? 1
@@ -491,17 +526,17 @@ function deleteGenericInterval(track: SongTrack, selection: ScoreSelection): Son
         : 0;
     }
   }
-  if (startStep > 0) {
-    composition.ties[startStep - 1] = false;
-    composition.bassTies[startStep - 1] = false;
+  if (startCell > 0) {
+    composition.ties[startCell - 1] = false;
+    composition.bassTies[startCell - 1] = false;
   }
   composition.notationMarks = removeNotationMarks(composition.notationMarks, selection.startTick, selection.endTick);
   const soundSlots = track.soundSlots.map((slot) => {
     const pattern = [...slot.pattern];
     const scrapeSteps = [...(slot.scrapeSteps ?? [])];
     for (let step = 0; step < track.beatSteps; step++) {
-      const span = track.voice === "guira" && pattern[step] && (scrapeSteps[step] ?? 0) > 0 ? 2 : 1;
-      if (step < endStep && step + span > startStep) {
+      const span = track.voice === "guira" && pattern[step] && (scrapeSteps[step] ?? 0) > 0 ? (subdivision === 32 ? 4 : 2) : 1;
+      if (step < endCell && step + span > startCell) {
         pattern[step] = 0;
         scrapeSteps[step] = 0;
       }
@@ -518,7 +553,7 @@ function deleteGenericInterval(track: SongTrack, selection: ScoreSelection): Son
       timbauEvents: clearEvents(slot.timbauEvents),
       timbauDurations: clearEvents(slot.timbauDurations),
     };
-    return track.voice === "guira" ? rebuildGuiraSlot(next, track.beatSteps) : next;
+    return track.voice === "guira" ? rebuildGuiraSlot(next, track.beatSteps, subdivision) : next;
   });
   return { ...clone(track), composition: normalizeComposition(composition), soundSlots };
 }
@@ -555,7 +590,7 @@ export function deleteScoreSelection(
       };
       changedTrackIds.push(entry.id);
     } else if (!genericEditable(selection)) {
-      warnings.push(genericLimitWarning(entry.label));
+      warnings.push(genericLimitWarning(entry.label, trackSubdivision(entry.track)));
     } else {
       tracks[entry.id] = deleteGenericInterval(entry.track, selection);
       changedTrackIds.push(entry.id);
@@ -569,24 +604,32 @@ function pasteGenericInterval(
   source: Extract<StaffClipboardTrack, { kind: "generic" }>,
   selection: ScoreSelection,
 ): SongTrack {
-  const startStep = selection.startTick / 6;
-  const durationSteps = (selection.endTick - selection.startTick) / 6;
+  // Células para notas/durações; semicolcheias para cifras e base.
+  const subdivision = trackSubdivision(track);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const startCell = selection.startTick / ticksPerCell;
+  const durationCells = (selection.endTick - selection.startTick) / ticksPerCell;
+  const startSixteenth = selection.startTick / 6;
+  const durationSixteenths = (selection.endTick - selection.startTick) / 6;
   const composition = clone(normalizeComposition(track.composition));
   for (const key of COMPOSITION_KEYS) {
     const values = composition[key] as unknown[];
     const sourceValues = source.composition[key] as unknown[];
-    for (let offset = 0; offset < durationSteps; offset++) {
-      values[startStep + offset] = clone(sourceValues[offset]);
+    const isChordKey = key === "chords" || key === "guitarBase" || key === "chordVoicings";
+    const start = isChordKey ? startSixteenth : startCell;
+    const length = isChordKey ? durationSixteenths : durationCells;
+    for (let offset = 0; offset < length; offset++) {
+      values[start + offset] = clone(sourceValues[offset]);
     }
   }
   // Ligadura só dentro do trecho colado: nada liga para fora dele
   // sem a pessoa escrever isso depois.
-  if (startStep > 0) {
-    composition.ties[startStep - 1] = false;
-    composition.bassTies[startStep - 1] = false;
+  if (startCell > 0) {
+    composition.ties[startCell - 1] = false;
+    composition.bassTies[startCell - 1] = false;
   }
-  composition.ties[startStep + durationSteps - 1] = false;
-  composition.bassTies[startStep + durationSteps - 1] = false;
+  composition.ties[startCell + durationCells - 1] = false;
+  composition.bassTies[startCell + durationCells - 1] = false;
   composition.notationMarks = pasteNotationMarks(
     composition.notationMarks,
     source.notationMarks ?? [],
@@ -598,13 +641,13 @@ function pasteGenericInterval(
     const sourceSlot = source.slots.find((item) => item.id === slot.id) ?? source.slots[slotIndex];
     const pattern = [...slot.pattern];
     const scrapeSteps = [...(slot.scrapeSteps ?? [])];
-    for (let offset = 0; offset < durationSteps; offset++) {
-      pattern[startStep + offset] = sourceSlot?.pattern[offset] ?? 0;
-      scrapeSteps[startStep + offset] = sourceSlot?.scrapeSteps[offset] ?? 0;
+    for (let offset = 0; offset < durationCells; offset++) {
+      pattern[startCell + offset] = sourceSlot?.pattern[offset] ?? 0;
+      scrapeSteps[startCell + offset] = sourceSlot?.scrapeSteps[offset] ?? 0;
     }
     const writeEvents = (events: number[] | undefined, sourceEvents: number[] | undefined) => {
       if (!events && !sourceEvents) return undefined;
-      const next = events ? [...events] : Array(track.beatSteps * 6).fill(0);
+      const next = events ? [...events] : Array(track.beatSteps * ticksPerCell).fill(0);
       for (let offset = 0; offset < selection.endTick - selection.startTick; offset++) {
         next[selection.startTick + offset] = sourceEvents?.[offset] ?? 0;
       }
@@ -619,7 +662,7 @@ function pasteGenericInterval(
       timbauEvents: writeEvents(slot.timbauEvents, sourceSlot?.timbauEvents),
       timbauDurations: writeEvents(slot.timbauDurations, sourceSlot?.timbauDurations),
     };
-    return track.voice === "guira" ? rebuildGuiraSlot(next, track.beatSteps) : next;
+    return track.voice === "guira" ? rebuildGuiraSlot(next, track.beatSteps, subdivision) : next;
   });
   return { ...clone(track), composition: normalizeComposition(composition), soundSlots };
 }
@@ -692,7 +735,7 @@ export function pasteScoreSelection(
       return;
     }
     if (!genericEditable(destination)) {
-      warnings.push(genericLimitWarning(entry.label));
+      warnings.push(genericLimitWarning(entry.label, trackSubdivision(entry.track)));
       return;
     }
     tracks[entry.id] = pasteGenericInterval(entry.track, source, destination);

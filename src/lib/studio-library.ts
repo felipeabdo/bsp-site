@@ -2,15 +2,21 @@ import {
   DEFAULT_SONG_MIXER,
   EMPTY_COMPOSITION,
   INSTRUMENTS,
+  cellsPerBarFor,
   normalizeBeatSteps,
   normalizeComposition,
   normalizeSoundSlots,
+  normalizeSubdivision,
   normalizeTimbauCells,
+  ticksPerCellFor,
   timbauEventsFromCells,
+  trackSizeLabel,
+  trackSubdivision,
   type BeatSteps,
   type SongArrangement,
   type SongTrack,
   type SoundSlot,
+  type Subdivision,
   type Voice,
 } from "./music";
 import { migrateClipboardToRulerV2, type StaffClipboard } from "./staff-selection";
@@ -40,6 +46,8 @@ export type LibraryPattern = {
   voice: Voice;
   label: string;
   beatSteps: BeatSteps;
+  /** 32 = grade em fusas (3 ticks por célula); ausente = 16. */
+  subdivision?: Subdivision;
   slots: LibraryPatternSlot[];
 };
 
@@ -78,8 +86,11 @@ function numberArray(value: unknown, maxLength: number): number[] {
 
 /** Eventos em ticks guardados na régua v1 (3 por passo): expande
  *  para 6 por passo. Só expande quando o comprimento casa com
- *  `beatSteps * 3`; qualquer outro formato passa intacto. */
-function expandSavedTickEvents(events: number[], beatSteps: number): number[] {
+ *  `beatSteps * 3`; qualquer outro formato passa intacto. Em modo 32
+ *  nunca expande: 3 ticks por célula é o formato nativo da fusa,
+ *  não régua v1. */
+function expandSavedTickEvents(events: number[], beatSteps: number, subdivision: Subdivision = 16): number[] {
+  if (subdivision === 32) return events;
   if (events.length === beatSteps * 3) {
     const next = Array(beatSteps * 6).fill(0);
     events.forEach((value, index) => { if (index % 3 === 0) next[index * 2] = value; });
@@ -136,23 +147,25 @@ function sanitizeItem(raw: unknown): LibraryItem | null {
   const voice = INSTRUMENTS.find((item) => item.id === pattern.voice)?.id;
   if (!voice) return null;
   const beatSteps = normalizeBeatSteps(pattern.beatSteps);
+  const subdivision = normalizeSubdivision(pattern.subdivision);
   base.pattern = {
     voice,
     label: typeof pattern.label === "string" && pattern.label.trim()
       ? pattern.label.trim().slice(0, 48)
       : INSTRUMENTS.find((item) => item.id === voice)?.name ?? voice,
     beatSteps,
+    subdivision,
     slots: pattern.slots.slice(0, 10).flatMap((slot, index) => {
       if (!isRecord(slot)) return [];
       return [{
         id: typeof slot.id === "string" && slot.id ? slot.id.slice(0, 32) : `sound-${index + 1}`,
         name: typeof slot.name === "string" ? slot.name.slice(0, 36) : `Som ${index + 1}`,
-        pattern: numberArray(slot.pattern, 64),
-        scrapeSteps: numberArray(slot.scrapeSteps, 64),
-        ...(Array.isArray(slot.guiraEvents) ? { guiraEvents: expandSavedTickEvents(numberArray(slot.guiraEvents, 384), beatSteps) } : {}),
-        ...(Array.isArray(slot.guiraDurations) ? { guiraDurations: expandSavedTickEvents(numberArray(slot.guiraDurations, 384), beatSteps) } : {}),
-        ...(Array.isArray(slot.timbauEvents) ? { timbauEvents: expandSavedTickEvents(numberArray(slot.timbauEvents, 384), beatSteps) } : {}),
-        ...(Array.isArray(slot.timbauDurations) ? { timbauDurations: expandSavedTickEvents(numberArray(slot.timbauDurations, 384), beatSteps) } : {}),
+        pattern: numberArray(slot.pattern, 128),
+        scrapeSteps: numberArray(slot.scrapeSteps, 128),
+        ...(Array.isArray(slot.guiraEvents) ? { guiraEvents: expandSavedTickEvents(numberArray(slot.guiraEvents, 384), beatSteps, subdivision) } : {}),
+        ...(Array.isArray(slot.guiraDurations) ? { guiraDurations: expandSavedTickEvents(numberArray(slot.guiraDurations, 384), beatSteps, subdivision) } : {}),
+        ...(Array.isArray(slot.timbauEvents) ? { timbauEvents: expandSavedTickEvents(numberArray(slot.timbauEvents, 384), beatSteps, subdivision) } : {}),
+        ...(Array.isArray(slot.timbauDurations) ? { timbauDurations: expandSavedTickEvents(numberArray(slot.timbauDurations, 384), beatSteps, subdivision) } : {}),
       }];
     }),
   };
@@ -192,6 +205,7 @@ export function patternFromTrack(track: SongTrack, label: string): LibraryPatter
     voice: track.voice,
     label,
     beatSteps: track.beatSteps,
+    subdivision: trackSubdivision(track),
     slots: track.soundSlots.map((slot) => ({
       id: slot.id,
       name: slot.name,
@@ -205,15 +219,16 @@ export function patternFromTrack(track: SongTrack, label: string): LibraryPatter
   };
 }
 
-function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
-  const guiraEvents = Array(pattern.length * 6).fill(0);
-  const guiraDurations = Array(pattern.length * 6).fill(0);
+function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[], subdivision: Subdivision = 16) {
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const guiraEvents = Array(pattern.length * ticksPerCell).fill(0);
+  const guiraDurations = Array(pattern.length * ticksPerCell).fill(0);
   pattern.forEach((value, index) => {
     if (!value) return;
     const scrape = scrapeSteps[index] ?? 0;
     const event = scrape === 3 ? 3 : scrape > 0 ? 2 : 1;
-    guiraEvents[index * 6] = event;
-    guiraDurations[index * 6] = event === 1 ? 0.25 : 0.5;
+    guiraEvents[index * ticksPerCell] = event;
+    guiraDurations[index * ticksPerCell] = event === 1 ? ticksPerCell / 24 : 0.5;
   });
   return { guiraEvents, guiraDurations };
 }
@@ -227,6 +242,8 @@ function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
  */
 export function applyPatternToTrack(track: SongTrack, pattern: LibraryPattern): SongTrack {
   const beatSteps = pattern.beatSteps;
+  const subdivision = pattern.subdivision ?? trackSubdivision(track);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const instrument = INSTRUMENTS.find((item) => item.id === track.voice)!;
   const soundSlots = track.soundSlots.map((slot, index) => {
     const source = pattern.slots.find((item) => item.id === slot.id) ?? pattern.slots[index];
@@ -238,38 +255,46 @@ export function applyPatternToTrack(track: SongTrack, pattern: LibraryPattern): 
         ? { ...guiraEventsFromPattern(
             Array.from({ length: beatSteps }, (_, step) => source?.pattern[step] ?? 0),
             Array.from({ length: beatSteps }, (_, step) => source?.scrapeSteps[step] ?? 0),
+            subdivision,
           ), guiraSubdivision: "straight" as const }
         : {}),
       ...(track.voice === "timbau"
         ? timbauEventsFromCells(normalizeTimbauCells(
             Array.from({ length: beatSteps }, (_, step) =>
-              source?.timbauEvents?.[step * 6] ?? source?.pattern[step] ?? 0),
-          ))
+              source?.timbauEvents?.[step * ticksPerCell] ?? source?.pattern[step] ?? 0),
+            subdivision,
+          ), subdivision)
         : {}),
     };
     if (track.voice === "timbau" && slot.id === "sound-1") {
-      next.pattern = normalizeTimbauCells(next.pattern);
+      next.pattern = normalizeTimbauCells(next.pattern, subdivision);
       next.scrapeSteps = next.pattern.map((event) => event >= 4 && event !== 7 && event !== 8 && event !== 9 ? 3 : 0);
     }
     return next;
   });
-  return {
+  const nextTrack: SongTrack = {
     ...track,
     beatSteps,
-    soundSlots: normalizeSoundSlots(soundSlots, instrument, beatSteps),
+    soundSlots: normalizeSoundSlots(soundSlots, instrument, beatSteps, undefined, subdivision),
   };
+  // A subdivisão do padrão vale; se o padrão é 16, o naipe volta a
+  // 16 (não herda o 32 anterior).
+  if (subdivision === 32) nextTrack.subdivision = 32;
+  else delete nextTrack.subdivision;
+  return nextTrack;
 }
 
-function defaultSlots(voice: Voice, beatSteps: BeatSteps): SoundSlot[] {
+function defaultSlots(voice: Voice, beatSteps: BeatSteps, subdivision: Subdivision = 16): SoundSlot[] {
   const instrument = INSTRUMENTS.find((item) => item.id === voice)!;
+  const ticksPerCell = ticksPerCellFor(subdivision);
   // Grade zerada: quem soa é o trecho/padrão salvo, nunca o padrão
   // de fábrica do instrumento por baixo dele.
-  return normalizeSoundSlots(undefined, instrument, beatSteps).map((slot) => ({
+  return normalizeSoundSlots(undefined, instrument, beatSteps, undefined, subdivision).map((slot) => ({
     ...slot,
     pattern: Array(beatSteps).fill(0),
     scrapeSteps: Array(beatSteps).fill(0),
-    ...(slot.guiraEvents ? { guiraEvents: Array(beatSteps * 6).fill(0), guiraDurations: Array(beatSteps * 6).fill(0) } : {}),
-    ...(slot.timbauEvents ? { timbauEvents: Array(beatSteps * 6).fill(0), timbauDurations: Array(beatSteps * 6).fill(0) } : {}),
+    ...(slot.guiraEvents ? { guiraEvents: Array(beatSteps * ticksPerCell).fill(0), guiraDurations: Array(beatSteps * ticksPerCell).fill(0) } : {}),
+    ...(slot.timbauEvents ? { timbauEvents: Array(beatSteps * ticksPerCell).fill(0), timbauDurations: Array(beatSteps * ticksPerCell).fill(0) } : {}),
   }));
 }
 
@@ -286,11 +311,13 @@ export function libraryItemArrangement(item: LibraryItem): {
 } {
   if (item.kind === "padrao" && item.pattern) {
     const { voice, label, beatSteps } = item.pattern;
+    const subdivision = item.pattern.subdivision ?? 16;
     const base: SongTrack = {
       id: voice,
       voice,
       beatSteps,
-      soundSlots: defaultSlots(voice, beatSteps),
+      ...(subdivision === 32 ? { subdivision: 32 as const } : {}),
+      soundSlots: defaultSlots(voice, beatSteps, subdivision),
       composition: normalizeComposition({
         ...EMPTY_COMPOSITION,
         timeSignature: item.timeSignature,
@@ -301,10 +328,10 @@ export function libraryItemArrangement(item: LibraryItem): {
     const track = { ...applyPatternToTrack(base, item.pattern), label };
     return {
       arrangement: {
-        sections: [{ id: "parte-biblioteca", name: item.name, bars: beatSteps / 16, tracks: { [voice]: track } }],
+        sections: [{ id: "parte-biblioteca", name: item.name, bars: beatSteps / cellsPerBarFor(subdivision), tracks: { [voice]: track } }],
         mixer: clone(DEFAULT_SONG_MIXER),
       },
-      durationTicks: beatSteps * 6,
+      durationTicks: beatSteps * ticksPerCellFor(subdivision),
       trackIds: [voice],
     };
   }
@@ -313,14 +340,19 @@ export function libraryItemArrangement(item: LibraryItem): {
   const tracks: Record<string, SongTrack> = {};
   for (const source of excerpt.tracks) {
     const voice = source.voice;
-    const beatSteps = normalizeBeatSteps(Math.ceil(excerpt.durationTicks / 6));
+    // A subdivisão do trecho vem dos slots/pauta copiados (o timbau
+    // não guarda slots no trecho: fica em 16, a pauta é que soa).
+    const subdivision = source.kind === "generic"
+      ? trackSubdivision({ soundSlots: source.slots, composition: source.composition })
+      : 16;
+    const beatSteps = normalizeBeatSteps(Math.ceil(excerpt.durationTicks / ticksPerCellFor(subdivision)));
     if (source.kind === "timbau") {
       tracks[source.trackId] = {
         id: source.trackId,
         voice,
         label: source.label,
         beatSteps,
-        soundSlots: defaultSlots(voice, beatSteps),
+        soundSlots: defaultSlots(voice, beatSteps, subdivision),
         composition: normalizeComposition({
           ...EMPTY_COMPOSITION,
           timeSignature: item.timeSignature,
@@ -334,15 +366,16 @@ export function libraryItemArrangement(item: LibraryItem): {
     } else {
       const composition = clone(EMPTY_COMPOSITION) as unknown as Record<string, unknown>;
       for (const [key, values] of Object.entries(source.composition)) {
-        composition[key] = Array.from({ length: 16 }, (_, step) =>
-          clone((values as unknown[])[step % Math.max(1, (values as unknown[]).length)]));
+        composition[key] = Array.from({ length: (values as unknown[]).length }, (_, step) =>
+          clone((values as unknown[])[step]));
       }
       const base: SongTrack = {
         id: source.trackId,
         voice,
         label: source.label,
         beatSteps,
-        soundSlots: defaultSlots(voice, beatSteps),
+        ...(subdivision === 32 ? { subdivision: 32 as const } : {}),
+        soundSlots: defaultSlots(voice, beatSteps, subdivision),
         composition: normalizeComposition({
           ...(composition as typeof EMPTY_COMPOSITION),
           timeSignature: item.timeSignature,
@@ -354,6 +387,7 @@ export function libraryItemArrangement(item: LibraryItem): {
         voice,
         label: source.label,
         beatSteps,
+        subdivision,
         slots: source.slots.map((slot) => ({
           id: slot.id,
           name: slot.id,
@@ -385,9 +419,14 @@ export function libraryItemInstruments(item: LibraryItem): string {
 export function libraryItemSizeLabel(item: LibraryItem): string {
   if (item.kind === "padrao") {
     const steps = item.pattern?.beatSteps ?? 16;
-    return `padrão de ${steps} passos · ${steps / 16} ${steps === 16 ? "compasso" : "compassos"}`;
+    return `padrão de ${trackSizeLabel(steps, item.pattern?.subdivision ?? 16)}`;
   }
-  const steps = Math.round((item.excerpt?.durationTicks ?? 96) / 6);
-  const bars = steps / 16;
-  return `trecho de ${steps} ${steps === 1 ? "passo" : "passos"}${Number.isInteger(bars) ? ` · ${bars} ${bars === 1 ? "compasso" : "compassos"}` : ""}`;
+  const first = item.excerpt?.tracks[0];
+  const subdivision = first && first.kind === "generic"
+    ? trackSubdivision({ soundSlots: first.slots, composition: first.composition })
+    : 16;
+  const steps = Math.round((item.excerpt?.durationTicks ?? 96) / ticksPerCellFor(subdivision));
+  const bars = steps / cellsPerBarFor(subdivision);
+  const unit = subdivision === 32 ? (steps === 1 ? "célula" : "células") : (steps === 1 ? "passo" : "passos");
+  return `trecho de ${steps} ${unit}${Number.isInteger(bars) ? ` · ${bars} ${bars === 1 ? "compasso" : "compassos"}` : ""}`;
 }

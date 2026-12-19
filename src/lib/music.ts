@@ -2,14 +2,133 @@ import { frequencyToMidi, midiToNoteName } from "./music-theory";
 
 export type Voice = "surdo" | "surdo2" | "dobra" | "martelo" | "repinique" | "timbau" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
 
-/** Tamanhos do editor de batidas: 1, 2 ou 4 compassos de 16 passos. */
-export type BeatSteps = 16 | 32 | 64;
+/** Tamanhos do editor de batidas: 1, 2 ou 4 compassos (16/32/64
+ *  passos em semicolcheias; 32/64/128 células em fusas). */
+export type BeatSteps = 16 | 32 | 64 | 128;
 export const BEAT_STEP_OPTIONS: BeatSteps[] = [16, 32, 64];
 export function normalizeBeatSteps(value: unknown, fallback: BeatSteps = 16): BeatSteps {
-  return value === 32 || value === 64 || value === 16 ? value : fallback;
+  return value === 32 || value === 64 || value === 128 || value === 16 ? value : fallback;
 }
 export function beatStepsForLength(length: number): BeatSteps {
-  return length > 32 ? 64 : length > 16 ? 32 : 16;
+  return length > 64 ? 128 : length > 32 ? 64 : length > 16 ? 32 : 16;
+}
+
+/** Subdivisão do editor de batidas e da pauta de um naipe: 16 = uma
+ *  semicolcheia por célula (6 ticks), 32 = uma fusa por célula
+ *  (3 ticks). O padrão é 16; naipes em 16 não mudam nada. */
+export type Subdivision = 16 | 32;
+export function normalizeSubdivision(value: unknown, fallback: Subdivision = 16): Subdivision {
+  return value === 32 ? 32 : fallback;
+}
+/** Células por compasso numa subdivisão (16 ou 32). */
+export function cellsPerBarFor(subdivision: Subdivision): 16 | 32 {
+  return subdivision === 32 ? 32 : 16;
+}
+/** Ticks por célula (6 em 16, 3 em 32). */
+export function ticksPerCellFor(subdivision: Subdivision): number {
+  return subdivision === 32 ? 3 : 6;
+}
+/** Rótulo da célula na grade: "1", "e", "+", "a"… (semicolcheia) ou
+ *  "1", "·", "e", "·"… (fusa: a 2ª fusa da semicolcheia é "·"). */
+export function cellStepLabel(cell: number, subdivision: Subdivision): string {
+  const names = ["1", "e", "+", "a", "2", "e", "+", "a", "3", "e", "+", "a", "4", "e", "+", "a"];
+  return subdivision === 32 ? (cell % 2 === 0 ? names[cell / 2] : "·") : names[cell % 16];
+}
+/** A célula é início de tempo (para o contorno da grade)? */
+export function cellIsBeatStart(cell: number, timeSignature: string, subdivision: Subdivision): boolean {
+  if (subdivision === 32) return cell % 2 === 0 && beatStartsFor(timeSignature).includes(cell / 2);
+  return beatStartsFor(timeSignature).includes(cell % 16);
+}
+/** Rótulo de tamanho + subdivisão, sem ambiguidade: "32 passos ·
+ *  1 compasso em fusas" vs "32 passos · 2 compassos em semicolcheias". */
+export function trackSizeLabel(beatSteps: number, subdivision: Subdivision): string {
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const bars = beatSteps / cellsPerBar;
+  if (subdivision === 32) return `${beatSteps} passos · ${bars} ${bars === 1 ? "compasso" : "compassos"} em ${bars === 1 ? "fusa" : "fusas"}`;
+  return `${beatSteps} passos · ${bars} ${bars === 1 ? "compasso" : "compassos"} em ${bars === 1 ? "semicolcheia" : "semicolcheias"}`;
+}
+/** Colunas da pauta de uma composição (16 ou 32): 32 quando algum
+ *  array por passo tem 32 ou mais entradas. Acordes, base de
+ *  guitarra e voicings ficam sempre em 16 (um por semicolcheia). */
+export function compositionColumns(value: unknown): 16 | 32 {
+  const data = value && typeof value === "object" ? value as Partial<InstrumentComposition> : {};
+  for (const key of ["notes", "bassNotes", "durations", "bassDurations", "dynamics", "bassDynamics", "ties", "bassTies", "techniques", "bassTechniques", "techniqueAmounts", "bassTechniqueAmounts"] as const) {
+    const arr = data[key];
+    if (Array.isArray(arr) && arr.length >= 32) return 32;
+  }
+  return 16;
+}
+/** Deriva a subdivisão de slots salvos em régua v2: eventos de Guira/
+ *  Timbau com `pattern.length × 3` ticks são células de fusa (modo
+ *  32); com `× 6` são passos de semicolcheia (modo 16). Em régua v1 o
+ *  mesmo formato (`× 3`) significa 3 ticks por passo — por isso isto
+ *  só vale para dados v2 (com `rulerVersion: 2`). Sem evidência, 16. */
+export function subdivisionFromSlots(slots: unknown, composition?: unknown): Subdivision {
+  const items = Array.isArray(slots) ? slots : [];
+  for (const entry of items) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<SoundSlot>;
+    const patternLength = Array.isArray(item.pattern) ? item.pattern.length : 0;
+    if (patternLength >= 32) {
+      for (const key of ["guiraEvents", "timbauEvents"] as const) {
+        const events = item[key];
+        if (Array.isArray(events) && events.length === patternLength * 3) return 32;
+      }
+    }
+  }
+  if (composition && compositionColumns(composition) === 32) return 32;
+  return 16;
+}
+/** Subdivisão efetiva de uma trilha: o campo guardado, o marcador
+ *  nos slots, ou a derivação dos slots/composição quando o dado é
+ *  antigo (sem o campo). A derivação só vale para dados v2 (com
+ *  `rulerVersion: 2`): em v1 o formato `× 3` significa 3 ticks por
+ *  passo, não fusa. */
+export function trackSubdivision(track: { subdivision?: unknown; soundSlots?: unknown; composition?: unknown } | null | undefined, rulerVersion?: 1 | 2): Subdivision {
+  if (!track) return 16;
+  if (track.subdivision === 32) return 32;
+  if (track.subdivision === 16) return 16;
+  const slots = Array.isArray(track.soundSlots) ? track.soundSlots : [];
+  if ((slots[0] as Partial<SoundSlot> | undefined)?.subdivision === 32) return 32;
+  if (rulerVersion === 1) return 16;
+  return subdivisionFromSlots(track.soundSlots, track.composition);
+}
+/** Redimensiona a pauta entre 16 e 32 colunas: 16→32 espalha cada passo
+ *  na célula par (durations ×2); 32→16 junta pares (durations ÷2).
+ *  Acordes, base de guitarra e voicings ficam em 16 nos dois modos.
+ *  Marcas (ticks) e pickup (em células) acompanham a unidade. */
+export function resizeCompositionColumns(composition: InstrumentComposition, columns: 16 | 32): InstrumentComposition {
+  const comp = normalizeComposition(composition, compositionColumns(composition));
+  const current = compositionColumns(comp);
+  if (current === columns) return comp;
+  const map = <T,>(values: T[], fill: T): T[] => {
+    if (columns === 32) {
+      return Array.from({ length: 32 }, (_, i) => (i % 2 === 0 ? values[i / 2] ?? fill : fill));
+    }
+    return Array.from({ length: 16 }, (_, i) => values[i * 2] ?? fill);
+  };
+  const mapDurations = (values: number[]): number[] => {
+    if (columns === 32) {
+      return Array.from({ length: 32 }, (_, i) => (i % 2 === 0 ? Math.max(1, Math.round(values[i / 2] ?? 1)) * 2 : 1));
+    }
+    return Array.from({ length: 16 }, (_, i) => Math.max(1, Math.round((values[i * 2] ?? 1) / 2)));
+  };
+  return normalizeComposition({
+    ...comp,
+    notes: map(comp.notes, ""),
+    bassNotes: map(comp.bassNotes, ""),
+    techniques: map(comp.techniques, "none" as const),
+    bassTechniques: map(comp.bassTechniques, "none" as const),
+    techniqueAmounts: map(comp.techniqueAmounts, 1),
+    bassTechniqueAmounts: map(comp.bassTechniqueAmounts, 1),
+    durations: mapDurations(comp.durations),
+    bassDurations: mapDurations(comp.bassDurations),
+    ties: map(comp.ties, false),
+    bassTies: map(comp.bassTies, false),
+    dynamics: map(comp.dynamics, 3),
+    bassDynamics: map(comp.bassDynamics, 3),
+    pickupSteps: columns === 32 ? (comp.pickupSteps ?? 0) * 2 : Math.round((comp.pickupSteps ?? 0) / 2),
+  }, columns);
 }
 
 export type Instrument = {
@@ -413,6 +532,10 @@ export type SoundSlot = {
     durationSeconds: number; // 0 = duração original da gravação
   };
   scrapeSteps: number[]; // compatibilidade com estudos antigos
+  /** Subdivisão das células desta trilha (16 = semicolcheia, 32 =
+   *  fusa): os arrays de eventos usam 6 ticks por célula em 16 e 3
+   *  em 32. Só é gravado quando 32; ausência = 16. */
+  subdivision?: Subdivision;
   // Nota MIDI real da gravação (só para samples melódicos de
   // baixo/guitarra/metais): o playback transpõe o sample a partir
   // desta raiz para a nota escrita na pauta/acorde.
@@ -790,11 +913,11 @@ export const TIMBAU_EVENT_TRIPLET_GRAVE = 6;
 export const TIMBAU_EVENT_DOUBLE_OPEN = 7;
 export const TIMBAU_EVENT_DOUBLE_SLAP = 8;
 export const TIMBAU_EVENT_DOUBLE_GRAVE = 9;
-export const TIMBAU_MAX_EVENT = 27;
+export const TIMBAU_MAX_EVENT = 30;
 
 export type TimbauSoundId = "open" | "slap" | "grave";
 export type TimbauPatternKind =
-  | "simple" | "double" | "triplet"
+  | "simple" | "double" | "triplet" | "fusa"
   | "triplet-rest-1" | "triplet-rest-2" | "triplet-rest-3"
   | "triplet-only-1" | "triplet-only-2" | "triplet-only-3";
 
@@ -956,21 +1079,28 @@ export function timbauStaffAttackTicks(notes: readonly TimbauStaffNote[]): numbe
     .map((note) => note.tick);
 }
 
-/** Converte as células coloridas da grade (16, 32 ou 64) para a
- *  pauta, fiel às figuras: simples = semicolcheia; duplo = duas
- *  colcheias; tercina cheia/variante = 3 figuras de tercina de
- *  semicolcheia, com pausa explícita nas posições que não soam.
- *  `startTick` coloca o trecho no lugar certo da pauta inteira. */
-export function timbauStaffFromGridCells(cells: readonly number[], startTick = 0): TimbauStaffNote[] {
-  const normalized = normalizeTimbauCells([...cells]);
+/** Converte as células coloridas da grade (16, 32 ou 64 em 16;
+ *  32, 64 ou 128 em 32) para a pauta, fiel às figuras: fusa = fusa
+ *  (só em 32); simples = semicolcheia; duplo = duas colcheias;
+ *  tercina cheia/variante = 3 figuras de tercina de semicolcheia,
+ *  com pausa explícita nas posições que não soam. `startTick`
+ *  coloca o trecho no lugar certo da pauta inteira. */
+export function timbauStaffFromGridCells(cells: readonly number[], startTick = 0, ticksPerCell = TICKS_PER_STEP): TimbauStaffNote[] {
+  const subdivision = ticksPerCell === 3 ? 32 as const : 16 as const;
+  const normalized = normalizeTimbauCells([...cells], subdivision);
   const notes: TimbauStaffNote[] = [];
+  // Acento no início de cada tempo (4 células em 16, 8 em 32).
+  const beatCells = ticksPerCell === 3 ? 8 : 4;
   normalized.forEach((event, index) => {
     if (!isValidTimbauEvent(event)) return;
     const sound = timbauEventSound(event).id;
     const pattern = timbauEventPattern(event);
-    const noteStartTick = startTick + index * TICKS_PER_STEP;
-    if (pattern.kind === "simple") {
-      notes.push({ tick: noteStartTick, durationTicks: 6, sound, dynamic: index % 4 === 0 ? 4 : 3 });
+    const noteStartTick = startTick + index * ticksPerCell;
+    if (pattern.kind === "fusa") {
+      // Fusa (só em 32): 3 ticks, metade de um passo.
+      notes.push({ tick: noteStartTick, durationTicks: 3, sound, dynamic: index % beatCells === 0 ? 4 : 3 });
+    } else if (pattern.kind === "simple") {
+      notes.push({ tick: noteStartTick, durationTicks: 6, sound, dynamic: index % beatCells === 0 ? 4 : 3 });
     } else if (pattern.kind === "double") {
       notes.push({ tick: noteStartTick, durationTicks: 12, sound, dynamic: 3 });
       notes.push({ tick: noteStartTick + 12, durationTicks: 12, sound, dynamic: 3 });
@@ -986,57 +1116,68 @@ export function timbauStaffFromGridCells(cells: readonly number[], startTick = 0
       });
     }
   });
-  return normalizeTimbauStaff(notes, startTick + normalized.length * TICKS_PER_STEP);
+  return normalizeTimbauStaff(notes, startTick + normalized.length * ticksPerCell);
 }
 
 /** Um compasso da pauta genérica de percussão traduzido da grade
- *  (só leitura): um toque por passo, na linha do meio (C4 = som
+ *  (só leitura): um toque por célula, na linha do meio (C4 = som
  *  natural do instrumento), com a duração da figura — mesmo desenho
  *  do "Transpor pra pauta" do editor. A tercina tem 3 ataques em 2
  *  passos e a pauta genérica só guarda 1 nota por passo: as 2
- *  cabeças cobrem os 2 passos e o colchete 3 marca a tercina. */
+ *  cabeças cobrem os 2 passos e o colchete 3 marca a tercina. Em
+ *  32 o compasso tem 32 células (fusa) e o arrasto ocupa 4. */
 export function genericPercussionBarFromGrid(
   voice: Voice,
   slot: SoundSlot,
   barStart: number,
+  subdivision: Subdivision = 16,
 ): {
   notes: string[];
   durations: number[];
   dynamics: number[];
   marks: NotationMark[];
 } {
-  const notes = Array(16).fill("");
-  const durations = Array(16).fill(1);
-  const dynamics = Array(16).fill(3);
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const notes = Array(cellsPerBar).fill("");
+  const durations = Array(cellsPerBar).fill(1);
+  const dynamics = Array(cellsPerBar).fill(3);
   const marks: NotationMark[] = [];
   const hasGuiraEvents = Array.isArray(slot.guiraEvents) && slot.guiraEvents.length >= TICKS_PER_BAR;
-  for (let step = 0; step < 16; step++) {
+  for (let step = 0; step < cellsPerBar; step++) {
     const index = barStart + step;
     const addTripletMark = () => {
       // No último passo a tercina não cabe e vira seco, como no
       // Timbau (a figura que não cabe vira o toque simples).
-      if (step > 14) return;
+      if (step > cellsPerBar - 2) return;
       if (!notes[step + 1]) notes[step + 1] = "C4";
       marks.push({
         id: `grid-triplet-${step}`,
         kind: "triplet",
         value: "triplet",
-        tick: step * TICKS_PER_STEP,
+        tick: step * ticksPerCell,
         durationTicks: TICKS_PER_STEP * 2,
       });
     };
     if (voice === "guira") {
       if (hasGuiraEvents) {
-        const event = slot.guiraEvents?.[index * TICKS_PER_STEP] ?? 0;
-        const previous = index > 0 ? slot.guiraEvents?.[(index - 1) * TICKS_PER_STEP] ?? 0 : 0;
-        // Arrasto e tercina ocupam 2 passos: o 2º passo é
-        // continuação, sem som próprio — igual à grade.
-        if (previous === 2 || previous === 3) continue;
+        const event = slot.guiraEvents?.[index * ticksPerCell] ?? 0;
+        // Arrasto e tercina ocupam 2 passos em 16 (2 células) e 4
+        // células em 32: as células seguintes são continuação, sem
+        // som próprio — igual à grade.
+        const spanCells = ticksPerCell === 3 ? 4 : 2;
+        let continuation = false;
+        for (let back = 1; back < spanCells && index - back >= 0; back++) {
+          const prev = slot.guiraEvents?.[(index - back) * ticksPerCell] ?? 0;
+          if (prev === 2 || prev === 3) { continuation = true; break; }
+          if (prev === 1) break; // seco começa figura nova: não é continuação
+        }
+        if (continuation) continue;
         if (event === 1) {
           notes[step] = "C4";
         } else if (event === 2) {
           notes[step] = "C4";
-          durations[step] = 2;
+          durations[step] = spanCells;
         } else if (event === 3) {
           notes[step] = "C4";
           addTripletMark();
@@ -1050,7 +1191,7 @@ export function genericPercussionBarFromGrid(
         notes[step] = "C4";
       } else if (coded === 2) {
         notes[step] = "C4";
-        durations[step] = 2;
+        durations[step] = ticksPerCell === 3 ? 4 : 2;
       } else if (coded === 3) {
         notes[step] = "C4";
         addTripletMark();
@@ -1102,27 +1243,31 @@ export function staffCompositionFromBeatGrid(track: {
   soundSlots: SoundSlot[];
   composition: InstrumentComposition;
   beatSteps: number;
+  subdivision?: Subdivision;
 }, targetBars?: number): GridStaffTranslation | null {
   if (!PERCUSSION_VOICES.has(track.voice)) return null;
   if (track.voice === "timbau" ? hasTimbauStaff(track.composition) : hasWrittenStaff(track.composition)) return null;
   const slot = track.soundSlots[0];
   if (!slot) return null;
+  const subdivision = trackSubdivision(track);
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const totalSteps = beatStepsForLength(slot.pattern.length);
-  const trackBars = Math.max(1, totalSteps / 16);
+  const trackBars = Math.max(1, totalSteps / cellsPerBar);
   const bars = Math.max(trackBars, targetBars ?? trackBars);
   if (track.voice === "timbau") {
-    const cells = Array.from({ length: bars * 16 }, (_, index) => timbauCellEvent(slot, index % totalSteps));
+    const cells = Array.from({ length: bars * cellsPerBar }, (_, index) => timbauCellEvent(slot, index % totalSteps, ticksPerCell));
     if (!cells.some((event) => event > 0)) return null;
     const composition = normalizeComposition({
       ...track.composition,
       notes: Array(16).fill(""),
       durations: Array(16).fill(1),
-      timbauStaff: timbauStaffFromGridCells(cells),
+      timbauStaff: timbauStaffFromGridCells(cells, 0, ticksPerCell),
       timbauStaffBars: bars,
       trebleClef: "percussion",
     });
-    const barsRepeat = Array.from({ length: totalSteps }, (_, index) => timbauCellEvent(slot, index))
-      .every((event, index, own) => event === own[index % 16]);
+    const barsRepeat = Array.from({ length: totalSteps }, (_, index) => timbauCellEvent(slot, index, ticksPerCell))
+      .every((event, index, own) => event === own[index % cellsPerBar]);
     return { composition, bars: [composition], barsRepeat };
   }
   const signature = (bar: { notes: string[]; durations: number[]; dynamics: number[]; marks: NotationMark[] }) =>
@@ -1131,7 +1276,7 @@ export function staffCompositionFromBeatGrid(track: {
   let barsRepeat = true;
   let firstSignature = "";
   for (let barIndex = 0; barIndex < bars; barIndex++) {
-    const bar = genericPercussionBarFromGrid(track.voice, slot, (barIndex % trackBars) * 16);
+    const bar = genericPercussionBarFromGrid(track.voice, slot, (barIndex % trackBars) * cellsPerBar, subdivision);
     const barSignature = signature(bar);
     if (barIndex === 0) firstSignature = barSignature;
     else if (barSignature !== firstSignature) barsRepeat = false;
@@ -1171,8 +1316,9 @@ export function timbauStaffSoundingDurationTicks(
 
 /** Conversão inversa (pauta → grade): devolve as células do trecho
  *  (16, 32 ou 64 passos a partir de `startTick`) quando a notação
- *  cabe nas figuras da grade (simples, duplo de duas colcheias e
- *  tercinas com pausas) e lista as notas que a grade não representa
+ *  cabe nas figuras da grade (fusa, simples, duplo de duas colcheias
+ *  e tercinas com pausas — a fusa só em 32, a tercina só em 16) e
+ *  lista as notas que a grade não representa
  *  (valores longos, ligaduras, sons misturados numa tercina,
  *  posições fora das figuras e notas que cruzam a borda do trecho).
  *  Quem chama preserva as não representadas na pauta e avisa na
@@ -1181,11 +1327,13 @@ export function timbauGridCellsFromStaff(
   notes: readonly TimbauStaffNote[],
   totalSteps: BeatSteps = 16,
   startTick = 0,
+  subdivision: Subdivision = 16,
 ): {
   cells: number[];
   unrepresented: TimbauStaffNote[];
 } {
-  const endTick = startTick + totalSteps * TICKS_PER_STEP;
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const endTick = startTick + totalSteps * ticksPerCell;
   const sorted = normalizeTimbauStaff(notes, Math.max(endTick, TICKS_PER_BAR));
   const cells = Array(totalSteps).fill(0);
   const unrepresented: TimbauStaffNote[] = [];
@@ -1207,8 +1355,10 @@ export function timbauGridCellsFromStaff(
       if (note.durationTicks !== 4) continue;
     }
     // Tercina: grupo de 3 figuras de 4 ticks encostadas a partir de
-    // um passo par (início de 2 passos).
-    if (note.durationTicks === 4 && note.triplet && rel % 12 === 0) {
+    // um passo par (início de 2 passos). Só em 16: em 32 os ataques
+    // de 4 ticks não alinham com as células de fusa de 3 ticks e a
+    // tercina fica preservada na pauta.
+    if (subdivision === 16 && note.durationTicks === 4 && note.triplet && rel % 12 === 0) {
       const group = [0, 4, 8].map((offset) => sorted.find((item) => item.tick === note.tick + offset && item.durationTicks === 4 && item.triplet));
       if (group.every(Boolean)) {
         const sounds = group.map((item) => item!.sound);
@@ -1230,7 +1380,7 @@ export function timbauGridCellsFromStaff(
     if (note.sound !== "rest" && note.durationTicks === 12 && rel % 24 === 0 && !note.tieStart && !note.tieStop) {
       const second = sorted.find((item) => item.tick === note.tick + 12 && item.durationTicks === 12 && item.sound === note.sound && !item.tieStart && !item.tieStop);
       if (second) {
-        cells[rel / TICKS_PER_STEP] = timbauEventFor(soundIndex(note.sound), "double");
+        cells[rel / ticksPerCell] = timbauEventFor(soundIndex(note.sound), "double");
         used.add(note);
         used.add(second);
         continue;
@@ -1238,29 +1388,35 @@ export function timbauGridCellsFromStaff(
     }
     // Simples: semicolcheia no início de um passo.
     if (note.sound !== "rest" && note.durationTicks === 6 && rel % 6 === 0 && !note.tieStart && !note.tieStop) {
-      cells[rel / TICKS_PER_STEP] = timbauEventFor(soundIndex(note.sound), "simple");
+      cells[rel / ticksPerCell] = timbauEventFor(soundIndex(note.sound), "simple");
       used.add(note);
       continue;
     }
-    // Fusa (3 ticks): a grade de 16 passos não representa meio passo;
-    // a nota fica preservada na pauta (a grade em 32 vem na Parte 5).
+    // Fusa (3 ticks): em 32 vira a figura de fusa na célula (rel %
+    // 3 === 0); em 16 a grade não representa meio passo e a nota
+    // fica preservada na pauta.
     if (note.sound !== "rest" && note.durationTicks === 3) {
+      if (subdivision === 32 && rel % 3 === 0 && !note.tieStart && !note.tieStop) {
+        cells[rel / 3] = timbauEventFor(soundIndex(note.sound), "fusa");
+        used.add(note);
+        continue;
+      }
       unrepresented.push(note);
       continue;
     }
     if (note.sound !== "rest") unrepresented.push(note);
   }
-  return { cells: normalizeTimbauCells(cells), unrepresented };
+  return { cells: normalizeTimbauCells(cells, subdivision), unrepresented };
 }
 
 /** Nota da pauta genérica que a grade não representa: fica
  *  preservada na pauta e continua soando. */
 export type GenericPreservedNote = {
-  /** Passo no compasso (0–15). */
+  /** Célula no compasso (0–15 em 16; 0–31 em 32). */
   step: number;
-  /** Tick na pauta (passo × 6). */
+  /** Tick na pauta (célula × ticks por célula: 6 em 16, 3 em 32). */
   tick: number;
-  /** Duração escrita, em passos. */
+  /** Duração escrita, em células. */
   durationSteps: number;
   /** Altura escrita (ex.: "C4"). */
   pitch: string;
@@ -1282,11 +1438,13 @@ export type GenericPreservedNote = {
    *  apagar a técnica de uma nota preservada. */
   technique?: NoteTechnique;
   techniqueAmount?: number;
-  /** Motivo: `long` (duração ≥ 3 passos), `tie` (ligadura), `triplet`
+  /** Motivo: `long` (duração ≥ 3 células), `tie` (ligadura), `triplet`
    *  (tercina), `edge` (a figura de 2 passos não cabe no fim do
-   *  trecho) ou `covered` (o passo é continuação da nota anterior
-   *  de 2 passos). */
-  reason: "long" | "tie" | "triplet" | "edge" | "covered";
+   *  trecho), `covered` (o passo é continuação da nota anterior
+   *  de 2 passos) ou `noFigure` (a grade não tem figura para essa
+   *  duração — Guira de 2 células em 32: nem seco de 1 nem arrasto
+   *  de 4). */
+  reason: "long" | "tie" | "triplet" | "edge" | "covered" | "noFigure";
 };
 
 /** Nota preservada num trecho carregado na grade: pauta do Timbau
@@ -1314,11 +1472,12 @@ export function isGenericPercussionContinuation(slot: SoundSlot, index: number):
  *  só compasso, então esses passos não cabem nela. A continuação de
  *  uma nota de 2 passos que atravessa a virada do compasso não conta
  *  como diferença. */
-export function gridLaterBarsDifferingSteps(slot: SoundSlot, totalSteps: BeatSteps): number[] {
+export function gridLaterBarsDifferingSteps(slot: SoundSlot, totalSteps: BeatSteps, subdivision: Subdivision = 16): number[] {
   const differing: number[] = [];
-  if (totalSteps <= 16) return differing;
-  for (let index = 16; index < totalSteps; index++) {
-    const step = index % 16;
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  if (totalSteps <= cellsPerBar) return differing;
+  for (let index = cellsPerBar; index < totalSteps; index++) {
+    const step = index % cellsPerBar;
     if (step === 0) {
       const prevPattern = slot.pattern[index - 1] ?? 0;
       const prevScrape = slot.scrapeSteps?.[index - 1] ?? 0;
@@ -1343,15 +1502,17 @@ export function sameGridCell(voice: Voice, aPattern: number, aScrape: number, bP
 
 /** Conversão inversa (pauta genérica → grade) para percussão
  *  genérica e Guira: espelho de `timbauGridCellsFromStaff`, com a
- *  régua atual (96 ticks, 6 por passo) e a pauta de 1 compasso
+ *  régua atual (96 ticks por compasso) e a pauta de 1 compasso
  *  repetindo — o trecho é sempre o compasso, repetido até
- *  `totalSteps` (16, 32 ou 64). Devolve o padrão da grade e, na
- *  Guira, os eventos/durações escritos diretamente (seco 1, arrasto
- *  2, tercina 3, como em `genericPercussionBarFromGrid` ao contrário).
- *  Representa: nota de 1 passo → toque (acento se dynamics ≥ 4);
- *  nota de 2 passos → toque + `scrapeSteps` (1 na genérica, 2 na
- *  Guira); tercina limpa da Guira (marca `triplet` de 2 passos + 2
- *  notas de 1 passo, sem ligadura) → código 3. O resto vai para
+ *  `totalSteps` (16/32/64 em 16; 32/64/128 em 32). Devolve o padrão
+ *  da grade e, na Guira, os eventos/durações escritos diretamente
+ *  (seco 1, arrasto 2, tercina 3, como em
+ *  `genericPercussionBarFromGrid` ao contrário). Representa: nota de
+ *  1 célula → toque (acento se dynamics ≥ 4); nota de 2 células →
+ *  toque + `scrapeSteps` (1 na genérica, 2 na Guira); tercina limpa
+ *  da Guira em 16 (marca `triplet` de 2 passos + 2 notas de 1 passo,
+ *  sem ligadura) → código 3. Em 32 a tercina não alinha com as
+ *  células de fusa e é preservada. O resto vai para
  *  `unrepresented` (durações ≥ 3, ligaduras, marcas de tercina, nota
  *  que cruza a borda do trecho e nota coberta pela continuação da
  *  anterior): quem chama preserva na pauta e avisa na tela — nada
@@ -1360,6 +1521,7 @@ export function genericStaffGridCellsFromStaff(
   composition: Pick<InstrumentComposition, "notes" | "durations" | "dynamics" | "ties" | "notationMarks">,
   voice: Voice,
   totalSteps: BeatSteps = 16,
+  subdivision: Subdivision = 16,
 ): {
   pattern: number[];
   scrapeSteps: number[];
@@ -1367,10 +1529,12 @@ export function genericStaffGridCellsFromStaff(
   guiraDurations: number[];
   unrepresented: GenericPreservedNote[];
 } {
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const pattern = Array(totalSteps).fill(0);
   const scrapeSteps = Array(totalSteps).fill(0);
-  const guiraEvents = Array(totalSteps * TICKS_PER_STEP).fill(0);
-  const guiraDurations = Array(totalSteps * TICKS_PER_STEP).fill(0);
+  const guiraEvents = Array(totalSteps * ticksPerCell).fill(0);
+  const guiraDurations = Array(totalSteps * ticksPerCell).fill(0);
   const unrepresented: GenericPreservedNote[] = [];
   const isGuira = voice === "guira";
   const notes = composition.notes ?? [];
@@ -1380,8 +1544,8 @@ export function genericStaffGridCellsFromStaff(
   const marks = composition.notationMarks ?? [];
   const tripletMarkCovering = (step: number): NotationMark | undefined =>
     marks.find((mark) => mark.kind === "triplet"
-      && mark.tick <= step * TICKS_PER_STEP
-      && step * TICKS_PER_STEP < mark.tick + (mark.durationTicks ?? TICKS_PER_STEP * 2));
+      && mark.tick <= step * ticksPerCell
+      && step * ticksPerCell < mark.tick + (mark.durationTicks ?? TICKS_PER_STEP * 2));
   const represented = new Set<number>();
   const covered = new Set<number>();
   const preserve = (step: number, reason: GenericPreservedNote["reason"]) => {
@@ -1389,7 +1553,7 @@ export function genericStaffGridCellsFromStaff(
     const mark = tripletMarkCovering(step);
     unrepresented.push({
       step,
-      tick: step * TICKS_PER_STEP,
+      tick: step * ticksPerCell,
       durationSteps: Math.max(1, Math.round(durations[step] ?? 1)),
       pitch: notes[step]?.trim() || "C4",
       dynamic: dynamics[step] ?? 3,
@@ -1406,7 +1570,7 @@ export function genericStaffGridCellsFromStaff(
     });
   };
   for (let index = 0; index < totalSteps; index++) {
-    const step = index % 16;
+    const step = index % cellsPerBar;
     const note = notes[step]?.trim();
     if (covered.has(index)) {
       // Continuação de uma figura de 2 passos: sem som próprio. Se a
@@ -1424,7 +1588,7 @@ export function genericStaffGridCellsFromStaff(
     // figura de tercina e as notas são preservadas. Uma tercina que
     // começa no último passo cruza a virada do compasso e também é
     // preservada (a volta só escreve o 1º compasso).
-    if (mark && mark.tick === step * TICKS_PER_STEP && (mark.durationTicks ?? TICKS_PER_STEP * 2) === TICKS_PER_STEP * 2 && step <= 14) {
+    if (subdivision === 16 && mark && mark.tick === step * ticksPerCell && (mark.durationTicks ?? TICKS_PER_STEP * 2) === TICKS_PER_STEP * 2 && step <= cellsPerBar - 2) {
       const nextStep = step + 1;
       const nextNote = notes[nextStep]?.trim();
       const nextDuration = Math.max(1, Math.round(durations[nextStep] ?? 1));
@@ -1432,8 +1596,8 @@ export function genericStaffGridCellsFromStaff(
         if (isGuira) {
           pattern[index] = 1;
           scrapeSteps[index] = 3;
-          guiraEvents[index * TICKS_PER_STEP] = 3;
-          guiraDurations[index * TICKS_PER_STEP] = 0.5;
+          guiraEvents[index * ticksPerCell] = 3;
+          guiraDurations[index * ticksPerCell] = 0.5;
           covered.add(index + 1);
           represented.add(step);
           represented.add(nextStep);
@@ -1453,12 +1617,24 @@ export function genericStaffGridCellsFromStaff(
       preserve(step, "tie");
       continue;
     }
-    if (duration >= 3) {
+    // Arrasto da Guira: 2 células em 16, 4 em 32 — a grade
+    // representa o arrasto, então não é nota longa (as demais vozes
+    // preservam durações de 3+ células, que a grade não escreve).
+    const guiraDragCells = ticksPerCell === 3 ? 4 : 2;
+    if (duration >= 3 && !(isGuira && duration === guiraDragCells)) {
       preserve(step, "long");
       continue;
     }
-    if (duration === 2) {
-      // A figura de 2 passos precisa do passo seguinte no trecho.
+    // Guira em 32: 2 células (semicolcheia) não é seco (1 célula)
+    // nem arrasto (4 células) — e na grade qualquer scrape vira
+    // arrasto de 4 células, então a nota fica preservada e continua
+    // soando em vez de dobrar de duração e engolir as vizinhas.
+    if (isGuira && ticksPerCell === 3 && duration === 2) {
+      preserve(step, "noFigure");
+      continue;
+    }
+    if (duration === 2 || (isGuira && duration === guiraDragCells)) {
+      // A figura precisa das células seguintes no trecho.
       if (index >= totalSteps - 1) {
         preserve(step, "edge");
         continue;
@@ -1466,17 +1642,17 @@ export function genericStaffGridCellsFromStaff(
       pattern[index] = dynamics[step] >= 4 ? 2 : 1;
       scrapeSteps[index] = isGuira ? 2 : 1;
       if (isGuira) {
-        guiraEvents[index * TICKS_PER_STEP] = 2;
-        guiraDurations[index * TICKS_PER_STEP] = 0.5;
+        guiraEvents[index * ticksPerCell] = 2;
+        guiraDurations[index * ticksPerCell] = 0.5;
       }
-      covered.add(index + 1);
+      for (let c = 1; c < (isGuira ? guiraDragCells : 2); c++) covered.add(index + c);
       represented.add(step);
       continue;
     }
     pattern[index] = dynamics[step] >= 4 ? 2 : 1;
     if (isGuira) {
-      guiraEvents[index * TICKS_PER_STEP] = 1;
-      guiraDurations[index * TICKS_PER_STEP] = 0.25;
+      guiraEvents[index * ticksPerCell] = 1;
+      guiraDurations[index * ticksPerCell] = ticksPerCell / 24;
     }
     represented.add(step);
   }
@@ -1513,7 +1689,7 @@ export function nearestStaffPitch(
 ): string {
   let best = -1;
   let bestDistance = Infinity;
-  for (let index = 0; index < 16; index++) {
+  for (let index = 0; index < notes.length; index++) {
     if (!notes[index]?.trim()) continue;
     const distance = Math.abs(index - step);
     if (distance < bestDistance) {
@@ -1533,11 +1709,13 @@ export function nearestStaffPitch(
 export function melodicBarFromGrid(
   slot: SoundSlot,
   pitch: string,
+  subdivision: Subdivision = 16,
 ): { notes: string[]; durations: number[]; dynamics: number[] } {
-  const notes = Array(16).fill("");
-  const durations = Array(16).fill(1);
-  const dynamics = Array(16).fill(3);
-  for (let step = 0; step < 16; step++) {
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const notes = Array(cellsPerBar).fill("");
+  const durations = Array(cellsPerBar).fill(1);
+  const dynamics = Array(cellsPerBar).fill(3);
+  for (let step = 0; step < cellsPerBar; step++) {
     const value = slot.pattern?.[step] ?? 0;
     if (value <= 0) continue;
     notes[step] = pitch;
@@ -1550,10 +1728,10 @@ export function melodicBarFromGrid(
 /** Conversão inversa (pauta melódica → grade) para um pentagrama:
  *  espelho de `genericStaffGridCellsFromStaff`, sem Guira e sem
  *  altura — SÓ O RITMO vai para a grade (ataques e acentos por
- *  passo); a altura NÃO vai para a grade e fica preservada na pauta,
+ *  célula); a altura NÃO vai para a grade e fica preservada na pauta,
  *  que continua sendo a fonte do som e a editora de alturas.
- *  Representa: nota de 1 passo → toque (acento se dynamics ≥ 4);
- *  nota de 2 passos → toque + `scrapeSteps` 1. O resto vai para
+ *  Representa: nota de 1 célula → toque (acento se dynamics ≥ 4);
+ *  nota de 2 células → toque + `scrapeSteps` 1. O resto vai para
  *  `unrepresented` (durações ≥ 3, ligaduras, marcas de tercina, nota
  *  que cruza a borda do trecho e nota coberta pela continuação da
  *  anterior): quem chama preserva na pauta e avisa na tela — nada
@@ -1566,11 +1744,14 @@ export function melodicStaffGridCellsFromStaff(
   composition: Pick<InstrumentComposition, "notes" | "bassNotes" | "durations" | "bassDurations" | "dynamics" | "bassDynamics" | "ties" | "bassTies" | "techniques" | "bassTechniques" | "techniqueAmounts" | "bassTechniqueAmounts" | "notationMarks">,
   staff: MelodicStaff,
   totalSteps: BeatSteps = 16,
+  subdivision: Subdivision = 16,
 ): {
   pattern: number[];
   scrapeSteps: number[];
   unrepresented: GenericPreservedNote[];
 } {
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const pattern = Array(totalSteps).fill(0);
   const scrapeSteps = Array(totalSteps).fill(0);
   const unrepresented: GenericPreservedNote[] = [];
@@ -1585,8 +1766,8 @@ export function melodicStaffGridCellsFromStaff(
   const tripletMarkCovering = (step: number): NotationMark | undefined =>
     marks.find((mark) => mark.kind === "triplet"
       && (mark.staff === undefined || mark.staff === staff)
-      && mark.tick <= step * TICKS_PER_STEP
-      && step * TICKS_PER_STEP < mark.tick + (mark.durationTicks ?? TICKS_PER_STEP * 2));
+      && mark.tick <= step * ticksPerCell
+      && step * ticksPerCell < mark.tick + (mark.durationTicks ?? TICKS_PER_STEP * 2));
   const represented = new Set<number>();
   const covered = new Set<number>();
   const preserve = (step: number, reason: GenericPreservedNote["reason"]) => {
@@ -1594,7 +1775,7 @@ export function melodicStaffGridCellsFromStaff(
     const mark = tripletMarkCovering(step);
     unrepresented.push({
       step,
-      tick: step * TICKS_PER_STEP,
+      tick: step * ticksPerCell,
       durationSteps: Math.max(1, Math.round(durations[step] ?? 1)),
       pitch: notes[step]?.trim() || "C4",
       dynamic: dynamics[step] ?? 3,
@@ -1614,7 +1795,7 @@ export function melodicStaffGridCellsFromStaff(
     });
   };
   for (let index = 0; index < totalSteps; index++) {
-    const step = index % 16;
+    const step = index % cellsPerBar;
     const note = notes[step]?.trim();
     if (covered.has(index)) {
       // Continuação de uma figura de 2 passos: sem som próprio. Se a
@@ -1705,6 +1886,8 @@ export const TIMBAU_PATTERNS: {
   { kind: "triplet-only-1", label: "Tercina só com a 1ª nota", shortLabel: "Só a 1ª", base: 19, attacks: [0], positions: [true, false, false], spanSteps: 2 },
   { kind: "triplet-only-2", label: "Tercina só com a 2ª nota", shortLabel: "Só a 2ª", base: 22, attacks: [4], positions: [false, true, false], spanSteps: 2 },
   { kind: "triplet-only-3", label: "Tercina só com a 3ª nota", shortLabel: "Só a 3ª", base: 25, attacks: [8], positions: [false, false, true], spanSteps: 2 },
+  // Fusa (só na grade em 32): 1 célula, 3 ticks, metade de um passo.
+  { kind: "fusa", label: "Fusa", shortLabel: "Fusa", base: 28, attacks: [0], positions: [true], spanSteps: 0.5 },
 ];
 
 export function isValidTimbauEvent(event: number): boolean {
@@ -1733,7 +1916,7 @@ export function timbauEventFor(soundIndex: number, kind: TimbauPatternKind): num
 export function timbauEventAttackTicks(event: number): number[] {
   return isValidTimbauEvent(event) ? [...timbauEventPattern(event).attacks] : [];
 }
-/** Quantos passos a figura ocupa (simples 1, tercina 2, duplo 4). */
+/** Quantos passos a figura ocupa (fusa 0,5; simples 1, tercina 2, duplo 4). */
 export function timbauEventSpanSteps(event: number): number {
   return isValidTimbauEvent(event) ? timbauEventPattern(event).spanSteps : 0;
 }
@@ -1741,9 +1924,15 @@ export function timbauEventSpanSteps(event: number): number {
 export function timbauEventDurationBeats(event: number): number {
   return timbauEventSpanSteps(event) / 4;
 }
-/** A figura cabe começando neste passo, numa grade de `totalSteps`? */
-export function timbauEventFitsAt(event: number, index: number, totalSteps = 16): boolean {
-  return event === 0 || (isValidTimbauEvent(event) && index >= 0 && index + timbauEventSpanSteps(event) <= totalSteps);
+/** A figura cabe começando nesta célula, numa grade de `totalSteps`
+ *  células? `cellsPerStep` é 1 em 16 e 2 em 32 (a fusa ocupa 1 célula). */
+export function timbauEventFitsAt(event: number, index: number, totalSteps = 16, cellsPerStep = 1): boolean {
+  return event === 0 || (isValidTimbauEvent(event) && index >= 0 && index + timbauEventSpanSteps(event) * cellsPerStep <= totalSteps);
+}
+/** Quantas células da grade a figura ocupa (simples 1 em 16 e 2 em
+ *  32; fusa 1 em 32; duplo 4 em 16 e 8 em 32). */
+export function timbauEventSpanCells(event: number, subdivision: Subdivision): number {
+  return Math.max(1, Math.round(timbauEventSpanSteps(event) * (subdivision === 32 ? 2 : 1)));
 }
 /** Evento é tercina (cheia ou variante com pausa/só uma nota)? */
 export function isTimbauTripletEvent(event: number): boolean {
@@ -1757,36 +1946,39 @@ export function isTimbauDoubleEvent(event: number): boolean {
 export function timbauEventSlotId(event: number): string {
   return timbauEventSound(event).slotId;
 }
-/** Evento da célula (passo) no slot mestre do Timbau. */
-export function timbauCellEvent(slot: SoundSlot, index: number): number {
-  const event = slot.timbauEvents?.[index * TICKS_PER_STEP] ?? 0;
+/** Evento da célula no slot mestre do Timbau. `ticksPerCell` é 6
+ *  em 16 e 3 em 32; sem ele, deriva da subdivisão guardada no slot. */
+export function timbauCellEvent(slot: SoundSlot, index: number, ticksPerCell = ticksPerCellFor(slot.subdivision === 32 ? 32 : 16)): number {
+  const event = slot.timbauEvents?.[index * ticksPerCell] ?? 0;
   return isValidTimbauEvent(event) ? event : 0;
 }
-/** Passo onde começa a figura que cobre esta célula como continuação,
- *  ou null se a célula não é continuação. Vale para a tercina (1
- *  continuação) e para o duplo (3 continuações). */
-export function timbauContinuationStart(slot: SoundSlot, index: number): number | null {
-  const totalSteps = slot.pattern?.length || Math.floor((slot.timbauEvents?.length ?? TICKS_PER_BAR) / TICKS_PER_STEP);
+/** Célula onde começa a figura que cobre esta como continuação,
+ *  ou null se não é continuação. Vale para a tercina (1 continuação
+ *  em 16) e para o duplo (3 em 16, 7 em 32). `ticksPerCell` e
+ *  `cellsPerStep` derivam da subdivisão guardada no slot quando não
+ *  são passados. */
+export function timbauContinuationStart(slot: SoundSlot, index: number, ticksPerCell = ticksPerCellFor(slot.subdivision === 32 ? 32 : 16), cellsPerStep = ticksPerCell === 3 ? 2 : 1): number | null {
+  const totalSteps = slot.pattern?.length || Math.floor((slot.timbauEvents?.length ?? TICKS_PER_BAR) / ticksPerCell);
   if (index <= 0 || index >= totalSteps) return null;
-  for (let start = Math.max(0, index - 3); start < index; start++) {
-    const event = timbauCellEvent(slot, start);
-    if (event > 0 && start + timbauEventSpanSteps(event) > index) return start;
+  for (let start = Math.max(0, index - 3 * cellsPerStep); start < index; start++) {
+    const event = timbauCellEvent(slot, start, ticksPerCell);
+    if (event > 0 && start + timbauEventSpanSteps(event) * cellsPerStep > index) return start;
   }
   return null;
 }
 /** A célula é continuação de uma figura (tercina ou duplo)? */
-export function isTimbauContinuation(slot: SoundSlot, index: number): boolean {
-  return timbauContinuationStart(slot, index) !== null;
+export function isTimbauContinuation(slot: SoundSlot, index: number, ticksPerCell?: number, cellsPerStep?: number): boolean {
+  return timbauContinuationStart(slot, index, ticksPerCell, cellsPerStep) !== null;
 }
 /** A célula é continuação de uma tercina? */
-export function isTimbauTripletContinuation(slot: SoundSlot, index: number): boolean {
-  const start = timbauContinuationStart(slot, index);
-  return start !== null && isTimbauTripletEvent(timbauCellEvent(slot, start));
+export function isTimbauTripletContinuation(slot: SoundSlot, index: number, ticksPerCell?: number, cellsPerStep?: number): boolean {
+  const start = timbauContinuationStart(slot, index, ticksPerCell, cellsPerStep);
+  return start !== null && isTimbauTripletEvent(timbauCellEvent(slot, start, ticksPerCell));
 }
 /** Evento da figura que cobre esta célula como continuação (0 se não cobre). */
-export function timbauContinuationEvent(slot: SoundSlot, index: number): number {
-  const start = timbauContinuationStart(slot, index);
-  return start === null ? 0 : timbauCellEvent(slot, start);
+export function timbauContinuationEvent(slot: SoundSlot, index: number, ticksPerCell?: number, cellsPerStep?: number): number {
+  const start = timbauContinuationStart(slot, index, ticksPerCell, cellsPerStep);
+  return start === null ? 0 : timbauCellEvent(slot, start, ticksPerCell);
 }
 /** Nome do evento, para legendas e aria-labels. */
 export function timbauEventLabel(event: number): string {
@@ -1813,29 +2005,36 @@ export function timbauCellClass(event: number, index: number): string {
 export function timbauEventVelocity(event: number): number {
   return timbauEventSoundIndex(event) === 1 ? 127 : 100;
 }
-/** Eventos de reprodução (6 ticks por passo) derivados das células
- *  do Timbau (16, 32 ou 64). */
-export function timbauEventsFromCells(cells: number[]): { timbauEvents: number[]; timbauDurations: number[] } {
-  const normalized = normalizeTimbauCells(cells);
-  const timbauEvents = Array(normalized.length * TICKS_PER_STEP).fill(0);
-  const timbauDurations = Array(normalized.length * TICKS_PER_STEP).fill(0);
+/** Eventos de reprodução derivados das células do Timbau
+ *  (16/32/64 em 16; 32/64/128 em 32): 6 ticks por célula em 16,
+ *  3 em 32. */
+export function timbauEventsFromCells(cells: number[], subdivision: Subdivision = 16): { timbauEvents: number[]; timbauDurations: number[] } {
+  const normalized = normalizeTimbauCells(cells, subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const timbauEvents = Array(normalized.length * ticksPerCell).fill(0);
+  const timbauDurations = Array(normalized.length * ticksPerCell).fill(0);
   normalized.forEach((event, index) => {
     if (!isValidTimbauEvent(event)) return;
-    timbauEvents[index * TICKS_PER_STEP] = event;
-    timbauDurations[index * TICKS_PER_STEP] = timbauEventDurationBeats(event);
+    timbauEvents[index * ticksPerCell] = event;
+    timbauDurations[index * ticksPerCell] = timbauEventDurationBeats(event);
   });
   return { timbauEvents, timbauDurations };
 }
 
-/** Normaliza as células do Timbau (16, 32 ou 64), da esquerda para
- *  a direita: as continuações de uma figura não têm som próprio
- *  (tercina limpa 1 célula seguinte; o duplo, que ocupa um tempo
- *  inteiro, limpa as 3 seguintes — é a migração dos padrões antigos,
- *  em que o duplo ocupava 1 passo). Figura que não cabe no fim da
- *  grade (tercina no último passo; duplo nos 3 últimos) vira o toque
- *  simples do mesmo som, preservando um toque. */
-export function normalizeTimbauCells(cells: number[]): number[] {
+/** Normaliza as células do Timbau (16/32/64 em 16; 32/64/128 em
+ *  32), da esquerda para a direita: as continuações de uma figura não
+ *  têm som próprio (tercina limpa 1 célula seguinte em 16; o duplo,
+ *  que ocupa um tempo inteiro, limpa as 3 seguintes em 16 e as 7 em
+ *  32 — é a migração dos padrões antigos, em que o duplo ocupava 1
+ *  passo). Figura que não cabe no fim da grade (tercina no último
+ *  passo; duplo nos 3 últimos) vira o toque simples do mesmo som,
+ *  preservando um toque. Em 32 a tercina não alinha com as células
+ *  de fusa (4 ticks não é múltiplo de 3): ela degrada para o toque
+ *  simples do mesmo som — a pauta guarda a tercina original, que
+ *  fica preservada na conversão pauta → grade. */
+export function normalizeTimbauCells(cells: number[], subdivision: Subdivision = 16): number[] {
   const totalSteps = beatStepsForLength(cells.length);
+  const cellsPerStep = subdivision === 32 ? 2 : 1;
   const out = Array.from({ length: totalSteps }, (_, index) => {
     const event = cells[index] ?? 0;
     return isValidTimbauEvent(event) ? event : 0;
@@ -1847,21 +2046,27 @@ export function normalizeTimbauCells(cells: number[]): number[] {
       continue;
     }
     let event = out[index];
-    if (event > 0 && !timbauEventFitsAt(event, index, totalSteps)) {
+    if (event > 0 && subdivision === 32 && isTimbauTripletEvent(event)) {
       event = timbauEventSoundIndex(event) + 1;
       out[index] = event;
     }
-    if (event > 0) coveredUntil = index + timbauEventSpanSteps(event);
+    if (event > 0 && !timbauEventFitsAt(event, index, totalSteps, cellsPerStep)) {
+      event = timbauEventSoundIndex(event) + 1;
+      out[index] = event;
+    }
+    if (event > 0) coveredUntil = index + timbauEventSpanSteps(event) * cellsPerStep;
   }
   return out;
 }
 
-/** Ticks absolutos de todos os ataques do trecho, em ordem. */
-export function timbauAttackTicks(cells: number[]): number[] {
-  const normalized = normalizeTimbauCells(cells);
+/** Ticks absolutos de todos os ataques do trecho, em ordem. Em 32
+ *  cada célula tem 3 ticks. */
+export function timbauAttackTicks(cells: number[], subdivision: Subdivision = 16): number[] {
+  const normalized = normalizeTimbauCells(cells, subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const ticks: number[] = [];
   normalized.forEach((event, index) => {
-    for (const attack of timbauEventAttackTicks(event)) ticks.push(index * TICKS_PER_STEP + attack);
+    for (const attack of timbauEventAttackTicks(event)) ticks.push(index * ticksPerCell + attack);
   });
   return ticks.sort((a, b) => a - b);
 }
@@ -1979,8 +2184,12 @@ function migrateSlotEventsToRulerV2(entry: unknown, rulerVersion?: 1 | 2, beatSt
   };
 }
 
-export function normalizeComposition(value: unknown): InstrumentComposition {
+export function normalizeComposition(value: unknown, columns?: 16 | 32): InstrumentComposition {
   const data = value && typeof value === "object" ? value as Partial<InstrumentComposition> : {};
+  // Colunas da pauta (16 ou 32): 32 quando o dado já tem arrays de
+  // 32 entradas; quem chama pode forçar. Acordes, base de guitarra
+  // e voicings ficam sempre em 16 (um por semicolcheia).
+  const columnCount = columns ?? compositionColumns(value);
   // Régua v1 (48 ticks/compasso) sem marcador migra ×2 na leitura;
   // com `rulerVersion: 2`, os ticks já estão na régua nova.
   const inputRulerVersion = data.rulerVersion === 2 ? 2 : 1;
@@ -1991,17 +2200,17 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     ? data.notationMarks
     : migrateNotationMarksToRulerV2(data.notationMarks);
   const strings = (input: unknown, fallback: string[], maxLength = 12) => Array.isArray(input)
-    ? Array.from({ length: 16 }, (_, i) => typeof input[i] === "string" ? input[i].slice(0, maxLength) : "")
-    : [...fallback];
+    ? Array.from({ length: columnCount }, (_, i) => typeof input[i] === "string" ? input[i].slice(0, maxLength) : "")
+    : Array.from({ length: columnCount }, (_, i) => fallback[i] ?? "");
   const techniques = (input: unknown): NoteTechnique[] => Array.isArray(input)
-    ? Array.from({ length: 16 }, (_, i) => NOTE_TECHNIQUES.includes(input[i] as NoteTechnique) ? input[i] as NoteTechnique : "none" as const)
-    : Array(16).fill("none" as const);
+    ? Array.from({ length: columnCount }, (_, i) => NOTE_TECHNIQUES.includes(input[i] as NoteTechnique) ? input[i] as NoteTechnique : "none" as const)
+    : Array(columnCount).fill("none" as const);
   const numbers = (input: unknown, fallback: number, min: number, max: number) => Array.isArray(input)
-    ? Array.from({ length: 16 }, (_, i) => typeof input[i] === "number" && Number.isFinite(input[i]) ? Math.min(max, Math.max(min, input[i])) : fallback)
-    : Array(16).fill(fallback);
+    ? Array.from({ length: columnCount }, (_, i) => typeof input[i] === "number" && Number.isFinite(input[i]) ? Math.min(max, Math.max(min, input[i])) : fallback)
+    : Array(columnCount).fill(fallback);
   const booleans = (input: unknown) => Array.isArray(input)
-    ? Array.from({ length: 16 }, (_, i) => input[i] === true)
-    : Array(16).fill(false);
+    ? Array.from({ length: columnCount }, (_, i) => input[i] === true)
+    : Array(columnCount).fill(false);
   const keySignature = typeof data.keySignature === "string"
     && /^[A-G][#b]?m?$/.test(data.keySignature.trim())
     ? data.keySignature.trim()
@@ -2028,13 +2237,17 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     bassTechniques: techniques(data.bassTechniques),
     techniqueAmounts: numbers(data.techniqueAmounts, 1, 0.5, 2),
     bassTechniqueAmounts: numbers(data.bassTechniqueAmounts, 1, 0.5, 2),
-    durations: numbers(data.durations, 1, 1, 16).map(Math.round),
-    bassDurations: numbers(data.bassDurations, 1, 1, 16).map(Math.round),
+    durations: numbers(data.durations, 1, 1, columnCount).map(Math.round),
+    bassDurations: numbers(data.bassDurations, 1, 1, columnCount).map(Math.round),
     ties: booleans(data.ties),
     bassTies: booleans(data.bassTies),
     dynamics: numbers(data.dynamics, 3, 1, 5).map(Math.round),
     bassDynamics: numbers(data.bassDynamics, 3, 1, 5).map(Math.round),
-    chords: strings(data.chords, EMPTY_COMPOSITION.chords, 24),
+    // Cifras: 1 por semicolcheia, 16 por compasso, nos dois modos
+    // (o helper `strings` usa columnCount e esticaria para 32).
+    chords: Array.isArray(data.chords)
+      ? Array.from({ length: 16 }, (_, i) => typeof data.chords?.[i] === "string" ? (data.chords[i] as string).slice(0, 24) : "")
+      : [...EMPTY_COMPOSITION.chords],
     guitarBase: Array.isArray(data.guitarBase)
       ? Array.from({ length: 16 }, (_, i) => data.guitarBase?.[i] === 1 || data.guitarBase?.[i] === 2 ? data.guitarBase[i] : 0)
       : [...EMPTY_COMPOSITION.guitarBase],
@@ -2044,7 +2257,7 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
     bassClef: clef(data.bassClef, "bass"),
     timeSignature,
     pickupSteps: typeof data.pickupSteps === "number" && Number.isFinite(data.pickupSteps)
-      ? Math.min(stepsPerBarFor(timeSignature) - 1, Math.max(0, Math.round(data.pickupSteps)))
+      ? Math.min((stepsPerBarFor(timeSignature) * columnCount) / 16 - 1, Math.max(0, Math.round(data.pickupSteps)))
       : 0,
     timbauStaff: normalizeTimbauStaff(timbauStaffInput),
     timbauStaffBars: timbauStaffBars({
@@ -2056,13 +2269,23 @@ export function normalizeComposition(value: unknown): InstrumentComposition {
   };
 }
 
-export function normalizeSoundSlots(value: unknown, instrument: Instrument, beatStepsInput?: BeatSteps, rulerVersion?: 1 | 2): SoundSlot[] {
-  // Eventos em ticks migram da régua v1 (3 por passo) para a v2
-  // (6 por passo) antes de qualquer leitura — ver
+export function normalizeSoundSlots(value: unknown, instrument: Instrument, beatStepsInput?: BeatSteps, rulerVersion?: 1 | 2, subdivisionInput?: Subdivision): SoundSlot[] {
+  // A subdivisão decide o tamanho dos arrays de eventos (6 ticks por
+  // célula em 16, 3 em 32) e se a migração v1→v2 se aplica: dados em
+  // 32 já são v2 — a migração confundiria células de fusa com passos
+  // v1, que também têm 3 ticks por passo. Eventos em ticks migram da
+  // régua v1 para a v2 antes de qualquer leitura — ver
   // `migrateSlotEventsToRulerV2`. Sem marcador, só migra o array
   // que casa com `pattern.length * 3` (evidência positiva de v1).
-  const incoming = (Array.isArray(value) ? value.slice(0, 10) : [])
-    .map((entry) => migrateSlotEventsToRulerV2(entry, rulerVersion, beatStepsInput));
+  const rawSlots = Array.isArray(value) ? value : [];
+  const derivedSubdivision = (rawSlots[0] as Partial<SoundSlot> | undefined)?.subdivision === 32 ? 32
+    : rulerVersion === 2 ? subdivisionFromSlots(rawSlots)
+    : 16;
+  const subdivision = subdivisionInput === 32 ? 32 : subdivisionInput === 16 ? 16 : derivedSubdivision;
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const effectiveRulerVersion = subdivision === 32 ? 2 : rulerVersion;
+  const incoming = rawSlots.slice(0, 10)
+    .map((entry) => migrateSlotEventsToRulerV2(entry, effectiveRulerVersion, beatStepsInput));
   // Tamanho do editor de batidas desta trilha (16/32/64): vem do
   // pedido explícito (troca de tamanho) ou é inferido do maior
   // padrão/evento salvo, para um trecho de 32/64 nunca encolher
@@ -2074,12 +2297,12 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
       max,
       Array.isArray(item.pattern) ? item.pattern.length : 0,
       Array.isArray(item.scrapeSteps) ? item.scrapeSteps.length : 0,
-      Array.isArray(item.timbauEvents) ? Math.floor(item.timbauEvents.length / TICKS_PER_STEP) : 0,
-      Array.isArray(item.guiraEvents) ? Math.floor(item.guiraEvents.length / TICKS_PER_STEP) : 0,
+      Array.isArray(item.timbauEvents) ? Math.floor(item.timbauEvents.length / ticksPerCell) : 0,
+      Array.isArray(item.guiraEvents) ? Math.floor(item.guiraEvents.length / ticksPerCell) : 0,
     );
   }, 16);
   const beatSteps = beatStepsInput ?? beatStepsForLength(inferredLength);
-  const eventTicks = beatSteps * TICKS_PER_STEP;
+  const eventTicks = beatSteps * ticksPerCell;
   const normalized: SoundSlot[] = incoming.flatMap((entry, index) => {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as Partial<SoundSlot>;
@@ -2112,6 +2335,9 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
             return typeof steps === "number" && Number.isFinite(steps) ? Math.min(64, Math.max(0, Math.round(steps))) : 0;
           })
         : Array(beatSteps).fill(0),
+      // Marcador de transporte: em 32 os arrays de eventos têm 3
+      // ticks por célula; sem ele, a leitura confundiria com v1.
+      ...(subdivision === 32 ? { subdivision: 32 as const } : {}),
       ...(typeof item.sampleRootMidi === "number" && Number.isFinite(item.sampleRootMidi)
         ? { sampleRootMidi: Math.min(127, Math.max(0, Math.round(item.sampleRootMidi))) }
         : {}),
@@ -2134,11 +2360,12 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
         guiraEvents: Array.isArray(item.guiraEvents)
           ? Array.from({ length: eventTicks }, (_, i) => item.guiraEvents?.[i] === 1 || item.guiraEvents?.[i] === 2 || item.guiraEvents?.[i] === 3 ? item.guiraEvents[i] as number : 0)
           : Array(eventTicks).fill(0),
-        // Duração NÃO é configurável na Guira: seco = 1 dos 16
-        // passos (0,25 tempo de compasso) e arrasto/tercina = 2 dos 16 passos
-        // (0,5 tempo de compasso). Qualquer duração salva antes
-        // (ex.: arrasto de 2 tempos de compasso = 8 passos) é ignorada.
-        guiraDurations: Array.from({ length: eventTicks }, (_, i) => item.guiraEvents?.[i] === 2 || item.guiraEvents?.[i] === 3 ? 0.5 : item.guiraEvents?.[i] === 1 ? 0.25 : 0),
+        // Duração NÃO é configurável na Guira: seco = 1 célula
+        // (0,25 tempo de compasso em 16; 0,125 em 32) e
+        // arrasto/tercina = 2 células em 16 e 4 em 32 (0,5 tempo de
+        // compasso). Qualquer duração salva antes (ex.: arrasto de 2
+        // tempos de compasso = 8 passos) é ignorada.
+        guiraDurations: Array.from({ length: eventTicks }, (_, i) => item.guiraEvents?.[i] === 2 || item.guiraEvents?.[i] === 3 ? 0.5 : item.guiraEvents?.[i] === 1 ? ticksPerCell / 24 : 0),
         guiraSubdivision: "straight" as const,
       } : {}),
     }];
@@ -2185,12 +2412,15 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
       const rawMaster = rawItems.find((slot) => slot?.id === "sound-1") ?? rawItems[0];
       const hasAdvancedEvents = Array.isArray(rawMaster?.timbauEvents) && rawMaster.timbauEvents.length >= TICKS_PER_BAR;
       const hasCodedPattern = Array.isArray(rawMaster?.pattern) && rawMaster.pattern.some((v) => typeof v === "number" && v > 2);
-      const cells = hasAdvancedEvents
-        ? normalizeTimbauCells(Array.from({ length: beatSteps }, (_, i) => rawMaster.timbauEvents?.[i * TICKS_PER_STEP] ?? 0))
+      const rawCells = hasAdvancedEvents
+        ? Array.from({ length: beatSteps }, (_, i) => rawMaster.timbauEvents?.[i * ticksPerCell] ?? 0)
         : hasCodedPattern
-          ? normalizeTimbauCells(Array.from({ length: beatSteps }, (_, i) => rawMaster.pattern?.[i] ?? 0))
+          ? Array.from({ length: beatSteps }, (_, i) => rawMaster.pattern?.[i] ?? 0)
           : timbauCellsFromSlots(open, slap, grave, beatSteps);
-      const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells);
+      // Em 32 a tercina degrada para o simples do mesmo som (a pauta
+      // guarda a tercina original); em 16 nada muda.
+      const cells = normalizeTimbauCells(rawCells, subdivision);
+      const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells, subdivision);
       const master: SoundSlot = {
         ...open,
         id: "sound-1",
@@ -2222,18 +2452,19 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
   const rawItems = incoming as Partial<SoundSlot>[];
   const rawDry = rawItems.find((slot) => slot?.id === existingDry.id) ?? rawItems[0];
   const hasAdvancedEvents = Array.isArray(rawDry?.guiraEvents) && rawDry.guiraEvents.length >= TICKS_PER_BAR;
-  // Modelo único da Guira: painel de 16/32/64 passos, 3 toques
-  // (seco, arrasto, tercina). 1 = seco (ocupa 1 passo), 2 = arrasto
-  // e 3 = tercina (ocupam o passo e o seguinte). A tercina (evento
-  // 3) é preservada aqui — ela já se perdeu uma vez ao carregar o
-  // público e virava arrasto.
+  // Modelo único da Guira: painel de 16/32/64 passos em 16 e
+  // 32/64/128 células em 32, 3 toques (seco, arrasto, tercina).
+  // 1 = seco (ocupa 1 célula), 2 = arrasto e 3 = tercina (ocupam 2
+  // células em 16 e 4 em 32). A tercina (evento 3) é preservada
+  // aqui — ela já se perdeu uma vez ao carregar o público e virava
+  // arrasto.
   const cells = Array(beatSteps).fill(0);
   if (hasAdvancedEvents) {
     const savedEvents = existingDry.guiraEvents ?? Array(eventTicks).fill(0);
     for (let tick = 0; tick < eventTicks; tick++) {
       const event = savedEvents[tick];
       if (event !== 1 && event !== 2 && event !== 3) continue;
-      const cell = Math.min(beatSteps - 1, Math.round(tick / TICKS_PER_STEP));
+      const cell = Math.min(beatSteps - 1, Math.round(tick / ticksPerCell));
       if (!cells[cell] || event !== 1) cells[cell] = event;
     }
   } else {
@@ -2243,16 +2474,24 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
       cells[index] = scrape === 3 ? 3 : scrape > 0 ? 2 : 1;
     }
   }
+  // Arrasto e tercina ocupam o passo e o seguinte em 16 (2 células)
+  // e 4 células em 32: as células seguintes são continuação, sem som
+  // próprio — igual à grade.
+  const spanCells = ticksPerCell === 3 ? 4 : 2;
   for (let index = 0; index < beatSteps; index++) {
-    if (index > 0 && cells[index - 1] > 1) cells[index] = 0; // continuação: sem som próprio
+    if (index > 0) {
+      for (let back = 1; back < spanCells && index - back >= 0; back++) {
+        if (cells[index - back] > 1) { cells[index] = 0; break; }
+      }
+    }
     if (index === beatSteps - 1 && cells[index] > 1) cells[index] = 1; // arrasto/tercina não cabem no último passo
   }
   const events = Array(eventTicks).fill(0);
   const durations = Array(eventTicks).fill(0);
   cells.forEach((event, index) => {
     if (!event) return;
-    events[index * TICKS_PER_STEP] = event;
-    durations[index * TICKS_PER_STEP] = event === 1 ? 0.25 : 0.5;
+    events[index * ticksPerCell] = event;
+    durations[index * ticksPerCell] = event === 1 ? ticksPerCell / 24 : 0.5;
   });
   const legacyPattern = [...cells];
   // scrapeSteps em passos do painel: seco = 0, arrasto = 2, tercina = 3.
@@ -2293,13 +2532,18 @@ export function normalizeSoundSlots(value: unknown, instrument: Instrument, beat
  * ter dois timbaus — cada um com pauta, trecho, mixer e exportação
  * próprios — sem quebrar arranjos antigos, que só têm a primeira.
  * `beatSteps` é o tamanho do editor de batidas desta trilha
- * (16/32/64); a pauta continua sendo a música inteira da parte.
+ * (16/32/64 em 16; 32/64/128 em 32); a pauta continua sendo a
+ * música inteira da parte.
  */
 export type SongTrack = {
   id: string;
   voice: Voice;
   label?: string;
   beatSteps: BeatSteps;
+  /** Subdivisão do editor de batidas e da pauta deste naipe (16 =
+   *  semicolcheia, 32 = fusa). Ausência = 16; naipes em 16 não
+   *  mudam nada. */
+  subdivision?: Subdivision;
   soundSlots: SoundSlot[];
   composition: InstrumentComposition;
   /** Pauta oculta na partitura (continua tocando; não é mute). */
@@ -2414,15 +2658,19 @@ export function songTrackFromConfig(
   soundSlots: SoundSlot[],
   composition: InstrumentComposition,
   label?: string,
+  subdivisionInput?: Subdivision,
 ): SongTrack {
   const voice = voiceFromTrackId(trackId) ?? "surdo";
   const instrument = INSTRUMENTS.find((item) => item.id === voice)!;
-  const slots = normalizeSoundSlots(soundSlots, instrument, undefined, composition?.rulerVersion === 2 ? 2 : 1);
+  const rulerVersion = composition?.rulerVersion === 2 ? 2 : 1;
+  const slots = normalizeSoundSlots(soundSlots, instrument, undefined, rulerVersion, subdivisionInput);
+  const subdivision = trackSubdivision({ soundSlots: slots, composition }, rulerVersion);
   return {
     id: canonicalTrackId(trackId) ?? voice,
     voice,
     ...(label?.trim() ? { label: label.trim().slice(0, 48) } : {}),
     beatSteps: beatStepsForLength(slots[0]?.pattern.length ?? 16),
+    ...(subdivision === 32 ? { subdivision: 32 as const } : {}),
     soundSlots: slots,
     composition: normalizeComposition(composition),
   };
@@ -2503,12 +2751,16 @@ export function normalizeSongArrangement(value: unknown): SongArrangement {
             : 16,
         ),
       );
+      // A subdivisão vem do campo guardado, do marcador nos slots ou
+      // da derivação (só para dados v2); naipes em 16 não mudam nada.
+      const subdivision = trackSubdivision(track, trackRulerVersion);
       tracks[id] = {
         id,
         voice,
         ...(typeof track.label === "string" && track.label.trim() ? { label: track.label.trim().slice(0, 48) } : {}),
         beatSteps,
-        soundSlots: normalizeSoundSlots(track.soundSlots, instrument, beatSteps, trackRulerVersion),
+        ...(subdivision === 32 ? { subdivision: 32 as const } : {}),
+        soundSlots: normalizeSoundSlots(track.soundSlots, instrument, beatSteps, trackRulerVersion, subdivision),
         composition: normalizeComposition(track.composition),
         ...(track.hidden === true ? { hidden: true } : {}),
       };

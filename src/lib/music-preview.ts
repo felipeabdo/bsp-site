@@ -25,15 +25,17 @@ import {
   timbauStaffSoundingDurationTicks,
   TIMBAU_SOUNDS,
   type TimbauStaffNote,
-  beatStartsFor,
-  stepsPerBarFor,
+  cellIsBeatStart,
+  compositionColumns,
   normalizeComposition,
   PERCUSSION_VOICES,
   bundledSampleOnsetSeconds,
   bundledSampleUrl,
   beatStepsForLength,
   sectionTrackEntries,
+  ticksPerCellFor,
   timbauStaffTicks,
+  trackSubdivision,
   voiceFromTrackId,
   type SongArrangement,
   type SongSection,
@@ -41,6 +43,7 @@ import {
   notationArticulationsAtTick,
   notationDynamicAtTick,
   notationSwingDelayTicks,
+  type Subdivision,
 } from "./music";
 import {
   MULTISAMPLES,
@@ -68,6 +71,9 @@ export type MusicPreviewOptions = {
   playbackLengthSteps?: number;
   onStep?: (step: number) => void;
   mixer?: SongMixer;
+  /** Subdivisão do naipe (o Studio passa a do naipe; sem ela, deriva
+   *  do marcador nos slots ou das colunas da pauta). */
+  subdivision?: Subdivision;
 };
 
 /** Atualização de mixagem aplicada durante a reprodução, sem parar
@@ -1082,7 +1088,7 @@ function writtenSoundingSteps(
 ): number {
   let total = Math.max(1, durations[step] ?? 1);
   let current = step;
-  while (ties[current] && current + 1 < 16 && notes[current + 1]?.trim() === notes[step]?.trim()) {
+  while (ties[current] && current + 1 < notes.length && notes[current + 1]?.trim() === notes[step]?.trim()) {
     current += 1;
     total += Math.max(1, durations[current] ?? 1);
   }
@@ -1112,6 +1118,9 @@ function triggerPercussionStaffNote(
   destination: AudioNode | undefined,
   gainScale: number,
   useReal: boolean,
+  /** Ticks por célula (6 em semicolcheia, 3 em fusa): a duração do
+   *  Timbau na pauta é em ticks, não em passos. */
+  ticksPerCell = 6,
 ): boolean {
   const durationSeconds = Math.max(0.03, durationSteps * stepSeconds);
   const velocity = dynamic >= 4 ? 2 : 1;
@@ -1130,9 +1139,9 @@ function triggerPercussionStaffNote(
     const slotId = TIMBAU_SOUNDS.find((item) => item.id === sound)?.slotId ?? "sound-1";
     if (!bufferFor(slotId)) return false;
     triggerTimbauStaffNote(ctx, when,
-      { tick: 0, durationTicks: Math.max(1, Math.round(durationSteps * 6)), sound, dynamic },
-      slots, bufferFor, stepSeconds / 6, activeSources ?? new Set(), destination,
-      null, Math.max(1, Math.round(durationSteps * 6)), { gainScale });
+      { tick: 0, durationTicks: Math.max(1, Math.round(durationSteps * ticksPerCell)), sound, dynamic },
+      slots, bufferFor, stepSeconds / ticksPerCell, activeSources ?? new Set(), destination,
+      null, Math.max(1, Math.round(durationSteps * ticksPerCell)), { gainScale });
     return true;
   }
   // Som mais próximo da altura escrita entre os slots com gravação.
@@ -1238,6 +1247,9 @@ export async function auditionStaffNote(options: {
   technique?: NoteTechnique;
   sourceMode?: SourceMode;
   soundSlots?: SoundSlot[];
+  /** Subdivisão do naipe: a duração escrita é em células (1 = fusa
+   *  em 32, semicolcheia em 16). */
+  subdivision?: Subdivision;
 }): Promise<boolean> {
   const ctx = getAudioContext();
   if (ctx.state === "suspended") await ctx.resume();
@@ -1245,7 +1257,10 @@ export async function auditionStaffNote(options: {
   const slots = options.soundSlots?.length ? options.soundSlots : [createDefaultSoundSlot(instrument)];
   const slot = slots[0];
   const when = ctx.currentTime + 0.02;
-  const durationSeconds = Math.max(0.12, (options.durationSteps ?? 2) * (60 / 92 / 4));
+  const subdivision = options.subdivision ?? 16;
+  const cellSeconds = 60 / 92 / (subdivision / 4);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const durationSeconds = Math.max(0.12, (options.durationSteps ?? 2) * cellSeconds);
   const dynamic = options.dynamic ?? 3;
   const midi = options.note ? noteToMidi(options.note) : null;
   const useReal = usesRealSamples(options.sourceMode ?? "real");
@@ -1266,9 +1281,9 @@ export async function auditionStaffNote(options: {
     }));
     const played = triggerPercussionStaffNote(ctx, when, options.voice, slots,
       (slotId) => buffers.get(slotId), midi ?? PERCUSSION_STAFF_CENTER_MIDI,
-      Math.max(1, options.durationSteps ?? 2), 60 / 92 / 4,
+      Math.max(1, options.durationSteps ?? 2), cellSeconds,
       dynamic, undefined, undefined, 1,
-      useReal || options.voice === "guira" || options.voice === "timbau");
+      useReal || options.voice === "guira" || options.voice === "timbau", ticksPerCell);
     if (played) return true;
     if (options.voice === "guira" || options.voice === "timbau") return false;
   }
@@ -1297,6 +1312,9 @@ export async function auditionBeatCell(options: {
   sourceMode?: SourceMode;
   guiraKind?: "dry" | "drag" | "triplet";
   timbauEvent?: number;
+  /** Subdivisão do naipe: o seco da Guira é 1 célula (0,125 tempo
+   *  em fusa, 0,25 em semicolcheia). */
+  subdivision?: Subdivision;
   value?: number;
 }): Promise<boolean> {
   const ctx = getAudioContext();
@@ -1324,7 +1342,7 @@ export async function auditionBeatCell(options: {
         triggerSampleVoice(ctx, when + hit * 4 * tickSeconds, sample, slot, 1, undefined, beatSeconds / 6, false, undefined, onset);
       }
     } else {
-      triggerSampleVoice(ctx, when, sample, slot, 1, undefined, beatSeconds * (kind === "drag" ? 0.5 : 0.25), false, undefined, onset);
+      triggerSampleVoice(ctx, when, sample, slot, 1, undefined, beatSeconds * (kind === "drag" ? 0.5 : ticksPerCellFor(options.subdivision ?? 16) / 24), false, undefined, onset);
     }
     return true;
   }
@@ -1397,6 +1415,13 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     ? options.soundSlots
     : [createDefaultSoundSlot(instrument)];
   const comp = normalizeComposition(options.composition);
+  // Subdivisão do naipe: explícita, marcador nos slots normalizados
+  // ou 32 colunas na pauta. Não deriva do formato ×3 dos eventos
+  // (em v1, 3 ticks por passo é o formato nativo, não fusa).
+  const subdivision = options.subdivision
+    ?? slots.find((slot) => slot.subdivision === 32)?.subdivision
+    ?? (compositionColumns(comp) === 32 ? 32 : 16);
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
   const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 96;
@@ -1413,11 +1438,11 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const patternSteps = beatStepsForLength(Math.max(16, ...slots.map((slot) => slot.pattern?.length ?? 16)));
   const staffTicks = timbauStaffActive ? timbauStaffTicks(comp) : 96;
   const cycleSteps = advanced
-    ? Math.max(patternSteps, Math.ceil(staffTicks / 6))
+    ? Math.max(patternSteps, Math.ceil(staffTicks / ticksPerCell))
     : patternSteps;
-  const cycleTicks = cycleSteps * 6;
+  const cycleTicks = cycleSteps * ticksPerCell;
   const stepsPerBar = advanced ? cycleTicks : cycleSteps;
-  const stepSeconds = beatSeconds / (advanced ? 24 : 4);
+  const stepSeconds = beatSeconds / (advanced ? 24 : subdivision / 4);
   const loop = options.loop ?? true;
   const requestedLength = Math.round(options.playbackLengthSteps ?? stepsPerBar);
   const playbackLengthSteps = advanced
@@ -1429,7 +1454,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const timbauAttackTickList = timbauStaffActive
     ? timbauStaffAttackTicks(comp.timbauStaff)
     : timbauMaster
-      ? timbauAttackTicks(Array.from({ length: patternSteps }, (_, index) => timbauCellEvent(timbauMaster, index)))
+      ? timbauAttackTicks(Array.from({ length: patternSteps }, (_, index) => timbauCellEvent(timbauMaster, index, ticksPerCell)))
       : [];
   const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
   const useReal = usesRealSamples(sourceMode);
@@ -1460,30 +1485,30 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, baseWhen: number, absoluteStep = 0) {
-    const compositionStep = (advanced ? Math.floor(step / 6) : step) % 16;
-    const patternStep = (advanced ? Math.floor(step / 6) : step) % patternSteps;
+    const compositionStep = (advanced ? Math.floor(step / ticksPerCell) : step) % subdivision;
+    const patternStep = (advanced ? Math.floor(step / ticksPerCell) : step) % patternSteps;
     // Acento de tempo: o início de cada tempo da fórmula soa um pouco
     // mais forte. A Guira fica fora — o som aprovado dela não se mexe.
     const onBeatStart = options.voice !== "guira"
-      && beatStartsFor(comp.timeSignature ?? "4/4").includes(compositionStep % stepsPerBarFor(comp.timeSignature ?? "4/4"));
+      && cellIsBeatStart(compositionStep, comp.timeSignature ?? "4/4", subdivision);
     const effect = notationEffect(
       comp.notationMarks,
-      timbauStaffActive ? step % staffTicks : compositionStep * 6,
+      timbauStaffActive ? step % staffTicks : compositionStep * ticksPerCell,
       timbauStaffActive ? staffTicks : 96,
     );
     const when = baseWhen + effect.delayTicks * (beatSeconds / 24);
     if (advancedGuira && !staffActive) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-      const eventType = step % 6 === 0 ? master.guiraEvents?.[patternStep * 6] ?? 0 : 0;
+      const eventType = step % ticksPerCell === 0 ? master.guiraEvents?.[patternStep * ticksPerCell] ?? 0 : 0;
       if (eventType > 0) {
         const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
-        // Fixo, sem duração configurável: seco = 1 dos 16 passos
-        // (0,25 tempo de compasso), arrasto = 2 dos 16 passos (0,5).
+        // Fixo, sem duração configurável: seco = 1 célula (0,25
+        // tempo em semicolcheia, 0,125 em fusa), arrasto = 2 passos (0,5).
         // Tercina = 3 secos dentro de 2 passos (0,5): os ataques
         // caem a cada 4 dos 12 ticks do trecho (ticks 0, 4 e 8).
         // Durações salvas antes são ignoradas; o sample toca na
         // velocidade natural e é cortado no fim do(s) passo(s).
-        const durationSeconds = beatSeconds * (eventType === 2 || eventType === 3 ? 0.5 : 0.25);
+        const durationSeconds = beatSeconds * (eventType === 2 || eventType === 3 ? 0.5 : ticksPerCell / 24);
         const activeUntil = activeUntilBySlot.get("guira") ?? -1;
         if (when + 1e-9 >= activeUntil) {
           activeUntilBySlot.set("guira", when + durationSeconds);
@@ -1530,7 +1555,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       }
     } else if (advancedTimbau && !staffActive) {
       const master = timbauMaster ?? slots[0];
-      const event = step % 6 === 0 ? timbauCellEvent(master, patternStep) : 0;
+      const event = step % ticksPerCell === 0 ? timbauCellEvent(master, patternStep, ticksPerCell) : 0;
       if (event > 0) {
         // Tercina ocupa 2 passos e duplo ocupa 4 (um tempo inteiro):
         // as continuações não têm som próprio e não começam outro
@@ -1545,7 +1570,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           // (atravessando a fronteira no loop); sem loop, sustenta
           // até o fim da prévia quando não há próximo toque nela.
           const sustainIntervals = timbauEventAttackTicks(event).map((attack) => {
-            const attackTickInBar = patternStep * 6 + attack;
+            const attackTickInBar = patternStep * ticksPerCell + attack;
             const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, attackTickInBar, patternSteps * 6) ?? patternSteps * 6;
             const remaining = playbackLengthSteps - (absoluteStep + attack);
             const intervalTicks = loop ? cyclic : Math.min(cyclic, Math.max(0, remaining));
@@ -1568,8 +1593,8 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
         const activeKey = isGuira ? "guira" : slot.id;
         const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
         if (when + 1e-9 < activeUntil || velocity <= 0) return;
-        // Guira: seco dura exatamente 1 passo, arrasto exatamente 2.
-        const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) * effect.durationScale : undefined;
+        // Guira: seco dura exatamente 1 célula, arrasto 2 passos (4 células em fusa).
+        const scrapeDuration = isGuira ? stepSeconds * (isScrape ? (subdivision === 32 ? 4 : 2) : 1) * effect.durationScale : undefined;
         if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
         const sampleSlotId = isGuira ? (isScrape ? "sound-2" : "sound-1") : slot.id;
         const sample = useReal ? sampleBuffers.get(sampleSlotId) ?? sampleBuffers.get(slot.id) : null;
@@ -1603,7 +1628,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     // já ficou muda acima quando há algo escrito). Percussão: som
     // real transposto pela altura escrita; melódicos: altura
     // escrita no sample real. Duração = valor escrito no BPM atual.
-    if (!advancedGuira && !advancedTimbau || step % 6 === 0) {
+    if (!advancedGuira && !advancedTimbau || step % ticksPerCell === 0) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
     // sem slot compatível, cada nota cai para a síntese atual.
@@ -1642,7 +1667,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       }
     };
 
-    const writtenStepSeconds = beatSeconds / 4;
+    const writtenStepSeconds = beatSeconds / (subdivision / 4);
     const playStaffNote = (
       note: string | undefined,
       notes: string[],
@@ -1667,7 +1692,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           (slotId) => sampleBuffers.get(slotId), midi,
           soundingSteps * effect.durationScale, writtenStepSeconds,
           effect.dynamic ?? dynamic, activeSources, trackDestination,
-          effect.gainScale, useReal || options.voice === "guira" || options.voice === "timbau");
+          effect.gainScale, useReal || options.voice === "guira" || options.voice === "timbau", ticksPerCell);
         return;
       }
       playWrittenNote(midi, synth, techniques[compositionStep], prevMidi,
@@ -1714,7 +1739,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     const delayMs = Math.max(0, (baseWhen - ctx.currentTime) * 1000);
     const uiTimer = setTimeout(() => {
       if (!stopped) {
-        if (advancedGuira || advancedTimbau) options.onStep?.(Math.floor(step / 6));
+        if (advancedGuira || advancedTimbau) options.onStep?.(Math.floor(step / ticksPerCell));
         else options.onStep?.(step);
       }
     }, delayMs);
@@ -1941,10 +1966,12 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         if (composition.timbauStaff.some((note) => note.tick === staffTick && note.sound !== "rest" && !note.tieStop)) {
           list.push(timelineIndex);
         }
-      } else if (position.step % 6 === 0) {
+      } else if (position.step % ticksPerCellFor(trackSubdivision(entry.track)) === 0) {
         const master = entry.track.soundSlots.find((slot) => slot.id === "sound-1") ?? entry.track.soundSlots[0];
-        const patternStep = (position.bar * 16 + Math.floor(position.step / 6)) % entry.track.beatSteps;
-        const event = master ? timbauCellEvent(master, patternStep) : 0;
+        const entrySub = trackSubdivision(entry.track);
+        const entryTpc = ticksPerCellFor(entrySub);
+        const patternStep = (position.bar * entrySub + Math.floor(position.step / entryTpc)) % entry.track.beatSteps;
+        const event = master ? timbauCellEvent(master, patternStep, entryTpc) : 0;
         for (const attack of timbauEventAttackTicks(event)) list.push(timelineIndex + attack);
       }
       timbauAttackTimelineByTrack.set(entry.id, list);
@@ -2006,6 +2033,9 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       if (position.step === 0) { activeChords.set(`${section.id}:${trackId}`, ""); activeVoicings.set(`${section.id}:${trackId}`, []); }
       const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 96;
       const trackComp = normalizeComposition(track.composition);
+      const sub = trackSubdivision(track);
+      const ticksPerCell = ticksPerCellFor(sub);
+      const trackStepSeconds = beatSeconds / (sub / 4);
       const timbauStaffActive = voice === "timbau" && hasTimbauStaff(trackComp);
       // Pauta escrita assume o som desta instância; grade muda.
       const staffActive = !timbauStaffActive && hasWrittenStaff(trackComp);
@@ -2013,11 +2043,14 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 96));
       // Passo dentro do compasso (pauta melódica) e passo dentro do
       // trecho do editor de batidas (16/32/64, repetindo na parte).
-      const trackStep = Math.floor(position.step / 6);
-      const patternStep = (position.bar * 16 + trackStep) % track.beatSteps;
+      const trackStep = Math.floor(position.step / ticksPerCell);
+      const patternStep = (position.bar * sub + trackStep) % track.beatSteps;
+      // Acordes e base de guitarra seguem em 16 por compasso (1 por
+      // semicolcheia), mesmo com a grade em 32 células.
+      const chordStep = Math.floor(trackStep / (sub / 16));
       const staffTick = (position.bar * 96 + position.step) % timbauStaffTicks(trackComp);
       const onBeatStart = voice !== "guira"
-        && beatStartsFor(trackComp.timeSignature ?? "4/4").includes(trackStep % stepsPerBarFor(trackComp.timeSignature ?? "4/4"));
+        && cellIsBeatStart(trackStep, trackComp.timeSignature ?? "4/4", sub);
       const effect = notationEffect(
         trackComp.notationMarks,
         timbauStaffActive ? staffTick : position.step,
@@ -2026,9 +2059,9 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const when = baseWhen + effect.delayTicks * tickSeconds;
       if (advancedGuira && !staffActive) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        if (excerpt && timelineIndex === 0 && position.step % 6 === 0) {
+        if (excerpt && timelineIndex === 0 && position.step % ticksPerCell === 0) {
           const previousStep = (patternStep - 1 + track.beatSteps) % track.beatSteps;
-          const previousEvent = master.guiraEvents?.[previousStep * 6] ?? 0;
+          const previousEvent = master.guiraEvents?.[previousStep * ticksPerCell] ?? 0;
           if (previousEvent === 2 || previousEvent === 3) {
             const slot = slots.find((item) => item.id === (previousEvent === 2 ? "sound-2" : "sound-1")) ?? master;
             const sample = slot.source === "sample" ? buffers.get(`guira:${slot.id}`) : null;
@@ -2041,11 +2074,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             }
           }
         }
-        const eventType = position.step % 6 === 0 ? master.guiraEvents?.[patternStep * 6] ?? 0 : 0;
+        const eventType = position.step % ticksPerCell === 0 ? master.guiraEvents?.[patternStep * ticksPerCell] ?? 0 : 0;
         if (eventType > 0) {
           const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
-          // Fixo: seco = 1 passo, arrasto e tercina = 2 passos.
-          const durationSeconds = beatSeconds * (eventType === 1 ? 0.25 : 0.5);
+          // Fixo: seco = 1 célula, arrasto e tercina = 2 passos.
+          const durationSeconds = beatSeconds * (eventType === 1 ? ticksPerCell / 24 : 0.5);
           const scrapeKey = `${voice}:${slot.id}`;
           const activeKey = `${trackId}:guira`;
           const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
@@ -2120,19 +2153,19 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         // Timbau, grade única: tercina expande nos ataques dela e o
         // duplo toca as duas colcheias do tempo inteiro aqui também.
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        if (excerpt && timelineIndex === 0 && position.step % 6 === 0) {
+        if (excerpt && timelineIndex === 0 && position.step % ticksPerCell === 0) {
           for (let back = 1; back <= 3; back++) {
             const previousStep = (patternStep - back + track.beatSteps) % track.beatSteps;
-            const previousEvent = timbauCellEvent(master, previousStep);
+            const previousEvent = timbauCellEvent(master, previousStep, ticksPerCell);
             if (!previousEvent) continue;
             const remainingAttacks = timbauEventAttackTicks(previousEvent)
-              .filter((attack) => attack > back * 6);
+              .filter((attack) => attack > back * ticksPerCell);
             if (!remainingAttacks.length) break;
             const simpleEvent = [1, 2, 3][timbauEventSoundIndex(previousEvent)] ?? 1;
             const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
             const bufferFor = (slotId: string) => useReal ? buffers.get(`timbau:${slotId}`) : null;
             for (const attack of remainingAttacks) {
-              const offsetTicks = attack - back * 6;
+              const offsetTicks = attack - back * ticksPerCell;
               if (offsetTicks >= timeline.length) continue;
               triggerTimbauEvent(
                 ctx,
@@ -2151,7 +2184,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             break;
           }
         }
-        const event = position.step % 6 === 0 ? timbauCellEvent(master, patternStep) : 0;
+        const event = position.step % ticksPerCell === 0 ? timbauCellEvent(master, patternStep, ticksPerCell) : 0;
         if (event > 0) {
           const activeKey = `${trackId}:timbau`;
           const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
@@ -2179,7 +2212,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           }
         }
       } else if (!staffActive) {
-        if (position.step % 6 !== 0) continue;
+        if (position.step % ticksPerCell !== 0) continue;
         for (const slot of slots) {
           const velocity = slot.pattern[patternStep] ?? 0;
           const accentVelocity = (onBeatStart || effect.articulations.includes("accent") || effect.articulations.includes("marcato") || (effect.dynamic ?? 3) >= 4) && velocity === 1 ? 2 : velocity;
@@ -2189,7 +2222,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const activeKey = `${trackId}:guira`;
           const activeUntil = isGuira ? activeUntilBySlot.get(activeKey) ?? -1 : -1;
           if (!velocity || when + 1e-9 < activeUntil) continue;
-          const scrapeDuration = isGuira ? stepSeconds * (isScrape ? 2 : 1) * effect.durationScale : undefined;
+          const scrapeDuration = isGuira ? trackStepSeconds * (isScrape ? (sub === 32 ? 4 : 2) : 1) * effect.durationScale : undefined;
           if (scrapeDuration) activeUntilBySlot.set(activeKey, when + scrapeDuration);
           const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) ?? buffers.get(`${voice}:${slot.id}`) : null;
           // Surdo 1, Surdo 2 e Dobra: cada toque soa até o som acabar
@@ -2220,7 +2253,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       // Nota escrita é alinhada a passo: só dispara na fronteira do
       // passo (sem isto, percussão genérica com pauta dispararia a
       // mesma nota nos 6 ticks do passo).
-      if (position.step % 6 !== 0) continue;
+      if (position.step % ticksPerCell !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
       const composition = trackComp;
       // Sample melódico real (baixo/guitarra/metais) no modo "real";
@@ -2242,9 +2275,9 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         if (PERCUSSION_VOICES.has(voice)) {
           triggerPercussionStaffNote(ctx, when, voice, slots,
             (slotId) => buffers.get(`${voice}:${slotId}`), midi,
-            effectiveDuration / stepSeconds, stepSeconds,
+            effectiveDuration / trackStepSeconds, trackStepSeconds,
             effectiveDynamic, activeSources, trackDestination,
-            effect.gainScale, useReal || voice === "guira" || voice === "timbau");
+            effect.gainScale, useReal || voice === "guira" || voice === "timbau", ticksPerCell);
           return;
         }
         if (useReal && MELODIC_SAMPLE_VOICES.has(voice)) {
@@ -2270,7 +2303,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       if (excerpt && timelineIndex === 0 && excerpt.startTick % 96 !== 0) {
         const chordKeySeed = `${section.id}:${trackId}`;
         for (let back = 1; back <= 16; back++) {
-          const step = ((trackStep - back) % 16 + 16) % 16;
+          const step = ((chordStep - back) % 16 + 16) % 16;
           if (!activeChords.get(chordKeySeed) && composition.chords[step]?.trim()) {
             activeChords.set(chordKeySeed, composition.chords[step].trim());
           }
@@ -2305,7 +2338,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
                 synth,
                 techniques[step],
                 previousMidi,
-                Math.max(stepSeconds * (totalSteps - back), stepSeconds * 1.2),
+                Math.max(trackStepSeconds * (totalSteps - back), trackStepSeconds * 1.2),
                 Math.min(5, dynamics[step] ?? 3),
                 amounts[step] ?? 1,
               );
@@ -2336,8 +2369,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const soundingSteps = writtenSoundingSteps(composition.notes, composition.durations, composition.ties, trackStep);
           playWrittenNote(midi, baseSynth, composition.techniques[trackStep], previous,
             PERCUSSION_VOICES.has(voice)
-              ? stepSeconds * soundingSteps
-              : Math.max(stepSeconds * soundingSteps, stepSeconds * 1.2),
+              ? trackStepSeconds * soundingSteps
+              : Math.max(trackStepSeconds * soundingSteps, trackStepSeconds * 1.2),
             Math.min(5, (composition.dynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.techniqueAmounts[trackStep] ?? 1);
         }
       }
@@ -2351,14 +2384,14 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           playWrittenNote(midi, { ...baseSynth, filterHz: Math.min(baseSynth.filterHz, 520) },
             composition.bassTechniques[trackStep], previous,
             PERCUSSION_VOICES.has(voice)
-              ? stepSeconds * soundingSteps
-              : Math.max(stepSeconds * soundingSteps, stepSeconds * 1.4),
+              ? trackStepSeconds * soundingSteps
+              : Math.max(trackStepSeconds * soundingSteps, trackStepSeconds * 1.4),
             Math.min(5, (composition.bassDynamics[trackStep] ?? 3) + (onBeatStart ? 1 : 0)), composition.bassTechniqueAmounts[trackStep] ?? 1);
         }
       }
       const chordKey = `${section.id}:${trackId}`;
-      const writtenChord = composition.chords[trackStep]?.trim();
-      const writtenVoicing = composition.chordVoicings[trackStep] ?? [];
+      const writtenChord = composition.chords[chordStep]?.trim();
+      const writtenVoicing = composition.chordVoicings[chordStep] ?? [];
       if (writtenChord) {
         activeChords.set(chordKey, writtenChord);
         activeVoicings.set(chordKey, writtenVoicing);
@@ -2367,7 +2400,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       }
       const chord = activeChords.get(chordKey) ?? "";
       const voicing = activeVoicings.get(chordKey) ?? [];
-      const strumVelocity = composition.guitarBase[trackStep] ?? 0;
+      const strumVelocity = composition.guitarBase[chordStep] ?? 0;
       const strumAccent = onBeatStart && strumVelocity === 1 ? 2 : strumVelocity;
       if (strumVelocity > 0 && (chord || voicing.length) && !PERCUSSION_VOICES.has(voice)) {
         const chordMidis = voicingOrChordMidis(voicing, chord, 3);

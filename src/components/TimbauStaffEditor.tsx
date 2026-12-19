@@ -12,6 +12,7 @@ import {
   timbauStaffTicks,
   notationArticulationsAtTick,
   notationDynamicAtTick,
+  type BeatSteps,
   type InstrumentComposition,
   type NotationMark,
   type StaffClef,
@@ -83,7 +84,7 @@ function noteKey(note: TimbauStaffNote) {
   return `${note.tick}:${note.sound}:${note.durationTicks}`;
 }
 
-export type TimbauStaffSelection = { startTick: number; steps: 16 | 32 | 64 };
+export type TimbauStaffSelection = { startTick: number; steps: BeatSteps };
 
 function snapTick(tick: number, durationTicks: number, totalTicks = 96) {
   const triplet = [4, 8, 16, 32].includes(durationTicks);
@@ -101,7 +102,7 @@ function replaceOverlaps(notes: readonly TimbauStaffNote[], next: TimbauStaffNot
 }
 
 function clampSelection(selection: TimbauStaffSelection, totalTicks: number): TimbauStaffSelection {
-  const steps = selection.steps === 32 || selection.steps === 64 ? selection.steps : 16;
+  const steps = selection.steps === 32 || selection.steps === 64 || selection.steps === 128 ? selection.steps : 16;
   const maxStart = Math.max(0, totalTicks - steps * 6);
   const aligned = Math.floor((Number.isFinite(selection.startTick) ? selection.startTick : 0) / 6) * 6;
   return { startTick: Math.max(0, Math.min(maxStart, aligned)), steps };
@@ -136,9 +137,9 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   onSelectStep?: (step: number) => void;
   readOnly?: boolean;
   compact?: boolean;
-  selection?: { startTick: number; steps: 16 | 32 | 64 } | null;
-  onSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
-  onSendSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
+  selection?: { startTick: number; steps: BeatSteps } | null;
+  onSelectionChange?: (selection: { startTick: number; steps: BeatSteps } | null) => void;
+  onSendSelectionToBeatEditor?: (selection: { startTick: number; steps: BeatSteps }) => void;
   /** Seleção do trecho da partitura (copiar/colar/apagar/loop), em
    *  ticks absolutos da parte; azul-petróleo para não confundir com
    *  a seleção laranja do editor de batidas. */
@@ -181,7 +182,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   const [drag, setDrag] = useState<{ key: string; startX: number; startY: number; tick: number; sound: TimbauStaffSound; moved: boolean } | null>(null);
   const [internalSelection, setInternalSelection] = useState<TimbauStaffSelection | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectionSteps, setSelectionSteps] = useState<16 | 32 | 64>(16);
+  const [selectionSteps, setSelectionSteps] = useState<BeatSteps>(16);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const selectDragRef = useRef<{ anchorTick: number; startX: number; startY: number; moved: boolean; hitKey: string | null; tick: number } | null>(null);
   const pendingTouchRef = useRef<{ tick: number; startX: number; startY: number } | null>(null);
@@ -362,8 +363,8 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     const currentStepTick = Math.max(0, Math.min(totalTicks - 6, Math.floor(currentTick / 6) * 6));
     const currentStep = Math.floor(currentStepTick / 6);
     const rawSteps = Math.abs(currentStep - anchorStep) + 1;
-    const rounded: 16 | 32 | 64 = rawSteps <= 16 ? 16 : rawSteps <= 32 ? 32 : 64;
-    const steps = Math.max(activeSelection?.steps ?? selectionSteps, rounded) as 16 | 32 | 64;
+    const rounded: BeatSteps = rawSteps <= 16 ? 16 : rawSteps <= 32 ? 32 : rawSteps <= 64 ? 64 : 128;
+    const steps = Math.max(activeSelection?.steps ?? selectionSteps, rounded) as BeatSteps;
     const startTick = Math.min(anchorStep, currentStep) * 6;
     return clampSelection({ startTick, steps }, totalTicks);
   }

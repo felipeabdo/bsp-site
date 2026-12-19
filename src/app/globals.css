@@ -776,7 +776,8 @@ textarea.input {
 }
 
 /* Every 16-step editor is presented as two calm, tactile rows of eight pads. */
-.step-grid-16 {
+.step-grid-16,
+.step-grid-32 {
   display: grid !important;
   grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
   grid-auto-flow: row;
@@ -840,7 +841,8 @@ textarea.input {
 
 /* Music studio: 16 steps are always rendered as two horizontal rows of eight. */
 .music-step-grid,
-.step-grid-16 {
+.step-grid-16,
+.step-grid-32 {
   display: grid !important;
   grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
   grid-template-rows: repeat(2, minmax(48px, auto)) !important;
@@ -856,7 +858,8 @@ textarea.input {
   box-sizing: border-box;
 }
 .music-step-grid > .step-pad,
-.step-grid-16 > .step-pad {
+.step-grid-16 > .step-pad,
+.step-grid-32 > .step-pad {
   display: flex !important;
   width: 100% !important;
   min-width: 0 !important;
@@ -890,12 +893,14 @@ textarea.input {
 }
 @media (max-width: 390px) {
   .music-step-grid,
-  .step-grid-16 {
+  .step-grid-16,
+  .step-grid-32 {
     grid-template-rows: repeat(2, minmax(44px, auto)) !important;
     gap: 4px !important;
   }
   .music-step-grid > .step-pad,
-  .step-grid-16 > .step-pad { min-height: 44px; padding-inline: 0; }
+  .step-grid-16 > .step-pad,
+  .step-grid-32 > .step-pad { min-height: 44px; padding-inline: 0; }
   .step-pad-count { font-size: 0.7rem; }
   .step-pad-subdivision { font-size: 0.55rem; }
 }
@@ -2989,13 +2994,13 @@ textarea.input {
   .studio-rail-list > * { flex: 1 1 calc(50% - 0.25rem); min-width: 0; }
   .studio-rail-item { min-height: 2.75rem; }
   /* Grade de 16 passos: 4×4, uma linha por tempo, pads grandes. */
-  .music-step-grid, .step-grid-16 {
+  .music-step-grid, .step-grid-16, .step-grid-32 {
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     grid-template-rows: repeat(4, minmax(52px, auto)) !important;
     gap: 6px !important;
     max-width: 100%;
   }
-  .music-step-grid > .step-pad, .step-grid-16 > .step-pad { min-height: 52px; }
+  .music-step-grid > .step-pad, .step-grid-16 > .step-pad, .step-grid-32 > .step-pad { min-height: 52px; }
   .step-pad { position: relative; }
   .step-pad-count { font-size: 0.85rem; }
   .step-pad-subdivision { font-size: 0.65rem; }

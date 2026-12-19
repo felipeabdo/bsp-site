@@ -12,9 +12,13 @@ import {
   instrumentForVoice,
   normalizeComposition,
   normalizeSoundSlots,
+  normalizeSubdivision,
+  ticksPerCellFor,
+  trackSubdivision,
   voiceFromTrackId,
   type Instrument,
   type SoundSlot,
+  type Subdivision,
 } from "@/lib/music";
 import { json, readBody, str } from "@/lib/api";
 
@@ -25,21 +29,23 @@ export const dynamic = "force-dynamic";
  * o padrão pode ter 16, 32 ou 64 passos e a normalização deriva os
  * eventos da Guira (tercina preservada) e do Timbau sem cortar.
  */
-function slotsFromPattern(instrument: Instrument, pattern: number[]): SoundSlot[] {
+function slotsFromPattern(instrument: Instrument, pattern: number[], subdivision: Subdivision = 16): SoundSlot[] {
   const beatSteps = beatStepsForLength(pattern.length);
   const base = createDefaultSoundSlot(instrument);
   if (instrument.id === "guira" || instrument.id === "timbau") {
     // O pattern da Guira guarda o toque (1 seco, 2 arrasto, 3
-    // tercina) e o do Timbau o código do evento (0–27): viram
-    // eventos direto, sem reinterpretar arrasto/tercina/slap.
-    const events = Array(beatSteps * 6).fill(0);
-    pattern.forEach((value, index) => { events[index * 6] = value; });
+    // tercina) e o do Timbau o código do evento (0–30, com as fusas
+    // 28–30 no modo 32): viram eventos direto, sem reinterpretar
+    // arrasto/tercina/slap.
+    const ticksPerCell = ticksPerCellFor(subdivision);
+    const events = Array(beatSteps * ticksPerCell).fill(0);
+    pattern.forEach((value, index) => { events[index * ticksPerCell] = value; });
     const slot = instrument.id === "guira"
       ? { ...base, pattern: [...pattern], guiraEvents: events }
       : { ...base, pattern: [...pattern], timbauEvents: events };
-    return normalizeSoundSlots([slot], instrument, beatSteps);
+    return normalizeSoundSlots([slot], instrument, beatSteps, undefined, subdivision);
   }
-  return normalizeSoundSlots([{ ...base, pattern: [...pattern] }], instrument, beatSteps);
+  return normalizeSoundSlots([{ ...base, pattern: [...pattern] }], instrument, beatSteps, undefined, subdivision);
 }
 
 export async function GET(req: Request) {
@@ -137,17 +143,23 @@ export async function GET(req: Request) {
   const assignments = rows.map((row) => {
     const instrumentDefinition = instrumentForVoice(row.instrument);
     if (!instrumentDefinition || instrumentDefinition.id === "voz") return { ...row, soundSlots: [], assignedByName: null as string | null };
-    const maxPatternValue = instrumentDefinition.id === "timbau" ? 27 : instrumentDefinition.id === "guira" ? 3 : 2;
+    const maxPatternValue = instrumentDefinition.id === "timbau" ? 30 : instrumentDefinition.id === "guira" ? 3 : 2;
     // Sem cortar para 16: o trecho pode ter 32 ou 64 passos.
     const legacyPattern = Array.isArray(row.pattern) && row.pattern.length
       ? Array.from({ length: beatStepsForLength(row.pattern.length) }, (_, index) => Number.isInteger(row.pattern[index]) && row.pattern[index] >= 0 && row.pattern[index] <= maxPatternValue ? row.pattern[index] : 0)
       : [...instrumentDefinition.pattern];
+    // Subdivisão do estudo guardado: o marcador nos slots, senão a
+    // derivação do formato — que só vale para dados da régua v2 (o
+    // `rulerVersion` da composição guardada diz qual é; sem ele, 16).
+    const storedRulerVersion = (row.composition as { rulerVersion?: unknown } | null)?.rulerVersion === 2 ? 2 : 1;
+    const subdivision = trackSubdivision({ soundSlots: row.soundSlots, composition: row.composition }, storedRulerVersion);
     const storedSlots = Array.isArray(row.soundSlots) && row.soundSlots.length
-      ? normalizeSoundSlots(row.soundSlots, instrumentDefinition)
+      ? normalizeSoundSlots(row.soundSlots, instrumentDefinition, undefined, undefined, subdivision)
       : [];
-    const soundSlots = storedSlots.length ? storedSlots : slotsFromPattern(instrumentDefinition, legacyPattern);
+    const soundSlots = storedSlots.length ? storedSlots : slotsFromPattern(instrumentDefinition, legacyPattern, subdivision);
     return {
       ...row,
+      subdivision,
       pattern: soundSlots[0]?.pattern ?? legacyPattern,
       soundSlots,
       composition: normalizeComposition(row.composition),
@@ -186,12 +198,16 @@ export async function POST(req: Request) {
   if (!audience) return json({ error: "Escolha Oficina BSP ou Profissional como público do envio." }, 400);
   if (!instrument || !INSTRUMENTS.some((item) => item.id === instrument)) return json({ error: "Escolha um instrumento válido." }, 400);
   if (!recipients.length) return json({ error: "Informe ao menos um ID de integrante." }, 400);
-  // No Timbau o pattern guarda o código do evento (0–27); na Guira,
-  // 1 seco, 2 arrasto, 3 tercina; nas demais vozes, 0 silêncio,
-  // 1 toque, 2 acento. O trecho pode ter 16, 32
-  // ou 64 passos.
-  const maxPatternValue = instrument === "timbau" ? 27 : instrument === "guira" ? 3 : 2;
-  if (!Array.isArray(pattern) || ![16, 32, 64].includes(pattern.length) || !pattern.every((value) => Number.isInteger(value) && value >= 0 && value <= maxPatternValue)) return json({ error: "A batida precisa ter 16, 32 ou 64 células válidas." }, 400);
+  // Subdivisão do estudo enviado (o estúdio manda 32 quando o naipe
+  // está em fusa; sem ela, 16). Em 32 o trecho tem 32, 64 ou 128
+  // células; em 16, 16, 32 ou 64 passos.
+  const subdivision = normalizeSubdivision(body.subdivision);
+  const validLengths = subdivision === 32 ? [32, 64, 128] : [16, 32, 64];
+  // No Timbau o pattern guarda o código do evento (0–30, com as
+  // fusas 28–30 no modo 32); na Guira, 1 seco, 2 arrasto, 3 tercina;
+  // nas demais vozes, 0 silêncio, 1 toque, 2 acento.
+  const maxPatternValue = instrument === "timbau" ? 30 : instrument === "guira" ? 3 : 2;
+  if (!Array.isArray(pattern) || !validLengths.includes(pattern.length) || !pattern.every((value) => Number.isInteger(value) && value >= 0 && value <= maxPatternValue)) return json({ error: `A batida precisa ter ${validLengths.join(", ")} células válidas.` }, 400);
   if (bpm < 40 || bpm > 220) return json({ error: "O andamento deve estar entre 40 e 220 BPM." }, 400);
 
   const knownMembers = await db.select({ memberId: users.memberId }).from(users).where(inArray(users.memberId, recipients));
@@ -202,10 +218,12 @@ export async function POST(req: Request) {
   const instrumentDefinition = INSTRUMENTS.find((item) => item.id === instrument)!;
   // O tamanho do trecho é o maior entre o pattern e os slots/eventos
   // enviados, para nenhum dos dois encolher o outro.
-  // Passos de um array de eventos em ticks: v1 tem 3 por passo e v2
-  // tem 6; o `pattern` (em passos) diz qual é. Sem pattern, vale v2.
+  // Células de um array de eventos em ticks: em 32 são 3 por célula
+  // (formato nativo, não v1); em 16, v1 tem 3 por passo e v2 tem 6 —
+  // o `pattern` (em passos) diz qual é. Sem pattern, vale v2.
   const eventSteps = (events: unknown, patternLength: number) => {
     if (!Array.isArray(events)) return 0;
+    if (subdivision === 32) return Math.floor(events.length / 3);
     if (patternLength > 0 && events.length === patternLength * 3) return patternLength;
     return Math.floor(events.length / 6);
   };
@@ -224,12 +242,12 @@ export async function POST(req: Request) {
       }, 0)
     : 0;
   const beatSteps = beatStepsForLength(Math.max(pattern.length, slotsLength));
-  const requestedSlots = Array.isArray(body.soundSlots) ? normalizeSoundSlots(body.soundSlots, instrumentDefinition, beatSteps) : [];
+  const requestedSlots = Array.isArray(body.soundSlots) ? normalizeSoundSlots(body.soundSlots, instrumentDefinition, beatSteps, undefined, subdivision) : [];
   const soundSlots = instrument === "voz"
     ? []
     : requestedSlots.length
       ? requestedSlots
-      : slotsFromPattern(instrumentDefinition, pattern as number[]);
+      : slotsFromPattern(instrumentDefinition, pattern as number[], subdivision);
   const composition = normalizeComposition(body.composition);
   const created = await db.insert(musicAssignments).values(recipients.map((recipientMemberId) => ({
     title,

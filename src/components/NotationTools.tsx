@@ -8,11 +8,12 @@ import {
   type NotationMark,
   type NotationMarkKind,
   type StaffClef,
+  type Subdivision,
 } from "@/lib/music";
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 
 export type WritingTool = {
-  /** Valor base em passos: 16 semibreve … 1 semicolcheia; 0,5 fusa (só na pauta do Timbau). */
+  /** Valor base em passos: 16 semibreve … 1 semicolcheia; 0,5 fusa (só na pauta do Timbau ou em fusa). */
   durationSteps: number;
   dotted: boolean;
   triplet: boolean;
@@ -62,16 +63,19 @@ const ACCIDENTALS = [
   { value: "doubleFlat", glyph: "𝄫", label: "Dobrado bemol" },
 ] as const;
 
-export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, timbauStaff = false }: {
+export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, subdivision = 16, timbauStaff = false }: {
   tool: WritingTool;
   onTool: (next: WritingTool) => void;
   onOpenPalettes: () => void;
   positionLabel: string;
+  /** Subdivisão do naipe: em 32, a fusa (1 célula) e a semicolcheia
+   *  pontuada (3 células) entram, e a tercina sai (não alinha). */
+  subdivision?: Subdivision;
   /** A pauta do Timbau tem 6 ticks por passo: fusa e semicolcheia pontuada entram. */
   timbauStaff?: boolean;
 }) {
-  const dotDisabled = tool.triplet || tool.durationSteps === 16 || tool.durationSteps === 0.5 || (tool.durationSteps === 1 && !timbauStaff);
-  const tripletDisabled = tool.dotted || tool.durationSteps === 16 || tool.durationSteps === 0.5;
+  const dotDisabled = tool.triplet || tool.durationSteps === 16 || tool.durationSteps === 0.5 || (tool.durationSteps === 1 && !timbauStaff && subdivision !== 32);
+  const tripletDisabled = tool.dotted || tool.durationSteps === 16 || tool.durationSteps === 0.5 || (subdivision === 32 && !timbauStaff);
   return <div className="notation-toolbar" data-notation-toolbar="true" aria-label="Barra de escrita da pauta">
     <div className="notation-toolbar-group" role="group" aria-label="Valor da nota ou pausa">
       {VALUES.map((value) => <button
@@ -83,7 +87,7 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, t
         onClick={() => onTool({ ...tool, durationSteps: value.steps })}
         className={`notation-tool-button ${tool.durationSteps === value.steps ? "notation-tool-active" : ""}`}
       ><span aria-hidden="true" className="notation-glyph">{value.glyph}</span><span className="notation-tool-label">{value.label}</span></button>)}
-      <button type="button" disabled={!timbauStaff} aria-pressed={tool.durationSteps === 0.5} aria-label={timbauStaff ? "Fusa" : "Fusa (só na pauta do Timbau)"} title={timbauStaff ? "Fusa" : "Fusa só entra na pauta do Timbau: a régua lá tem 6 ticks por passo."} onClick={() => onTool({ ...tool, durationSteps: 0.5, dotted: false, triplet: false })} className={`notation-tool-button ${tool.durationSteps === 0.5 ? "notation-tool-active" : ""} ${timbauStaff ? "" : "notation-tool-disabled"}`}>
+      <button type="button" disabled={!timbauStaff && subdivision !== 32} aria-pressed={tool.durationSteps === 0.5} aria-label={timbauStaff || subdivision === 32 ? "Fusa" : "Fusa (só na pauta do Timbau ou em fusa)"} title={timbauStaff || subdivision === 32 ? "Fusa (1 célula)" : "Fusa só entra na pauta do Timbau ou com a subdivisão em fusa."} onClick={() => onTool({ ...tool, durationSteps: 0.5, dotted: false, triplet: false })} className={`notation-tool-button ${tool.durationSteps === 0.5 ? "notation-tool-active" : ""} ${timbauStaff || subdivision === 32 ? "" : "notation-tool-disabled"}`}>
         <span aria-hidden="true" className="notation-glyph">𝅘𝅥𝅰</span><span className="notation-tool-label">Fusa</span>
       </button>
       <button type="button" disabled aria-label="Semifusa (não cabe na régua de 96 ticks)" title="Semifusa não entra: precisaria de 192 ticks por compasso (a régua tem 96)." className="notation-tool-button notation-tool-disabled">
@@ -92,7 +96,7 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, t
     </div>
     <div className="notation-toolbar-group" role="group" aria-label="Ponto, ligadura, tercina e pausa">
       <button type="button" aria-pressed={tool.dotted} disabled={dotDisabled}
-        title={tool.durationSteps === 0.5 ? "Fusa pontuada não existe (seriam 4,5 ticks)." : tool.durationSteps === 1 && !timbauStaff ? "Semicolcheia pontuada não entra: a pauta é quantizada em ticks inteiros." : "Ponto de aumento"}
+        title={tool.durationSteps === 0.5 ? "Fusa pontuada não existe (seriam 4,5 ticks)." : tool.durationSteps === 1 && !timbauStaff && subdivision !== 32 ? "Semicolcheia pontuada não entra: a pauta é quantizada em ticks inteiros." : "Ponto de aumento"}
         onClick={() => onTool({ ...tool, dotted: !tool.dotted })}
         className={`notation-tool-button ${tool.dotted ? "notation-tool-active" : ""}`}>
         <span aria-hidden="true" className="notation-glyph">𝅘𝅥𝅮.</span><span className="notation-tool-label">Ponto</span>
@@ -102,7 +106,7 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, t
         className={`notation-tool-button ${tool.tie ? "notation-tool-active" : ""}`}>
         <span aria-hidden="true" className="notation-glyph">‿</span><span className="notation-tool-label">Ligadura</span>
       </button>
-      <button type="button" aria-pressed={tool.triplet} disabled={tripletDisabled} title="Tercina: 3 notas no espaço de 2"
+      <button type="button" aria-pressed={tool.triplet} disabled={tripletDisabled} title={subdivision === 32 && !timbauStaff ? "Tercina não cabe em fusa: os ataques de 4 ticks não alinham com as células de 3 ticks — fica preservada na pauta." : "Tercina: 3 notas no espaço de 2"}
         onClick={() => onTool({ ...tool, triplet: !tool.triplet })}
         className={`notation-tool-button ${tool.triplet ? "notation-tool-active" : ""}`}>
         <span aria-hidden="true" className="notation-glyph">3</span><span className="notation-tool-label">Tercina</span>

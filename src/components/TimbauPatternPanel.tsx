@@ -8,6 +8,7 @@ import {
   timbauEventLabel,
   timbauEventPattern,
   timbauEventSoundIndex,
+  type Subdivision,
 } from "@/lib/music";
 
 function NoteHead({ x, y = 31 }: { x: number; y?: number }) {
@@ -54,6 +55,15 @@ export function TimbauPatternIcon({ event, className = "" }: { event: number; cl
       </svg>
     );
   }
+  if (pattern.kind === "fusa") {
+    // Fusa: cabeça com duas bandeirolas (1 célula em fusa).
+    return (
+      <svg viewBox="0 0 64 44" aria-hidden="true" className={className} focusable="false">
+        <NoteHead x={28} />
+        <path d="M32.7 13 L41 17 M32.7 19 L41 23" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
   if (pattern.kind === "double") {
     // Duas colcheias espaçadas, uma barra só: os dois toques
     // preenchem um tempo inteiro (4 passos).
@@ -80,6 +90,8 @@ export function TimbauPatternIcon({ event, className = "" }: { event: number; cl
 type TimbauPatternPanelProps = {
   /** Identifica a grade de destino dos arrastos por toque. */
   gridId: string;
+  /** Subdivisão do naipe: em 32, a fusa entra e as tercinas saem. */
+  subdivision?: Subdivision;
   selectedEvent: number | null;
   onSelectEvent: (event: number | null) => void;
   onPlaceEvent: (event: number, index: number) => void;
@@ -88,7 +100,8 @@ type TimbauPatternPanelProps = {
 
 /**
  * Painel de tipos de som do Timbau: 27 figuras (open, slap e grave ×
- * simples, duplo e 7 tercinas) + borracha. No desktop as 3 fileiras
+ * simples, duplo e 7 tercinas) + borracha — 30 em fusa (a fusa entra
+ * e as tercinas saem, pois não alinham com as células de 3 ticks). No desktop as 3 fileiras
  * ficam visíveis; no celular, abas por som mostram 9 figuras por vez
  * (3×3), para o painel não dominar a tela. Cada figura pode ser
  * arrastada para um tempo da grade (mouse ou toque) ou tocada para
@@ -96,6 +109,7 @@ type TimbauPatternPanelProps = {
  */
 export default function TimbauPatternPanel({
   gridId,
+  subdivision = 16,
   selectedEvent,
   onSelectEvent,
   onPlaceEvent,
@@ -112,7 +126,7 @@ export default function TimbauPatternPanel({
     );
     if (!target) return null;
     const index = Number(target.dataset.timbauStep);
-    return Number.isInteger(index) && index >= 0 && index < 64 ? index : null;
+    return Number.isInteger(index) && index >= 0 && index < (subdivision === 32 ? 128 : 64) ? index : null;
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLButtonElement>, timbauEvent: number) {
@@ -180,16 +194,20 @@ export default function TimbauPatternPanel({
           <p className="timbau-palette-title">Tipos de som</p>
           <p className="timbau-palette-hint" aria-live="polite">
             {selectedEvent === null
-              ? "Arraste uma figura para um tempo, ou toque nela e depois nos tempos."
+              ? subdivision === 32
+                ? "Arraste uma figura para uma célula, ou toque nela e depois nas células."
+                : "Arraste uma figura para um tempo, ou toque nela e depois nos tempos."
               : selectedEvent === 0
-                ? "Borracha selecionada — toque num tempo para apagar."
-                : `Pincel: ${timbauEventLabel(selectedEvent)} — toque nos tempos para pintar.`}
+                ? subdivision === 32
+                  ? "Borracha selecionada — toque numa célula para apagar."
+                  : "Borracha selecionada — toque num tempo para apagar."
+                : `Pincel: ${timbauEventLabel(selectedEvent)} — toque ${subdivision === 32 ? "nas células" : "nos tempos"} para pintar.`}
           </p>
         </div>
         <button
           {...itemProps(0)}
-          aria-label="Borracha: apagar o tempo"
-          title="Borracha — arraste para um tempo ou toque e depois toque nos tempos"
+          aria-label={subdivision === 32 ? "Borracha: apagar a célula" : "Borracha: apagar o tempo"}
+          title={subdivision === 32 ? "Borracha — arraste para uma célula ou toque e depois toque nas células" : "Borracha — arraste para um tempo ou toque e depois toque nos tempos"}
           className={`timbau-palette-eraser ${selectedEvent === 0 ? "is-selected" : ""}`}
         >
           <TimbauPatternIcon event={0} className="timbau-palette-icon" />
@@ -221,14 +239,14 @@ export default function TimbauPatternPanel({
         >
           <span className="timbau-palette-sound">{sound.label}</span>
           <div className="timbau-palette-items">
-            {TIMBAU_PATTERNS.map((pattern) => {
+            {TIMBAU_PATTERNS.filter((pattern) => subdivision !== 32 || pattern.kind === "simple" || pattern.kind === "double" || pattern.kind === "fusa").map((pattern) => {
               const timbauEvent = timbauEventFor(soundIndex, pattern.kind);
               return (
                 <button
                   key={pattern.kind}
                   {...itemProps(timbauEvent)}
-                  aria-label={`${timbauEventLabel(timbauEvent)}: arrastar para um tempo ou selecionar como pincel`}
-                  title={`${timbauEventLabel(timbauEvent)} — arraste para um tempo ou toque para pintar`}
+                  aria-label={`${timbauEventLabel(timbauEvent)}: arrastar para ${subdivision === 32 ? "uma célula" : "um tempo"} ou selecionar como pincel`}
+                  title={`${timbauEventLabel(timbauEvent)} — arraste para ${subdivision === 32 ? "uma célula" : "um tempo"} ou toque para pintar`}
                   className={`timbau-palette-item ${selectedEvent === timbauEvent ? "is-selected" : ""}`}
                 >
                   <TimbauPatternIcon event={timbauEvent} className="timbau-palette-icon" />

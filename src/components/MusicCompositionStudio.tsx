@@ -53,6 +53,10 @@ import {
   BPM_DEFAULT,
   arrangementTrackEntries,
   beatStartsFor,
+  beatStepsForLength,
+  cellIsBeatStart,
+  cellStepLabel,
+  cellsPerBarFor,
   DEFAULT_SONG_MIXER,
   DEFAULT_TRACK_MIXER,
   EMPTY_COMPOSITION,
@@ -74,9 +78,13 @@ import {
   normalizeSongArrangement,
   normalizeSoundSlots,
   preservedNoteTick,
+  resizeCompositionColumns,
   sameGridCell,
   sectionTrackEntries,
   songTrackLabel,
+  ticksPerCellFor,
+  trackSizeLabel,
+  trackSubdivision,
   slotReferencePitch,
   timbauGridCellsFromStaff,
   timbauStaffBars,
@@ -85,14 +93,17 @@ import {
   isTimbauContinuation,
   isTimbauDoubleEvent,
   isTimbauTripletEvent,
+  isValidTimbauEvent,
   normalizeTimbauCells,
   timbauCellClass,
   timbauCellEvent,
   timbauContinuationEvent,
   timbauContinuationStart,
   timbauEventFitsAt,
+  timbauEventFor,
   timbauEventLabel,
   timbauEventPatternKind,
+  timbauEventSpanCells,
   timbauEventsFromCells,
   timbauStaffFromGridCells,
   TIMBAU_EVENT_DOUBLE_GRAVE,
@@ -104,8 +115,10 @@ import {
   TIMBAU_EVENT_TRIPLET_GRAVE,
   TIMBAU_EVENT_TRIPLET_OPEN,
   TIMBAU_EVENT_TRIPLET_SLAP,
+  TIMBAU_MAX_EVENT,
   PERCUSSION_VOICES,
   type BeatSteps,
+  type Subdivision,
   type GenericPreservedNote,
   type InstrumentComposition,
   type NotationMark,
@@ -236,7 +249,7 @@ const GUIRA_TRIPLET_SCRAPE_STEPS = 3;
 
 type GuiraCellKind = "empty" | "dry" | "drag" | "triplet" | "continuation";
 
-function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
+function guiraCellKind(slot: SoundSlot, index: number, subdivision: Subdivision = 16): GuiraCellKind {
   const value = slot.pattern[index] ?? 0;
   const scrape = slot.scrapeSteps?.[index] ?? 0;
   // Após carregar uma composição salva, o arrastado volta com pattern 2
@@ -246,49 +259,67 @@ function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
   if (value > 0 && scrape > 0) return "drag";
   if (value > 0) return "dry";
   if (index > 0) {
-    const prevValue = slot.pattern[index - 1] ?? 0;
-    const prevScrape = slot.scrapeSteps?.[index - 1] ?? 0;
-    if (prevValue > 0 && prevScrape > 0) return "continuation";
+    // Arrasto e tercina ocupam 2 células em 16 e 4 em 32: as
+    // células seguintes são continuação, sem som próprio.
+    const spanCells = subdivision === 32 ? 4 : 2;
+    for (let back = 1; back < spanCells && index - back >= 0; back++) {
+      const prevValue = slot.pattern[index - back] ?? 0;
+      const prevScrape = slot.scrapeSteps?.[index - back] ?? 0;
+      if (prevValue > 0 && prevScrape > 0) return "continuation";
+      if (prevValue > 0) break; // seco começa figura nova: não é continuação
+    }
   }
   return "empty";
 }
 
-// Eventos de reprodução derivados do painel de 16 passos: seco dura
-// 1 passo (0,25 tempo de compasso), arrastado e tercina duram
-// 2 passos (0,5) — a tercina toca 3 secos dentro desses 2 passos —,
-// como as raspadas curta e longa do Guira — o próximo ataque pode
-// vir logo depois da continuação, sem sobreposição.
-function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
+// Eventos de reprodução derivados do painel de células: seco dura
+// 1 célula (0,25 tempo de compasso em 16; 0,125 em 32), arrastado
+// e tercina duram 2 células em 16 e 4 em 32 (0,5) — a tercina toca
+// 3 secos dentro desses 2 passos —, como as raspadas curta e longa
+// do Guira — o próximo ataque pode vir logo depois da continuação,
+// sem sobreposição.
+function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[], subdivision: Subdivision = 16) {
   const totalSteps = pattern.length;
-  const guiraEvents = Array(totalSteps * 6).fill(0);
-  const guiraDurations = Array(totalSteps * 6).fill(0);
-  let previousWasLong = false;
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const guiraEvents = Array(totalSteps * ticksPerCell).fill(0);
+  const guiraDurations = Array(totalSteps * ticksPerCell).fill(0);
+  const spanCells = subdivision === 32 ? 4 : 2;
+  let coveredUntil = 0;
   for (let index = 0; index < totalSteps; index++) {
-    if (!pattern[index] || previousWasLong) { previousWasLong = false; continue; }
+    if (!pattern[index] || index < coveredUntil) continue;
     const scrape = scrapeSteps[index] ?? 0;
-    const triplet = scrape === GUIRA_TRIPLET_SCRAPE_STEPS && index < totalSteps - 1;
-    const drag = !triplet && scrape > 0 && index < totalSteps - 1;
-    guiraEvents[index * 6] = triplet ? 3 : drag ? 2 : 1;
-    guiraDurations[index * 6] = triplet || drag ? 0.5 : 0.25;
-    previousWasLong = triplet || drag;
+    const triplet = scrape === GUIRA_TRIPLET_SCRAPE_STEPS && index <= totalSteps - spanCells;
+    const drag = !triplet && scrape > 0 && index <= totalSteps - spanCells;
+    guiraEvents[index * ticksPerCell] = triplet ? 3 : drag ? 2 : 1;
+    guiraDurations[index * ticksPerCell] = triplet || drag ? 0.5 : ticksPerCell / 24;
+    coveredUntil = index + (triplet || drag ? spanCells : 1);
   }
   return { guiraEvents, guiraDurations };
 }
 
-function syncGuiraSlot(slot: SoundSlot): SoundSlot {
+function syncGuiraSlot(slot: SoundSlot, subdivision: Subdivision = 16): SoundSlot {
   if (slot.id !== "sound-1") return slot;
   const totalSteps = slot.pattern.length;
+  // Arrasto e tercina ocupam 2 células em 16 e 4 em 32.
+  const spanCells = subdivision === 32 ? 4 : 2;
   const scrapeSteps = Array.from({ length: totalSteps }, (_, index) => {
     const scrape = slot.scrapeSteps?.[index] ?? 0;
-    if (scrape <= 0 || index >= totalSteps - 1) return 0;
+    if (scrape <= 0 || index > totalSteps - spanCells) return 0;
     return scrape === GUIRA_TRIPLET_SCRAPE_STEPS ? GUIRA_TRIPLET_SCRAPE_STEPS : GUIRA_DRAG_SCRAPE_STEPS;
   });
-  const pattern = slot.pattern.map((value, index) => index > 0 && scrapeSteps[index - 1] > 0 && slot.pattern[index - 1] ? 0 : value);
+  const pattern = slot.pattern.map((value, index) => {
+    if (index <= 0) return value;
+    for (let back = 1; back < spanCells && index - back >= 0; back++) {
+      if (scrapeSteps[index - back] > 0 && slot.pattern[index - back]) return 0;
+      if (slot.pattern[index - back]) break;
+    }
+    return value;
+  });
   return {
     ...slot,
     pattern,
     scrapeSteps,
-    ...guiraEventsFromPattern(pattern, scrapeSteps),
+    ...guiraEventsFromPattern(pattern, scrapeSteps, subdivision),
     guiraSubdivision: "straight" as const,
   };
 }
@@ -302,18 +333,21 @@ const STARTER_SECTIONS = ["Introdução", "Parte A", "Parte B", "Refrão", "Pont
 function makeId() {
   return `section-${Math.random().toString(36).slice(2, 10)}`;
 }
-/** Redimensiona os arrays da grade para 16/32/64 preservando o início. */
-function resizeSlotToSteps(slot: SoundSlot, steps: BeatSteps): SoundSlot {
+/** Redimensiona os arrays da grade para 16/32/64 (em 16) ou
+ *  32/64/128 (em 32) preservando o início. Os arrays de eventos são
+ *  endereçados em ticks: o total não muda com a subdivisão. */
+function resizeSlotToSteps(slot: SoundSlot, steps: BeatSteps, subdivision: Subdivision = 16): SoundSlot {
+  const ticksPerCell = ticksPerCellFor(subdivision);
   const fit = <T,>(values: T[] | undefined, length: number, fill: T): T[] =>
     Array.from({ length }, (_, index) => values?.[index] ?? fill);
   return {
     ...slot,
     pattern: fit(slot.pattern, steps, 0),
     scrapeSteps: fit(slot.scrapeSteps, steps, 0),
-    guiraEvents: slot.guiraEvents ? fit(slot.guiraEvents, steps * 6, 0) : undefined,
-    guiraDurations: slot.guiraDurations ? fit(slot.guiraDurations, steps * 6, 0) : undefined,
-    timbauEvents: slot.timbauEvents ? fit(slot.timbauEvents, steps * 6, 0) : undefined,
-    timbauDurations: slot.timbauDurations ? fit(slot.timbauDurations, steps * 6, 0) : undefined,
+    guiraEvents: slot.guiraEvents ? fit(slot.guiraEvents, steps * ticksPerCell, 0) : undefined,
+    guiraDurations: slot.guiraDurations ? fit(slot.guiraDurations, steps * ticksPerCell, 0) : undefined,
+    timbauEvents: slot.timbauEvents ? fit(slot.timbauEvents, steps * ticksPerCell, 0) : undefined,
+    timbauDurations: slot.timbauDurations ? fit(slot.timbauDurations, steps * ticksPerCell, 0) : undefined,
   };
 }
 function cloneTrack(track: SongTrack): SongTrack {
@@ -339,8 +373,9 @@ function copyPublishedTrack(instrument: StudioInstrument, trackId: string = inst
     ? instrument.soundSlots.map((slot) => {
         const copied = { ...slot, pattern: [...slot.pattern], scrapeSteps: [...(slot.scrapeSteps ?? Array(slot.pattern.length).fill(0))], guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined, guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined, timbauEvents: slot.timbauEvents ? [...slot.timbauEvents] : undefined, timbauDurations: slot.timbauDurations ? [...slot.timbauDurations] : undefined, synth: { ...slot.synth }, samplePlayback: { ...slot.samplePlayback } };
         // No estúdio de composição o Guira segue o painel de
-        // 16 passos (seco 1 passo, arrastado e tercina 2 passos), mesmo que o
-        // arranjo público traga arrastos longos do editor avançado.
+        // células (seco 1 célula, arrastado e tercina 2 células em
+        // 16 e 4 em 32), mesmo que o arranjo público traga arrastos
+        // longos do editor avançado.
         return instrument.id === "guira" ? syncGuiraSlot(copied) : copied;
       })
     : instrument.id === "voz" ? [] : [createDefaultSoundSlot(definition)];
@@ -350,14 +385,19 @@ function copyPublishedTrack(instrument: StudioInstrument, trackId: string = inst
   // depois de salvar e recarregar (a normalização só rodava no
   // salvar/carregar). A Guira fica fora: a normalização genérica não
   // preserva a tercina (evento 3), então ela mantém o syncGuiraSlot.
-  const beatSteps = normalizeBeatSteps(undefined, copiedSlots[0]?.pattern.length === 64 ? 64 : copiedSlots[0]?.pattern.length === 32 ? 32 : 16);
+  // O tamanho vem do padrão salvo; a subdivisão, dos slots
+  // (marcador ou formato dos eventos) e da composição — um padrão de
+  // 32 células pode ser 2 compassos em 16 ou 1 compasso em 32.
+  const beatSteps = normalizeBeatSteps(undefined, beatStepsForLength(copiedSlots[0]?.pattern.length ?? 16));
+  const subdivision = trackSubdivision({ soundSlots: copiedSlots, composition: instrument.composition });
   const soundSlots = instrument.id === "guira"
-    ? copiedSlots.map((slot) => syncGuiraSlot(resizeSlotToSteps(slot, beatSteps)))
-    : normalizeSoundSlots(copiedSlots, definition, beatSteps);
+    ? copiedSlots.map((slot) => syncGuiraSlot(resizeSlotToSteps(slot, beatSteps, subdivision), subdivision))
+    : normalizeSoundSlots(copiedSlots, definition, beatSteps, undefined, subdivision);
   return {
     id: trackId,
     voice: instrument.id,
     beatSteps,
+    ...(subdivision === 32 ? { subdivision: 32 as const } : {}),
     soundSlots,
     composition: normalizeComposition(instrument.composition ?? EMPTY_COMPOSITION),
   };
@@ -871,6 +911,17 @@ export default function MusicCompositionStudio({
     [arrangement.sections, activeSectionId],
   );
   const currentTrack = activeSection?.tracks[selectedTrackId] ?? null;
+  // Subdivisão do naipe selecionado (16 = semicolcheia, 32 = fusa):
+  // decide o tamanho das células da grade e da pauta. `previewCell`
+  // é a célula da grade que o cursor do play marca (o play avança em
+  // semicolcheias; em 32 marca a 1ª fusa da semicolcheia).
+  const subdivision = trackSubdivision(currentTrack);
+  const cellsPerBar = cellsPerBarFor(subdivision);
+  const ticksPerCell = ticksPerCellFor(subdivision);
+  const cellsPerStep = subdivision === 32 ? 2 : 1;
+  const beatCells = subdivision === 32 ? 8 : 4;
+  const sizeOptions: BeatSteps[] = subdivision === 32 ? [32, 64, 128] : BEAT_STEP_OPTIONS;
+  const previewCell = previewStep >= 0 ? previewStep * cellsPerStep : -1;
   const activeEntries = sectionTrackEntries(activeSection);
   const currentEntry = activeEntries.find((entry) => entry.id === selectedTrackId) ?? null;
   const selectedLabel = currentEntry?.label
@@ -1266,15 +1317,16 @@ export default function MusicCompositionStudio({
     });
   }
 
-  /** Tamanho do editor de batidas da instância (16/32/64). Diminuir
+  /** Tamanho do editor de batidas da instância (16/32/64 em 16;
+   *  32/64/128 em 32). Diminuir
    *  com som fora do novo tamanho pede confirmação: nada some calado. */
   function changeBeatSteps(nextSteps: BeatSteps, confirmed = false) {
     if (!currentTrack || currentTrack.beatSteps === nextSteps) return;
     if (nextSteps < currentTrack.beatSteps) {
       const hasSoundBeyond = currentTrack.soundSlots.some((slot) =>
         slot.pattern.slice(nextSteps).some((value) => value > 0)
-        || (slot.guiraEvents ?? []).slice(nextSteps * 6).some((value) => value > 0)
-        || (slot.timbauEvents ?? []).slice(nextSteps * 6).some((value) => value > 0));
+        || (slot.guiraEvents ?? []).slice(nextSteps * ticksPerCell).some((value) => value > 0)
+        || (slot.timbauEvents ?? []).slice(nextSteps * ticksPerCell).some((value) => value > 0));
       if (hasSoundBeyond && !confirmed) {
         requestConfirm({
           title: `Reduzir ${selectedLabel} para ${nextSteps} passos?`,
@@ -1288,12 +1340,91 @@ export default function MusicCompositionStudio({
       ...track,
       beatSteps: nextSteps,
       soundSlots: track.soundSlots.map((slot) => {
-        const resized = resizeSlotToSteps(slot, nextSteps);
-        return track.voice === "guira" ? syncGuiraSlot(resized) : resized;
+        const resized = resizeSlotToSteps(slot, nextSteps, subdivision);
+        return track.voice === "guira" ? syncGuiraSlot(resized, subdivision) : resized;
       }),
     }));
     if (beatExcerpt?.trackId === selectedTrackId && beatExcerpt.steps !== nextSteps) setBeatExcerpt(null);
-    setMessage(`Editor de batidas de ${selectedLabel}: ${nextSteps} passos (${nextSteps / 16} ${nextSteps === 16 ? "compasso" : "compassos"}). A pauta continua sendo a música inteira.`);
+    setMessage(`Editor de batidas de ${selectedLabel}: ${trackSizeLabel(nextSteps, subdivision)}. A pauta continua sendo a música inteira.`);
+    setIsError(false);
+  }
+
+  /** Subdivisão do editor de batidas e da pauta da instância (16 =
+   *  semicolcheia, 32 = fusa). 16→32 é exata (cada passo vira 2
+   *  células; a pauta espalha cada passo na célula par e dobra as
+   *  durações); 32→16 só acontece sem perda. A tercina não alinha
+   *  com as células de fusa (4 ticks não é múltiplo de 3): em 32 ela
+   *  fica preservada na pauta, nunca arredondada — e a troca para 32
+   *  é recusada enquanto a grade tiver tercina. Sem diálogo de
+   *  confirmação: a troca sem perda não apaga nada e a recusa é só
+   *  uma mensagem. */
+  function changeSubdivision(next: Subdivision) {
+    if (!currentTrack || subdivision === next) return;
+    if (next === 32) {
+      // A grade tem tercina? (Guira: scrape 3; Timbau: evento de
+      // tercina; genérica: scrape 3.) A pauta não bloqueia: a
+      // conversão preserva as tercinas da pauta.
+      const hasTriplet = currentTrack.soundSlots.some((slot) =>
+        (slot.scrapeSteps ?? []).some((scrape) => scrape === 3)
+        || (slot.timbauEvents ?? []).some((event) => isTimbauTripletEvent(event)));
+      if (hasTriplet) {
+        setMessage(`Não dá para passar ${selectedLabel} para 32 (fusa) agora: a grade tem tercina, e os ataques da tercina (4 ticks) não alinham com as células de fusa (3 ticks). Apague a tercina da grade (ela continua na pauta, se veio de lá) ou mantenha em 16.`);
+        setIsError(false);
+        return;
+      }
+    } else {
+      // 32→16: perda se algum toque estiver numa célula ímpar, se
+      // alguma figura de fusa existir, ou se alguma nota da pauta
+      // estiver numa célula ímpar ou com duração ímpar (em células).
+      const lossyGrid = currentTrack.soundSlots.some((slot) =>
+        slot.pattern.some((value, index) => value > 0 && index % 2 === 1)
+        || slot.pattern.some((value) => isValidTimbauEvent(value) && timbauEventPatternKind(value) === "fusa")
+        || (slot.scrapeSteps ?? []).some((scrape, index) => scrape > 0 && index % 2 === 1)
+        || (slot.guiraEvents ?? []).some((event, tick) => event > 0 && tick % 6 === 3)
+        || (slot.timbauEvents ?? []).some((event, tick) => event > 0 && (tick % 6 === 3 || (isValidTimbauEvent(event) && timbauEventPatternKind(event) === "fusa"))));
+      const comp = currentTrack.composition;
+      const lossyStaff = comp.notes.some((note, index) => note?.trim() && (index % 2 === 1 || (comp.durations[index] ?? 1) % 2 === 1))
+        || comp.bassNotes.some((note, index) => note?.trim() && (index % 2 === 1 || (comp.bassDurations[index] ?? 1) % 2 === 1))
+        || (comp.timbauStaff ?? []).some((note) => note.tick % 6 === 3 || note.durationTicks % 6 === 3);
+      if (lossyGrid || lossyStaff) {
+        setMessage(`Não dá para voltar ${selectedLabel} para 16 (semicolcheia) sem perder: há ${lossyGrid ? "toques na grade" : "notas na pauta"} em fusas ímpares, que não existem em 16. Mova-os para células pares ou apague-os antes.`);
+        setIsError(false);
+        return;
+      }
+    }
+    const fromSteps = currentTrack.beatSteps;
+    updateTrack((track) => {
+      const nextBeatSteps = (next === 32 ? track.beatSteps * 2 : track.beatSteps / 2) as BeatSteps;
+      const remapCells = <T,>(values: T[] | undefined, fill: T): T[] | undefined => {
+        if (!values) return undefined;
+        if (next === 32) {
+          return Array.from({ length: track.beatSteps * 2 }, (_, i) => (i % 2 === 0 ? values[i / 2] ?? fill : fill));
+        }
+        return Array.from({ length: track.beatSteps / 2 }, (_, i) => values[i * 2] ?? fill);
+      };
+      return {
+        ...track,
+        beatSteps: nextBeatSteps,
+        ...(next === 32 ? { subdivision: 32 as const } : { subdivision: undefined }),
+        soundSlots: track.soundSlots.map((slot) => ({
+          ...slot,
+          pattern: remapCells(slot.pattern, 0) ?? Array(nextBeatSteps).fill(0),
+          scrapeSteps: remapCells(slot.scrapeSteps, 0) ?? Array(nextBeatSteps).fill(0),
+          // Os arrays de eventos são endereçados em ticks: o total
+          // não muda (passos dobram, ticks por célula caem pela metade).
+          guiraEvents: slot.guiraEvents ? [...slot.guiraEvents] : undefined,
+          guiraDurations: slot.guiraDurations ? [...slot.guiraDurations] : undefined,
+          timbauEvents: slot.timbauEvents ? [...slot.timbauEvents] : undefined,
+          timbauDurations: slot.timbauDurations ? [...slot.timbauDurations] : undefined,
+          ...(next === 32 ? { subdivision: 32 as const } : { subdivision: undefined }),
+        })),
+        composition: resizeCompositionColumns(track.composition, next),
+      };
+    });
+    setSelectedStep((step) => next === 32 ? step * 2 : Math.floor(step / 2));
+    setBeatExcerpt(null);
+    setWritingTool((tool) => ({ ...tool, triplet: false }));
+    setMessage(`${selectedLabel} agora em ${next === 32 ? "fusa (32 células por compasso)" : "semicolcheia (16 passos por compasso)"}: o trecho passou de ${fromSteps} para ${next === 32 ? fromSteps * 2 : fromSteps / 2} células sem perder nada. A pauta do naipe acompanha.`);
     setIsError(false);
   }
 
@@ -1306,12 +1437,14 @@ export default function MusicCompositionStudio({
    *  colocada (e qualquer figura coberta por ela). */
   function placeTimbauEvent(index: number, event: number) {
     if (!gridSlot || selectedVoice !== "timbau") return;
-    if (!Number.isInteger(event) || event < 0 || event > 27) return;
+    if (!Number.isInteger(event) || event < 0 || event > TIMBAU_MAX_EVENT) return;
     const totalSteps = currentTrack?.beatSteps ?? 16;
     const target = timbauContinuationStart(gridSlot, index) ?? index;
-    if (event > 0 && !timbauEventFitsAt(event, target, totalSteps)) {
+    if (event > 0 && !timbauEventFitsAt(event, target, totalSteps, cellsPerStep)) {
+      const unit = subdivision === 32 ? "célula" : "passo";
+      const span = timbauEventSpanCells(event, subdivision);
       setMessage(isTimbauDoubleEvent(event)
-        ? `O duplo do Timbau ocupa um tempo inteiro (4 passos) e não cabe começando no passo ${target + 1}. Comece o duplo até o passo ${totalSteps - 3} ou escolha outra figura.`
+        ? `O duplo do Timbau ocupa um tempo inteiro (${span} ${span === 1 ? "célula" : "células"}) e não cabe começando ${subdivision === 32 ? "na" : "no"} ${unit} ${target + 1}. Comece o duplo até ${subdivision === 32 ? "a" : "o"} ${unit} ${totalSteps - span + 1} ou escolha outra figura.`
         : `A tercina do Timbau ocupa 2 passos e não cabe no passo ${totalSteps}. Comece a tercina no passo ${totalSteps - 1} ou escolha um toque simples para o passo ${totalSteps}.`);
       setIsError(false);
       return;
@@ -1322,8 +1455,8 @@ export default function MusicCompositionStudio({
       soundSlots: track.soundSlots.map((slot) => {
         if (slot.id !== gridSlot.id) return slot;
         const rawCells = Array.from({ length: track.beatSteps }, (_, cell) => cell === target ? event : timbauCellEvent(slot, cell));
-        const cells = normalizeTimbauCells(rawCells);
-        const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells);
+        const cells = normalizeTimbauCells(rawCells, subdivision);
+        const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells, subdivision);
         return {
           ...slot,
           pattern: [...cells],
@@ -1338,17 +1471,19 @@ export default function MusicCompositionStudio({
   function updateCell(index: number) {
     if (!gridSlot) return;
     if (selectedVoice === "guira") {
-      const kind = guiraCellKind(gridSlot, index);
+      const kind = guiraCellKind(gridSlot, index, subdivision);
       // A continuação de um arrasto não começa um toque novo.
       if (kind === "continuation") return;
+      const totalSteps = currentTrack?.beatSteps ?? 16;
+      // Arrasto e tercina ocupam 2 células em 16 e 4 em 32.
+      const spanCells = subdivision === 32 ? 4 : 2;
       let next = 0;
       let nextScrape = 0;
       if (kind === "empty") {
         next = 1; // seco · 1 tempo
       } else if (kind === "dry") {
-        if (index === (currentTrack?.beatSteps ?? 16) - 1) {
-          const totalSteps = currentTrack?.beatSteps ?? 16;
-          setMessage(`O arrastado e a tercina da Guira ocupam 2 tempos e não cabem no passo ${totalSteps}. O toque voltou para silêncio — para um arrasto ou uma tercina, comece no passo ${totalSteps - 1}.`);
+        if (index > totalSteps - spanCells) {
+          setMessage(`O arrastado${subdivision === 16 ? " e a tercina" : ""} da Guira ocupa${subdivision === 16 ? "m 2 tempos" : " 4 células"} e não cabe ${subdivision === 32 ? "na célula" : "no passo"} ${totalSteps}. O toque voltou para silêncio — para um arrasto${subdivision === 16 ? " ou uma tercina" : ""}, comece ${subdivision === 32 ? "na célula" : "no passo"} ${totalSteps - spanCells + 1}.`);
           setIsError(false);
           next = 0;
         } else {
@@ -1356,22 +1491,28 @@ export default function MusicCompositionStudio({
           nextScrape = GUIRA_DRAG_SCRAPE_STEPS;
         }
       } else if (kind === "drag") {
-        next = 1; // tercina · 3 secos em 2 tempos
-        nextScrape = GUIRA_TRIPLET_SCRAPE_STEPS;
+        // Em 32 não há tercina na grade (não alinha com as células
+        // de fusa): arrasto -> silêncio.
+        if (subdivision === 32) {
+          next = 0;
+        } else {
+          next = 1; // tercina · 3 secos em 2 tempos
+          nextScrape = GUIRA_TRIPLET_SCRAPE_STEPS;
+        }
       } else {
         next = 0; // tercina -> silêncio
       }
-      const clearsNext = nextScrape > 0 && index < (currentTrack?.beatSteps ?? 16) - 1;
+      const clearsNext = nextScrape > 0;
       updateTrack((track) => ({
         ...track,
         soundSlots: track.soundSlots.map((slot) => {
           if (slot.id !== gridSlot.id) return slot;
-          const pattern = slot.pattern.map((old, cell) => cell === index ? next : clearsNext && cell === index + 1 ? 0 : old);
+          const pattern = slot.pattern.map((old, cell) => cell === index ? next : clearsNext && cell > index && cell < index + spanCells ? 0 : old);
           const scrapeSteps = Array.from({ length: track.beatSteps }, (_, cell) => {
             if (cell === index) return nextScrape;
-            if (clearsNext && cell === index + 1) return 0;
+            if (clearsNext && cell > index && cell < index + spanCells) return 0;
             const scrape = slot.scrapeSteps?.[cell] ?? 0;
-            if (scrape <= 0 || cell >= track.beatSteps - 1) return 0;
+            if (scrape <= 0 || cell > track.beatSteps - spanCells) return 0;
             return scrape === GUIRA_TRIPLET_SCRAPE_STEPS ? GUIRA_TRIPLET_SCRAPE_STEPS : GUIRA_DRAG_SCRAPE_STEPS;
           });
           // Mantém os eventos de reprodução em sincronia com o painel:
@@ -1381,7 +1522,7 @@ export default function MusicCompositionStudio({
             ...slot,
             pattern,
             scrapeSteps,
-            ...guiraEventsFromPattern(pattern, scrapeSteps),
+            ...guiraEventsFromPattern(pattern, scrapeSteps, subdivision),
             guiraSubdivision: "straight" as const,
           };
         }),
@@ -1394,6 +1535,7 @@ export default function MusicCompositionStudio({
           soundSlots: currentTrack?.soundSlots ?? [],
           bpm,
           sourceMode,
+          subdivision,
           guiraKind: nextScrape === GUIRA_TRIPLET_SCRAPE_STEPS ? "triplet" : nextScrape > 0 ? "drag" : "dry",
         });
       }
@@ -1408,7 +1550,7 @@ export default function MusicCompositionStudio({
         // Só toca a referência se a figura couber no passo (senão o
         // placeTimbauEvent só avisa e não coloca nada).
         const brushTarget = timbauContinuationStart(gridSlot, index) ?? index;
-        const brushFits = timbauBrush === 0 || timbauEventFitsAt(timbauBrush, brushTarget, currentTrack?.beatSteps ?? 16);
+        const brushFits = timbauBrush === 0 || timbauEventFitsAt(timbauBrush, brushTarget, currentTrack?.beatSteps ?? 16, cellsPerStep);
         placeTimbauEvent(index, timbauBrush);
         if (brushFits && timbauBrush > 0) {
           void auditionBeatCell({
@@ -1417,20 +1559,26 @@ export default function MusicCompositionStudio({
             soundSlots: currentTrack?.soundSlots ?? [],
             bpm,
             sourceMode,
+            subdivision,
             timbauEvent: timbauBrush,
           });
         }
         return;
       }
       if (isTimbauContinuation(gridSlot, index)) return;
-      const order = [0, TIMBAU_EVENT_OPEN, TIMBAU_EVENT_SLAP, TIMBAU_EVENT_GRAVE, TIMBAU_EVENT_TRIPLET_OPEN, TIMBAU_EVENT_TRIPLET_SLAP, TIMBAU_EVENT_TRIPLET_GRAVE, TIMBAU_EVENT_DOUBLE_OPEN, TIMBAU_EVENT_DOUBLE_SLAP, TIMBAU_EVENT_DOUBLE_GRAVE];
+      // Em 32 o ciclo troca as tercinas pelas fusas (a tercina não
+      // alinha com as células de fusa e fica preservada na pauta).
+      const order = subdivision === 32
+        ? [0, TIMBAU_EVENT_OPEN, TIMBAU_EVENT_SLAP, TIMBAU_EVENT_GRAVE, timbauEventFor(0, "fusa"), timbauEventFor(1, "fusa"), timbauEventFor(2, "fusa"), TIMBAU_EVENT_DOUBLE_OPEN, TIMBAU_EVENT_DOUBLE_SLAP, TIMBAU_EVENT_DOUBLE_GRAVE]
+        : [0, TIMBAU_EVENT_OPEN, TIMBAU_EVENT_SLAP, TIMBAU_EVENT_GRAVE, TIMBAU_EVENT_TRIPLET_OPEN, TIMBAU_EVENT_TRIPLET_SLAP, TIMBAU_EVENT_TRIPLET_GRAVE, TIMBAU_EVENT_DOUBLE_OPEN, TIMBAU_EVENT_DOUBLE_SLAP, TIMBAU_EVENT_DOUBLE_GRAVE];
       const current = timbauCellEvent(gridSlot, index);
       let next = 0;
       if (order.includes(current)) {
         let nextPos = (order.indexOf(current) + 1) % order.length;
-        // Pula figuras que não cabem neste passo (tercina no 16;
-        // duplo nos passos 14–16).
-        while (!timbauEventFitsAt(order[nextPos], index, currentTrack?.beatSteps ?? 16)) nextPos = (nextPos + 1) % order.length;
+        // Pula figuras que não cabem nesta célula (tercina no
+        // último passo em 16; duplo sem 4 passos livres em 16 e sem
+        // 8 células livres em 32).
+        while (!timbauEventFitsAt(order[nextPos], index, currentTrack?.beatSteps ?? 16, cellsPerStep)) nextPos = (nextPos + 1) % order.length;
         next = order[nextPos];
       }
       placeTimbauEvent(index, next);
@@ -1441,6 +1589,7 @@ export default function MusicCompositionStudio({
           soundSlots: currentTrack?.soundSlots ?? [],
           bpm,
           sourceMode,
+          subdivision,
           timbauEvent: next,
         });
       }
@@ -1471,6 +1620,7 @@ export default function MusicCompositionStudio({
           soundSlots: currentTrack?.soundSlots ?? [],
           bpm,
           sourceMode,
+          subdivision,
         value: nextValue,
       });
     }
@@ -1829,14 +1979,13 @@ export default function MusicCompositionStudio({
    *  baixo; o baixo escreve sempre nela. */
   function writeKeyboardNote(note: string, midi: number) {
     if (!currentTrack || !isMelodic) return;
-    const step = selectedStep % 16;
+    const step = selectedStep % cellsPerBar;
     const staff = selectedVoice === "baixo" || midi < 60 ? "bass" as const : "treble" as const;
     if (writingTool.rest) setWritingTool((tool) => ({ ...tool, rest: false }));
     updateComposition(staff === "bass" ? "bassNotes" : "notes", step, note);
     applyWritingToStep(step, staff);
     auditionWrittenNote(step, note, staff);
-    const advance = Math.max(1, writingTool.triplet ? writingTool.durationSteps : writingDurationSteps(writingTool));
-    setSelectedStep((step + advance) % 16);
+    setSelectedStep((step + writingDurationCells()) % cellsPerBar);
   }
 
   async function openShareStudy(payload: {
@@ -2438,12 +2587,12 @@ export default function MusicCompositionStudio({
   const notationTick = notationSelection
     ? notationSelection.startTick
     : selectedVoice === "timbau"
-      ? Math.max(0, selectedStep) * 6
-      : (selectedStep % 16) * 6;
+      ? Math.max(0, selectedStep) * ticksPerCell
+      : (selectedStep % cellsPerBar) * ticksPerCell;
   const notationRangeTicks = notationSelection
     ? Math.max(6, notationSelection.endTick - notationSelection.startTick)
     : 96;
-  const notationPositionLabel = `${selectedLabel} · compasso ${Math.floor(notationTick / 96) + 1}, passo ${Math.floor((notationTick % 96) / 6) + 1}${notationSelection ? ` · trecho de ${notationRangeTicks / 6} passos` : ""}`;
+  const notationPositionLabel = `${selectedLabel} · compasso ${Math.floor(notationTick / 96) + 1}, ${subdivision === 32 ? "célula" : "passo"} ${Math.floor((notationTick % 96) / ticksPerCell) + 1}${notationSelection ? ` · trecho de ${notationRangeTicks / ticksPerCell} ${subdivision === 32 ? "células" : "passos"}` : ""}`;
 
   function updateNotationMarks(update: (marks: NotationMark[]) => NotationMark[]) {
     updateTrack((track) => ({
@@ -2496,7 +2645,7 @@ export default function MusicCompositionStudio({
   }
 
   function writeRest(step: number, staff: "treble" | "bass" | "percussion") {
-    const tick = (step % 16) * 6;
+    const tick = (step % cellsPerBar) * ticksPerCell;
     const durationTicks = writingDurationTicks(writingTool);
     updateNotationMarks((marks) => [
       ...marks.filter((mark) => !(mark.kind === "rest" && mark.tick === tick && (mark.staff ?? staff) === staff)),
@@ -2511,12 +2660,20 @@ export default function MusicCompositionStudio({
     ]);
   }
 
+  /** Duração da barra de escrita, em células da grade/pauta do naipe
+   *  (1 = fusa em 32, 2 = semicolcheia, 3 = semicolcheia pontuada…).
+   *  A semicolcheia pontuada (3 células) não passa por
+   *  `writingDurationSteps` — ele arredonda 1,5 passo para 2. */
+  function writingDurationCells(tool: WritingTool = writingTool): number {
+    if (tool.triplet) return Math.max(1, tool.durationSteps) * cellsPerStep;
+    if (tool.dotted && tool.durationSteps === 1 && subdivision === 32) return 3;
+    return Math.max(1, writingDurationSteps(tool)) * cellsPerStep;
+  }
+
   function applyWritingToStep(step: number, staff: "treble" | "bass" | "percussion") {
     if (!currentTrack || selectedVoice === "timbau") return;
-    const index = step % 16;
-    // A fusa (0,5 passo) só existe na pauta do Timbau: se vazar para
-    // cá, o mínimo de 1 passo evita escrever duração 0 na pauta genérica.
-    const durationSteps = Math.max(1, writingTool.triplet ? writingTool.durationSteps : writingDurationSteps(writingTool));
+    const index = step % cellsPerBar;
+    const durationSteps = writingDurationCells();
     updateTrack((track) => {
       const comp = { ...track.composition };
       const inBass = staff === "bass";
@@ -2527,7 +2684,7 @@ export default function MusicCompositionStudio({
       ties[index] = writingTool.tie;
       if (inBass) comp.bassTies = ties; else comp.ties = ties;
       comp.notationMarks = normalizeNotationMarks((comp.notationMarks ?? []).filter((mark) =>
-        !(mark.kind === "rest" && mark.tick === index * 6 && (mark.staff ?? staff) === staff)));
+        !(mark.kind === "rest" && mark.tick === index * ticksPerCell && (mark.staff ?? staff) === staff)));
       return { ...track, composition: normalizeComposition(comp) };
     });
   }
@@ -2539,7 +2696,7 @@ export default function MusicCompositionStudio({
       if (next.rest) setTimbauBrushSound("rest");
       else if (timbauBrushSound === "rest") setTimbauBrushSound("open");
       if (next.tie !== writingTool.tie) {
-        const tick = Math.max(0, selectedStep) * 6;
+        const tick = Math.max(0, selectedStep) * ticksPerCell;
         updateTrack((track) => {
           const notes = [...(track.composition.timbauStaff ?? [])];
           const index = notes.findIndex((note) => note.tick === tick && note.sound !== "rest");
@@ -2558,13 +2715,13 @@ export default function MusicCompositionStudio({
       }
       return;
     }
-    const step = selectedStep % 16;
+    const step = selectedStep % cellsPerBar;
     const comp = currentTrack.composition;
     const inBass = Boolean(comp.bassNotes[step]) && !comp.notes[step];
     const staff = isPercussion ? "percussion" as const : inBass ? "bass" as const : "treble" as const;
     if (next.rest && !writingTool.rest) {
       updateComposition(inBass ? "bassNotes" : "notes", step, "");
-      const tick = step * 6;
+      const tick = step * ticksPerCell;
       const durationTicks = writingDurationTicks(next);
       updateNotationMarks((marks) => [
         ...marks.filter((mark) => !(mark.kind === "rest" && mark.tick === tick && (mark.staff ?? staff) === staff)),
@@ -2574,10 +2731,10 @@ export default function MusicCompositionStudio({
     }
     if (!next.rest && writingTool.rest) {
       updateNotationMarks((marks) => marks.filter((mark) =>
-        !(mark.kind === "rest" && mark.tick === step * 6 && (mark.staff ?? staff) === staff)));
+        !(mark.kind === "rest" && mark.tick === step * ticksPerCell && (mark.staff ?? staff) === staff)));
     }
     if (next.triplet !== writingTool.triplet) {
-      const tick = step * 6;
+      const tick = step * ticksPerCell;
       if (next.triplet) {
         updateNotationMarks((marks) => [
           ...marks.filter((mark) => !(mark.kind === "triplet" && mark.tick === tick)),
@@ -2597,7 +2754,7 @@ export default function MusicCompositionStudio({
     }
     const note = inBass ? comp.bassNotes[step] : comp.notes[step];
     if (note) {
-      const durationSteps = next.triplet ? next.durationSteps : writingDurationSteps(next);
+      const durationSteps = writingDurationCells(next);
       updateComposition(inBass ? "bassDurations" : "durations", step, durationSteps);
       if (next.tie !== writingTool.tie) {
         updateComposition(inBass ? "bassTies" : "ties", step, next.tie);
@@ -2618,12 +2775,13 @@ export default function MusicCompositionStudio({
   function auditionWrittenNote(step: number, note: string, staff: "treble" | "bass" | "percussion") {
     if (!currentTrack || selectedVoice === "timbau" || !note) return;
     const comp = currentTrack.composition;
-    const index = step % 16;
+    const index = step % cellsPerBar;
     const inBass = staff === "bass";
     void auditionStaffNote({
       voice: selectedVoice,
       note,
-      durationSteps: (inBass ? comp.bassDurations : comp.durations)[index] ?? writingDurationSteps(writingTool),
+      durationSteps: (inBass ? comp.bassDurations : comp.durations)[index] ?? writingDurationCells(),
+      subdivision,
       dynamic: (inBass ? comp.bassDynamics : comp.dynamics)[index] ?? 3,
       technique: (inBass ? comp.bassTechniques : comp.techniques)[index] ?? "none",
       sourceMode,
@@ -2640,22 +2798,24 @@ export default function MusicCompositionStudio({
       const item = note.note;
       const sound = item.sound === "rest" ? "pausa" : item.sound;
       const bar = Math.floor(item.tick / 96) + 1;
-      const stepInBar = Math.floor((item.tick % 96) / 6) + 1;
+      const stepInBar = Math.floor((item.tick % 96) / ticksPerCell) + 1;
       const tie = item.tieStart || item.tieStop ? ", com ligadura" : "";
-      return `${sound} (${timbauStaffDurationLabel(item.durationTicks)}${tie}) no compasso ${bar}, passo ${stepInBar}`;
+      return `${sound} (${timbauStaffDurationLabel(item.durationTicks)}${tie}) no compasso ${bar}, ${subdivision === 32 ? "célula" : "passo"} ${stepInBar}`;
     }
     const item = note.note;
     const reason = item.reason === "long"
-      ? `nota longa de ${item.durationSteps} passos`
+      ? `nota longa de ${item.durationSteps} ${subdivision === 32 ? "células" : "passos"}`
       : item.reason === "tie"
         ? "nota com ligadura"
         : item.reason === "triplet"
           ? "nota em tercina"
           : item.reason === "edge"
-            ? "nota de 2 passos no fim do trecho (a figura não cabe)"
-            : "nota coberta pela continuação da nota anterior";
+            ? "nota de 2 células no fim do trecho (a figura não cabe)"
+            : item.reason === "noFigure"
+              ? `nota de ${item.durationSteps} células sem figura na grade`
+              : "nota coberta pela continuação da nota anterior";
     const staffText = item.staff === "bass" ? " (pauta de baixo)" : item.staff === "treble" ? " (pauta de cima)" : "";
-    return `${item.pitch} (${reason}) no passo ${item.step + 1}${staffText}`;
+    return `${item.pitch} (${reason}) no ${subdivision === 32 ? "célula" : "passo"} ${item.step + 1}${staffText}`;
   }
 
   /** Manda o trecho selecionado da pauta do Timbau ao editor de
@@ -2674,9 +2834,9 @@ export default function MusicCompositionStudio({
       sendMelodicStaffExcerptToBeatEditor(selection.steps, selection.staff ?? "treble");
       return;
     }
-    const startTick = Math.max(0, Math.floor(selection.startTick / 6) * 6);
+    const startTick = Math.max(0, Math.floor(selection.startTick / ticksPerCell) * ticksPerCell);
     const steps = normalizeBeatSteps(selection.steps);
-    const endTick = startTick + steps * 6;
+    const endTick = startTick + steps * ticksPerCell;
     const warnings: string[] = [];
     let composition = normalizeComposition(currentTrack.composition);
     if (!hasTimbauStaff(composition)) {
@@ -2689,8 +2849,8 @@ export default function MusicCompositionStudio({
       const notes: TimbauStaffNote[] = [];
       for (let bar = 0; bar < barsNeeded; bar++) {
         const offset = bar * 96;
-        const barCells = Array.from({ length: 16 }, (_, index) => cells[(bar * 16 + index) % currentTrack.beatSteps] ?? 0);
-        notes.push(...timbauStaffFromGridCells(barCells, offset));
+        const barCells = Array.from({ length: cellsPerBar }, (_, index) => cells[(bar * cellsPerBar + index) % currentTrack.beatSteps] ?? 0);
+        notes.push(...timbauStaffFromGridCells(barCells, offset, ticksPerCell));
       }
       composition = normalizeComposition({
         ...composition,
@@ -2702,8 +2862,8 @@ export default function MusicCompositionStudio({
       });
       warnings.push("A pauta estava vazia e quem soava era a grade: a pauta foi montada a partir da grade (repetida) e agora é ela que soa.");
     }
-    const { cells, unrepresented } = timbauGridCellsFromStaff(composition.timbauStaff, steps, startTick);
-    const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells);
+    const { cells, unrepresented } = timbauGridCellsFromStaff(composition.timbauStaff, steps, startTick, subdivision);
+    const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells, subdivision);
     const barsNeeded = Math.max(timbauStaffBars(composition), Math.ceil(endTick / 96));
     setArrangement((previous) => ({
       ...previous,
@@ -2721,7 +2881,7 @@ export default function MusicCompositionStudio({
               beatSteps: steps,
               composition: normalizeComposition({ ...composition, timbauStaffBars: barsNeeded }),
               soundSlots: track.soundSlots.map((slot) => {
-                const resized = resizeSlotToSteps(slot, steps);
+                const resized = resizeSlotToSteps(slot, steps, subdivision);
                 if (slot.id !== "sound-1") return resized;
                 return {
                   ...resized,
@@ -2750,8 +2910,8 @@ export default function MusicCompositionStudio({
     setEditorTab("grade");
     const barStart = Math.floor(startTick / 96) + 1;
     setMessage(unrepresented.length
-      ? `Trecho de ${steps} passos de ${selectedLabel} (a partir do compasso ${barStart}) carregado no editor de batidas. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
-      : `Trecho de ${steps} passos de ${selectedLabel} (a partir do compasso ${barStart}) carregado no editor de batidas. Edite com o painel e use “Transpor pra pauta” para devolver só este trecho.`);
+      ? `Trecho de ${steps} ${subdivision === 32 ? "células" : "passos"} de ${selectedLabel} (a partir do compasso ${barStart}) carregado no editor de batidas. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
+      : `Trecho de ${steps} ${subdivision === 32 ? "células" : "passos"} de ${selectedLabel} (a partir do compasso ${barStart}) carregado no editor de batidas. Edite com o painel e use “Transpor pra pauta” para devolver só este trecho.`);
     setIsError(false);
   }
 
@@ -2769,8 +2929,8 @@ export default function MusicCompositionStudio({
     if (!hasWrittenStaff(composition)) {
       // Quem soa é a grade: materializa a pauta a partir dela (1º
       // compasso), para a volta não apagar o que está fora do trecho.
-      const bar = genericPercussionBarFromGrid(selectedVoice, gridSlot, 0);
-      const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps);
+      const bar = genericPercussionBarFromGrid(selectedVoice, gridSlot, 0, subdivision);
+      const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps, subdivision);
       composition = normalizeComposition({
         ...composition,
         notes: bar.notes,
@@ -2788,7 +2948,7 @@ export default function MusicCompositionStudio({
       }
     }
     const { pattern, scrapeSteps, guiraEvents, guiraDurations, unrepresented } =
-      genericStaffGridCellsFromStaff(composition, selectedVoice, steps);
+      genericStaffGridCellsFromStaff(composition, selectedVoice, steps, subdivision);
     const isGuira = selectedVoice === "guira";
     setArrangement((previous) => ({
       ...previous,
@@ -2805,7 +2965,7 @@ export default function MusicCompositionStudio({
               beatSteps: steps,
               composition,
               soundSlots: track.soundSlots.map((slot) => {
-                const resized = resizeSlotToSteps(slot, steps);
+                const resized = resizeSlotToSteps(slot, steps, subdivision);
                 if (slot.id !== gridSlot.id) return resized;
                 return {
                   ...resized,
@@ -2832,8 +2992,8 @@ export default function MusicCompositionStudio({
     setStaffSelection({ startTick, steps });
     setEditorTab("grade");
     setMessage(unrepresented.length
-      ? `Trecho de ${steps} passos de ${selectedLabel} carregado no editor de batidas. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
-      : `Trecho de ${steps} passos de ${selectedLabel} carregado no editor de batidas. Edite na grade e use “Transpor pra pauta” para devolver só este trecho.`);
+      ? `Trecho de ${steps} ${subdivision === 32 ? "células" : "passos"} de ${selectedLabel} carregado no editor de batidas. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
+      : `Trecho de ${steps} ${subdivision === 32 ? "células" : "passos"} de ${selectedLabel} carregado no editor de batidas. Edite na grade e use “Transpor pra pauta” para devolver só este trecho.`);
     setIsError(false);
   }
 
@@ -2857,8 +3017,8 @@ export default function MusicCompositionStudio({
       // de referência do naipe — a grade não tem altura para inventar
       // melodia, e a nota nova soa na altura que a grade já tocava.
       const referencePitch = slotReferencePitch(gridSlot);
-      const bar = melodicBarFromGrid(gridSlot, referencePitch);
-      const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps);
+      const bar = melodicBarFromGrid(gridSlot, referencePitch, subdivision);
+      const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps, subdivision);
       composition = normalizeComposition({
         ...composition,
         ...(staff === "bass"
@@ -2871,7 +3031,7 @@ export default function MusicCompositionStudio({
       }
     }
     const { pattern, scrapeSteps, unrepresented } =
-      melodicStaffGridCellsFromStaff(composition, staff, steps);
+      melodicStaffGridCellsFromStaff(composition, staff, steps, subdivision);
     setArrangement((previous) => ({
       ...previous,
       sections: previous.sections.map((section) => {
@@ -2887,7 +3047,7 @@ export default function MusicCompositionStudio({
               beatSteps: steps,
               composition,
               soundSlots: track.soundSlots.map((slot) => {
-                const resized = resizeSlotToSteps(slot, steps);
+                const resized = resizeSlotToSteps(slot, steps, subdivision);
                 if (slot.id !== gridSlot.id) return resized;
                 return {
                   ...resized,
@@ -2914,8 +3074,8 @@ export default function MusicCompositionStudio({
     setStaffSelection({ startTick, steps });
     setEditorTab("grade");
     setMessage(unrepresented.length
-      ? `Trecho de ${steps} passos da ${staffLabel} de ${selectedLabel} carregado no editor de batidas. A grade mostra só o ritmo — as alturas ficam na pauta. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
-      : `Trecho de ${steps} passos da ${staffLabel} de ${selectedLabel} carregado no editor de batidas. A grade mostra só o ritmo — as alturas ficam na pauta. Edite na grade e use “Transpor pra pauta” para devolver só este trecho; ataques novos ganham a altura da nota escrita mais próxima na mesma pauta.`);
+      ? `Trecho de ${steps} ${subdivision === 32 ? "células" : "passos"} da ${staffLabel} de ${selectedLabel} carregado no editor de batidas. A grade mostra só o ritmo — as alturas ficam na pauta. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
+      : `Trecho de ${steps} ${subdivision === 32 ? "células" : "passos"} da ${staffLabel} de ${selectedLabel} carregado no editor de batidas. A grade mostra só o ritmo — as alturas ficam na pauta. Edite na grade e use “Transpor pra pauta” para devolver só este trecho; ataques novos ganham a altura da nota escrita mais próxima na mesma pauta.`);
     setIsError(false);
   }
 
@@ -2954,7 +3114,7 @@ export default function MusicCompositionStudio({
     // altura herdada de cada um (os que caírem sobre preservada são
     // filtrados depois, porque a preservada vence).
     const newAttacks: { step: number; pitch: string }[] = [];
-    for (let step = 0; step < 16; step++) {
+    for (let step = 0; step < cellsPerBar; step++) {
       const changed = !sameGridCell(
         selectedVoice,
         gridSlot.pattern[step] ?? 0,
@@ -2988,7 +3148,7 @@ export default function MusicCompositionStudio({
     // Notas preservadas: as do trecho (que ainda estão na pauta) mais
     // as que a pauta atual não representa (ex.: escritas na pauta
     // depois do envio). Vencem toque novo da grade no mesmo passo.
-    const expected = melodicStaffGridCellsFromStaff(comp, staff, 16);
+    const expected = melodicStaffGridCellsFromStaff(comp, staff, cellsPerBar, subdivision);
     const preservedByStep = new Map<number, GenericPreservedNote>();
     for (const note of expected.unrepresented) preservedByStep.set(note.step, note);
     for (const item of excerpt.preserved) {
@@ -3001,7 +3161,7 @@ export default function MusicCompositionStudio({
     const conflicts: GenericPreservedNote[] = [];
     for (const note of preserved) {
       const step = note.step;
-      if (step < 0 || step >= 16) continue;
+      if (step < 0 || step >= cellsPerBar) continue;
       const gridChanged = !sameGridCell(
         selectedVoice,
         gridSlot.pattern[step] ?? 0,
@@ -3048,13 +3208,13 @@ export default function MusicCompositionStudio({
       }
       if (mark.kind === "triplet") continue; // regenerada acima
       if (mark.kind === "rest") {
-        const step = Math.round(mark.tick / 6);
-        if (step >= 0 && step < 16 && !notes[step]) marks.push(mark);
+        const step = Math.round(mark.tick / ticksPerCell);
+        if (step >= 0 && step < cellsPerBar && !notes[step]) marks.push(mark);
         continue;
       }
       marks.push(mark);
     }
-    const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps);
+    const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps, subdivision);
     const enteredAttacks = newAttacks.filter((attack) => !conflicts.some((note) => note.step === attack.step));
     replaceComposition(normalizeComposition({
       ...comp,
@@ -3065,7 +3225,7 @@ export default function MusicCompositionStudio({
     }));
     setEditorTab("pauta");
     const newAttackText = enteredAttacks.length
-      ? ` Ataques novos da grade ganharam a altura da nota escrita mais próxima na ${staffLabel} (a grade edita só o ritmo, não escreve melodia): ${enteredAttacks.map((attack) => `passo ${attack.step + 1} → ${attack.pitch}`).join("; ")}.`
+      ? ` Ataques novos da grade ganharam a altura da nota escrita mais próxima na ${staffLabel} (a grade edita só o ritmo, não escreve melodia): ${enteredAttacks.map((attack) => `${subdivision === 32 ? "célula" : "passo"} ${attack.step + 1} → ${attack.pitch}`).join("; ")}.`
       : "";
     const conflictText = conflicts.length
       ? ` ${conflicts.length} toque(s) novo(s) da grade caía(m) em cima de nota(s) preservada(s) e não entrou(aram), para nada sumir: ${conflicts.map((note) => describePreservedNote({ kind: "generic", note })).join("; ")}. As notas preservadas continuam na pauta.`
@@ -3089,14 +3249,14 @@ export default function MusicCompositionStudio({
   function importGenericExcerptToStaff(excerpt: BeatExcerpt) {
     if (!currentTrack || !gridSlot || !activeSection) return;
     const comp = currentTrack.composition;
-    const bar = genericPercussionBarFromGrid(selectedVoice, gridSlot, 0);
-    const expected = genericStaffGridCellsFromStaff(comp, selectedVoice, 16);
+    const bar = genericPercussionBarFromGrid(selectedVoice, gridSlot, 0, subdivision);
+    const expected = genericStaffGridCellsFromStaff(comp, selectedVoice, cellsPerBar, subdivision);
     const notes = [...bar.notes];
     const durations = [...bar.durations];
     const dynamics = [...bar.dynamics];
-    const ties = Array(16).fill(false);
+    const ties = Array(cellsPerBar).fill(false);
     // Passos que a grade não mexeu voltam com a nota atual da pauta.
-    for (let step = 0; step < 16; step++) {
+    for (let step = 0; step < cellsPerBar; step++) {
       if (!comp.notes[step]) continue;
       if (!sameGridCell(
         selectedVoice,
@@ -3124,7 +3284,7 @@ export default function MusicCompositionStudio({
     const conflicts: GenericPreservedNote[] = [];
     for (const note of preserved) {
       const step = note.step;
-      if (step < 0 || step >= 16) continue;
+      if (step < 0 || step >= cellsPerBar) continue;
       const gridChanged = !sameGridCell(
         selectedVoice,
         gridSlot.pattern[step] ?? 0,
@@ -3164,13 +3324,13 @@ export default function MusicCompositionStudio({
       }
       if (mark.kind === "triplet") continue; // regenerada acima
       if (mark.kind === "rest") {
-        const step = Math.round(mark.tick / 6);
-        if (step >= 0 && step < 16 && !notes[step]) marks.push(mark);
+        const step = Math.round(mark.tick / ticksPerCell);
+        if (step >= 0 && step < cellsPerBar && !notes[step]) marks.push(mark);
         continue;
       }
       marks.push(mark);
     }
-    const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps);
+    const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps, subdivision);
     replaceComposition(normalizeComposition({
       ...comp,
       notes,
@@ -3206,8 +3366,8 @@ export default function MusicCompositionStudio({
         : null;
       if (excerpt) {
         const startTick = excerpt.startTick;
-        const endTick = startTick + excerpt.steps * 6;
-        const generated = timbauStaffFromGridCells(cells, startTick);
+        const endTick = startTick + excerpt.steps * ticksPerCell;
+        const generated = timbauStaffFromGridCells(cells, startTick, ticksPerCell);
         const outside = currentTrack.composition.timbauStaff.filter(
           (note) => note.tick + note.durationTicks <= startTick || note.tick >= endTick,
         );
@@ -3243,8 +3403,8 @@ export default function MusicCompositionStudio({
         ...currentTrack.composition,
         notes: Array(16).fill(""),
         durations: Array(16).fill(1),
-        timbauStaff: timbauStaffFromGridCells(cells),
-        timbauStaffBars: currentTrack.beatSteps / 16,
+        timbauStaff: timbauStaffFromGridCells(cells, 0, ticksPerCell),
+        timbauStaffBars: currentTrack.beatSteps / cellsPerBar,
         trebleClef: "percussion",
       }));
       setBeatExcerpt(null);
@@ -3288,17 +3448,17 @@ export default function MusicCompositionStudio({
       setIsError(true);
       return;
     }
-    const notes = Array(16).fill("");
-    const durations = Array(16).fill(1);
-    gridSlot.pattern.slice(0, 16).forEach((step, index) => {
+    const notes = Array(cellsPerBar).fill("");
+    const durations = Array(cellsPerBar).fill(1);
+    gridSlot.pattern.slice(0, cellsPerBar).forEach((step, index) => {
       if (step <= 0) return;
       notes[index] = "C4";
       durations[index] = (gridSlot.scrapeSteps?.[index] ?? 0) > 0 ? 2 : 1;
     });
     replaceComposition(normalizeComposition({ ...currentTrack.composition, notes, durations, trebleClef: "percussion" }));
     setEditorTab("pauta");
-    setMessage(currentTrack.beatSteps > 16
-      ? `Grade transposta pra pauta de ${selectedLabel} (linha do meio = som natural; clique acima/abaixo para alturas diferentes). A pauta guarda o primeiro compasso e passa a soar no play, com a grade muda; os passos 17–${currentTrack.beatSteps} continuam na grade.`
+    setMessage(currentTrack.beatSteps > cellsPerBar
+      ? `Grade transposta pra pauta de ${selectedLabel} (linha do meio = som natural; clique acima/abaixo para alturas diferentes). A pauta guarda o primeiro compasso e passa a soar no play, com a grade muda; ${subdivision === 32 ? "as células" : "os passos"} ${cellsPerBar + 1}–${currentTrack.beatSteps} continuam na grade.`
       : `Grade de ${selectedLabel} transposta pra pauta (linha do meio = som natural; clique acima/abaixo para alturas diferentes). Agora quem soa no play é a pauta; apague as notas para a grade voltar.`);
     setIsError(false);
   }
@@ -3568,7 +3728,7 @@ export default function MusicCompositionStudio({
       ]
     : [
         ...(isMelodic || isPercussion || selectedVoice === "voz" ? [{ key: "pauta" as const, label: "Pauta" }] : []),
-        { key: "grade" as const, label: `Editor de batidas · ${currentTrack?.beatSteps ?? 16} passos` },
+        { key: "grade" as const, label: currentTrack ? `Editor de batidas · ${trackSizeLabel(currentTrack.beatSteps, trackSubdivision(currentTrack))}` : "Editor de batidas" },
         ...(selectedVoice === "baixo" || selectedVoice === "guitarra" ? [{ key: "acordes" as const, label: "Acordes" }] : []),
       ];
   const visibleTab = editorTabs.some((item) => item.key === editorTab) ? editorTab : studyMode ? "grade" : "pauta";
@@ -4061,6 +4221,7 @@ export default function MusicCompositionStudio({
                                 onTool={applyWritingTool}
                                 onOpenPalettes={openNotationPalettes}
                                 positionLabel={notationPositionLabel}
+                                subdivision={subdivision}
                                 timbauStaff={currentTrack?.voice === "timbau"}
                             />
                 </div>}
@@ -4332,7 +4493,7 @@ export default function MusicCompositionStudio({
             <div className="mt-4">
               <p className="text-[11px] font-bold uppercase tracking-wider text-tinta/50">Acordes da parte</p>
               <div className="studio-chord-track mt-1" role="group" aria-label="Acordes alinhados aos 16 passos">
-                {currentTrack.composition.chords.map((chord, index) => <button key={index} type="button" onClick={() => { setSelectedStep(index); setEditorTab("acordes"); }} aria-label={`Passo ${index + 1}${chord ? `: acorde ${chord}` : ": sem acorde"}. Abrir o montador de acordes`} className={`studio-chord-cell ${selectedStep === index ? "studio-chord-cell-selected" : ""} ${previewing && previewStep === index && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? "studio-chord-cell-playing" : ""} ${beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index) ? "studio-chord-cell-beat" : ""}`}><span className="studio-chord-step">{STEP_NAMES[index]}</span><span className="studio-chord-symbol">{chord || "—"}</span></button>)}
+                {currentTrack.composition.chords.map((chord, index) => <button key={index} type="button" onClick={() => { setSelectedStep(index * cellsPerStep); setEditorTab("acordes"); }} aria-label={`Passo ${index + 1}${chord ? `: acorde ${chord}` : ": sem acorde"}. Abrir o montador de acordes`} className={`studio-chord-cell ${Math.floor(selectedStep / cellsPerStep) === index ? "studio-chord-cell-selected" : ""} ${previewing && previewStep === index && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId) ? "studio-chord-cell-playing" : ""} ${beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index) ? "studio-chord-cell-beat" : ""}`}><span className="studio-chord-step">{STEP_NAMES[index]}</span><span className="studio-chord-symbol">{chord || "—"}</span></button>)}
               </div>
             </div>
           )}
@@ -4346,7 +4507,7 @@ export default function MusicCompositionStudio({
                 ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">{selectedLabel} · open + slap + grave · 27 tipos: simples, duplo e tercinas (cheia, com pausa e só uma nota)</span></p>
                 : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
               {gridSlot && <>
-                {selectedVoice === "timbau" && <div className="mt-3"><TimbauPatternPanel gridId="composition-timbau" selectedEvent={timbauBrush} onSelectEvent={setTimbauBrush} onPlaceEvent={(event, index) => placeTimbauEvent(index, event)} onDragHover={setTimbauDragHover} /></div>}
+                {selectedVoice === "timbau" && <div className="mt-3"><TimbauPatternPanel gridId="composition-timbau" subdivision={subdivision} selectedEvent={timbauBrush} onSelectEvent={setTimbauBrush} onPlaceEvent={(event, index) => placeTimbauEvent(index, event)} onDragHover={setTimbauDragHover} /></div>}
                 {(isPercussion || melodicExcerptActive) && <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={importGridToStaff} className="btn btn-sol !px-5 !py-2.5 text-sm font-extrabold" title={melodicExcerptActive ? "Converte o ritmo da grade em notação na pauta e abre a pauta — só o ritmo vai; as alturas ficam na pauta e os ataques novos herdam a altura da nota escrita mais próxima" : "Converte a grade em notação na pauta e abre a pauta"}>Transpor pra pauta</button>
                   {selectedVoice === "timbau"
@@ -4355,17 +4516,21 @@ export default function MusicCompositionStudio({
                 </div>}
                 <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Tamanho do editor de batidas">
                   <span className="text-xs font-extrabold text-tinta/60">Tamanho do trecho</span>
-                  <span className="inline-flex rounded-full bg-areia p-1" role="group" aria-label="Escolher 16, 32 ou 64 passos">
-                    {BEAT_STEP_OPTIONS.map((steps) => <button key={steps} type="button" data-beat-steps={steps} aria-pressed={currentTrack.beatSteps === steps} onClick={() => changeBeatSteps(steps)} className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${currentTrack.beatSteps === steps ? "bg-lago text-creme" : "text-tinta/70"}`}>{steps} passos</button>)}
+                  <span className="inline-flex rounded-full bg-areia p-1" role="group" aria-label="Escolher o tamanho do trecho em passos">
+                    {sizeOptions.map((steps) => <button key={steps} type="button" data-beat-steps={steps} aria-pressed={currentTrack.beatSteps === steps} onClick={() => changeBeatSteps(steps)} className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${currentTrack.beatSteps === steps ? "bg-lago text-creme" : "text-tinta/70"}`}>{steps} passos</button>)}
+                  </span>
+                  <span className="inline-flex rounded-full bg-areia p-1" role="group" aria-label="Subdivisão do trecho: semicolcheia ou fusa">
+                    {([16, 32] as const).map((sub) => <button key={sub} type="button" data-subdivision={sub} aria-pressed={subdivision === sub} onClick={() => changeSubdivision(sub)} className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-black ${subdivision === sub ? "bg-lago text-creme" : "text-tinta/70"}`} title={sub === 32 ? "Fusa: cada célula vale 3 ticks (metade da semicolcheia). A tercina não cabe aqui e fica preservada na pauta." : "Semicolcheia: cada célula vale 6 ticks."}>{sub === 16 ? "Semicolcheia" : "Fusa"}</button>)}
                   </span>
                   <span className="text-[11px] text-tinta/55">vale só para {selectedLabel}; a pauta segue inteira</span>
                   <span className="ml-auto flex flex-wrap gap-1.5">
-                    <button type="button" data-library-save-pattern="true" onClick={() => openLibrarySave("padrao")} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold" title={`Salvar o padrão atual de ${selectedLabel} (${currentTrack.beatSteps} passos) com nome, na biblioteca deste aparelho`}>Salvar padrão</button>
+                    <button type="button" data-library-save-pattern="true" onClick={() => openLibrarySave("padrao")} className="btn btn-creme !px-3 !py-2 text-xs font-extrabold" title={`Salvar o padrão atual de ${selectedLabel} (${trackSizeLabel(currentTrack.beatSteps, subdivision)}) com nome, na biblioteca deste aparelho`}>Salvar padrão</button>
                     <button type="button" onClick={() => setLibraryOpen(true)} aria-haspopup="dialog" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold" title="Abrir a biblioteca de trechos e padrões deste aparelho">Biblioteca{libraryItems.length ? ` (${libraryItems.length})` : ""}</button>
                   </span>
                 </div>
+                {subdivision === 32 && <p className="mt-2 text-[11px] font-semibold text-tinta/60">Em fusa cada célula vale 3 ticks: a tercina não cabe na grade (os ataques de 4 ticks não alinham com as células de 3 ticks) — ela fica preservada na pauta e continua soando. Para escrever fusa na pauta, escolha o valor de fusa na barra de escrita.</p>}
                 {beatExcerpt && beatExcerpt.sectionId === activeSection.id && beatExcerpt.trackId === selectedTrackId && <div className="mt-3 rounded-2xl border border-sol/40 bg-sol-100 p-3" role="status" data-beat-excerpt="true">
-                  <p className="text-sm font-extrabold text-sol-700">Trecho da {beatExcerpt.staff === "bass" ? "pauta de baixo" : beatExcerpt.staff === "treble" ? "pauta de cima" : "pauta"} no editor: {beatExcerpt.steps} passos a partir do compasso {Math.floor(beatExcerpt.startTick / 96) + 1}, passo {Math.floor((beatExcerpt.startTick % 96) / 6) + 1}.</p>
+                  <p className="text-sm font-extrabold text-sol-700">Trecho da {beatExcerpt.staff === "bass" ? "pauta de baixo" : beatExcerpt.staff === "treble" ? "pauta de cima" : "pauta"} no editor: {beatExcerpt.steps} {subdivision === 32 ? "células" : "passos"} a partir do compasso {Math.floor(beatExcerpt.startTick / 96) + 1}, {subdivision === 32 ? "célula" : "passo"} {Math.floor((beatExcerpt.startTick % 96) / ticksPerCell) + 1}.</p>
                   {beatExcerpt.warnings.map((warning) => <p key={warning} className="mt-1 text-xs font-semibold text-tinta/70">{warning}</p>)}
                   {beatExcerpt.preserved.length > 0
                     ? <><p className="mt-1 text-xs font-semibold text-tinta/70">A grade não representa {beatExcerpt.preserved.length} nota(s) deste trecho. Elas <strong>não foram apagadas</strong>: continuam na pauta, continuam soando e voltam com o trecho ao transpor pra pauta. Se um toque novo da grade cair em cima delas, a nota preservada vence e o site avisa.</p>
@@ -4374,11 +4539,11 @@ export default function MusicCompositionStudio({
                   {beatExcerpt.staff && <p className="mt-1 text-xs font-semibold text-tinta/70">A grade edita só o ritmo: as alturas ficam na pauta. Ataques novos criados na grade ganham, ao transpor, a altura da nota escrita mais próxima na mesma pauta (ou a altura de referência do naipe, se não houver nota escrita).</p>}
                   <button type="button" onClick={() => setBeatExcerpt(null)} className="mt-2 text-xs font-bold text-lago underline" title={beatExcerpt.staff ? "Desliga o trecho; para transpor de novo, envie a pauta à grade outra vez" : undefined}>{beatExcerpt.staff ? "Desligar do trecho" : "Desligar do trecho (transpor passa a substituir a pauta inteira)"}</button>
                 </div>}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · {currentTrack.beatSteps} passos · {currentTrack.composition.timeSignature ?? "4/4"}</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
-                {Array.from({ length: currentTrack.beatSteps / 16 }, (_, barIndex) => <div key={barIndex} className="mt-2" data-beat-bar={barIndex + 1}>
-                  {currentTrack.beatSteps > 16 && <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wider text-tinta/50">Compasso {barIndex + 1} do trecho · passos {barIndex * 16 + 1}–{barIndex * 16 + 16}</p>}
-                <div className="music-step-grid w-full min-w-0" role="group" aria-label={`Grade de ${currentTrack.beatSteps} passos, compasso ${barIndex + 1}`} data-timbau-grid={selectedVoice === "timbau" ? "composition-timbau" : undefined}>{gridSlot.pattern.slice(barIndex * 16, barIndex * 16 + 16).map((value, offset) => { const index = barIndex * 16 + offset;
-                  const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index) : null;
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · {trackSizeLabel(currentTrack.beatSteps, subdivision)} · {currentTrack.composition.timeSignature ?? "4/4"}</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
+                {Array.from({ length: currentTrack.beatSteps / cellsPerBar }, (_, barIndex) => <div key={barIndex} className="mt-2" data-beat-bar={barIndex + 1}>
+                  {currentTrack.beatSteps > cellsPerBar && <p className="mb-1 text-[11px] font-extrabold uppercase tracking-wider text-tinta/50">Compasso {barIndex + 1} do trecho · {subdivision === 32 ? "células" : "passos"} {barIndex * cellsPerBar + 1}–{barIndex * cellsPerBar + cellsPerBar}</p>}
+                <div className="music-step-grid w-full min-w-0" role="group" aria-label={`Grade de ${trackSizeLabel(currentTrack.beatSteps, subdivision)}, compasso ${barIndex + 1}`} data-timbau-grid={selectedVoice === "timbau" ? "composition-timbau" : undefined}>{gridSlot.pattern.slice(barIndex * cellsPerBar, barIndex * cellsPerBar + cellsPerBar).map((value, offset) => { const index = barIndex * cellsPerBar + offset;
+                  const kind = selectedVoice === "guira" ? guiraCellKind(gridSlot, index, subdivision) : null;
                   const timbauEvent = selectedVoice === "timbau" ? timbauCellEvent(gridSlot, index) : 0;
                   const timbauKind = selectedVoice === "timbau" && timbauEvent > 0 ? timbauEventPatternKind(timbauEvent) : null;
                   const isDrag = kind === "drag";
@@ -4392,7 +4557,7 @@ export default function MusicCompositionStudio({
                   const isContinuation = kind === "continuation" || timbauContinuation > 0 || genericContinuation;
                   const prevKind = selectedVoice === "guira" && index > 0 ? guiraCellKind(gridSlot, index - 1) : null;
                   const gesture = selectedVoice === "guira"
-                    ? isDrag ? "arrastado · 2 tempos (ocupa este passo e o próximo)"
+                    ? isDrag ? `arrastado · 2 tempos (ocupa ${subdivision === 32 ? "esta célula e as 3 seguintes" : "este passo e o próximo"})`
                     : isTriplet ? "tercina · 3 secos em 2 tempos (ocupa este passo e o próximo)"
                     : isContinuation ? (prevKind === "triplet" ? "continuação da tercina — sem som próprio" : "continuação do arrasto — sem som próprio")
                     : kind === "dry" ? "seco · 1 tempo"
@@ -4401,26 +4566,26 @@ export default function MusicCompositionStudio({
                     ? isContinuation ? (isTimbauDoubleEvent(timbauContinuation) ? "continuação do duplo — sem som próprio" : "continuação da tercina — sem som próprio")
                     : timbauEvent === 0 ? "silêncio"
                     : timbauKind?.startsWith("triplet") ? `${timbauEventLabel(timbauEvent)} · figura de tercina em 2 passos (ocupa este passo e o próximo)`
-                    : timbauKind === "double" ? `${timbauEventLabel(timbauEvent)} · 2 toques espaçados em um tempo inteiro (ocupa este passo e os 3 seguintes)`
-                    : `${timbauEventLabel(timbauEvent)} · 1 passo`
+                    : timbauKind === "double" ? `${timbauEventLabel(timbauEvent)} · 2 toques espaçados em um tempo inteiro (ocupa ${subdivision === 32 ? "esta célula e as 7 seguintes" : "este passo e os 3 seguintes"})`
+                    : `${timbauEventLabel(timbauEvent)} · ${timbauKind === "fusa" ? "1 célula" : subdivision === 32 ? "2 células" : "1 passo"}`
                     : isTriplet ? "tercina · 3 toques em 2 tempos (ocupa este passo e o próximo)"
                     : isContinuation ? (genericContinuationTriplet ? "continuação da tercina — sem som próprio" : "continuação da nota de 2 passos — sem som próprio")
                     : value === 0 ? "silêncio" : (value === 2 ? "acento" : "toque normal");
                   const cellClass = selectedVoice === "guira"
-                    ? isDrag ? `step-pad-accent ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
-                    : isTriplet ? `step-pad-on ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
-                    : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}`
+                    ? isDrag ? `step-pad-accent ring-2 ring-sol ${index % beatCells === beatCells - 1 ? "step-pad-drag-wrap" : ""}`
+                    : isTriplet ? `step-pad-on ring-2 ring-sol ${index % beatCells === beatCells - 1 ? "step-pad-drag-wrap" : ""}`
+                    : isContinuation ? `step-pad-accent opacity-60 ${index % beatCells === 0 ? "step-pad-continuation-wrap" : ""}`
                     : kind === "dry" ? "step-pad-on"
                     : "step-pad-off"
                     : selectedVoice === "timbau"
-                    ? isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}`
+                    ? isContinuation ? `step-pad-accent opacity-60 ${index % beatCells === 0 ? "step-pad-continuation-wrap" : ""}`
                     : timbauCellClass(timbauEvent, index)
-                    : isTriplet ? `step-pad-on ring-2 ring-sol ${index % 4 === 3 ? "step-pad-drag-wrap" : ""}`
-                    : isContinuation ? `step-pad-accent opacity-60 ${index % 4 === 0 ? "step-pad-continuation-wrap" : ""}`
+                    : isTriplet ? `step-pad-on ring-2 ring-sol ${index % beatCells === beatCells - 1 ? "step-pad-drag-wrap" : ""}`
+                    : isContinuation ? `step-pad-accent opacity-60 ${index % beatCells === 0 ? "step-pad-continuation-wrap" : ""}`
                     : value === 2 ? "step-pad-accent" : value === 1 ? "step-pad-on" : "step-pad-off";
-                  const absolutePreviewStep = previewBar >= 0 && previewStep >= 0 ? previewBar * 16 + previewStep : -1;
+                  const absolutePreviewStep = previewBar >= 0 && previewStep >= 0 ? previewBar * cellsPerBar + previewCell : -1;
                   const playing = previewing && absolutePreviewStep >= 0 && absolutePreviewStep % currentTrack.beatSteps === index && previewSection === arrangement.sections.findIndex((section) => section.id === activeSectionId);
-                  const isBeatStart = beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index % 16);
+                  const isBeatStart = cellIsBeatStart(index, currentTrack.composition.timeSignature ?? "4/4", subdivision);
                   return <button
                     key={index}
                     type="button"
@@ -4431,12 +4596,12 @@ export default function MusicCompositionStudio({
                     onDrop={selectedVoice === "timbau" ? (event) => { event.preventDefault(); setTimbauDragHover(null); const dropped = Number(event.dataTransfer.getData("application/x-bsp-timbau-event") || event.dataTransfer.getData("text/plain")); if (Number.isInteger(dropped)) placeTimbauEvent(index, dropped); } : undefined}
                     disabled={isContinuation && selectedVoice !== "timbau"}
                     aria-disabled={isContinuation || undefined}
-                    aria-label={`Passo ${index + 1}: ${gesture}`}
+                    aria-label={`${subdivision === 32 ? "Célula" : "Passo"} ${index + 1}: ${gesture}`}
                     aria-pressed={value > 0 && !isContinuation}
                     className={`step-pad ${cellClass} ${playing ? "step-pad-playing" : ""} ${isBeatStart ? "step-pad-beat" : ""} ${selectedStep === index ? "ring-2 ring-lago" : ""} ${selectedVoice === "timbau" && timbauDragHover === index ? "step-pad-drop" : ""}`}
                   >
                     <span className="step-pad-count">{index + 1}</span>
-                    <span className="step-pad-subdivision">{STEP_NAMES[index % 16]}</span>
+                    <span className="step-pad-subdivision">{cellStepLabel(index, subdivision)}</span>
                     {selectedVoice === "timbau" && timbauEvent > 0
                       ? <TimbauPatternIcon event={timbauEvent} className="timbau-cell-icon" />
                       : <span className="step-pad-state" aria-hidden="true" />}
@@ -4444,17 +4609,21 @@ export default function MusicCompositionStudio({
                 })}</div>
                 </div>)}
                 {selectedVoice === "guira" ? <div className="mt-4 rounded-xl bg-areia p-3">
-                  <p className="text-xs font-extrabold text-lago">Guira · 3 toques</p>
-                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 passo) → <strong>arrastado</strong> (2 passos) → <strong>tercina</strong> (3 secos em 2 passos) → silêncio. O arrastado e a tercina ocupam o passo clicado e o próximo, que fica como continuação, sem som próprio. No último passo do trecho só cabe o seco.</p>
-                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Seco · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Arrastado · 2 tempos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 secos em 2 tempos</span></div>
+                  <p className="text-xs font-extrabold text-lago">Guira · {subdivision === 32 ? "2 toques" : "3 toques"}</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">{subdivision === 32
+                    ? <>Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 célula) → <strong>arrastado</strong> (4 células) → silêncio. O arrastado ocupa a célula clicada e as 3 seguintes, que ficam como continuação, sem som próprio. Nas últimas 3 células do trecho só cabe o seco. A tercina não cabe em fusa e fica preservada na pauta.</>
+                    : <>Clique numa célula para alternar: silêncio → <strong>seco</strong> (1 passo) → <strong>arrastado</strong> (2 passos) → <strong>tercina</strong> (3 secos em 2 passos) → silêncio. O arrastado e a tercina ocupam o passo clicado e o próximo, que fica como continuação, sem som próprio. No último passo do trecho só cabe o seco.</>}</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Seco · 1 tempo</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Arrastado · 2 tempos</span>{subdivision === 16 && <span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · 3 secos em 2 tempos</span>}</div>
                 </div> : selectedVoice === "timbau" ? <div className="mt-4 rounded-xl bg-areia p-3">
-                  <p className="text-xs font-extrabold text-lago">Timbau · 27 tipos de som</p>
-                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">Escolha a figura no painel <strong>Tipos de som</strong> acima da grade: <strong>arraste</strong> para um passo ou <strong>toque na figura e depois nos passos</strong> para pintar; a <strong>borracha</strong> apaga a figura inteira. Cada figura mostra o desenho da nota — simples (1 passo), duplo (2 toques espaçados em um tempo inteiro, 4 passos) e tercinas em 2 passos: cheia, com pausa na 1ª, 2ª ou 3ª nota, ou soando só a 1ª, só a 2ª ou só a 3ª nota. Os passos seguintes de uma figura ficam como continuação, sem som próprio: a tercina não cabe no último passo e o duplo precisa de 4 passos livres até o fim do trecho. Sem pincel selecionado, clicar numa célula continua alternando pelos 9 toques originais.</p>
-                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Open</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Slap</span><span className="text-[#123F57]"><span className="step-pad-grave mr-1 inline-block h-2.5 w-2.5 rounded-[3px] align-[-1px]" />Grave</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · figura em 2 passos</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Duplo · um tempo inteiro (4 passos)</span></div>
+                  <p className="text-xs font-extrabold text-lago">Timbau · {subdivision === 32 ? "30 tipos de som" : "27 tipos de som"}</p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-tinta/60">{subdivision === 32
+                    ? <>Escolha a figura no painel <strong>Tipos de som</strong> acima da grade: <strong>arraste</strong> para uma célula ou <strong>toque na figura e depois nas células</strong> para pintar; a <strong>borracha</strong> apaga a figura inteira. Cada figura mostra o desenho da nota — fusa (1 célula), simples (2 células) e duplo (2 toques espaçados em um tempo inteiro, 8 células). Sem tercina: ela não alinha com as células de fusa e fica preservada na pauta. As células seguintes de uma figura ficam como continuação, sem som próprio: o duplo precisa de 8 células livres até o fim do trecho. Sem pincel selecionado, clicar numa célula continua alternando pelos 12 toques (simples, fusa e duplo de cada som).</>
+                    : <>Escolha a figura no painel <strong>Tipos de som</strong> acima da grade: <strong>arraste</strong> para um passo ou <strong>toque na figura e depois nos passos</strong> para pintar; a <strong>borracha</strong> apaga a figura inteira. Cada figura mostra o desenho da nota — simples (1 passo), duplo (2 toques espaçados em um tempo inteiro, 4 passos) e tercinas em 2 passos: cheia, com pausa na 1ª, 2ª ou 3ª nota, ou soando só a 1ª, só a 2ª ou só a 3ª nota. Os passos seguintes de uma figura ficam como continuação, sem som próprio: a tercina não cabe no último passo e o duplo precisa de 4 passos livres até o fim do trecho. Sem pincel selecionado, clicar numa célula continua alternando pelos 9 toques originais.</>}</p>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-tinta/65"><span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] border border-current align-[-1px]" />Silêncio</span><span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Open</span><span className="text-sol-700"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Slap</span><span className="text-[#123F57]"><span className="step-pad-grave mr-1 inline-block h-2.5 w-2.5 rounded-[3px] align-[-1px]" />Grave</span>{subdivision === 16 && <span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px] ring-2 ring-sol" />Tercina · figura em 2 passos</span>}<span className="text-lago"><span className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px] bg-current align-[-1px]" />Duplo · um tempo inteiro ({subdivision === 32 ? "8 células" : "4 passos"})</span></div>
                 </div> : <p className="mt-2 text-[11px] text-tinta/50">Clique para alternar entre silêncio, toque normal e acento. O contorno marca o início de cada tempo da fórmula.</p>}
               </>}
             </> : <p className="rounded-xl bg-areia p-4 text-sm text-tinta/60">Este naipe não tem grade de percussão.</p>}
-            {selectedVoice === "guitarra" && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Batida base da guitarra</h5><p className="text-xs text-tinta/55">Onde a guitarra ataca o acorde ativo: silêncio → batida → acento.</p><div className="studio-guitar-base mt-3 grid grid-cols-8 gap-1.5">{currentTrack.composition.guitarBase.map((value, index) => <button key={index} type="button" aria-label={`Batida base no passo ${index + 1}: ${value === 2 ? "acento" : value === 1 ? "batida" : "silêncio"}`} aria-pressed={value !== 0} onClick={() => { setSelectedStep(index); updateComposition("guitarBase", index, ((value + 1) % 3) as 0 | 1 | 2); }} className={`rounded-lg py-2 text-xs font-bold ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-areia text-tinta/50"} ${beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index) ? "ring-1 ring-lago/60" : ""}`}>{index + 1}</button>)}</div></div>}
+            {selectedVoice === "guitarra" && <div className="mt-5 border-t border-tinta/10 pt-4"><h5 className="font-bold text-lago">Batida base da guitarra</h5><p className="text-xs text-tinta/55">Onde a guitarra ataca o acorde ativo: silêncio → batida → acento.</p><div className="studio-guitar-base mt-3 grid grid-cols-8 gap-1.5">{currentTrack.composition.guitarBase.map((value, index) => <button key={index} type="button" aria-label={`Batida base no passo ${index + 1}: ${value === 2 ? "acento" : value === 1 ? "batida" : "silêncio"}`} aria-pressed={value !== 0} onClick={() => { setSelectedStep(index * cellsPerStep); updateComposition("guitarBase", index, ((value + 1) % 3) as 0 | 1 | 2); }} className={`rounded-lg py-2 text-xs font-bold ${value === 2 ? "bg-sol text-creme" : value === 1 ? "bg-lago text-creme" : "bg-areia text-tinta/50"} ${beatStartsFor(currentTrack.composition.timeSignature ?? "4/4").includes(index) ? "ring-1 ring-lago/60" : ""}`}>{index + 1}</button>)}</div></div>}
           </div>}
 
           {visibleTab === "pauta" && <>
@@ -4603,7 +4772,7 @@ export default function MusicCompositionStudio({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button type="button" onClick={() => selectTrack(entry.id)} aria-pressed={isSelected} className="min-w-0 rounded-full px-2 py-1 text-left" title={isSelected ? `Editando ${entry.label}` : `Editar ${entry.label}`}>
                     <span className="font-display text-lg leading-none text-lago">{entry.label}</span>
-                    <span className="ml-2 text-[11px] font-bold text-tinta/55">{isSelected ? "editando agora" : "toque para editar"} · editor de batidas {track.beatSteps} passos</span>
+                    <span className="ml-2 text-[11px] font-bold text-tinta/55">{isSelected ? "editando agora" : "toque para editar"} · editor de batidas {trackSizeLabel(track.beatSteps, trackSubdivision(track))}</span>
                   </button>
                   {entry.voice === "timbau"
                     ? <TimbauSourceIndicator composition={track.composition} />
@@ -4611,6 +4780,7 @@ export default function MusicCompositionStudio({
                 </div>
                 {isSelected ? <MusicStaveEditor
                     instrument={selectedVoice}
+                    subdivision={subdivision}
                     composition={currentTrack!.composition}
                     onChange={updateComposition}
                     currentStep={editorStep}
@@ -4666,8 +4836,8 @@ export default function MusicCompositionStudio({
               key={selectedTrackId}
               voice={selectedVoice}
               label={selectedLabel}
-              positionLabel={`passo ${(selectedStep % 16) + 1} de 16 · valor da barra de escrita`}
-              currentNote={currentTrack.composition.notes[selectedStep % 16] || currentTrack.composition.bassNotes[selectedStep % 16] || ""}
+              positionLabel={`${subdivision === 32 ? "célula" : "passo"} ${(selectedStep % cellsPerBar) + 1} de ${cellsPerBar} · valor da barra de escrita`}
+              currentNote={currentTrack.composition.notes[selectedStep % cellsPerBar] || currentTrack.composition.bassNotes[selectedStep % cellsPerBar] || ""}
               preferFlat={writingTool.accidental === "flat" || writingTool.accidental === "doubleFlat"}
               onWriteNote={writeKeyboardNote}
             />}
@@ -4859,8 +5029,8 @@ export default function MusicCompositionStudio({
           </span>}
           <span className="studio-status-progress">
             {previewing ? <>
-              <span className="whitespace-nowrap font-bold">{previewSectionName}{previewBar >= 0 ? ` · compasso ${previewBar + 1}` : ""} · {previewStep >= 0 ? `passo ${previewStep + 1}/16 do compasso` : "preparando…"}</span>
-              <span className="studio-status-bars" aria-hidden="true">{Array.from({ length: 16 }, (_, index) => <span key={index} className={`${previewStep === index ? "on" : beatStartsFor(currentTrack?.composition.timeSignature ?? "4/4").includes(index) ? "beat" : ""}`} />)}</span>
+              <span className="whitespace-nowrap font-bold">{previewSectionName}{previewBar >= 0 ? ` · compasso ${previewBar + 1}` : ""} · {previewStep >= 0 ? `${subdivision === 32 ? "célula" : "passo"} ${previewCell + 1}/${cellsPerBar} do compasso` : "preparando…"}</span>
+              <span className="studio-status-bars" aria-hidden="true">{Array.from({ length: cellsPerBar }, (_, index) => <span key={index} className={`${previewCell === index ? "on" : cellIsBeatStart(index, currentTrack?.composition.timeSignature ?? "4/4", subdivision) ? "beat" : ""}`} />)}</span>
             </> : <span className="studio-status-idle">Parado · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}</span>}
           </span>
           <label className="studio-status-loop">Repetir
