@@ -64,6 +64,9 @@ import {
   hasTimbauStaff,
   hasWrittenStaff,
   isGenericPercussionContinuation,
+  melodicBarFromGrid,
+  melodicStaffGridCellsFromStaff,
+  nearestStaffPitch,
   nextDuplicateTrackId,
   normalizeBeatSteps,
   normalizeComposition,
@@ -74,6 +77,7 @@ import {
   sameGridCell,
   sectionTrackEntries,
   songTrackLabel,
+  slotReferencePitch,
   timbauGridCellsFromStaff,
   timbauStaffBars,
   timbauStaffDurationLabel,
@@ -551,6 +555,8 @@ export default function MusicCompositionStudio({
     trackId: string;
     startTick: number;
     steps: BeatSteps;
+    /** Pentagrama do trecho (só nas melódicas: a conversão é por pentagrama). */
+    staff?: "treble" | "bass";
     preserved: PreservedStaffNote[];
     warnings: string[];
     sentPattern: number[];
@@ -886,6 +892,14 @@ export default function MusicCompositionStudio({
   const selectedInstrument = instruments.find((item) => item.id === selectedVoice) ?? instruments[0];
   const isMelodic = ["baixo", "guitarra", "metais", "piano", "teclado", "madeiras", "cordas"].includes(selectedVoice);
   const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(selectedVoice);
+  // Trecho melódico ativo neste naipe: a grade mostra "Transpor pra
+  // pauta" mesmo sem ser percussão — só com trecho, porque sem ele a
+  // volta escreveria C4 e apagaria as alturas da pauta.
+  const melodicExcerptActive = !isPercussion
+    && beatExcerpt != null
+    && beatExcerpt.sectionId === activeSection?.id
+    && beatExcerpt.trackId === selectedTrackId
+    && beatExcerpt.staff !== undefined;
   const totalBars = arrangement.sections.reduce((sum, section) => sum + section.bars, 0);
   const activeVoices = activeEntries.map((entry) => entry.id);
   const arrangementEntries = arrangementTrackEntries(arrangement);
@@ -2633,19 +2647,24 @@ export default function MusicCompositionStudio({
           : item.reason === "edge"
             ? "nota de 2 passos no fim do trecho (a figura não cabe)"
             : "nota coberta pela continuação da nota anterior";
-    return `${item.pitch} (${reason}) no passo ${item.step + 1}`;
+    const staffText = item.staff === "bass" ? " (pauta de baixo)" : item.staff === "treble" ? " (pauta de cima)" : "";
+    return `${item.pitch} (${reason}) no passo ${item.step + 1}${staffText}`;
   }
 
   /** Manda o trecho selecionado da pauta do Timbau ao editor de
    *  batidas da MESMA instância. O que a grade não representa fica
    *  preservado na pauta e é avisado — nada some calado. */
-  function sendStaffExcerptToBeatEditor(selection: { startTick: number; steps: BeatSteps }) {
+  function sendStaffExcerptToBeatEditor(selection: { startTick: number; steps: BeatSteps; staff?: "treble" | "bass" }) {
     if (!activeSection || !currentTrack) return;
     if (selectedVoice !== "timbau") {
       // Percussão genérica + Guira: a pauta tem 1 compasso repetindo,
-      // então o trecho é sempre o compasso, do passo 1. Vozes
-      // melódicas ficam para a Parte 2.
-      if (isPercussion) sendGenericStaffExcerptToBeatEditor(selection.steps);
+      // então o trecho é sempre o compasso, do passo 1.
+      if (isPercussion) {
+        sendGenericStaffExcerptToBeatEditor(selection.steps);
+        return;
+      }
+      // Vozes melódicas (Parte 2): a conversão é por pentagrama.
+      sendMelodicStaffExcerptToBeatEditor(selection.steps, selection.staff ?? "treble");
       return;
     }
     const startTick = Math.max(0, Math.floor(selection.startTick / 3) * 3);
@@ -2808,6 +2827,246 @@ export default function MusicCompositionStudio({
     setMessage(unrepresented.length
       ? `Trecho de ${steps} passos de ${selectedLabel} carregado no editor de batidas. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
       : `Trecho de ${steps} passos de ${selectedLabel} carregado no editor de batidas. Edite na grade e use “Transpor pra pauta” para devolver só este trecho.`);
+    setIsError(false);
+  }
+
+  /** Manda um pentagrama da pauta melódica ao editor de batidas da
+   *  MESMA instância. SÓ O RITMO vai para a grade; a altura fica na
+   *  pauta. A pauta tem 1 compasso repetindo, então o trecho é sempre
+   *  o compasso inteiro (startTick 0, steps = tamanho da grade). O
+   *  que a grade não representa fica preservado na pauta e é avisado
+   *  — nada some calado. Acordes e batida base ficam fora. */
+  function sendMelodicStaffExcerptToBeatEditor(stepsInput: BeatSteps, staff: "treble" | "bass") {
+    if (!activeSection || !currentTrack || !gridSlot) return;
+    const steps = normalizeBeatSteps(stepsInput);
+    const startTick = 0;
+    const staffLabel = staff === "bass" ? "pauta de baixo" : "pauta de cima";
+    const notesKey = staff === "bass" ? "bassNotes" : "notes";
+    const warnings: string[] = [];
+    let composition = normalizeComposition(currentTrack.composition);
+    if (!(composition[notesKey] ?? []).some((note) => note?.trim())) {
+      // O pentagrama estava vazio e quem soava era a grade:
+      // materializa a pauta a partir dela (1º compasso), com a altura
+      // de referência do naipe — a grade não tem altura para inventar
+      // melodia, e a nota nova soa na altura que a grade já tocava.
+      const referencePitch = slotReferencePitch(gridSlot);
+      const bar = melodicBarFromGrid(gridSlot, referencePitch);
+      const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps);
+      composition = normalizeComposition({
+        ...composition,
+        ...(staff === "bass"
+          ? { bassNotes: bar.notes, bassDurations: bar.durations, bassDynamics: bar.dynamics }
+          : { notes: bar.notes, durations: bar.durations, dynamics: bar.dynamics }),
+      });
+      warnings.push(`A ${staffLabel} estava vazia e quem soava era a grade: a pauta foi montada a partir da grade (1º compasso) com a altura de referência do naipe (${referencePitch}) e agora é ela que soa.`);
+      if (laterDiffering.length > 0) {
+        warnings.push(`Os compassos 2+ da grade diferiam do 1º (passos ${laterDiffering.join(", ")}) e foram substituídos pela repetição do 1º compasso — a pauta repete um só compasso. Dá para desfazer com Ctrl+Z.`);
+      }
+    }
+    const { pattern, scrapeSteps, unrepresented } =
+      melodicStaffGridCellsFromStaff(composition, staff, steps);
+    setArrangement((previous) => ({
+      ...previous,
+      sections: previous.sections.map((section) => {
+        if (section.id !== activeSection.id) return section;
+        const track = section.tracks[selectedTrackId];
+        if (!track) return section;
+        return {
+          ...section,
+          tracks: {
+            ...section.tracks,
+            [selectedTrackId]: {
+              ...track,
+              beatSteps: steps,
+              composition,
+              soundSlots: track.soundSlots.map((slot) => {
+                const resized = resizeSlotToSteps(slot, steps);
+                if (slot.id !== gridSlot.id) return resized;
+                return {
+                  ...resized,
+                  pattern: [...pattern],
+                  scrapeSteps: [...scrapeSteps],
+                };
+              }),
+            },
+          },
+        };
+      }),
+    }));
+    setBeatExcerpt({
+      sectionId: activeSection.id,
+      trackId: selectedTrackId,
+      startTick,
+      steps,
+      staff,
+      preserved: unrepresented.map((note): PreservedStaffNote => ({ kind: "generic", note })),
+      warnings,
+      sentPattern: [...pattern],
+      sentScrapeSteps: [...scrapeSteps],
+    });
+    setStaffSelection({ startTick, steps });
+    setEditorTab("grade");
+    setMessage(unrepresented.length
+      ? `Trecho de ${steps} passos da ${staffLabel} de ${selectedLabel} carregado no editor de batidas. A grade mostra só o ritmo — as alturas ficam na pauta. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
+      : `Trecho de ${steps} passos da ${staffLabel} de ${selectedLabel} carregado no editor de batidas. A grade mostra só o ritmo — as alturas ficam na pauta. Edite na grade e use “Transpor pra pauta” para devolver só este trecho; ataques novos ganham a altura da nota escrita mais próxima na mesma pauta.`);
+    setIsError(false);
+  }
+
+  /** Transpõe a grade melódica de volta à pauta, só no intervalo do
+   *  trecho ativo, e recoloca as notas preservadas. A pauta repete um
+   *  só compasso: o 1º compasso da grade vira a pauta; se os
+   *  compassos 2+ diferirem, o site avisa e eles continuam na grade.
+   *  Passos que a grade não mexeu voltam com a nota atual da pauta
+   *  (altura, duração, dinâmica, ligadura e técnica). Ataques
+   *  apagados apagam a nota. Ataques novos ganham a altura da nota
+   *  escrita mais próxima no mesmo pentagrama (ou a altura de
+   *  referência do naipe, se não houver nota escrita) — e a tela diz
+   *  qual altura cada um ganhou, para ninguém achar que a grade
+   *  escreveu melodia sozinha. Nota preservada vence toque novo no
+   *  mesmo passo, e o site avisa. */
+  function importMelodicExcerptToStaff(excerpt: BeatExcerpt) {
+    if (!currentTrack || !gridSlot || !activeSection) return;
+    const staff = excerpt.staff ?? "treble";
+    const staffLabel = staff === "bass" ? "pauta de baixo" : "pauta de cima";
+    const inBass = staff === "bass";
+    const comp = currentTrack.composition;
+    const staffNotes = inBass ? comp.bassNotes : comp.notes;
+    const staffDurations = inBass ? comp.bassDurations : comp.durations;
+    const staffDynamics = inBass ? comp.bassDynamics : comp.dynamics;
+    const staffTies = inBass ? comp.bassTies : comp.ties;
+    const staffTechniques = inBass ? comp.bassTechniques : comp.techniques;
+    const staffTechniqueAmounts = inBass ? comp.bassTechniqueAmounts : comp.techniqueAmounts;
+    const referencePitch = slotReferencePitch(gridSlot);
+    const notes = [...staffNotes];
+    const durations = [...staffDurations];
+    const dynamics = [...staffDynamics];
+    const ties = [...staffTies];
+    const techniques = [...staffTechniques];
+    const techniqueAmounts = [...staffTechniqueAmounts];
+    // Ataques novos: só os que não existiam na pauta — a tela diz a
+    // altura herdada de cada um (os que caírem sobre preservada são
+    // filtrados depois, porque a preservada vence).
+    const newAttacks: { step: number; pitch: string }[] = [];
+    for (let step = 0; step < 16; step++) {
+      const changed = !sameGridCell(
+        selectedVoice,
+        gridSlot.pattern[step] ?? 0,
+        gridSlot.scrapeSteps?.[step] ?? 0,
+        excerpt.sentPattern[step] ?? 0,
+        excerpt.sentScrapeSteps[step] ?? 0,
+      );
+      if (!changed) continue; // passo intocado: nota atual fica como está
+      const value = gridSlot.pattern[step] ?? 0;
+      const scrape = gridSlot.scrapeSteps?.[step] ?? 0;
+      const hadNote = Boolean(staffNotes[step]?.trim());
+      if (value <= 0) {
+        // Ataque apagado na grade → apaga a nota.
+        notes[step] = "";
+        durations[step] = 1;
+        dynamics[step] = 3;
+        ties[step] = false;
+        techniques[step] = "none";
+        continue;
+      }
+      // Ataque novo (ou só com o acento mudado): a altura é a da nota
+      // escrita mais próxima — a própria nota, quando ela existe.
+      const pitch = nearestStaffPitch(staffNotes, step, referencePitch);
+      notes[step] = pitch;
+      durations[step] = scrape > 0 ? 2 : 1;
+      dynamics[step] = value === 2 ? 4 : 3;
+      ties[step] = hadNote ? staffTies[step] : false;
+      techniques[step] = hadNote ? staffTechniques[step] : "none";
+      if (!hadNote) newAttacks.push({ step, pitch });
+    }
+    // Notas preservadas: as do trecho (que ainda estão na pauta) mais
+    // as que a pauta atual não representa (ex.: escritas na pauta
+    // depois do envio). Vencem toque novo da grade no mesmo passo.
+    const expected = melodicStaffGridCellsFromStaff(comp, staff, 16);
+    const preservedByStep = new Map<number, GenericPreservedNote>();
+    for (const note of expected.unrepresented) preservedByStep.set(note.step, note);
+    for (const item of excerpt.preserved) {
+      if (item.kind !== "generic") continue;
+      if (item.note.staff !== undefined && item.note.staff !== staff) continue;
+      if (!staffNotes[item.note.step]?.trim()) continue;
+      if (!preservedByStep.has(item.note.step)) preservedByStep.set(item.note.step, item.note);
+    }
+    const preserved = [...preservedByStep.values()].sort((a, b) => a.step - b.step);
+    const conflicts: GenericPreservedNote[] = [];
+    for (const note of preserved) {
+      const step = note.step;
+      if (step < 0 || step >= 16) continue;
+      const gridChanged = !sameGridCell(
+        selectedVoice,
+        gridSlot.pattern[step] ?? 0,
+        gridSlot.scrapeSteps?.[step] ?? 0,
+        excerpt.sentPattern[step] ?? 0,
+        excerpt.sentScrapeSteps[step] ?? 0,
+      );
+      if (!gridChanged) continue;
+      if (notes[step]) conflicts.push(note);
+      notes[step] = note.pitch;
+      durations[step] = note.durationSteps;
+      dynamics[step] = note.dynamic;
+      ties[step] = note.tie;
+      if (note.technique !== undefined) techniques[step] = note.technique;
+      if (note.techniqueAmount !== undefined) techniqueAmounts[step] = note.techniqueAmount;
+    }
+    // Marcas: as tercinas vêm das preservadas; as do outro pentagrama
+    // e as fora do trecho são mantidas; pausa explícita só fica onde
+    // a pauta final não tem nota.
+    const marks: NotationMark[] = [];
+    for (const note of preserved) {
+      if (note.triplet && note.tripletTick !== undefined
+        && !marks.some((mark) => mark.kind === "triplet" && mark.tick === note.tripletTick)) {
+        marks.push({
+          id: `preserved-triplet-${note.tripletTick}`,
+          kind: "triplet",
+          value: "triplet",
+          tick: note.tripletTick,
+          durationTicks: note.tripletDurationTicks ?? 6,
+          ...(note.tripletStaff ? { staff: note.tripletStaff } : {}),
+        });
+      }
+    }
+    for (const mark of comp.notationMarks ?? []) {
+      const inExcerpt = mark.tick >= 0 && mark.tick < 48;
+      if (!inExcerpt) {
+        marks.push(mark);
+        continue;
+      }
+      // Marca do outro pentagrama: não é deste trecho.
+      if (mark.staff !== undefined && mark.staff !== staff) {
+        marks.push(mark);
+        continue;
+      }
+      if (mark.kind === "triplet") continue; // regenerada acima
+      if (mark.kind === "rest") {
+        const step = Math.round(mark.tick / 3);
+        if (step >= 0 && step < 16 && !notes[step]) marks.push(mark);
+        continue;
+      }
+      marks.push(mark);
+    }
+    const laterDiffering = gridLaterBarsDifferingSteps(gridSlot, currentTrack.beatSteps);
+    const enteredAttacks = newAttacks.filter((attack) => !conflicts.some((note) => note.step === attack.step));
+    replaceComposition(normalizeComposition({
+      ...comp,
+      ...(inBass
+        ? { bassNotes: notes, bassDurations: durations, bassDynamics: dynamics, bassTies: ties, bassTechniques: techniques, bassTechniqueAmounts: techniqueAmounts }
+        : { notes, durations, dynamics, ties, techniques, techniqueAmounts }),
+      notationMarks: marks,
+    }));
+    setEditorTab("pauta");
+    const newAttackText = enteredAttacks.length
+      ? ` Ataques novos da grade ganharam a altura da nota escrita mais próxima na ${staffLabel} (a grade edita só o ritmo, não escreve melodia): ${enteredAttacks.map((attack) => `passo ${attack.step + 1} → ${attack.pitch}`).join("; ")}.`
+      : "";
+    const conflictText = conflicts.length
+      ? ` ${conflicts.length} toque(s) novo(s) da grade caía(m) em cima de nota(s) preservada(s) e não entrou(aram), para nada sumir: ${conflicts.map((note) => describePreservedNote({ kind: "generic", note })).join("; ")}. As notas preservadas continuam na pauta.`
+      : "";
+    const laterText = laterDiffering.length
+      ? ` Os compassos 2+ da grade diferem do 1º (passos ${laterDiffering.join(", ")}) e a pauta repete um só compasso: só o 1º compasso voltou para a pauta; os toques diferentes continuam na grade e voltam a soar se a pauta for apagada.`
+      : "";
+    setMessage(`Trecho de ${excerpt.steps} passos devolvido à ${staffLabel} de ${selectedLabel}; o resto da pauta ficou como estava${preserved.length ? `, incluindo ${preserved.length} nota(s) preservada(s)` : ""}.${newAttackText}${conflictText}${laterText}`);
     setIsError(false);
   }
 
@@ -3001,6 +3260,26 @@ export default function MusicCompositionStudio({
         importGenericExcerptToStaff(excerpt);
         return;
       }
+    }
+    // Melódica com trecho ativo: a volta escreve só o intervalo do
+    // trecho, preserva as alturas e herda altura para ataques novos.
+    if (!PERCUSSION_VOICES.has(selectedVoice)) {
+      const excerpt = beatExcerpt
+        && beatExcerpt.sectionId === activeSection.id
+        && beatExcerpt.trackId === selectedTrackId
+        && beatExcerpt.steps === currentTrack.beatSteps
+        ? beatExcerpt
+        : null;
+      if (excerpt) {
+        importMelodicExcerptToStaff(excerpt);
+        return;
+      }
+      // Sem trecho não há transpor para melódica: o caminho sem trecho
+      // escreveria C4 em tudo e apagaria as alturas da pauta. O botão
+      // só aparece com trecho ativo; aqui é só rede de segurança.
+      setMessage(`Para transpor a grade de ${selectedLabel} pra pauta, envie primeiro a pauta à grade (“Enviar pauta de cima” ou “Enviar pauta de baixo”): a grade melódica guarda só o ritmo e precisa do trecho para saber de qual pentagrama herdar as alturas.`);
+      setIsError(true);
+      return;
     }
     const notes = Array(16).fill("");
     const durations = Array(16).fill(1);
@@ -4041,8 +4320,8 @@ export default function MusicCompositionStudio({
                 : <label className="field-label">Tipo de som<select className="input mt-1" value={currentSlot?.id ?? ""} onChange={(event) => setSelectedSlotId(event.target.value)}>{currentTrack.soundSlots.map((slot) => <option key={slot.id} value={slot.id}>{slot.name}</option>)}</select></label>}
               {gridSlot && <>
                 {selectedVoice === "timbau" && <div className="mt-3"><TimbauPatternPanel gridId="composition-timbau" selectedEvent={timbauBrush} onSelectEvent={setTimbauBrush} onPlaceEvent={(event, index) => placeTimbauEvent(index, event)} onDragHover={setTimbauDragHover} /></div>}
-                {isPercussion && <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={importGridToStaff} className="btn btn-sol !px-5 !py-2.5 text-sm font-extrabold" title="Converte a grade em notação na pauta e abre a pauta">Transpor pra pauta</button>
+                {(isPercussion || melodicExcerptActive) && <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={importGridToStaff} className="btn btn-sol !px-5 !py-2.5 text-sm font-extrabold" title={melodicExcerptActive ? "Converte o ritmo da grade em notação na pauta e abre a pauta — só o ritmo vai; as alturas ficam na pauta e os ataques novos herdam a altura da nota escrita mais próxima" : "Converte a grade em notação na pauta e abre a pauta"}>Transpor pra pauta</button>
                   {selectedVoice === "timbau"
                     ? <TimbauSourceIndicator composition={currentTrack.composition} />
                     : <StaffSourceIndicator composition={currentTrack.composition} />}
@@ -4059,13 +4338,14 @@ export default function MusicCompositionStudio({
                   </span>
                 </div>
                 {beatExcerpt && beatExcerpt.sectionId === activeSection.id && beatExcerpt.trackId === selectedTrackId && <div className="mt-3 rounded-2xl border border-sol/40 bg-sol-100 p-3" role="status" data-beat-excerpt="true">
-                  <p className="text-sm font-extrabold text-sol-700">Trecho da pauta no editor: {beatExcerpt.steps} passos a partir do compasso {Math.floor(beatExcerpt.startTick / 48) + 1}, passo {Math.floor((beatExcerpt.startTick % 48) / 3) + 1}.</p>
+                  <p className="text-sm font-extrabold text-sol-700">Trecho da {beatExcerpt.staff === "bass" ? "pauta de baixo" : beatExcerpt.staff === "treble" ? "pauta de cima" : "pauta"} no editor: {beatExcerpt.steps} passos a partir do compasso {Math.floor(beatExcerpt.startTick / 48) + 1}, passo {Math.floor((beatExcerpt.startTick % 48) / 3) + 1}.</p>
                   {beatExcerpt.warnings.map((warning) => <p key={warning} className="mt-1 text-xs font-semibold text-tinta/70">{warning}</p>)}
                   {beatExcerpt.preserved.length > 0
                     ? <><p className="mt-1 text-xs font-semibold text-tinta/70">A grade não representa {beatExcerpt.preserved.length} nota(s) deste trecho. Elas <strong>não foram apagadas</strong>: continuam na pauta, continuam soando e voltam com o trecho ao transpor pra pauta. Se um toque novo da grade cair em cima delas, a nota preservada vence e o site avisa.</p>
                       <ul className="mt-1 list-disc pl-5 text-xs font-semibold text-tinta/70">{beatExcerpt.preserved.map((note, index) => <li key={`${note.kind}-${preservedNoteTick(note)}-${index}`}>{describePreservedNote(note)}</li>)}</ul></>
                     : <p className="mt-1 text-xs font-semibold text-tinta/70">Tudo do trecho coube na grade. “Transpor pra pauta” devolve só este trecho, sem mexer no resto da pauta.</p>}
-                  <button type="button" onClick={() => setBeatExcerpt(null)} className="mt-2 text-xs font-bold text-lago underline">Desligar do trecho (transpor passa a substituir a pauta inteira)</button>
+                  {beatExcerpt.staff && <p className="mt-1 text-xs font-semibold text-tinta/70">A grade edita só o ritmo: as alturas ficam na pauta. Ataques novos criados na grade ganham, ao transpor, a altura da nota escrita mais próxima na mesma pauta (ou a altura de referência do naipe, se não houver nota escrita).</p>}
+                  <button type="button" onClick={() => setBeatExcerpt(null)} className="mt-2 text-xs font-bold text-lago underline" title={beatExcerpt.staff ? "Desliga o trecho; para transpor de novo, envie a pauta à grade outra vez" : undefined}>{beatExcerpt.staff ? "Desligar do trecho" : "Desligar do trecho (transpor passa a substituir a pauta inteira)"}</button>
                 </div>}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><h5 className="font-bold text-tinta">Ritmo · {currentTrack.beatSteps} passos · {currentTrack.composition.timeSignature ?? "4/4"}</h5><span className="text-xs text-lago">{gridSlot.source === "sample" ? "Gravação real configurada" : "Timbre sintético"}</span></div>
                 {Array.from({ length: currentTrack.beatSteps / 16 }, (_, barIndex) => <div key={barIndex} className="mt-2" data-beat-bar={barIndex + 1}>
@@ -4317,7 +4597,7 @@ export default function MusicCompositionStudio({
                     timbauSelection={staffSelection}
                     onTimbauSelectionChange={setStaffSelection}
                     onSendTimbauSelectionToBeatEditor={sendStaffExcerptToBeatEditor}
-                    onSendStaffToGrid={() => sendStaffExcerptToBeatEditor({ startTick: 0, steps: currentTrack!.beatSteps })}
+                    onSendStaffToGrid={(staff) => sendStaffExcerptToBeatEditor({ startTick: 0, steps: currentTrack!.beatSteps, staff })}
                     scoreSelection={entryScoreSelection}
                     writingTool={writingTool}
                     onAccidentalChange={(accidental) => applyWritingTool({ ...writingTool, accidental })}

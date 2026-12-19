@@ -31,9 +31,11 @@ type Props = {
   timbauSelection?: { startTick: number; steps: 16 | 32 | 64 } | null;
   onTimbauSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
   onSendTimbauSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
-  /** Carrega o trecho da pauta de percussão genérica no editor de
-   *  batidas (inverso do "Importar ritmo da grade"). */
-  onSendStaffToGrid?: () => void;
+  /** Carrega o trecho da pauta no editor de batidas (inverso do
+   *  "Importar ritmo da grade"). Na percussão genérica é o compasso
+   *  inteiro; na melódica, o pentagrama escolhido (a conversão é por
+   *  pentagrama e só o ritmo vai para a grade). */
+  onSendStaffToGrid?: (staff?: "treble" | "bass") => void;
   /** Seleção do trecho da partitura (copiar/colar/apagar/loop), em
    *  ticks absolutos da parte. Na pauta genérica/melódica, que guarda
    *  1 compasso repetindo, o trecho aparece em cada repetição. */
@@ -608,6 +610,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
   const shared = { keySignature, currentStep, selectedStep: compact ? -1 : selectedStep, onSelectStep, instrument, mobile, timeSignature, compactView: compact, scoreSelection, marks: composition.notationMarks ?? [], barCount, barLabel, writingTool, onAuditionNote, onWriteRest, onApplyWriting };
   const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(instrument);
   const hasGrid = Boolean(isPercussion && gridPattern && gridPattern.some((step) => step > 0));
+  const hasGridPattern = Boolean(gridPattern && gridPattern.some((step) => step > 0));
   const step = Math.min(15, Math.max(0, selectedStep));
   const inBass = Boolean(composition.bassNotes[step]) && !composition.notes[step];
   const technique = inBass ? composition.bassTechniques[step] : composition.techniques[step];
@@ -654,7 +657,8 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         </select>
       </label>}
       {hasGrid && onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Copia os toques da grade para a pauta de percussão (um toque por passo, na linha do meio = som natural); a pauta passa a soar no play">Importar ritmo da grade</button>}
-      {isPercussion && instrument !== "timbau" && onSendStaffToGrid && (hasWrittenStaff(composition) || hasGrid) && <button type="button" onClick={onSendStaffToGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Carrega a pauta no editor de batidas (o compasso inteiro); o que a grade não representa fica preservado na pauta e continua soando">Enviar trecho à grade</button>}
+      {isPercussion && instrument !== "timbau" && onSendStaffToGrid && (hasWrittenStaff(composition) || hasGrid) && <button type="button" onClick={() => onSendStaffToGrid()} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Carrega a pauta no editor de batidas (o compasso inteiro); o que a grade não representa fica preservado na pauta e continua soando">Enviar trecho à grade</button>}
+      {!isPercussion && onSendStaffToGrid && (hasWrittenStaff(composition) || hasGridPattern) && <><button type="button" onClick={() => onSendStaffToGrid("treble")} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Carrega a pauta de cima no editor de batidas (o compasso inteiro); só o ritmo vai para a grade — as alturas ficam na pauta e o que a grade não representa fica preservado e continua soando">Enviar pauta de cima à grade</button><button type="button" onClick={() => onSendStaffToGrid("bass")} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Carrega a pauta de baixo no editor de batidas (o compasso inteiro); só o ritmo vai para a grade — as alturas ficam na pauta e o que a grade não representa fica preservado e continua soando">Enviar pauta de baixo à grade</button></>}
       <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
     </div>
     {isPercussion ? (

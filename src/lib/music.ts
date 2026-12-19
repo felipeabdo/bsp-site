@@ -1,3 +1,5 @@
+import { frequencyToMidi, midiToNoteName } from "./music-theory";
+
 export type Voice = "surdo" | "surdo2" | "dobra" | "martelo" | "repinique" | "timbau" | "caixa" | "guira" | "agogo" | "baixo" | "guitarra" | "metais" | "piano" | "teclado" | "madeiras" | "cordas" | "voz";
 
 /** Tamanhos do editor de batidas: 1, 2 ou 4 compassos de 16 passos. */
@@ -1251,6 +1253,13 @@ export type GenericPreservedNote = {
   tripletDurationTicks?: number;
   /** Pentagrama da marca de tercina, quando houver. */
   tripletStaff?: NotationMark["staff"];
+  /** Pentagrama da nota (só nas melódicas: a conversão é por
+   *  pentagrama; na percussão genérica não há pentagrama). */
+  staff?: "treble" | "bass";
+  /** Técnica e alvo (ex.: bend) da nota escrita, para a volta não
+   *  apagar a técnica de uma nota preservada. */
+  technique?: NoteTechnique;
+  techniqueAmount?: number;
   /** Motivo: `long` (duração ≥ 3 passos), `tie` (ligadura), `triplet`
    *  (tercina), `edge` (a figura de 2 passos não cabe no fim do
    *  trecho) ou `covered` (o passo é continuação da nota anterior
@@ -1450,6 +1459,181 @@ export function genericStaffGridCellsFromStaff(
     represented.add(step);
   }
   return { pattern, scrapeSteps, guiraEvents, guiraDurations, unrepresented };
+}
+
+/** Pentagrama de uma voz melódica: a conversão pauta → grade opera
+ *  por pentagrama (agudo `notes` e grave `bassNotes` separados) e o
+ *  trecho precisa dizer qual. */
+export type MelodicStaff = "treble" | "bass";
+
+/** Altura de referência de um slot da grade: a altura do timbre
+ *  configurado — a mesma que o ataque da grade toca no play
+ *  (a prévia usa `frequencyToMidi(slot.synth.pitch)`). C4 em último
+ *  caso. É o fallback para ataques novos da pauta melódica sem
+ *  nenhuma nota escrita por perto: a grade não tem altura para
+ *  inventar melodia, então a nota nova soa na altura que a grade já
+ *  tocava. */
+export function slotReferencePitch(slot: SoundSlot | null | undefined): string {
+  const pitch = slot?.synth?.pitch;
+  if (typeof pitch === "number" && Number.isFinite(pitch) && pitch > 0) {
+    return midiToNoteName(frequencyToMidi(pitch));
+  }
+  return "C4";
+}
+
+/** Altura da nota escrita mais próxima do passo, no mesmo
+ *  pentagrama (desempate: a nota anterior, a mais recente que já
+ *  soou). Sem nota escrita, volta o fallback. */
+export function nearestStaffPitch(
+  notes: (string | undefined | null)[],
+  step: number,
+  fallbackPitch: string,
+): string {
+  let best = -1;
+  let bestDistance = Infinity;
+  for (let index = 0; index < 16; index++) {
+    if (!notes[index]?.trim()) continue;
+    const distance = Math.abs(index - step);
+    if (distance < bestDistance) {
+      best = index;
+      bestDistance = distance;
+    }
+  }
+  return best >= 0 ? (notes[best] as string) : fallbackPitch;
+}
+
+/** Barra melódica a partir da grade (só o ritmo): cada ataque vira
+ *  uma nota na altura de referência do naipe, duração 1 ou 2
+ *  (`scrapeSteps` > 0) e dinâmica 4 no acento. Usado só para
+ *  materializar um pentagrama vazio antes de enviar à grade — como
+ *  a percussão genérica já faz com o C4 — para a volta não apagar o
+ *  que está fora do trecho e os toques soarem durante a edição. */
+export function melodicBarFromGrid(
+  slot: SoundSlot,
+  pitch: string,
+): { notes: string[]; durations: number[]; dynamics: number[] } {
+  const notes = Array(16).fill("");
+  const durations = Array(16).fill(1);
+  const dynamics = Array(16).fill(3);
+  for (let step = 0; step < 16; step++) {
+    const value = slot.pattern?.[step] ?? 0;
+    if (value <= 0) continue;
+    notes[step] = pitch;
+    durations[step] = (slot.scrapeSteps?.[step] ?? 0) > 0 ? 2 : 1;
+    dynamics[step] = value === 2 ? 4 : 3;
+  }
+  return { notes, durations, dynamics };
+}
+
+/** Conversão inversa (pauta melódica → grade) para um pentagrama:
+ *  espelho de `genericStaffGridCellsFromStaff`, sem Guira e sem
+ *  altura — SÓ O RITMO vai para a grade (ataques e acentos por
+ *  passo); a altura NÃO vai para a grade e fica preservada na pauta,
+ *  que continua sendo a fonte do som e a editora de alturas.
+ *  Representa: nota de 1 passo → toque (acento se dynamics ≥ 4);
+ *  nota de 2 passos → toque + `scrapeSteps` 1. O resto vai para
+ *  `unrepresented` (durações ≥ 3, ligaduras, marcas de tercina, nota
+ *  que cruza a borda do trecho e nota coberta pela continuação da
+ *  anterior): quem chama preserva na pauta e avisa na tela — nada
+ *  some em silêncio. Acordes (`chords`, `chordVoicings`) e
+ *  `guitarBase` ficam fora da conversão (outra camada). Marcas de
+ *  tercina só valem para o pentagrama delas (`mark.staff`); sem
+ *  pentagrama definido, valem para os dois — como a pauta as
+ *  desenha. */
+export function melodicStaffGridCellsFromStaff(
+  composition: Pick<InstrumentComposition, "notes" | "bassNotes" | "durations" | "bassDurations" | "dynamics" | "bassDynamics" | "ties" | "bassTies" | "techniques" | "bassTechniques" | "techniqueAmounts" | "bassTechniqueAmounts" | "notationMarks">,
+  staff: MelodicStaff,
+  totalSteps: BeatSteps = 16,
+): {
+  pattern: number[];
+  scrapeSteps: number[];
+  unrepresented: GenericPreservedNote[];
+} {
+  const pattern = Array(totalSteps).fill(0);
+  const scrapeSteps = Array(totalSteps).fill(0);
+  const unrepresented: GenericPreservedNote[] = [];
+  const inBass = staff === "bass";
+  const notes = (inBass ? composition.bassNotes : composition.notes) ?? [];
+  const durations = (inBass ? composition.bassDurations : composition.durations) ?? [];
+  const dynamics = (inBass ? composition.bassDynamics : composition.dynamics) ?? [];
+  const ties = (inBass ? composition.bassTies : composition.ties) ?? [];
+  const techniques = (inBass ? composition.bassTechniques : composition.techniques) ?? [];
+  const techniqueAmounts = (inBass ? composition.bassTechniqueAmounts : composition.techniqueAmounts) ?? [];
+  const marks = composition.notationMarks ?? [];
+  const tripletMarkCovering = (step: number): NotationMark | undefined =>
+    marks.find((mark) => mark.kind === "triplet"
+      && (mark.staff === undefined || mark.staff === staff)
+      && mark.tick <= step * 3
+      && step * 3 < mark.tick + (mark.durationTicks ?? 6));
+  const represented = new Set<number>();
+  const covered = new Set<number>();
+  const preserve = (step: number, reason: GenericPreservedNote["reason"]) => {
+    if (represented.has(step) || unrepresented.some((item) => item.step === step)) return;
+    const mark = tripletMarkCovering(step);
+    unrepresented.push({
+      step,
+      tick: step * 3,
+      durationSteps: Math.max(1, Math.round(durations[step] ?? 1)),
+      pitch: notes[step]?.trim() || "C4",
+      dynamic: dynamics[step] ?? 3,
+      tie: ties[step] === true,
+      triplet: mark !== undefined,
+      ...(mark
+        ? {
+            tripletTick: mark.tick,
+            tripletDurationTicks: mark.durationTicks ?? 6,
+            ...(mark.staff ? { tripletStaff: mark.staff } : {}),
+          }
+        : {}),
+      staff,
+      technique: techniques[step] ?? "none",
+      techniqueAmount: techniqueAmounts[step] ?? 1,
+      reason,
+    });
+  };
+  for (let index = 0; index < totalSteps; index++) {
+    const step = index % 16;
+    const note = notes[step]?.trim();
+    if (covered.has(index)) {
+      // Continuação de uma figura de 2 passos: sem som próprio. Se a
+      // nota deste passo nunca foi representada (só acontece dentro do
+      // compasso — nas repetições ela já apareceu), preserva.
+      if (note && !represented.has(step)) preserve(step, "covered");
+      continue;
+    }
+    if (!note) continue;
+    const duration = Math.max(1, Math.round(durations[step] ?? 1));
+    const mark = tripletMarkCovering(step);
+    // A grade melódica não tem figura de tercina: qualquer nota sob
+    // marca de tercina é preservada (a pauta continua soando).
+    if (mark) {
+      preserve(step, "triplet");
+      continue;
+    }
+    if (ties[step]) {
+      preserve(step, "tie");
+      continue;
+    }
+    if (duration >= 3) {
+      preserve(step, "long");
+      continue;
+    }
+    if (duration === 2) {
+      // A figura de 2 passos precisa do passo seguinte no trecho.
+      if (index >= totalSteps - 1) {
+        preserve(step, "edge");
+        continue;
+      }
+      pattern[index] = dynamics[step] >= 4 ? 2 : 1;
+      scrapeSteps[index] = 1;
+      covered.add(index + 1);
+      represented.add(step);
+      continue;
+    }
+    pattern[index] = dynamics[step] >= 4 ? 2 : 1;
+    represented.add(step);
+  }
+  return { pattern, scrapeSteps, unrepresented };
 }
 
 /** Pauta antiga de percussão (notas C4 por passo) lida como open,
