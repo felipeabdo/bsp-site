@@ -759,13 +759,18 @@ export default function MusicCompositionStudio({
         setStudyDraftTitle("");
       }
     }
-    // Volta do exemplo público com estudo ativo (admin): o compositor
-    // remonta com studyMode prop. Com rascunho "estudo", restaura
-    // direto para a grade; sem ele, cai na entrada do estudo. Só
-    // roda uma vez, na montagem — nunca ao trocar de modo por dentro.
+    // Volta do exemplo público com estudo ativo (admin) ou cópia
+    // de estudo recebido (initialStudyMode): o compositor remonta
+    // em modo estudo. Com rascunho "estudo", restaura direto para
+    // a grade; sem ele, cai na entrada do estudo. Só roda uma vez,
+    // na montagem — nunca ao trocar de modo por dentro. O modo
+    // estudo pode chegar pela prop studyMode OU por
+    // initialStudyMode (cópia de recebido, que não passa a prop) —
+    // sem o segundo, a cópia abria na Pauta (aba padrão) em vez
+    // da grade, e o rascunho "estudo" era sobrescrito com "pauta".
     if (!studyAutoRestoredRef.current) {
       studyAutoRestoredRef.current = true;
-      if (studyModeProp === true) {
+      if (studyModeProp === true || initialStudyMode === true) {
         const studyDraft = loadStudioDraft<{
           title: string; bpm: number; arrangement: SongArrangement;
           selectedSongId: number | null; activeSectionId: string;
@@ -3534,12 +3539,31 @@ export default function MusicCompositionStudio({
   const laneEntries = arrangementEntries;
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
-  // Modo estudo: só a grade de batidas — sem pauta, sem acordes,
-  // sem régua de seleção de trecho. Quem pode enviar o estudo é
-  // quem já podia (showShare) ou quem está no modo estudo.
+  // Modo estudo: só a grade de batidas — sem acordes e sem régua
+  // de seleção de trecho — EXCETO a pauta, quando o naipe
+  // selecionado já tem pauta escrita (estudo recebido/copiado, que
+  // já traz pauta). Aí a aba Pauta aparece com o mesmo botão
+  // "Enviar trecho à grade" e o mesmo trecho da composição
+  // completa. Estudo criado do zero continua só-grade até alguém
+  // escrever pauta (segunda etapa, Parte 6, se o Felipe pedir).
+  // Quem pode enviar o estudo é quem já podia (showShare) ou quem
+  // está no modo estudo.
   const canSendStudy = studyMode || showShare;
+  // Pauta escrita no naipe selecionado: timbau tem pauta própria;
+  // os demais usam a pauta genérica/melódica.
+  const studyHasWrittenStaff = Boolean(
+    studyMode
+    && currentTrack
+    && (isMelodic || isPercussion || selectedVoice === "voz")
+    && (selectedVoice === "timbau"
+      ? hasTimbauStaff(currentTrack.composition)
+      : hasWrittenStaff(currentTrack.composition)),
+  );
   const editorTabs = studyMode
-    ? [{ key: "grade" as const, label: "Batidas" }]
+    ? [
+        ...(studyHasWrittenStaff ? [{ key: "pauta" as const, label: "Pauta" }] : []),
+        { key: "grade" as const, label: "Batidas" },
+      ]
     : [
         ...(isMelodic || isPercussion || selectedVoice === "voz" ? [{ key: "pauta" as const, label: "Pauta" }] : []),
         { key: "grade" as const, label: `Editor de batidas · ${currentTrack?.beatSteps ?? 16} passos` },
@@ -4311,7 +4335,7 @@ export default function MusicCompositionStudio({
           )}
 
           {visibleTab === "grade" && currentTrack && <div className="mt-3">
-            {!studyMode && <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura"><BackArrow /> Voltar à pauta</button>}
+            {editorTabs.some((item) => item.key === "pauta") && <button type="button" data-back-to-sheet="true" onClick={() => setEditorTab("pauta")} className="btn btn-creme !px-3 !py-1.5 text-xs font-extrabold" title="Fechar o editor de batidas e voltar à folha da partitura"><BackArrow /> Voltar à pauta</button>}
             {currentTrack.soundSlots.length > 0 ? <>
               {selectedVoice === "guira"
                 ? <p className="field-label">Tipo de som<span className="mt-1 block rounded-xl bg-areia px-3 py-2 text-sm font-bold text-tinta">{selectedLabel} · seco (1 tempo) + arrastado (2 tempos) + tercina (3 secos em 2 tempos)</span></p>
