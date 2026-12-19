@@ -595,7 +595,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             // passos, tercina = 3 secos em 2 passos (sem som na
             // continuação), no trecho de 16/32/64 desta instância.
             const master = config.soundSlots.find((slot) => slot.id === "sound-1") ?? config.soundSlots[0];
-            const event = master?.guiraEvents?.[patternStep * 3] ?? 0;
+            const event = master?.guiraEvents?.[patternStep * 6] ?? 0;
             if (master && event > 0) {
               const slot = config.soundSlots.find((item) => item.id === (event === 2 ? "sound-2" : "sound-1")) ?? master;
               const stepSeconds = 60 / bpmRef.current / 4;
@@ -604,7 +604,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 if (event === 3) {
                   // Tercina: 3 secos no espaço de 2 passos, um a
                   // cada 2/3 de passo. Cada hit é cortado após 1/3
-                  // de passo (1 tick): com o hit ocupando os 2/3
+                  // de passo (2 ticks): com o hit ocupando os 2/3
                   // inteiros, a cauda do seco preenchia o intervalo
                   // e os 2 primeiros ataques pareciam grudados num
                   // passo só. Corto, cada ataque fica nítido e os 3
@@ -626,22 +626,22 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
             // e ajustes finos), soam pela duração escrita e só com
             // as gravações reais — sem sample, silêncio, sem síntese.
             const stepSeconds = 60 / bpmRef.current / 4;
-            const tickSeconds = stepSeconds / 3;
+            const tickSeconds = stepSeconds / 6;
             const attackTickList = timbauStaffAttackTicks(config.composition.timbauStaff);
             for (const note of config.composition.timbauStaff) {
-              if (note.sound === "rest" || note.tieStop || Math.floor(note.tick / 3) !== localStep) continue;
+              if (note.sound === "rest" || note.tieStop || Math.floor(note.tick / 6) !== localStep) continue;
               const slotId = TIMBAU_SOUNDS.find((sound) => sound.id === note.sound)?.slotId ?? "sound-1";
               const slot = config.soundSlots.find((item) => item.id === slotId) ?? config.soundSlots[0];
               const sample = sampleBuffersRef.current.get(`${voice}:${slotId}`);
               if (!slot || !sample) continue;
-              const staffTicks = timbauStaffBars(config.composition) * 48;
+              const staffTicks = timbauStaffBars(config.composition) * 96;
               const nextInterval = timbauNextAttackIntervalTicks(attackTickList, note.tick, staffTicks) ?? staffTicks;
               const durationSeconds = Math.min(timbauStaffSoundingDurationTicks(config.composition.timbauStaff, note), nextInterval) * tickSeconds;
               playSample(
                 current,
                 output,
                 sample,
-                at + (note.tick % 3) * tickSeconds,
+                at + (note.tick % 6) * tickSeconds,
                 (note.dynamic ?? 3) >= 4 ? 2 : 1,
                 slot,
                 durationSeconds,
@@ -662,7 +662,7 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
               const slotId = timbauEventSlotId(event);
               const slot = config.soundSlots.find((item) => item.id === slotId) ?? master;
               const stepSeconds = 60 / bpmRef.current / 4;
-              const tickSeconds = stepSeconds / 3;
+              const tickSeconds = stepSeconds / 6;
               const sample = slot.source === "sample" ? sampleBuffersRef.current.get(`${voice}:${slotId}`) : null;
               const attackTickList = timbauAttackTicks(
                 Array.from({ length: entry.beatSteps }, (_, index) => timbauCellEvent(master, index)),
@@ -671,9 +671,9 @@ export default function Sampler({ compact = false, featuredVoices }: { compact?:
                 const hitAt = at + tick * tickSeconds;
                 const intervalTicks = timbauNextAttackIntervalTicks(
                   attackTickList,
-                  patternStep * 3 + tick,
-                  entry.beatSteps * 3,
-                ) ?? entry.beatSteps * 3;
+                  patternStep * 6 + tick,
+                  entry.beatSteps * 6,
+                ) ?? entry.beatSteps * 6;
                 const intervalSeconds = intervalTicks * tickSeconds;
                 if (sample) playSample(current, output, sample, hitAt, 1, slot, undefined, bundledSampleOnsetSeconds(voice, slotId), intervalSeconds);
                 else playSynthSlot(current, output, noiseSource, voice, slot, hitAt, 1, patternStep, Math.max(slot.synth.decay, Math.min(intervalSeconds, 3)));

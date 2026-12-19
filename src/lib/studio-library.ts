@@ -13,7 +13,7 @@ import {
   type SoundSlot,
   type Voice,
 } from "./music";
-import type { StaffClipboard } from "./staff-selection";
+import { migrateClipboardToRulerV2, type StaffClipboard } from "./staff-selection";
 
 /**
  * Biblioteca local do estúdio: trechos da pauta e padrões do editor
@@ -76,6 +76,18 @@ function numberArray(value: unknown, maxLength: number): number[] {
     typeof item === "number" && Number.isFinite(item) ? item : 0);
 }
 
+/** Eventos em ticks guardados na régua v1 (3 por passo): expande
+ *  para 6 por passo. Só expande quando o comprimento casa com
+ *  `beatSteps * 3`; qualquer outro formato passa intacto. */
+function expandSavedTickEvents(events: number[], beatSteps: number): number[] {
+  if (events.length === beatSteps * 3) {
+    const next = Array(beatSteps * 6).fill(0);
+    events.forEach((value, index) => { if (index % 3 === 0) next[index * 2] = value; });
+    return next;
+  }
+  return events;
+}
+
 function sanitizeItem(raw: unknown): LibraryItem | null {
   if (!isRecord(raw)) return null;
   const kind = raw.kind === "padrao" ? "padrao" : raw.kind === "trecho" ? "trecho" : null;
@@ -98,19 +110,24 @@ function sanitizeItem(raw: unknown): LibraryItem | null {
   if (kind === "trecho") {
     const excerpt = raw.excerpt;
     if (!isRecord(excerpt) || !Array.isArray(excerpt.tracks) || !excerpt.tracks.length) return null;
-    const durationTicks = typeof excerpt.durationTicks === "number" && excerpt.durationTicks > 0
-      ? Math.min(48 * 64, Math.round(excerpt.durationTicks / 3) * 3)
-      : 48;
+    // Trecho guardado antes da régua de 96 ticks (v1) migra ×2 na
+    // leitura; trecho novo já traz `rulerVersion: 2` (carimbado ao
+    // copiar) e passa intacto.
+    const source = (excerpt.rulerVersion === 2 ? excerpt : migrateClipboardToRulerV2(excerpt as StaffClipboard)) as StaffClipboard;
+    const durationTicks = typeof source.durationTicks === "number" && source.durationTicks > 0
+      ? Math.min(96 * 64, Math.round(source.durationTicks / 6) * 6)
+      : 96;
     // O trecho guardado é o mesmo formato do copiar/colar: colar de
     // volta é o mesmo caminho, com os mesmos avisos de incompatibilidade.
     base.excerpt = {
       durationTicks,
-      sourceSectionId: typeof excerpt.sourceSectionId === "string" ? excerpt.sourceSectionId : "",
-      sourceStartTick: typeof excerpt.sourceStartTick === "number" ? excerpt.sourceStartTick : 0,
-      sourceTrackIds: Array.isArray(excerpt.sourceTrackIds)
-        ? excerpt.sourceTrackIds.filter((item): item is string => typeof item === "string").slice(0, 32)
+      rulerVersion: 2,
+      sourceSectionId: typeof source.sourceSectionId === "string" ? source.sourceSectionId : "",
+      sourceStartTick: typeof source.sourceStartTick === "number" ? source.sourceStartTick : 0,
+      sourceTrackIds: Array.isArray(source.sourceTrackIds)
+        ? source.sourceTrackIds.filter((item): item is string => typeof item === "string").slice(0, 32)
         : [],
-      tracks: clone(excerpt.tracks).slice(0, 32),
+      tracks: clone(source.tracks).slice(0, 32),
     } as StaffClipboard;
     return base;
   }
@@ -132,10 +149,10 @@ function sanitizeItem(raw: unknown): LibraryItem | null {
         name: typeof slot.name === "string" ? slot.name.slice(0, 36) : `Som ${index + 1}`,
         pattern: numberArray(slot.pattern, 64),
         scrapeSteps: numberArray(slot.scrapeSteps, 64),
-        ...(Array.isArray(slot.guiraEvents) ? { guiraEvents: numberArray(slot.guiraEvents, 192) } : {}),
-        ...(Array.isArray(slot.guiraDurations) ? { guiraDurations: numberArray(slot.guiraDurations, 192) } : {}),
-        ...(Array.isArray(slot.timbauEvents) ? { timbauEvents: numberArray(slot.timbauEvents, 192) } : {}),
-        ...(Array.isArray(slot.timbauDurations) ? { timbauDurations: numberArray(slot.timbauDurations, 192) } : {}),
+        ...(Array.isArray(slot.guiraEvents) ? { guiraEvents: expandSavedTickEvents(numberArray(slot.guiraEvents, 384), beatSteps) } : {}),
+        ...(Array.isArray(slot.guiraDurations) ? { guiraDurations: expandSavedTickEvents(numberArray(slot.guiraDurations, 384), beatSteps) } : {}),
+        ...(Array.isArray(slot.timbauEvents) ? { timbauEvents: expandSavedTickEvents(numberArray(slot.timbauEvents, 384), beatSteps) } : {}),
+        ...(Array.isArray(slot.timbauDurations) ? { timbauDurations: expandSavedTickEvents(numberArray(slot.timbauDurations, 384), beatSteps) } : {}),
       }];
     }),
   };
@@ -189,14 +206,14 @@ export function patternFromTrack(track: SongTrack, label: string): LibraryPatter
 }
 
 function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
-  const guiraEvents = Array(pattern.length * 3).fill(0);
-  const guiraDurations = Array(pattern.length * 3).fill(0);
+  const guiraEvents = Array(pattern.length * 6).fill(0);
+  const guiraDurations = Array(pattern.length * 6).fill(0);
   pattern.forEach((value, index) => {
     if (!value) return;
     const scrape = scrapeSteps[index] ?? 0;
     const event = scrape === 3 ? 3 : scrape > 0 ? 2 : 1;
-    guiraEvents[index * 3] = event;
-    guiraDurations[index * 3] = event === 1 ? 0.25 : 0.5;
+    guiraEvents[index * 6] = event;
+    guiraDurations[index * 6] = event === 1 ? 0.25 : 0.5;
   });
   return { guiraEvents, guiraDurations };
 }
@@ -226,7 +243,7 @@ export function applyPatternToTrack(track: SongTrack, pattern: LibraryPattern): 
       ...(track.voice === "timbau"
         ? timbauEventsFromCells(normalizeTimbauCells(
             Array.from({ length: beatSteps }, (_, step) =>
-              source?.timbauEvents?.[step * 3] ?? source?.pattern[step] ?? 0),
+              source?.timbauEvents?.[step * 6] ?? source?.pattern[step] ?? 0),
           ))
         : {}),
     };
@@ -251,8 +268,8 @@ function defaultSlots(voice: Voice, beatSteps: BeatSteps): SoundSlot[] {
     ...slot,
     pattern: Array(beatSteps).fill(0),
     scrapeSteps: Array(beatSteps).fill(0),
-    ...(slot.guiraEvents ? { guiraEvents: Array(beatSteps * 3).fill(0), guiraDurations: Array(beatSteps * 3).fill(0) } : {}),
-    ...(slot.timbauEvents ? { timbauEvents: Array(beatSteps * 3).fill(0), timbauDurations: Array(beatSteps * 3).fill(0) } : {}),
+    ...(slot.guiraEvents ? { guiraEvents: Array(beatSteps * 6).fill(0), guiraDurations: Array(beatSteps * 6).fill(0) } : {}),
+    ...(slot.timbauEvents ? { timbauEvents: Array(beatSteps * 6).fill(0), timbauDurations: Array(beatSteps * 6).fill(0) } : {}),
   }));
 }
 
@@ -287,16 +304,16 @@ export function libraryItemArrangement(item: LibraryItem): {
         sections: [{ id: "parte-biblioteca", name: item.name, bars: beatSteps / 16, tracks: { [voice]: track } }],
         mixer: clone(DEFAULT_SONG_MIXER),
       },
-      durationTicks: beatSteps * 3,
+      durationTicks: beatSteps * 6,
       trackIds: [voice],
     };
   }
   const excerpt = item.excerpt!;
-  const bars = Math.max(1, Math.ceil(excerpt.durationTicks / 48));
+  const bars = Math.max(1, Math.ceil(excerpt.durationTicks / 96));
   const tracks: Record<string, SongTrack> = {};
   for (const source of excerpt.tracks) {
     const voice = source.voice;
-    const beatSteps = normalizeBeatSteps(Math.ceil(excerpt.durationTicks / 3));
+    const beatSteps = normalizeBeatSteps(Math.ceil(excerpt.durationTicks / 6));
     if (source.kind === "timbau") {
       tracks[source.trackId] = {
         id: source.trackId,
@@ -370,7 +387,7 @@ export function libraryItemSizeLabel(item: LibraryItem): string {
     const steps = item.pattern?.beatSteps ?? 16;
     return `padrão de ${steps} passos · ${steps / 16} ${steps === 16 ? "compasso" : "compassos"}`;
   }
-  const steps = Math.round((item.excerpt?.durationTicks ?? 48) / 3);
+  const steps = Math.round((item.excerpt?.durationTicks ?? 96) / 6);
   const bars = steps / 16;
   return `trecho de ${steps} ${steps === 1 ? "passo" : "passos"}${Number.isInteger(bars) ? ` · ${bars} ${bars === 1 ? "compasso" : "compassos"}` : ""}`;
 }

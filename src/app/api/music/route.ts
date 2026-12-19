@@ -66,20 +66,20 @@ function buildConfig(
     const totalSteps = row.pattern.length;
     const legacyPattern = row.pattern.map((v) => v === 1 || v === 2 ? v : 0);
     if (instrument.id === "guira") {
-      const guiraEvents = Array(totalSteps * 3).fill(0);
-      const guiraDurations = Array(totalSteps * 3).fill(0);
+      const guiraEvents = Array(totalSteps * 6).fill(0);
+      const guiraDurations = Array(totalSteps * 6).fill(0);
       legacyPattern.forEach((velocity, index) => {
-        if (velocity > 0) { guiraEvents[index * 3] = 1; guiraDurations[index * 3] = 0.25; } // seco fixo: 1 passo
+        if (velocity > 0) { guiraEvents[index * 6] = 1; guiraDurations[index * 6] = 0.25; } // seco fixo: 1 passo
       });
       slots[0] = { ...slots[0], pattern: legacyPattern, guiraEvents, guiraDurations };
     } else if (instrument.id === "timbau") {
       // Padrão antigo (1 passo) vira open simples; a migração dos 3
       // slots já aconteceu em normalizeSoundSlots, mas este
       // levantamento só vê o padrão único da linha antiga.
-      const timbauEvents = Array(totalSteps * 3).fill(0);
-      const timbauDurations = Array(totalSteps * 3).fill(0);
+      const timbauEvents = Array(totalSteps * 6).fill(0);
+      const timbauDurations = Array(totalSteps * 6).fill(0);
       legacyPattern.forEach((velocity, index) => {
-        if (velocity > 0) { timbauEvents[index * 3] = 1; timbauDurations[index * 3] = 0.25; } // open simples
+        if (velocity > 0) { timbauEvents[index * 6] = 1; timbauDurations[index * 6] = 0.25; } // open simples
       });
       slots[0] = { ...slots[0], pattern: legacyPattern, timbauEvents, timbauDurations };
     } else { slots[0] = { ...slots[0], pattern: legacyPattern }; }

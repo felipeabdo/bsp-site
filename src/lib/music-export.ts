@@ -37,6 +37,7 @@ import {
 import { KEY_SIGNATURES, chordToMidiNotes, noteToMidi } from "./music-theory";
 
 const DURATION_TYPES: Record<number, { type: string; dots: number }> = {
+  0.5: { type: "32nd", dots: 0 },
   1: { type: "16th", dots: 0 },
   2: { type: "eighth", dots: 0 },
   3: { type: "eighth", dots: 1 },
@@ -192,25 +193,28 @@ function restXml(durationSteps: number, divisions: number, staff: 1 | 2): string
 }
 
 const TIMBAU_STAFF_XML: Record<number, { type: string; dots: number; triplet?: boolean }> = {
-  48: { type: "whole", dots: 0 },
-  36: { type: "half", dots: 1 },
-  24: { type: "half", dots: 0 },
-  18: { type: "quarter", dots: 1 },
-  16: { type: "half", dots: 0, triplet: true },
-  12: { type: "quarter", dots: 0 },
-  9: { type: "eighth", dots: 1 },
-  8: { type: "quarter", dots: 0, triplet: true },
-  6: { type: "eighth", dots: 0 },
-  4: { type: "eighth", dots: 0, triplet: true },
-  3: { type: "16th", dots: 0 },
-  2: { type: "16th", dots: 0, triplet: true },
+  96: { type: "whole", dots: 0 },
+  72: { type: "half", dots: 1 },
+  48: { type: "half", dots: 0 },
+  36: { type: "quarter", dots: 1 },
+  32: { type: "half", dots: 0, triplet: true },
+  24: { type: "quarter", dots: 0 },
+  18: { type: "eighth", dots: 1 },
+  16: { type: "quarter", dots: 0, triplet: true },
+  12: { type: "eighth", dots: 0 },
+  9: { type: "16th", dots: 1 },
+  8: { type: "eighth", dots: 0, triplet: true },
+  6: { type: "16th", dots: 0 },
+  4: { type: "16th", dots: 0, triplet: true },
+  3: { type: "32nd", dots: 0 },
+  2: { type: "32nd", dots: 0, triplet: true },
   1: { type: "32nd", dots: 0 },
 };
 
 function timbauStaffRestXml(durationTicks: number): string {
   let remaining = Math.max(0, Math.round(durationTicks));
   let out = "";
-  for (const size of [36, 24, 18, 12, 9, 6, 3, 2, 1]) {
+  for (const size of [72, 48, 36, 24, 18, 16, 12, 9, 8, 6, 4, 3, 2, 1]) {
     while (remaining >= size) {
       const meta = TIMBAU_STAFF_XML[size];
       const modification = meta.triplet
@@ -328,7 +332,7 @@ function measureMarksXml(
 function beamModeAt(marks: readonly NotationMark[], tick: number): string {
   const active = marks
     .filter((mark) => mark.kind === "beam" && tick >= mark.tick
-      && tick < mark.tick + Math.max(48, mark.durationTicks ?? 48))
+      && tick < mark.tick + Math.max(96, mark.durationTicks ?? 96))
     .sort((a, b) => b.tick - a.tick)[0];
   return active?.value.slice(5) ?? "auto";
 }
@@ -339,10 +343,10 @@ function beamModeAt(marks: readonly NotationMark[], tick: number): string {
  * notas que cruzam o compasso são ligadas (tie).
  */
 export function sectionToMusicXml(section: SongSection, title: string, bpm: number): string {
-  // 12 divisões por semínima: 1 passo (semicolcheia) = 3 unidades e
-  // cada posição de uma tercina de semicolcheias = 2 unidades, então
+  // 24 divisões por semínima: 1 passo (semicolcheia) = 6 unidades e
+  // cada posição de uma tercina de semicolcheias = 4 unidades, então
   // a figura de tercina do Timbau (com pausas) cabe exata na pauta.
-  const divisions = 12;
+  const divisions = 24;
   const unitsPerStep = divisions / 4;
   // Uma parte por instância: dois timbaus viram "Timbau 1" e "Timbau 2".
   const present = sectionTrackEntries(section);
@@ -358,7 +362,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
     // inteira do Timbau; melódicos seguem com o compasso de 16.
     const totalSteps = isPercussion
       ? item.id === "timbau" && hasTimbauStaff(comp)
-        ? Math.max(track.beatSteps, timbauStaffTicks(comp) / 3)
+        ? Math.max(track.beatSteps, timbauStaffTicks(comp) / 6)
         : hasWrittenStaff(comp) ? 16 : track.beatSteps
       : 16;
     const measureCount = Math.max(1, Math.ceil(totalSteps / stepsPerBar));
@@ -382,13 +386,13 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
         out += `<attributes><divisions>${divisions}</divisions><key><fifths>${fifths}</fifths>${mode}</key><time><beats>${tsTop}</beats><beat-type>${tsBottom}</beat-type></time><staves>${staves}</staves>${isPercussion ? clefXml("percussion") : `${clefXml(comp.trebleClef ?? "treble")}${clefXml(comp.bassClef ?? "bass")}`}</attributes>`;
         out += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>`;
       }
-      const measureMarks = measureMarksXml(comp, barStart * 3, Math.max(barStart * 3 + 1, barEnd * 3), isPercussion);
+      const measureMarks = measureMarksXml(comp, barStart * 6, Math.max(barStart * 6 + 1, barEnd * 6), isPercussion);
       out += measureMarks.before;
       if (isPercussion && item.id === "timbau" && hasTimbauStaff(comp)) {
         // Pauta escrita do Timbau: exporta o que soa (a grade não
-        // dobra). 1 tick da pauta = 1 unidade MusicXML (divisions=12).
-        const barStartTick = barStart * 3;
-        const barEndTick = barEnd * 3;
+        // dobra). 1 tick da pauta = 1 unidade MusicXML (divisions=24).
+        const barStartTick = barStart * 6;
+        const barEndTick = barEnd * 6;
         let cursor = barStartTick;
         const staffNotes = comp.timbauStaff.filter((note) => note.tick < barEndTick && note.tick + note.durationTicks > barStartTick);
         let tripletRun = 0;
@@ -423,16 +427,17 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
               const notationParts = `${tuplet.replace(/<\/?notations>/g, "")}${tied.replace(/<\/?notations>/g, "")}${articulationInner}`;
               const notations = notationParts ? `<notations>${notationParts}</notations>` : "";
               const beamXml = (() => {
-                if (note.durationTicks > 6 || beamModeAt(comp.notationMarks, note.tick) === "none") return "";
-                const groupSize = beamModeAt(comp.notationMarks, note.tick) === "measure" ? 48 : 12;
+                if (note.durationTicks > 12 || beamModeAt(comp.notationMarks, note.tick) === "none") return "";
+                const groupSize = beamModeAt(comp.notationMarks, note.tick) === "measure" ? 96 : 24;
                 const groupStart = Math.floor(note.tick / groupSize) * groupSize;
-                const peers = comp.timbauStaff.filter((peer) => peer.sound !== "rest" && peer.durationTicks <= 6
+                const peers = comp.timbauStaff.filter((peer) => peer.sound !== "rest" && peer.durationTicks <= 12
                   && peer.tick >= groupStart && peer.tick < groupStart + groupSize);
                 const index = peers.findIndex((peer) => peer.tick === note.tick);
                 if (peers.length < 2 || index < 0) return "";
                 const type = index === 0 ? "begin" : index === peers.length - 1 ? "end" : "continue";
-                const second = note.durationTicks <= 3 ? `<beam number="2">${type}</beam>` : "";
-                return `<beam number="1">${type}</beam>${second}`;
+                const second = note.durationTicks <= 6 ? `<beam number="2">${type}</beam>` : "";
+                const third = note.durationTicks <= 3 ? `<beam number="3">${type}</beam>` : "";
+                return `<beam number="1">${type}</beam>${second}${third}`;
               })();
               out += `<note><unpitched><display-step>${display[0]}</display-step><display-octave>${display[1]}</display-octave></unpitched><duration>${segmentTicks}</duration>${tie}<voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}${modification}<notehead>x</notehead><staff>1</staff>${beamXml}${notations}</note>`;
             }
@@ -465,7 +470,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
           const tieStop = step > 0 && ties[step - 1] && notes[step - 1]?.trim() === note;
           const tieStart = Boolean(ties[step] && notes[step + 1]?.trim() === note) || segment < written;
           const tie = `${tieStop ? `<tie type="stop"/>` : ""}${tieStart ? `<tie type="start"/>` : ""}`;
-          const tied = tie ? `<notations>${tieStop ? `<tied type="stop"/>` : ""}${tieStart ? `<tied type="start"/>` : ""}${articulationsXml(notationArticulationsAtTick(comp.notationMarks, step * 3))}</notations>` : "";
+          const tied = tie ? `<notations>${tieStop ? `<tied type="stop"/>` : ""}${tieStart ? `<tied type="start"/>` : ""}${articulationsXml(notationArticulationsAtTick(comp.notationMarks, step * 6))}</notations>` : "";
           for (const chunk of splitDuration(segment)) {
             const meta = DURATION_TYPES[chunk] ?? { type: "16th", dots: 0 };
             out += `<note><unpitched><display-step>${displayStep}</display-step><display-octave>${displayOctave}</display-octave></unpitched><duration>${chunk * unitsPerStep}</duration>${tie}<voice>1</voice><type>${meta.type}</type>${meta.dots ? "<dot/>".repeat(meta.dots) : ""}<notehead>x</notehead><staff>1</staff>${tied}</note>`;
@@ -489,7 +494,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
           const hit = timbauCells ? timbauCells[step] ?? 0 : slot?.pattern[step] ?? 0;
           if (hit > 0 && item.id === "timbau" && isTimbauTripletEvent(hit)) {
             // Figura de tercina do Timbau: 3 posições de semicolcheia
-            // em tercina (2 unidades cada), nota nas posições que
+            // em tercina (4 unidades cada), nota nas posições que
             // soam e pausa nas demais — cheia, com pausa ou só uma
             // nota. Ocupa 2 passos; se cruzar o compasso, a
             // continuação é pulada no compasso seguinte.
@@ -500,8 +505,8 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
                 : position === 2 ? `<notations><tuplet type="stop"/></notations>` : "";
               const modification = `<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>16th</normal-type></time-modification>`;
               out += sounds
-                ? `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>2</duration><voice>1</voice><type>16th</type>${modification}<notehead>x</notehead>${tuplet}<staff>1</staff></note>`
-                : `<note><rest/><duration>2</duration><voice>1</voice><type>16th</type>${modification}${tuplet}<staff>1</staff></note>`;
+                ? `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>4</duration><voice>1</voice><type>16th</type>${modification}<notehead>x</notehead>${tuplet}<staff>1</staff></note>`
+                : `<note><rest/><duration>4</duration><voice>1</voice><type>16th</type>${modification}${tuplet}<staff>1</staff></note>`;
             });
             const continuations = timbauEventSpanSteps(hit) - 1;
             const advance = Math.min(continuations, barEnd - step - 1);
@@ -517,19 +522,19 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
             const advance = Math.min(continuations, barEnd - step - 1);
             step += advance;
             skipSteps = continuations - advance;
-          } else if (hit > 0 && item.id === "guira" && slot && (slot.guiraEvents?.[step * 3] ?? 0) === 3) {
+          } else if (hit > 0 && item.id === "guira" && slot && (slot.guiraEvents?.[step * 6] ?? 0) === 3) {
             // Tercina da Guira: 3 secos em 2 passos.
             for (let position = 0; position < 3; position++) {
               const tuplet = position === 0
                 ? `<notations><tuplet type="start" bracket="yes"><tuplet-actual><tuplet-number>3</tuplet-number><tuplet-type>16th</tuplet-type></tuplet-actual><tuplet-normal><tuplet-number>2</tuplet-number><tuplet-type>16th</tuplet-type></tuplet-normal></tuplet></notations>`
                 : position === 2 ? `<notations><tuplet type="stop"/></notations>` : "";
-              out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>2</duration><voice>1</voice><type>16th</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>16th</normal-type></time-modification><notehead>x</notehead>${tuplet}<staff>1</staff></note>`;
+              out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>4</duration><voice>1</voice><type>16th</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>16th</normal-type></time-modification><notehead>x</notehead>${tuplet}<staff>1</staff></note>`;
             }
             const continuations = 1;
             const advance = Math.min(continuations, barEnd - step - 1);
             step += advance;
             skipSteps = continuations - advance;
-          } else if (hit > 0 && item.id === "guira" && slot && (slot.guiraEvents?.[step * 3] ?? 0) === 2) {
+          } else if (hit > 0 && item.id === "guira" && slot && (slot.guiraEvents?.[step * 6] ?? 0) === 2) {
             // Arrasto da Guira: uma colcheia ocupando 2 passos.
             out += `<note><unpitched><display-step>B</display-step><display-octave>4</display-octave></unpitched><duration>${unitsPerStep * 2}</duration><voice>1</voice><type>eighth</type><notehead>x</notehead><staff>1</staff></note>`;
             const advance = Math.min(1, barEnd - step - 1);
@@ -570,8 +575,8 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
           };
           const tripletMarks = (comp.notationMarks ?? []).filter((mark) => mark.kind === "triplet");
           const tripletOf = (seg: Segment) => tripletMarks.find((mark) => {
-            const writtenSpacing = Math.max(3, (mark.durationTicks ?? 12) / 2);
-            const tick = (barStart + seg.start) * 3;
+            const writtenSpacing = Math.max(6, (mark.durationTicks ?? 24) / 2);
+            const tick = (barStart + seg.start) * 6;
             return tick >= mark.tick && tick <= mark.tick + writtenSpacing * 2
               && (tick - mark.tick) % writtenSpacing === 0;
           });
@@ -579,8 +584,8 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
             const seg = segs[segIndex];
             const triplet = tripletOf(seg);
             if (triplet) {
-              const writtenSpacing = Math.max(3, (triplet.durationTicks ?? 12) / 2);
-              const memberIndex = Math.round(((barStart + seg.start) * 3 - triplet.tick) / writtenSpacing);
+              const writtenSpacing = Math.max(6, (triplet.durationTicks ?? 24) / 2);
+              const memberIndex = Math.round(((barStart + seg.start) * 6 - triplet.tick) / writtenSpacing);
               if (memberIndex === 0) {
                 emitGap(seg.start);
                 cursor = seg.start;
@@ -592,7 +597,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
                 : memberIndex === 2 ? `<tuplet type="stop"/>` : "";
               out += noteXml(seg.note, unitsPerStep, {
                 durationSteps: seg.durationSteps, tieStart: seg.tieStart, tieStop: seg.tieStop,
-                articulations: notationArticulationsAtTick(comp.notationMarks, (barStart + seg.start) * 3),
+                articulations: notationArticulationsAtTick(comp.notationMarks, (barStart + seg.start) * 6),
                 triplet: true, tupletXml,
               });
               if (memberIndex === 2) cursor = Math.min(barLength, seg.start + seg.durationSteps);
@@ -601,8 +606,8 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
             emitGap(seg.start);
             emitHarmonyAt(seg.start);
             const beamXml = (() => {
-              if (seg.durationSteps > 2 || beamModeAt(comp.notationMarks, (barStart + seg.start) * 3) === "none") return "";
-              const mode = beamModeAt(comp.notationMarks, (barStart + seg.start) * 3);
+              if (seg.durationSteps > 2 || beamModeAt(comp.notationMarks, (barStart + seg.start) * 6) === "none") return "";
+              const mode = beamModeAt(comp.notationMarks, (barStart + seg.start) * 6);
               const groupSteps = mode === "measure" ? barLength : 4;
               const groupStart = Math.floor(seg.start / groupSteps) * groupSteps;
               const peers = segs.filter((peer) => peer.durationSteps <= 2 && !tripletOf(peer)
@@ -619,7 +624,7 @@ export function sectionToMusicXml(section: SongSection, title: string, bpm: numb
             })();
             out += noteXml(seg.note, unitsPerStep, {
               durationSteps: seg.durationSteps, tieStart: seg.tieStart, tieStop: seg.tieStop,
-              articulations: notationArticulationsAtTick(comp.notationMarks, (barStart + seg.start) * 3),
+              articulations: notationArticulationsAtTick(comp.notationMarks, (barStart + seg.start) * 6),
               beamXml,
             });
             cursor = seg.start + seg.durationSteps;
@@ -697,13 +702,13 @@ function expandMidiRepeats(events: MidiEvent[], comp: InstrumentComposition, cyc
   const marks = (comp.notationMarks ?? []).filter((mark) =>
     mark.kind === "repeat" || mark.kind === "ending" || mark.kind === "navigation");
   if (!marks.length) return events;
-  const barCount = Math.max(1, Math.ceil(cycleTicks / 48));
+  const barCount = Math.max(1, Math.ceil(cycleTicks / 96));
   const marksAtBar = (bar: number) => marks.filter((mark) => {
     const endLike = mark.value === "repeat-end" || mark.value === "repeat-both"
       || mark.value === "barline-final" || mark.value === "fine" || mark.value === "to-coda"
       || mark.value.startsWith("dc") || mark.value.startsWith("ds");
-    const markBar = endLike && mark.tick > 0 && mark.tick % 48 === 0
-      ? mark.tick / 48 - 1 : Math.floor(mark.tick / 48);
+    const markBar = endLike && mark.tick > 0 && mark.tick % 96 === 0
+      ? mark.tick / 96 - 1 : Math.floor(mark.tick / 96);
     return markBar === bar;
   });
   const codaBar = Array.from({ length: barCount }, (_, bar) => bar)
@@ -743,7 +748,7 @@ function expandMidiRepeats(events: MidiEvent[], comp: InstrumentComposition, cyc
     index++;
   }
   if (sequence.length === barCount && sequence.every((bar, i) => bar === i)) return events;
-  const barMidiTicks = 48 * ticksPerStudioTick;
+  const barMidiTicks = 96 * ticksPerStudioTick;
   const expanded: MidiEvent[] = [];
   sequence.forEach((bar, outputBar) => {
     for (const event of events) {
@@ -773,10 +778,10 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     const isPercussion = (PERCUSSION_VOICES as ReadonlySet<string>).has(item.id);
     if (isPercussion) {
       const drum = GM_DRUMS[item.id] ?? 38;
-      const cycleTicks = item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) : track.beatSteps * 3;
+      const cycleTicks = item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp) : track.beatSteps * 6;
       const noteOn = (tick: number, length: number, velocity: number) => {
-        const studioTick = tick / (ticksPerStep / 3);
-        const delay = notationSwingDelayTicks(comp.notationMarks, studioTick, cycleTicks) * (ticksPerStep / 3);
+        const studioTick = tick / (ticksPerStep / 6);
+        const delay = notationSwingDelayTicks(comp.notationMarks, studioTick, cycleTicks) * (ticksPerStep / 6);
         const start = Math.round(tick + delay);
         const scaledLength = Math.max(1, Math.round(length * midiDurationScale(comp, studioTick, cycleTicks)));
         events.push({ tick: start, order: 1, bytes: [0x99, drum, midiVelocityFor(comp, studioTick, cycleTicks, velocity)] });
@@ -788,7 +793,7 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
         for (const note of comp.timbauStaff) {
           if (note.sound === "rest" || note.tieStop) continue;
           const velocity = note.sound === "slap" || (note.dynamic ?? 3) >= 4 ? 127 : 100;
-          noteOn(note.tick * (ticksPerStep / 3), timbauStaffSoundingDurationTicks(comp.timbauStaff, note) * (ticksPerStep / 3), velocity);
+          noteOn(note.tick * (ticksPerStep / 6), timbauStaffSoundingDurationTicks(comp.timbauStaff, note) * (ticksPerStep / 6), velocity);
         }
       } else if (hasWrittenStaff(comp)) {
         // Pauta escrita: note-ons nos passos/durações escritos, na
@@ -823,25 +828,25 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
           const tick = step * ticksPerStep;
           const velocity = timbauEventVelocity(event);
           // Note-ons nos ticks dos ataques da figura (simples [0],
-          // duplo [0, 6] = duas colcheias num tempo inteiro,
-          // tercinas nas posições 0/2/4 que soam), velocidade pelo
+          // duplo [0, 12] = duas colcheias num tempo inteiro,
+          // tercinas nas posições 0/4/8 que soam), velocidade pelo
           // som (slap 127, open/grave 100). A duração de cada nota
           // do duplo é uma colcheia: a segunda termina no fim do tempo.
           const length = isTimbauTripletEvent(event)
             ? Math.round(ticksPerStep * 2 / 3)
             : isTimbauDoubleEvent(event) ? ticksPerStep * 2 : ticksPerStep;
           for (const attackTick of timbauEventAttackTicks(event)) {
-            noteOn(tick + Math.round(attackTick * ticksPerStep / 3), length, velocity);
+            noteOn(tick + Math.round(attackTick * ticksPerStep / 6), length, velocity);
           }
         }
       } else if (item.id === "guira") {
         const master = track.soundSlots.find((slot) => slot.id === "sound-1") ?? track.soundSlots[0];
         for (let step = 0; step < track.beatSteps; step++) {
-          const event = master?.guiraEvents?.[step * 3] ?? 0;
+          const event = master?.guiraEvents?.[step * 6] ?? 0;
           const tick = step * ticksPerStep;
           if (event === 3) {
             for (let hit = 0; hit < 3; hit++) {
-              noteOn(tick + Math.round(hit * 2 * ticksPerStep / 3), Math.round(ticksPerStep * 2 / 3), 100);
+              noteOn(tick + Math.round(hit * 4 * ticksPerStep / 6), Math.round(ticksPerStep * 2 / 3), 100);
             }
           } else if (event === 2) {
             noteOn(tick, ticksPerStep * 2, 100);
@@ -862,23 +867,23 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     } else {
       const addNote = (midi: number, startStep: number, durationSteps: number, velocity = 100) => {
         if (midi < 0 || midi > 127) return;
-        const studioTick = startStep * 3;
+        const studioTick = startStep * 6;
         const triplet = (comp.notationMarks ?? []).find((mark) => {
           if (mark.kind !== "triplet") return false;
-          const spacing = Math.max(3, (mark.durationTicks ?? 12) / 2);
+          const spacing = Math.max(6, (mark.durationTicks ?? 24) / 2);
           return studioTick >= mark.tick && studioTick <= mark.tick + spacing * 2
             && (studioTick - mark.tick) % spacing === 0;
         });
         const tripletTick = triplet
           ? triplet.tick + (studioTick - triplet.tick) * 2 / 3
           : studioTick;
-        const delay = triplet ? 0 : notationSwingDelayTicks(comp.notationMarks, studioTick, 48);
-        const tick = Math.round((tripletTick + delay) * (ticksPerStep / 3));
+        const delay = triplet ? 0 : notationSwingDelayTicks(comp.notationMarks, studioTick, 96);
+        const tick = Math.round((tripletTick + delay) * (ticksPerStep / 6));
         const length = Math.max(1, Math.round(
           durationSteps * ticksPerStep * (triplet ? 2 / 3 : 1)
-          * midiDurationScale(comp, studioTick, 48),
+          * midiDurationScale(comp, studioTick, 96),
         ));
-        events.push({ tick, order: 1, bytes: [0x90, midi, midiVelocityFor(comp, studioTick, 48, velocity)] });
+        events.push({ tick, order: 1, bytes: [0x90, midi, midiVelocityFor(comp, studioTick, 96, velocity)] });
         events.push({ tick: tick + length, order: 0, bytes: [0x80, midi, 0] });
       };
       comp.notes.forEach((note, step) => {
@@ -906,9 +911,9 @@ export function sectionToMidi(section: SongSection, title: string, bpm: number):
     }
     const cycleTicks = isPercussion
       ? (item.id === "timbau" && hasTimbauStaff(comp) ? timbauStaffTicks(comp)
-        : hasWrittenStaff(comp) ? 48 : track.beatSteps * 3)
-      : 48;
-    tracks.push(midiTrack(expandMidiRepeats(events, comp, cycleTicks, ticksPerStep / 3), item.name));
+        : hasWrittenStaff(comp) ? 96 : track.beatSteps * 6)
+      : 96;
+    tracks.push(midiTrack(expandMidiRepeats(events, comp, cycleTicks, ticksPerStep / 6), item.name));
   }
   const header = new Uint8Array(14);
   header.set([0x4d, 0x54, 0x68, 0x64], 0); // "MThd"
@@ -970,7 +975,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
   const measures = [...part.querySelectorAll(":scope > measure")];
   if (!measures.length) return null;
   const stepOf = (divs: number) => Math.round((divs * 4) / divisions);
-  const tickOf = (divs: number) => Math.round((divs * 12) / divisions);
+  const tickOf = (divs: number) => Math.round((divs * 24) / divisions);
   let measureIndex = 0;
   for (const measure of measures) {
     const attributes = measure.querySelector(":scope > attributes");
@@ -983,7 +988,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
         const base = KEY_BY_FIFTHS[Number(fifths)] ?? "C";
         const nextKey = mode === "minor" ? `${base}m` : base;
         if (measureIndex > 0 && nextKey !== keySignature) {
-          notationMarks.push({ id: `import-key-${globalOffset}`, kind: "key-change", value: `key:${nextKey}`, tick: globalOffset * 3 });
+          notationMarks.push({ id: `import-key-${globalOffset}`, kind: "key-change", value: `key:${nextKey}`, tick: globalOffset * 6 });
         }
         keySignature = nextKey;
       }
@@ -993,7 +998,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
         const candidate = `${beats}/${beatType}`;
         if (/^\d{1,2}\/(2|4|8|16)$/.test(candidate)) {
           if (measureIndex > 0 && candidate !== timeSignature) {
-            notationMarks.push({ id: `import-time-${globalOffset}`, kind: "time-change", value: `time:${candidate}`, tick: globalOffset * 3 });
+            notationMarks.push({ id: `import-time-${globalOffset}`, kind: "time-change", value: `time:${candidate}`, tick: globalOffset * 6 });
           }
           timeSignature = candidate;
           currentStepsPerBar = stepsPerBarFor(candidate);
@@ -1008,7 +1013,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
         if (measureIndex > 0) {
           notationMarks.push({
             id: `import-clef-${globalOffset}-${number ?? "1"}`,
-            kind: "clef-change", value: `clef:${nextClef}`, tick: globalOffset * 3,
+            kind: "clef-change", value: `clef:${nextClef}`, tick: globalOffset * 6,
             staff: number === "2" ? "bass" : "treble",
           });
         }
@@ -1021,7 +1026,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
     for (const child of [...measure.children]) {
       if (child.tagName === "direction") {
         const offset = Number(child.querySelector(":scope > offset")?.textContent ?? 0);
-        const tick = globalOffset * 3 + tickOf(cursor + offset);
+        const tick = globalOffset * 6 + tickOf(cursor + offset);
         const staffNumber = Number(child.querySelector(":scope > staff")?.textContent ?? 1);
         const staff = staffNumber === 2 ? "bass" as const : "treble" as const;
         const dynamics = child.querySelector("direction-type > dynamics");
@@ -1035,10 +1040,10 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
         if (wedge) {
           const type = wedge.getAttribute("type");
           if (type === "crescendo" || type === "diminuendo") {
-            notationMarks.push({ id: `import-hairpin-${tick}`, kind: "hairpin", value: type, tick, durationTicks: 48, staff });
+            notationMarks.push({ id: `import-hairpin-${tick}`, kind: "hairpin", value: type, tick, durationTicks: 96, staff });
           } else if (type === "stop") {
             const open = [...notationMarks].reverse().find((mark) => mark.kind === "hairpin" && mark.tick <= tick);
-            if (open) open.durationTicks = Math.max(3, tick - open.tick);
+            if (open) open.durationTicks = Math.max(6, tick - open.tick);
           }
         }
         const rehearsal = child.querySelector("direction-type > rehearsal")?.textContent?.trim();
@@ -1057,7 +1062,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
           notationMarks.push({
             id: `import-swing-${tick}`, kind: "swing",
             value: `swing-${swing[1].toLowerCase().startsWith("semi") ? "16" : "8"}:${swing[2]}`,
-            tick, durationTicks: 48, staff,
+            tick, durationTicks: 96, staff,
           });
         } else if (/^D\.C\. al Fine/i.test(words)) {
           notationMarks.push({ id: `import-dc-${tick}`, kind: "navigation", value: "dc-al-fine", tick, staff });
@@ -1074,18 +1079,18 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
         }
       } else if (child.tagName === "barline") {
         const location = child.getAttribute("location") ?? "right";
-        const tick = location === "left" ? globalOffset * 3 : (globalOffset + currentStepsPerBar) * 3;
+        const tick = location === "left" ? globalOffset * 6 : (globalOffset + currentStepsPerBar) * 6;
         const repeat = child.querySelector("repeat")?.getAttribute("direction");
         const ending = child.querySelector("ending");
         if (ending && ending.getAttribute("type") === "start") {
           const number = ending.getAttribute("number") ?? "1";
           notationMarks.push({
             id: `import-ending-${tick}-${number}`, kind: "ending",
-            value: `ending-${number}`, tick: globalOffset * 3, durationTicks: currentStepsPerBar * 3,
+            value: `ending-${number}`, tick: globalOffset * 6, durationTicks: currentStepsPerBar * 6,
           });
         }
         if (repeat === "forward") {
-          notationMarks.push({ id: `import-repeat-start-${tick}`, kind: "repeat", value: "repeat-start", tick: globalOffset * 3 });
+          notationMarks.push({ id: `import-repeat-start-${tick}`, kind: "repeat", value: "repeat-start", tick: globalOffset * 6 });
         } else if (repeat === "backward") {
           notationMarks.push({ id: `import-repeat-end-${tick}`, kind: "repeat", value: "repeat-end", tick });
         } else if (child.querySelector("bar-style")?.textContent === "light-heavy" && location === "right") {
@@ -1123,7 +1128,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
           }
         }
         if (!isGrace && !isChord) {
-          const tick = globalOffset * 3 + tickOf(cursor);
+          const tick = globalOffset * 6 + tickOf(cursor);
           const staffName = staff === 2 ? "bass" as const : "treble" as const;
           const articulationMap: Record<string, string> = {
             accent: "accent", staccato: "staccato", tenuto: "tenuto",
@@ -1140,7 +1145,7 @@ export function musicXmlToComposition(xmlText: string): Partial<InstrumentCompos
           if (tuplet?.getAttribute("type") === "start") {
             notationMarks.push({
               id: `import-triplet-${tick}`, kind: "triplet", value: "triplet", tick,
-              durationTicks: Math.max(6, tickOf(duration) * 3), staff: staffName,
+              durationTicks: Math.max(12, tickOf(duration) * 3), staff: staffName,
             });
           }
           if (isRest && duration > 0) {

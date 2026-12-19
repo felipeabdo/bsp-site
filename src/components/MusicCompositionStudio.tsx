@@ -260,16 +260,16 @@ function guiraCellKind(slot: SoundSlot, index: number): GuiraCellKind {
 // vir logo depois da continuação, sem sobreposição.
 function guiraEventsFromPattern(pattern: number[], scrapeSteps: number[]) {
   const totalSteps = pattern.length;
-  const guiraEvents = Array(totalSteps * 3).fill(0);
-  const guiraDurations = Array(totalSteps * 3).fill(0);
+  const guiraEvents = Array(totalSteps * 6).fill(0);
+  const guiraDurations = Array(totalSteps * 6).fill(0);
   let previousWasLong = false;
   for (let index = 0; index < totalSteps; index++) {
     if (!pattern[index] || previousWasLong) { previousWasLong = false; continue; }
     const scrape = scrapeSteps[index] ?? 0;
     const triplet = scrape === GUIRA_TRIPLET_SCRAPE_STEPS && index < totalSteps - 1;
     const drag = !triplet && scrape > 0 && index < totalSteps - 1;
-    guiraEvents[index * 3] = triplet ? 3 : drag ? 2 : 1;
-    guiraDurations[index * 3] = triplet || drag ? 0.5 : 0.25;
+    guiraEvents[index * 6] = triplet ? 3 : drag ? 2 : 1;
+    guiraDurations[index * 6] = triplet || drag ? 0.5 : 0.25;
     previousWasLong = triplet || drag;
   }
   return { guiraEvents, guiraDurations };
@@ -310,10 +310,10 @@ function resizeSlotToSteps(slot: SoundSlot, steps: BeatSteps): SoundSlot {
     ...slot,
     pattern: fit(slot.pattern, steps, 0),
     scrapeSteps: fit(slot.scrapeSteps, steps, 0),
-    guiraEvents: slot.guiraEvents ? fit(slot.guiraEvents, steps * 3, 0) : undefined,
-    guiraDurations: slot.guiraDurations ? fit(slot.guiraDurations, steps * 3, 0) : undefined,
-    timbauEvents: slot.timbauEvents ? fit(slot.timbauEvents, steps * 3, 0) : undefined,
-    timbauDurations: slot.timbauDurations ? fit(slot.timbauDurations, steps * 3, 0) : undefined,
+    guiraEvents: slot.guiraEvents ? fit(slot.guiraEvents, steps * 6, 0) : undefined,
+    guiraDurations: slot.guiraDurations ? fit(slot.guiraDurations, steps * 6, 0) : undefined,
+    timbauEvents: slot.timbauEvents ? fit(slot.timbauEvents, steps * 6, 0) : undefined,
+    timbauDurations: slot.timbauDurations ? fit(slot.timbauDurations, steps * 6, 0) : undefined,
   };
 }
 function cloneTrack(track: SongTrack): SongTrack {
@@ -1205,7 +1205,7 @@ export default function MusicCompositionStudio({
     const maxBars = Math.min(64, Math.max(1, 256 - (totalBars - activeSection.bars)));
     const nextBars = Math.min(maxBars, Math.max(1, Math.round(nextBarsRaw) || 1));
     if (nextBars === activeSection.bars) return;
-    const cutoffTick = nextBars * 48;
+    const cutoffTick = nextBars * 96;
     const contentBeyond = nextBars < activeSection.bars && activeEntries.some((entry) => {
       const comp = entry.track.composition;
       return (comp.timbauStaff ?? []).some((note) => note.tick >= cutoffTick)
@@ -1273,8 +1273,8 @@ export default function MusicCompositionStudio({
     if (nextSteps < currentTrack.beatSteps) {
       const hasSoundBeyond = currentTrack.soundSlots.some((slot) =>
         slot.pattern.slice(nextSteps).some((value) => value > 0)
-        || (slot.guiraEvents ?? []).slice(nextSteps * 3).some((value) => value > 0)
-        || (slot.timbauEvents ?? []).slice(nextSteps * 3).some((value) => value > 0));
+        || (slot.guiraEvents ?? []).slice(nextSteps * 6).some((value) => value > 0)
+        || (slot.timbauEvents ?? []).slice(nextSteps * 6).some((value) => value > 0));
       if (hasSoundBeyond && !confirmed) {
         requestConfirm({
           title: `Reduzir ${selectedLabel} para ${nextSteps} passos?`,
@@ -1593,10 +1593,10 @@ export default function MusicCompositionStudio({
         ...slot,
         pattern: Array(steps).fill(0),
         scrapeSteps: Array(steps).fill(0),
-        guiraEvents: slot.guiraEvents ? Array(steps * 3).fill(0) : undefined,
-        guiraDurations: slot.guiraDurations ? Array(steps * 3).fill(0) : undefined,
-        timbauEvents: slot.timbauEvents ? Array(steps * 3).fill(0) : undefined,
-        timbauDurations: slot.timbauDurations ? Array(steps * 3).fill(0) : undefined,
+        guiraEvents: slot.guiraEvents ? Array(steps * 6).fill(0) : undefined,
+        guiraDurations: slot.guiraDurations ? Array(steps * 6).fill(0) : undefined,
+        timbauEvents: slot.timbauEvents ? Array(steps * 6).fill(0) : undefined,
+        timbauDurations: slot.timbauDurations ? Array(steps * 6).fill(0) : undefined,
       })),
       composition: normalizeComposition({
         ...EMPTY_COMPOSITION,
@@ -1756,10 +1756,10 @@ export default function MusicCompositionStudio({
             ...slot,
             pattern: Array(16).fill(0),
             scrapeSteps: Array(16).fill(0),
-            guiraEvents: slot.guiraEvents ? Array(48).fill(0) : undefined,
-            guiraDurations: slot.guiraDurations ? Array(48).fill(0) : undefined,
-            timbauEvents: slot.timbauEvents ? Array(48).fill(0) : undefined,
-            timbauDurations: slot.timbauDurations ? Array(48).fill(0) : undefined,
+            guiraEvents: slot.guiraEvents ? Array(96).fill(0) : undefined,
+            guiraDurations: slot.guiraDurations ? Array(96).fill(0) : undefined,
+            timbauEvents: slot.timbauEvents ? Array(96).fill(0) : undefined,
+            timbauDurations: slot.timbauDurations ? Array(96).fill(0) : undefined,
           })),
           composition: normalizeComposition({
             ...EMPTY_COMPOSITION,
@@ -1926,8 +1926,8 @@ export default function MusicCompositionStudio({
     setEditorTab("pauta");
     updateScoreSelection({
       sectionId: activeSection.id,
-      startTick: startStep * 3,
-      endTick: Math.min(activeSection.bars * 48, startStep * 3 + 48),
+      startTick: startStep * 6,
+      endTick: Math.min(activeSection.bars * 96, startStep * 6 + 96),
       trackIds,
     });
     setMessage("Trecho selecionado na pauta. Arraste na régua para ajustar o tempo e toque nos instrumentos para incluir vários no mesmo trecho.");
@@ -1939,8 +1939,8 @@ export default function MusicCompositionStudio({
       const startStep = Math.min(activeSection.bars * 16 - 1, Math.max(0, selectedStep));
       updateScoreSelection({
         sectionId: activeSection.id,
-        startTick: startStep * 3,
-        endTick: Math.min(activeSection.bars * 48, startStep * 3 + 48),
+        startTick: startStep * 6,
+        endTick: Math.min(activeSection.bars * 96, startStep * 6 + 96),
         trackIds: [trackId],
       });
       return;
@@ -1952,12 +1952,12 @@ export default function MusicCompositionStudio({
   }
   function adjustScoreSelection(edge: "start" | "end", deltaSteps: number) {
     if (!activeScoreSelection || !activeSection) return;
-    const totalTicks = activeSection.bars * 48;
+    const totalTicks = activeSection.bars * 96;
     const next = { ...activeScoreSelection };
     if (edge === "start") {
-      next.startTick = Math.max(0, Math.min(next.endTick - 3, next.startTick + deltaSteps * 3));
+      next.startTick = Math.max(0, Math.min(next.endTick - 6, next.startTick + deltaSteps * 6));
     } else {
-      next.endTick = Math.max(next.startTick + 3, Math.min(totalTicks, next.endTick + deltaSteps * 3));
+      next.endTick = Math.max(next.startTick + 6, Math.min(totalTicks, next.endTick + deltaSteps * 6));
     }
     updateScoreSelection(next);
   }
@@ -1980,8 +1980,8 @@ export default function MusicCompositionStudio({
         : [activeEntries[0].id];
     updateScoreSelection({
       sectionId: activeSection.id,
-      startTick: step * 3,
-      endTick: (step + 1) * 3,
+      startTick: step * 6,
+      endTick: (step + 1) * 6,
       trackIds,
     });
   }
@@ -1991,8 +1991,8 @@ export default function MusicCompositionStudio({
     const anchor = scoreDragRef.current.anchorStep;
     updateScoreSelection({
       ...activeScoreSelection,
-      startTick: Math.min(anchor, step) * 3,
-      endTick: (Math.max(anchor, step) + 1) * 3,
+      startTick: Math.min(anchor, step) * 6,
+      endTick: (Math.max(anchor, step) + 1) * 6,
     });
   }
   function handleScoreRulerPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
@@ -2015,7 +2015,7 @@ export default function MusicCompositionStudio({
       && scoreClipboard.sourceStartTick === activeScoreSelection.startTick
       && scoreClipboard.sourceTrackIds.join(",") === activeScoreSelection.trackIds.join(",");
     const destinationStart = sameAsSource ? activeScoreSelection.endTick : activeScoreSelection.startTick;
-    if (destinationStart + scoreClipboard.durationTicks > activeSection.bars * 48) {
+    if (destinationStart + scoreClipboard.durationTicks > activeSection.bars * 96) {
       setMessage(sameAsSource
         ? "O trecho copiado não cabe logo depois da seleção, até o fim da parte. Arraste a seleção para o destino ou aumente os compassos da parte."
         : "O trecho copiado não cabe inteiro a partir da seleção, até o fim da parte. Cole mais para o início ou aumente os compassos da parte.");
@@ -2121,7 +2121,7 @@ export default function MusicCompositionStudio({
     if (kind === "trecho") {
       if (!activeSection || !activeScoreSelection?.trackIds.length) return;
       const labels = scoreSelectionEntries.map((entry) => entry.label).join(" + ");
-      const steps = (activeScoreSelection.endTick - activeScoreSelection.startTick) / 3;
+      const steps = (activeScoreSelection.endTick - activeScoreSelection.startTick) / 6;
       setLibrarySaveName(`${labels} · ${steps} passos`);
     } else {
       if (!currentTrack) return;
@@ -2266,8 +2266,8 @@ export default function MusicCompositionStudio({
       return;
     }
     const startTick = activeScoreSelection?.trackIds.length ? activeScoreSelection.startTick : 0;
-    if (startTick + excerpt.durationTicks > activeSection.bars * 48) {
-      setMessage(`O trecho “${item.name}” (${excerpt.durationTicks / 3} passos) não cabe inteiro a partir da seleção, até o fim da parte. Arraste a seleção mais para o início ou aumente os compassos da parte — nada foi alterado.`);
+    if (startTick + excerpt.durationTicks > activeSection.bars * 96) {
+      setMessage(`O trecho “${item.name}” (${excerpt.durationTicks / 6} passos) não cabe inteiro a partir da seleção, até o fim da parte. Arraste a seleção mais para o início ou aumente os compassos da parte — nada foi alterado.`);
       setIsError(true);
       return;
     }
@@ -2438,12 +2438,12 @@ export default function MusicCompositionStudio({
   const notationTick = notationSelection
     ? notationSelection.startTick
     : selectedVoice === "timbau"
-      ? Math.max(0, selectedStep) * 3
-      : (selectedStep % 16) * 3;
+      ? Math.max(0, selectedStep) * 6
+      : (selectedStep % 16) * 6;
   const notationRangeTicks = notationSelection
-    ? Math.max(3, notationSelection.endTick - notationSelection.startTick)
-    : 48;
-  const notationPositionLabel = `${selectedLabel} · compasso ${Math.floor(notationTick / 48) + 1}, passo ${Math.floor((notationTick % 48) / 3) + 1}${notationSelection ? ` · trecho de ${notationRangeTicks / 3} passos` : ""}`;
+    ? Math.max(6, notationSelection.endTick - notationSelection.startTick)
+    : 96;
+  const notationPositionLabel = `${selectedLabel} · compasso ${Math.floor(notationTick / 96) + 1}, passo ${Math.floor((notationTick % 96) / 6) + 1}${notationSelection ? ` · trecho de ${notationRangeTicks / 6} passos` : ""}`;
 
   function updateNotationMarks(update: (marks: NotationMark[]) => NotationMark[]) {
     updateTrack((track) => ({
@@ -2458,7 +2458,7 @@ export default function MusicCompositionStudio({
   function toggleNotationMark(input: NotationMarkInput) {
     if (!currentTrack) return;
     let tick = notationTick;
-    if (["repeat-end", "repeat-both", "barline-final"].includes(input.value) && tick === 0) tick = 48;
+    if (["repeat-end", "repeat-both", "barline-final"].includes(input.value) && tick === 0) tick = 96;
     const staff = selectedVoice === "timbau" ? "percussion" as const : input.staff;
     const existing = (currentTrack.composition.notationMarks ?? []).find((mark) =>
       mark.kind === input.kind && mark.value === input.value && mark.tick === tick
@@ -2496,7 +2496,7 @@ export default function MusicCompositionStudio({
   }
 
   function writeRest(step: number, staff: "treble" | "bass" | "percussion") {
-    const tick = (step % 16) * 3;
+    const tick = (step % 16) * 6;
     const durationTicks = writingDurationTicks(writingTool);
     updateNotationMarks((marks) => [
       ...marks.filter((mark) => !(mark.kind === "rest" && mark.tick === tick && (mark.staff ?? staff) === staff)),
@@ -2514,7 +2514,9 @@ export default function MusicCompositionStudio({
   function applyWritingToStep(step: number, staff: "treble" | "bass" | "percussion") {
     if (!currentTrack || selectedVoice === "timbau") return;
     const index = step % 16;
-    const durationSteps = writingTool.triplet ? writingTool.durationSteps : writingDurationSteps(writingTool);
+    // A fusa (0,5 passo) só existe na pauta do Timbau: se vazar para
+    // cá, o mínimo de 1 passo evita escrever duração 0 na pauta genérica.
+    const durationSteps = Math.max(1, writingTool.triplet ? writingTool.durationSteps : writingDurationSteps(writingTool));
     updateTrack((track) => {
       const comp = { ...track.composition };
       const inBass = staff === "bass";
@@ -2525,7 +2527,7 @@ export default function MusicCompositionStudio({
       ties[index] = writingTool.tie;
       if (inBass) comp.bassTies = ties; else comp.ties = ties;
       comp.notationMarks = normalizeNotationMarks((comp.notationMarks ?? []).filter((mark) =>
-        !(mark.kind === "rest" && mark.tick === index * 3 && (mark.staff ?? staff) === staff)));
+        !(mark.kind === "rest" && mark.tick === index * 6 && (mark.staff ?? staff) === staff)));
       return { ...track, composition: normalizeComposition(comp) };
     });
   }
@@ -2537,7 +2539,7 @@ export default function MusicCompositionStudio({
       if (next.rest) setTimbauBrushSound("rest");
       else if (timbauBrushSound === "rest") setTimbauBrushSound("open");
       if (next.tie !== writingTool.tie) {
-        const tick = Math.max(0, selectedStep) * 3;
+        const tick = Math.max(0, selectedStep) * 6;
         updateTrack((track) => {
           const notes = [...(track.composition.timbauStaff ?? [])];
           const index = notes.findIndex((note) => note.tick === tick && note.sound !== "rest");
@@ -2562,7 +2564,7 @@ export default function MusicCompositionStudio({
     const staff = isPercussion ? "percussion" as const : inBass ? "bass" as const : "treble" as const;
     if (next.rest && !writingTool.rest) {
       updateComposition(inBass ? "bassNotes" : "notes", step, "");
-      const tick = step * 3;
+      const tick = step * 6;
       const durationTicks = writingDurationTicks(next);
       updateNotationMarks((marks) => [
         ...marks.filter((mark) => !(mark.kind === "rest" && mark.tick === tick && (mark.staff ?? staff) === staff)),
@@ -2572,10 +2574,10 @@ export default function MusicCompositionStudio({
     }
     if (!next.rest && writingTool.rest) {
       updateNotationMarks((marks) => marks.filter((mark) =>
-        !(mark.kind === "rest" && mark.tick === step * 3 && (mark.staff ?? staff) === staff)));
+        !(mark.kind === "rest" && mark.tick === step * 6 && (mark.staff ?? staff) === staff)));
     }
     if (next.triplet !== writingTool.triplet) {
-      const tick = step * 3;
+      const tick = step * 6;
       if (next.triplet) {
         updateNotationMarks((marks) => [
           ...marks.filter((mark) => !(mark.kind === "triplet" && mark.tick === tick)),
@@ -2584,7 +2586,7 @@ export default function MusicCompositionStudio({
             kind: "triplet" as const,
             value: "triplet",
             tick,
-            durationTicks: next.durationSteps * 6,
+            durationTicks: next.durationSteps * 12,
             staff,
           },
         ]);
@@ -2637,8 +2639,8 @@ export default function MusicCompositionStudio({
     if (note.kind === "timbau") {
       const item = note.note;
       const sound = item.sound === "rest" ? "pausa" : item.sound;
-      const bar = Math.floor(item.tick / 48) + 1;
-      const stepInBar = Math.floor((item.tick % 48) / 3) + 1;
+      const bar = Math.floor(item.tick / 96) + 1;
+      const stepInBar = Math.floor((item.tick % 96) / 6) + 1;
       const tie = item.tieStart || item.tieStop ? ", com ligadura" : "";
       return `${sound} (${timbauStaffDurationLabel(item.durationTicks)}${tie}) no compasso ${bar}, passo ${stepInBar}`;
     }
@@ -2672,9 +2674,9 @@ export default function MusicCompositionStudio({
       sendMelodicStaffExcerptToBeatEditor(selection.steps, selection.staff ?? "treble");
       return;
     }
-    const startTick = Math.max(0, Math.floor(selection.startTick / 3) * 3);
+    const startTick = Math.max(0, Math.floor(selection.startTick / 6) * 6);
     const steps = normalizeBeatSteps(selection.steps);
-    const endTick = startTick + steps * 3;
+    const endTick = startTick + steps * 6;
     const warnings: string[] = [];
     let composition = normalizeComposition(currentTrack.composition);
     if (!hasTimbauStaff(composition)) {
@@ -2683,10 +2685,10 @@ export default function MusicCompositionStudio({
       // que está fora do trecho.
       const master = currentTrack.soundSlots.find((slot) => slot.id === "sound-1") ?? currentTrack.soundSlots[0];
       const cells = Array.from({ length: currentTrack.beatSteps }, (_, index) => master ? timbauCellEvent(master, index) : 0);
-      const barsNeeded = Math.max(1, Math.ceil(endTick / 48));
+      const barsNeeded = Math.max(1, Math.ceil(endTick / 96));
       const notes: TimbauStaffNote[] = [];
       for (let bar = 0; bar < barsNeeded; bar++) {
-        const offset = bar * 48;
+        const offset = bar * 96;
         const barCells = Array.from({ length: 16 }, (_, index) => cells[(bar * 16 + index) % currentTrack.beatSteps] ?? 0);
         notes.push(...timbauStaffFromGridCells(barCells, offset));
       }
@@ -2702,7 +2704,7 @@ export default function MusicCompositionStudio({
     }
     const { cells, unrepresented } = timbauGridCellsFromStaff(composition.timbauStaff, steps, startTick);
     const { timbauEvents, timbauDurations } = timbauEventsFromCells(cells);
-    const barsNeeded = Math.max(timbauStaffBars(composition), Math.ceil(endTick / 48));
+    const barsNeeded = Math.max(timbauStaffBars(composition), Math.ceil(endTick / 96));
     setArrangement((previous) => ({
       ...previous,
       sections: previous.sections.map((section) => {
@@ -2711,7 +2713,7 @@ export default function MusicCompositionStudio({
         if (!track) return section;
         return {
           ...section,
-          bars: Math.max(section.bars, Math.ceil(endTick / 48)),
+          bars: Math.max(section.bars, Math.ceil(endTick / 96)),
           tracks: {
             ...section.tracks,
             [selectedTrackId]: {
@@ -2746,7 +2748,7 @@ export default function MusicCompositionStudio({
     });
     setStaffSelection({ startTick, steps });
     setEditorTab("grade");
-    const barStart = Math.floor(startTick / 48) + 1;
+    const barStart = Math.floor(startTick / 96) + 1;
     setMessage(unrepresented.length
       ? `Trecho de ${steps} passos de ${selectedLabel} (a partir do compasso ${barStart}) carregado no editor de batidas. ${unrepresented.length} nota(s) que a grade não representa ficaram preservadas na pauta e continuam soando — veja o aviso no editor.`
       : `Trecho de ${steps} passos de ${selectedLabel} (a partir do compasso ${barStart}) carregado no editor de batidas. Edite com o painel e use “Transpor pra pauta” para devolver só este trecho.`);
@@ -3028,13 +3030,13 @@ export default function MusicCompositionStudio({
           kind: "triplet",
           value: "triplet",
           tick: note.tripletTick,
-          durationTicks: note.tripletDurationTicks ?? 6,
+          durationTicks: note.tripletDurationTicks ?? 12,
           ...(note.tripletStaff ? { staff: note.tripletStaff } : {}),
         });
       }
     }
     for (const mark of comp.notationMarks ?? []) {
-      const inExcerpt = mark.tick >= 0 && mark.tick < 48;
+      const inExcerpt = mark.tick >= 0 && mark.tick < 96;
       if (!inExcerpt) {
         marks.push(mark);
         continue;
@@ -3046,7 +3048,7 @@ export default function MusicCompositionStudio({
       }
       if (mark.kind === "triplet") continue; // regenerada acima
       if (mark.kind === "rest") {
-        const step = Math.round(mark.tick / 3);
+        const step = Math.round(mark.tick / 6);
         if (step >= 0 && step < 16 && !notes[step]) marks.push(mark);
         continue;
       }
@@ -3149,20 +3151,20 @@ export default function MusicCompositionStudio({
           kind: "triplet",
           value: "triplet",
           tick: note.tripletTick,
-          durationTicks: note.tripletDurationTicks ?? 6,
+          durationTicks: note.tripletDurationTicks ?? 12,
           ...(note.tripletStaff ? { staff: note.tripletStaff } : {}),
         });
       }
     }
     for (const mark of comp.notationMarks ?? []) {
-      const inExcerpt = mark.tick >= 0 && mark.tick < 48;
+      const inExcerpt = mark.tick >= 0 && mark.tick < 96;
       if (!inExcerpt) {
         marks.push(mark);
         continue;
       }
       if (mark.kind === "triplet") continue; // regenerada acima
       if (mark.kind === "rest") {
-        const step = Math.round(mark.tick / 3);
+        const step = Math.round(mark.tick / 6);
         if (step >= 0 && step < 16 && !notes[step]) marks.push(mark);
         continue;
       }
@@ -3204,7 +3206,7 @@ export default function MusicCompositionStudio({
         : null;
       if (excerpt) {
         const startTick = excerpt.startTick;
-        const endTick = startTick + excerpt.steps * 3;
+        const endTick = startTick + excerpt.steps * 6;
         const generated = timbauStaffFromGridCells(cells, startTick);
         const outside = currentTrack.composition.timbauStaff.filter(
           (note) => note.tick + note.durationTicks <= startTick || note.tick >= endTick,
@@ -3227,7 +3229,7 @@ export default function MusicCompositionStudio({
           notes: Array(16).fill(""),
           durations: Array(16).fill(1),
           timbauStaff: notes,
-          timbauStaffBars: Math.max(timbauStaffBars(currentTrack.composition), Math.ceil(endTick / 48)),
+          timbauStaffBars: Math.max(timbauStaffBars(currentTrack.composition), Math.ceil(endTick / 96)),
           trebleClef: "percussion",
         }));
         setEditorTab("pauta");
@@ -4059,6 +4061,7 @@ export default function MusicCompositionStudio({
                                 onTool={applyWritingTool}
                                 onOpenPalettes={openNotationPalettes}
                                 positionLabel={notationPositionLabel}
+                                timbauStaff={currentTrack?.voice === "timbau"}
                             />
                 </div>}
                 {!studyMode && panels.leftPanel === "simbolos" && <>
@@ -4362,7 +4365,7 @@ export default function MusicCompositionStudio({
                   </span>
                 </div>
                 {beatExcerpt && beatExcerpt.sectionId === activeSection.id && beatExcerpt.trackId === selectedTrackId && <div className="mt-3 rounded-2xl border border-sol/40 bg-sol-100 p-3" role="status" data-beat-excerpt="true">
-                  <p className="text-sm font-extrabold text-sol-700">Trecho da {beatExcerpt.staff === "bass" ? "pauta de baixo" : beatExcerpt.staff === "treble" ? "pauta de cima" : "pauta"} no editor: {beatExcerpt.steps} passos a partir do compasso {Math.floor(beatExcerpt.startTick / 48) + 1}, passo {Math.floor((beatExcerpt.startTick % 48) / 3) + 1}.</p>
+                  <p className="text-sm font-extrabold text-sol-700">Trecho da {beatExcerpt.staff === "bass" ? "pauta de baixo" : beatExcerpt.staff === "treble" ? "pauta de cima" : "pauta"} no editor: {beatExcerpt.steps} passos a partir do compasso {Math.floor(beatExcerpt.startTick / 96) + 1}, passo {Math.floor((beatExcerpt.startTick % 96) / 6) + 1}.</p>
                   {beatExcerpt.warnings.map((warning) => <p key={warning} className="mt-1 text-xs font-semibold text-tinta/70">{warning}</p>)}
                   {beatExcerpt.preserved.length > 0
                     ? <><p className="mt-1 text-xs font-semibold text-tinta/70">A grade não representa {beatExcerpt.preserved.length} nota(s) deste trecho. Elas <strong>não foram apagadas</strong>: continuam na pauta, continuam soando e voltam com o trecho ao transpor pra pauta. Se um toque novo da grade cair em cima delas, a nota preservada vence e o site avisa.</p>
@@ -4486,7 +4489,7 @@ export default function MusicCompositionStudio({
                     aria-label={`Régua do trecho da parte ${activeSection.name}. Arraste para selecionar o intervalo de tempo.`}
                     aria-valuemin={1}
                     aria-valuemax={activeSection.bars * 16}
-                    aria-valuenow={activeScoreSelection.startTick / 3 + 1}
+                    aria-valuenow={activeScoreSelection.startTick / 6 + 1}
                     aria-valuetext={scoreSelectionLabel(activeScoreSelection)}
                     tabIndex={0}
                     style={{ minWidth: `${Math.max(320, activeSection.bars * 176)}px`, backgroundImage: `repeating-linear-gradient(to right, rgba(40,121,159,0.14) 0 1px, transparent 1px calc(100% / ${activeSection.bars * 16}))` }}
@@ -4501,7 +4504,7 @@ export default function MusicCompositionStudio({
                         if (event.shiftKey) adjustScoreSelection("end", delta);
                         else {
                           const length = activeScoreSelection.endTick - activeScoreSelection.startTick;
-                          const startTick = Math.max(0, Math.min(activeSection.bars * 48 - length, activeScoreSelection.startTick + delta * 3));
+                          const startTick = Math.max(0, Math.min(activeSection.bars * 96 - length, activeScoreSelection.startTick + delta * 6));
                           updateScoreSelection({ ...activeScoreSelection, startTick, endTick: startTick + length });
                         }
                       }
@@ -4516,8 +4519,8 @@ export default function MusicCompositionStudio({
                       className="score-selection-ruler-range"
                       data-score-selection-range="true"
                       style={{
-                        left: `${(activeScoreSelection.startTick / (activeSection.bars * 48)) * 100}%`,
-                        width: `${((activeScoreSelection.endTick - activeScoreSelection.startTick) / (activeSection.bars * 48)) * 100}%`,
+                        left: `${(activeScoreSelection.startTick / (activeSection.bars * 96)) * 100}%`,
+                        width: `${((activeScoreSelection.endTick - activeScoreSelection.startTick) / (activeSection.bars * 96)) * 100}%`,
                       }}
                     >
                       <span className="score-selection-ruler-handle score-selection-ruler-handle-start" aria-hidden="true" />
@@ -4553,7 +4556,7 @@ export default function MusicCompositionStudio({
                   </span>
                 </div>
                 <p className="mt-2 text-[11px] leading-relaxed text-tinta/55">
-                  Arraste na régua para escolher o tempo; os chips dizem quais instrumentos entram, todos no mesmo intervalo. Colar substitui o destino e Ctrl+Z desfaz. {scoreClipboard ? `Cópia pronta: ${scoreClipboard.durationTicks / 3} passos de ${scoreClipboard.tracks.map((track) => track.label).join(", ")} — arraste a seleção para o destino e aperte Colar.` : "Ctrl+C copia · Ctrl+V cola · Del apaga."} Pauta melódica/genérica ainda guarda 1 compasso repetindo: copiar e loop valem no trecho inteiro, mas apagar/colar nesses instrumentos só entra no compasso 1, com até 16 passos — o site avisa e não altera nada fora disso.
+                  Arraste na régua para escolher o tempo; os chips dizem quais instrumentos entram, todos no mesmo intervalo. Colar substitui o destino e Ctrl+Z desfaz. {scoreClipboard ? `Cópia pronta: ${scoreClipboard.durationTicks / 6} passos de ${scoreClipboard.tracks.map((track) => track.label).join(", ")} — arraste a seleção para o destino e aperte Colar.` : "Ctrl+C copia · Ctrl+V cola · Del apaga."} Pauta melódica/genérica ainda guarda 1 compasso repetindo: copiar e loop valem no trecho inteiro, mas apagar/colar nesses instrumentos só entra no compasso 1, com até 16 passos — o site avisa e não altera nada fora disso.
                 </p>
               </>}
             </div>) : (
@@ -4632,18 +4635,20 @@ export default function MusicCompositionStudio({
                     timbauBrushDuration={writingDurationTicks(writingTool)}
                     onTimbauBrushDurationChange={(durationTicks) => {
                       const byTicks: Record<number, WritingTool> = {
-                        48: { ...writingTool, durationSteps: 16, dotted: false, triplet: false },
-                        36: { ...writingTool, durationSteps: 8, dotted: true, triplet: false },
-                        24: { ...writingTool, durationSteps: 8, dotted: false, triplet: false },
-                        18: { ...writingTool, durationSteps: 4, dotted: true, triplet: false },
-                        16: { ...writingTool, durationSteps: 8, dotted: false, triplet: true },
-                        12: { ...writingTool, durationSteps: 4, dotted: false, triplet: false },
-                        9: { ...writingTool, durationSteps: 2, dotted: true, triplet: false },
-                        8: { ...writingTool, durationSteps: 4, dotted: false, triplet: true },
-                        6: { ...writingTool, durationSteps: 2, dotted: false, triplet: false },
-                        4: { ...writingTool, durationSteps: 2, dotted: false, triplet: true },
-                        3: { ...writingTool, durationSteps: 1, dotted: false, triplet: false },
-                        2: { ...writingTool, durationSteps: 1, dotted: false, triplet: true },
+                        96: { ...writingTool, durationSteps: 16, dotted: false, triplet: false },
+                        72: { ...writingTool, durationSteps: 8, dotted: true, triplet: false },
+                        48: { ...writingTool, durationSteps: 8, dotted: false, triplet: false },
+                        36: { ...writingTool, durationSteps: 4, dotted: true, triplet: false },
+                        32: { ...writingTool, durationSteps: 8, dotted: false, triplet: true },
+                        24: { ...writingTool, durationSteps: 4, dotted: false, triplet: false },
+                        18: { ...writingTool, durationSteps: 2, dotted: true, triplet: false },
+                        16: { ...writingTool, durationSteps: 4, dotted: false, triplet: true },
+                        12: { ...writingTool, durationSteps: 2, dotted: false, triplet: false },
+                        9: { ...writingTool, durationSteps: 1, dotted: true, triplet: false },
+                        8: { ...writingTool, durationSteps: 2, dotted: false, triplet: true },
+                        6: { ...writingTool, durationSteps: 1, dotted: false, triplet: false },
+                        4: { ...writingTool, durationSteps: 1, dotted: false, triplet: true },
+                        3: { ...writingTool, durationSteps: 0.5, dotted: false, triplet: false },
                       };
                       if (byTicks[durationTicks]) setWritingTool(byTicks[durationTicks]);
                     }}

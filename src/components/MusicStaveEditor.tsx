@@ -339,18 +339,18 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
       <svg viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`} width={svgWidth} height={SVG_HEIGHT} role={compactView ? "img" : "group"} tabIndex={compactView ? -1 : 0} aria-label={compactView ? `${label}, fórmula ${timeSignature}` : `Pauta em clave de ${CLEF_META[clef].name}, fórmula ${timeSignature}, tonalidade ${keyEntry?.label ?? keySignature}, passos ${startStep + 1} a ${startStep + stepCount}. Clique para escrever notas ou tocar uma nota existente; pelo teclado, setas mudam o passo e a altura, Enter escreve ou toca, Delete apaga.`} onClick={compactView ? undefined : (event) => handleStaffClick(event, startStep)} onKeyDown={compactView ? undefined : (event) => handleStaffKeyDown(event, startStep)} onMouseMove={compactView ? undefined : (event) => setHovered(pointerCell(event, startStep))} onMouseLeave={compactView ? undefined : () => setHovered(null)} className={`studio-stave-svg block max-w-full select-none touch-manipulation ${compactView ? "studio-stave-compact-svg" : ""}`}>
         <rect x={left} y="42" width={stepWidth * stepCount} height="78" rx="8" fill="#F9F9EA" />
         {scoreSelection ? Array.from(
-          { length: Math.ceil(scoreSelection.endTick / 48) + 1 },
+          { length: Math.ceil(scoreSelection.endTick / 96) + 1 },
           (_, cycle) => {
-            const cycleStart = cycle * 48;
-            const from = Math.max(startStep * 3, scoreSelection.startTick - cycleStart);
-            const to = Math.min((startStep + stepCount) * 3, scoreSelection.endTick - cycleStart);
+            const cycleStart = cycle * 96;
+            const from = Math.max(startStep * 6, scoreSelection.startTick - cycleStart);
+            const to = Math.min((startStep + stepCount) * 6, scoreSelection.endTick - cycleStart);
             if (to <= from) return null;
             return <rect
               key={`score-selection-${cycle}`}
               data-score-selection="true"
-              x={left + ((from / 3) - startStep) * stepWidth}
+              x={left + ((from / 6) - startStep) * stepWidth}
               y="34"
-              width={((to - from) / 3) * stepWidth}
+              width={((to - from) / 6) * stepWidth}
               height="94"
               rx="6"
               fill="#28799F"
@@ -399,22 +399,22 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           {barLabel ?? (barCount > 1 ? `Compasso 1 de ${barCount} · repete` : "Compasso 1")}
         </text>
         {staffMarks.map((mark) => {
-          const localTick = mark.tick % 48;
-          const rangeStart = startStep * 3;
-          const rangeEnd = (startStep + stepCount) * 3;
+          const localTick = mark.tick % 96;
+          const rangeStart = startStep * 6;
+          const rangeEnd = (startStep + stepCount) * 6;
           const endLike = mark.value === "repeat-end" || mark.value === "repeat-both" || mark.value === "barline-final";
-          if (!(localTick >= rangeStart && localTick < rangeEnd) && !(endLike && rangeEnd >= 48)) return null;
+          if (!(localTick >= rangeStart && localTick < rangeEnd) && !(endLike && rangeEnd >= 96)) return null;
           const x = endLike && localTick === 0 && mark.tick > 0
             ? svgWidth - 14
-            : left + ((localTick / 3) - startStep) * stepWidth + stepWidth / 2;
-          const duration = mark.durationTicks ?? 48;
-          const endX = Math.min(svgWidth - 12, x + (duration / 3) * stepWidth);
+            : left + ((localTick / 6) - startStep) * stepWidth + stepWidth / 2;
+          const duration = mark.durationTicks ?? 96;
+          const endX = Math.min(svgWidth - 12, x + (duration / 6) * stepWidth);
           const articulationGlyph: Record<string, string> = {
             accent: ">", staccato: "·", tenuto: "—", marcato: "^",
             fermata: "𝄐", cesura: "//", breath: "ʼ",
           };
           if (mark.kind === "articulation") {
-            const step = Math.floor(localTick / 3);
+            const step = Math.floor(localTick / 6);
             const pos = positionForNote(clef, notes[step]) ?? 4;
             return <text key={mark.id} data-notation-mark={mark.kind} x={x} y={Math.max(24, noteY(pos) - 42)}
               textAnchor="middle" fontSize={mark.value === "fermata" ? 22 : 16} fontWeight="900" fill="#B34A12">{articulationGlyph[mark.value] ?? ""}</text>;
@@ -474,13 +474,13 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             <text x={x} y={STAFF_BOTTOM - 2} textAnchor="middle" fontSize="17">{mark.value.slice(5).split("/")[1]}</text>
           </g>;
           if (mark.kind === "rest") {
-            const glyph = duration >= 48 ? "𝄻" : duration >= 24 ? "𝄼" : duration >= 12 ? "𝄽" : duration >= 6 ? "𝄾" : "𝄿";
+            const glyph = duration >= 96 ? "𝄻" : duration >= 48 ? "𝄼" : duration >= 24 ? "𝄽" : duration >= 12 ? "𝄾" : "𝄿";
             return <text key={mark.id} data-notation-mark={mark.kind} x={x} y="92" textAnchor="middle"
-              fontSize="30" fill="#28799F" fontFamily="serif">{glyph}{[36, 18, 9].includes(duration) ? " ." : ""}</text>;
+              fontSize="30" fill="#28799F" fontFamily="serif">{glyph}{[72, 36, 18, 9].includes(duration) ? " ." : ""}</text>;
           }
           if (mark.kind === "triplet") {
-            const spacing = Math.max(3, duration / 2);
-            const lastX = Math.min(svgWidth - 12, x + ((spacing * 2) / 3) * stepWidth);
+            const spacing = Math.max(6, duration / 2);
+            const lastX = Math.min(svgWidth - 12, x + ((spacing * 2) / 6) * stepWidth);
             return <g key={mark.id} data-notation-mark={mark.kind} stroke="#B34A12" strokeWidth="1.5">
               <path d={`M ${x} 42 V 32 H ${lastX} V 42`} fill="none" />
               <text x={(x + lastX) / 2} y="28" textAnchor="middle" fontSize="13" fontWeight="900" fill="#B34A12" stroke="none">3</text>

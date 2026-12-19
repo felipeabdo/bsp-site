@@ -639,7 +639,7 @@ type NotationEffect = {
 function notationEffect(
   marks: readonly NotationMark[] | undefined,
   tick: number,
-  cycleTicks = 48,
+  cycleTicks = 96,
 ): NotationEffect {
   const dynamic = notationDynamicAtTick(marks, tick, cycleTicks);
   const articulations = notationArticulationsAtTick(marks, tick, cycleTicks);
@@ -976,9 +976,9 @@ function triggerSynthVoice(
  *  envelope de decaimento (ver timbau-sustain.ts); se ela já soa além
  *  do próximo toque, toca o buffer inteiro, sem corte — a sobra
  *  cheia continua sobreposta. Os ataques vêm de
- *  `timbauEventAttackTicks` (1 tick = 1/3 de passo): simples [0],
- *  duplo [0, 6] (duas colcheias num tempo inteiro), tercinas nas
- *  posições 0/2/4 que soam. Sem sample (modo sintético), cai para a
+ *  `timbauEventAttackTicks` (1 tick = 1/6 de passo): simples [0],
+ *  duplo [0, 12] (duas colcheias num tempo inteiro), tercinas nas
+ *  posições 0/4/8 que soam. Sem sample (modo sintético), cai para a
  *  síntese do slot, com o decaimento dimensionado pelo intervalo. */
 function triggerTimbauEvent(
   ctx: AudioContext,
@@ -1130,9 +1130,9 @@ function triggerPercussionStaffNote(
     const slotId = TIMBAU_SOUNDS.find((item) => item.id === sound)?.slotId ?? "sound-1";
     if (!bufferFor(slotId)) return false;
     triggerTimbauStaffNote(ctx, when,
-      { tick: 0, durationTicks: Math.max(1, Math.round(durationSteps * 3)), sound, dynamic },
-      slots, bufferFor, stepSeconds / 3, activeSources ?? new Set(), destination,
-      null, Math.max(1, Math.round(durationSteps * 3)), { gainScale });
+      { tick: 0, durationTicks: Math.max(1, Math.round(durationSteps * 6)), sound, dynamic },
+      slots, bufferFor, stepSeconds / 6, activeSources ?? new Set(), destination,
+      null, Math.max(1, Math.round(durationSteps * 6)), { gainScale });
     return true;
   }
   // Som mais próximo da altura escrita entre os slots com gravação.
@@ -1304,7 +1304,7 @@ export async function auditionBeatCell(options: {
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
   const stepSeconds = beatSeconds / 4;
-  const tickSeconds = beatSeconds / 12;
+  const tickSeconds = beatSeconds / 24;
   const when = ctx.currentTime + 0.02;
   const sourceMode = options.voice === "guira" ? "real" : (options.sourceMode ?? "synth");
   const useReal = usesRealSamples(sourceMode);
@@ -1318,10 +1318,10 @@ export async function auditionBeatCell(options: {
     if (!sample) return false;
     const onset = bundledSampleOnsetSeconds("guira", slot.id);
     if (kind === "triplet") {
-      // 3 secos em 2 passos (ataques nos ticks 0, 2 e 4), cada hit com
-      // a sobra de 2 ticks — igual à reprodução.
+      // 3 secos em 2 passos (ataques nos ticks 0, 4 e 8), cada hit com
+      // a sobra de 4 ticks — igual à reprodução.
       for (let hit = 0; hit < 3; hit++) {
-        triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, undefined, beatSeconds / 6, false, undefined, onset);
+        triggerSampleVoice(ctx, when + hit * 4 * tickSeconds, sample, slot, 1, undefined, beatSeconds / 6, false, undefined, onset);
       }
     } else {
       triggerSampleVoice(ctx, when, sample, slot, 1, undefined, beatSeconds * (kind === "drag" ? 0.5 : 0.25), false, undefined, onset);
@@ -1338,7 +1338,7 @@ export async function auditionBeatCell(options: {
     // Cada ataque sustenta até o próximo ataque da figura; o último,
     // até o fim da figura — como na reprodução, sem o próximo toque
     // da grade para sustentar até ele.
-    const spanTicks = timbauEventSpanSteps(event) * 3;
+    const spanTicks = timbauEventSpanSteps(event) * 6;
     const attacks = timbauEventAttackTicks(event);
     const sustainIntervals = attacks.map((attack, attackIndex) => {
       const nextAttack = attacks[attackIndex + 1] ?? spanTicks;
@@ -1399,25 +1399,25 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const comp = normalizeComposition(options.composition);
   const bpm = Math.min(260, Math.max(40, options.bpm || 92));
   const beatSeconds = 60 / bpm;
-  const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 48;
+  const advancedGuira = options.voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 96;
   const timbauStaffActive = options.voice === "timbau" && hasTimbauStaff(comp);
   // Pauta escrita (qualquer instrumento) assume o som: a grade fica
   // muda para não dobrar. Pauta vazia: quem soa é a grade.
   const staffActive = !timbauStaffActive && hasWrittenStaff(comp);
   const advancedTimbau = options.voice === "timbau"
-    && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 48));
+    && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 96));
   const advanced = advancedGuira || advancedTimbau;
   // Ciclo da prévia: o tamanho do trecho (16/32/64 passos) ou da
   // pauta escrita do Timbau, o que for maior. A pauta melódica de
   // 16 passos se repete dentro do ciclo.
   const patternSteps = beatStepsForLength(Math.max(16, ...slots.map((slot) => slot.pattern?.length ?? 16)));
-  const staffTicks = timbauStaffActive ? timbauStaffTicks(comp) : 48;
+  const staffTicks = timbauStaffActive ? timbauStaffTicks(comp) : 96;
   const cycleSteps = advanced
-    ? Math.max(patternSteps, Math.ceil(staffTicks / 3))
+    ? Math.max(patternSteps, Math.ceil(staffTicks / 6))
     : patternSteps;
-  const cycleTicks = cycleSteps * 3;
+  const cycleTicks = cycleSteps * 6;
   const stepsPerBar = advanced ? cycleTicks : cycleSteps;
-  const stepSeconds = beatSeconds / (advanced ? 12 : 4);
+  const stepSeconds = beatSeconds / (advanced ? 24 : 4);
   const loop = options.loop ?? true;
   const requestedLength = Math.round(options.playbackLengthSteps ?? stepsPerBar);
   const playbackLengthSteps = advanced
@@ -1460,27 +1460,27 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const uiTimers: ReturnType<typeof setTimeout>[] = [];
 
   function scheduleStep(step: number, baseWhen: number, absoluteStep = 0) {
-    const compositionStep = (advanced ? Math.floor(step / 3) : step) % 16;
-    const patternStep = (advanced ? Math.floor(step / 3) : step) % patternSteps;
+    const compositionStep = (advanced ? Math.floor(step / 6) : step) % 16;
+    const patternStep = (advanced ? Math.floor(step / 6) : step) % patternSteps;
     // Acento de tempo: o início de cada tempo da fórmula soa um pouco
     // mais forte. A Guira fica fora — o som aprovado dela não se mexe.
     const onBeatStart = options.voice !== "guira"
       && beatStartsFor(comp.timeSignature ?? "4/4").includes(compositionStep % stepsPerBarFor(comp.timeSignature ?? "4/4"));
     const effect = notationEffect(
       comp.notationMarks,
-      timbauStaffActive ? step % staffTicks : compositionStep * 3,
-      timbauStaffActive ? staffTicks : 48,
+      timbauStaffActive ? step % staffTicks : compositionStep * 6,
+      timbauStaffActive ? staffTicks : 96,
     );
-    const when = baseWhen + effect.delayTicks * (beatSeconds / 12);
+    const when = baseWhen + effect.delayTicks * (beatSeconds / 24);
     if (advancedGuira && !staffActive) {
       const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-      const eventType = step % 3 === 0 ? master.guiraEvents?.[patternStep * 3] ?? 0 : 0;
+      const eventType = step % 6 === 0 ? master.guiraEvents?.[patternStep * 6] ?? 0 : 0;
       if (eventType > 0) {
         const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
         // Fixo, sem duração configurável: seco = 1 dos 16 passos
         // (0,25 tempo de compasso), arrasto = 2 dos 16 passos (0,5).
         // Tercina = 3 secos dentro de 2 passos (0,5): os ataques
-        // caem a cada 2 dos 6 ticks do trecho (ticks 0, 2 e 4).
+        // caem a cada 4 dos 12 ticks do trecho (ticks 0, 4 e 8).
         // Durações salvas antes são ignoradas; o sample toca na
         // velocidade natural e é cortado no fim do(s) passo(s).
         const durationSeconds = beatSeconds * (eventType === 2 || eventType === 3 ? 0.5 : 0.25);
@@ -1490,16 +1490,16 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
           const sample = useReal && slot.source === "sample" ? sampleBuffers.get(slot.id) : null;
           if (sample) {
             if (eventType === 3) {
-              // 3 secos no espaço de 2 passos: ataques a cada 2 ticks
-              // (ticks 0, 2 e 4). Cada hit ganha a sobra do trecho
-              // (2 ticks): a cauda de cada seco decai até o ataque
+              // 3 secos no espaço de 2 passos: ataques a cada 4 ticks
+              // (ticks 0, 4 e 8). Cada hit ganha a sobra do trecho
+              // (4 ticks): a cauda de cada seco decai até o ataque
               // seguinte, sem o corte seco e robótico — os ataques
-              // continuam nos ticks 0, 2 e 4, então o ritmo não muda.
+              // continuam nos ticks 0, 4 e 8, então o ritmo não muda.
               // (Antes só o último hit tinha a sobra; os 2 primeiros
               // eram cortados após 1 tick. Felipe pediu a sobra nos 3
               // em 2026-12-17.)
               for (let hit = 0; hit < 3; hit++) {
-                triggerSampleVoice(ctx, when + hit * 2 * stepSeconds, sample, slot, 1, activeSources, (beatSeconds / 6) * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
+                triggerSampleVoice(ctx, when + hit * 4 * stepSeconds, sample, slot, 1, activeSources, (beatSeconds / 6) * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
               }
             } else {
               triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(options.voice, slot.id), trackDestination, effect.gainScale);
@@ -1530,23 +1530,23 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
       }
     } else if (advancedTimbau && !staffActive) {
       const master = timbauMaster ?? slots[0];
-      const event = step % 3 === 0 ? timbauCellEvent(master, patternStep) : 0;
+      const event = step % 6 === 0 ? timbauCellEvent(master, patternStep) : 0;
       if (event > 0) {
         // Tercina ocupa 2 passos e duplo ocupa 4 (um tempo inteiro):
         // as continuações não têm som próprio e não começam outro
         // toque (a normalização já limpa, isto é rede de segurança).
         const activeUntil = activeUntilBySlot.get("timbau") ?? -1;
         if (when + 1e-9 >= activeUntil) {
-          const spanTicks = timbauEventSpanSteps(event) * 3;
-          if (spanTicks > 3) activeUntilBySlot.set("timbau", when + stepSeconds * spanTicks);
+          const spanTicks = timbauEventSpanSteps(event) * 6;
+          if (spanTicks > 6) activeUntilBySlot.set("timbau", when + stepSeconds * spanTicks);
           const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
           const bufferFor = (slotId: string) => useReal ? sampleBuffers.get(slotId) : null;
           // Cada toque sustenta até o próximo ataque do compasso
           // (atravessando a fronteira no loop); sem loop, sustenta
           // até o fim da prévia quando não há próximo toque nela.
           const sustainIntervals = timbauEventAttackTicks(event).map((attack) => {
-            const attackTickInBar = patternStep * 3 + attack;
-            const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, attackTickInBar, patternSteps * 3) ?? patternSteps * 3;
+            const attackTickInBar = patternStep * 6 + attack;
+            const cyclic = timbauNextAttackIntervalTicks(timbauAttackTickList, attackTickInBar, patternSteps * 6) ?? patternSteps * 6;
             const remaining = playbackLengthSteps - (absoluteStep + attack);
             const intervalTicks = loop ? cyclic : Math.min(cyclic, Math.max(0, remaining));
             return intervalTicks * stepSeconds;
@@ -1603,7 +1603,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     // já ficou muda acima quando há algo escrito). Percussão: som
     // real transposto pela altura escrita; melódicos: altura
     // escrita no sample real. Duração = valor escrito no BPM atual.
-    if (!advancedGuira && !advancedTimbau || step % 3 === 0) {
+    if (!advancedGuira && !advancedTimbau || step % 6 === 0) {
     const baseSynth = slots[0].synth;
     // Sample melódico real (baixo/guitarra/metais) no modo "real";
     // sem slot compatível, cada nota cai para a síntese atual.
@@ -1714,7 +1714,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
     const delayMs = Math.max(0, (baseWhen - ctx.currentTime) * 1000);
     const uiTimer = setTimeout(() => {
       if (!stopped) {
-        if (advancedGuira || advancedTimbau) options.onStep?.(Math.floor(step / 3));
+        if (advancedGuira || advancedTimbau) options.onStep?.(Math.floor(step / 6));
         else options.onStep?.(step);
       }
     }, delayMs);
@@ -1811,15 +1811,15 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const stepSeconds = beatSeconds / 4;
   const useReal = usesRealSamples(options.sourceMode);
   const allowExperimental = allowsExperimental(options.sourceMode);
-  const tickSeconds = beatSeconds / 12;
+  const tickSeconds = beatSeconds / 24;
   const sections: SongSection[] = options.arrangement.sections.length
     ? options.arrangement.sections
     : [{ id: "empty", name: "Introdução", bars: 1, tracks: {} }];
   const excerpt = options.excerpt && options.excerpt.endTick > options.excerpt.startTick
     ? {
         sectionIndex: Math.min(sections.length - 1, Math.max(0, options.excerpt.sectionIndex)),
-        startTick: Math.max(0, Math.floor(options.excerpt.startTick / 3) * 3),
-        endTick: Math.max(0, Math.ceil(options.excerpt.endTick / 3) * 3),
+        startTick: Math.max(0, Math.floor(options.excerpt.startTick / 6) * 6),
+        endTick: Math.max(0, Math.ceil(options.excerpt.endTick / 6) * 6),
       }
     : null;
   const startSection = excerpt
@@ -1829,10 +1829,10 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
   const timeline: { sectionIndex: number; step: number; bar: number }[] = [];
   if (excerpt) {
     const section = sections[excerpt.sectionIndex];
-    const sectionTicks = Math.min(64, Math.max(1, section.bars)) * 48;
+    const sectionTicks = Math.min(64, Math.max(1, section.bars)) * 96;
     const endTick = Math.min(sectionTicks, excerpt.endTick);
     for (let tick = excerpt.startTick; tick < endTick; tick++) {
-      timeline.push({ sectionIndex: excerpt.sectionIndex, step: tick % 48, bar: Math.floor(tick / 48) });
+      timeline.push({ sectionIndex: excerpt.sectionIndex, step: tick % 96, bar: Math.floor(tick / 96) });
     }
   } else {
     const bars: { sectionIndex: number; bar: number }[] = [];
@@ -1855,9 +1855,9 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           const endLike = mark.value === "repeat-end" || mark.value === "repeat-both"
             || mark.value === "barline-final" || mark.value === "fine" || mark.value === "to-coda"
             || mark.value.startsWith("dc") || mark.value.startsWith("ds");
-          const markBar = endLike && mark.tick > 0 && mark.tick % 48 === 0
-            ? mark.tick / 48 - 1
-            : Math.floor(mark.tick / 48);
+          const markBar = endLike && mark.tick > 0 && mark.tick % 96 === 0
+            ? mark.tick / 96 - 1
+            : Math.floor(mark.tick / 96);
           if (markBar === item.bar) marks.push(mark);
         }
       }
@@ -1888,7 +1888,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         const endingNumber = Number(ending.value.slice(-1)) || 1;
         if (endingNumber !== pass) { index++; continue; }
       }
-      for (let step = 0; step < 48; step++) timeline.push({ ...bars[index], step });
+      for (let step = 0; step < 96; step++) timeline.push({ ...bars[index], step });
       if (jumped && marks.some((mark) => mark.value === "fine")) break;
       if (jumped && !codaJumped && codaIndex >= 0 && marks.some((mark) => mark.value === "to-coda")) {
         codaJumped = true;
@@ -1937,13 +1937,13 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const composition = normalizeComposition(entry.track.composition);
       const list = timbauAttackTimelineByTrack.get(entry.id) ?? [];
       if (hasTimbauStaff(composition)) {
-        const staffTick = (position.bar * 48 + position.step) % timbauStaffTicks(composition);
+        const staffTick = (position.bar * 96 + position.step) % timbauStaffTicks(composition);
         if (composition.timbauStaff.some((note) => note.tick === staffTick && note.sound !== "rest" && !note.tieStop)) {
           list.push(timelineIndex);
         }
-      } else if (position.step % 3 === 0) {
+      } else if (position.step % 6 === 0) {
         const master = entry.track.soundSlots.find((slot) => slot.id === "sound-1") ?? entry.track.soundSlots[0];
-        const patternStep = (position.bar * 16 + Math.floor(position.step / 3)) % entry.track.beatSteps;
+        const patternStep = (position.bar * 16 + Math.floor(position.step / 6)) % entry.track.beatSteps;
         const event = master ? timbauCellEvent(master, patternStep) : 0;
         for (const attack of timbauEventAttackTicks(event)) list.push(timelineIndex + attack);
       }
@@ -2004,31 +2004,31 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       const instrument = INSTRUMENTS.find((item) => item.id === voice) ?? INSTRUMENTS[0];
       const slots = track.soundSlots?.length ? track.soundSlots : (voice === "voz" ? [] : [createDefaultSoundSlot(instrument)]);
       if (position.step === 0) { activeChords.set(`${section.id}:${trackId}`, ""); activeVoicings.set(`${section.id}:${trackId}`, []); }
-      const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 48;
+      const advancedGuira = voice === "guira" && Array.isArray(slots[0]?.guiraEvents) && slots[0].guiraEvents.length >= 96;
       const trackComp = normalizeComposition(track.composition);
       const timbauStaffActive = voice === "timbau" && hasTimbauStaff(trackComp);
       // Pauta escrita assume o som desta instância; grade muda.
       const staffActive = !timbauStaffActive && hasWrittenStaff(trackComp);
       const advancedTimbau = voice === "timbau"
-        && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 48));
+        && (timbauStaffActive || (Array.isArray(slots[0]?.timbauEvents) && slots[0].timbauEvents.length >= 96));
       // Passo dentro do compasso (pauta melódica) e passo dentro do
       // trecho do editor de batidas (16/32/64, repetindo na parte).
-      const trackStep = Math.floor(position.step / 3);
+      const trackStep = Math.floor(position.step / 6);
       const patternStep = (position.bar * 16 + trackStep) % track.beatSteps;
-      const staffTick = (position.bar * 48 + position.step) % timbauStaffTicks(trackComp);
+      const staffTick = (position.bar * 96 + position.step) % timbauStaffTicks(trackComp);
       const onBeatStart = voice !== "guira"
         && beatStartsFor(trackComp.timeSignature ?? "4/4").includes(trackStep % stepsPerBarFor(trackComp.timeSignature ?? "4/4"));
       const effect = notationEffect(
         trackComp.notationMarks,
         timbauStaffActive ? staffTick : position.step,
-        timbauStaffActive ? timbauStaffTicks(trackComp) : 48,
+        timbauStaffActive ? timbauStaffTicks(trackComp) : 96,
       );
       const when = baseWhen + effect.delayTicks * tickSeconds;
       if (advancedGuira && !staffActive) {
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        if (excerpt && timelineIndex === 0 && position.step % 3 === 0) {
+        if (excerpt && timelineIndex === 0 && position.step % 6 === 0) {
           const previousStep = (patternStep - 1 + track.beatSteps) % track.beatSteps;
-          const previousEvent = master.guiraEvents?.[previousStep * 3] ?? 0;
+          const previousEvent = master.guiraEvents?.[previousStep * 6] ?? 0;
           if (previousEvent === 2 || previousEvent === 3) {
             const slot = slots.find((item) => item.id === (previousEvent === 2 ? "sound-2" : "sound-1")) ?? master;
             const sample = slot.source === "sample" ? buffers.get(`guira:${slot.id}`) : null;
@@ -2036,12 +2036,12 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
               triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, beatSeconds * 0.25 * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
             } else if (sample) {
               // Tercina começada no passo anterior: falta o 3º seco,
-              // 1 tick depois do início do trecho.
-              triggerSampleVoice(ctx, when + tickSeconds, sample, slot, 1, activeSources, beatSeconds / 6 * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
+              // 2 ticks depois do início do trecho.
+              triggerSampleVoice(ctx, when + 2 * tickSeconds, sample, slot, 1, activeSources, beatSeconds / 6 * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
             }
           }
         }
-        const eventType = position.step % 3 === 0 ? master.guiraEvents?.[patternStep * 3] ?? 0 : 0;
+        const eventType = position.step % 6 === 0 ? master.guiraEvents?.[patternStep * 6] ?? 0 : 0;
         if (eventType > 0) {
           const slot = slots.find((item) => item.id === (eventType === 2 ? "sound-2" : "sound-1")) ?? master;
           // Fixo: seco = 1 passo, arrasto e tercina = 2 passos.
@@ -2053,11 +2053,11 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             activeUntilBySlot.set(activeKey, when + durationSeconds);
             const sample = (useReal || voice === "guira") && slot.source === "sample" ? buffers.get(scrapeKey) : null;
             if (sample && eventType === 3) {
-              // Tercina no arranjo: 3 secos em 2 passos (ticks 0/2/4),
+              // Tercina no arranjo: 3 secos em 2 passos (ticks 0/4/8),
               // igual à prévia da voz — não um seco só. Cada hit ganha
-              // a sobra do trecho (2 ticks), como na prévia da voz.
+              // a sobra do trecho (4 ticks), como na prévia da voz.
               for (let hit = 0; hit < 3; hit++) {
-                triggerSampleVoice(ctx, when + hit * 2 * tickSeconds, sample, slot, 1, activeSources, (beatSeconds / 6) * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
+                triggerSampleVoice(ctx, when + hit * 4 * tickSeconds, sample, slot, 1, activeSources, (beatSeconds / 6) * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
               }
             } else if (sample) {
               triggerSampleVoice(ctx, when, sample, slot, 1, activeSources, durationSeconds * effect.durationScale, false, undefined, bundledSampleOnsetSeconds(voice, slot.id), trackDestination, effect.gainScale);
@@ -2120,19 +2120,19 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         // Timbau, grade única: tercina expande nos ataques dela e o
         // duplo toca as duas colcheias do tempo inteiro aqui também.
         const master = slots.find((slot) => slot.id === "sound-1") ?? slots[0];
-        if (excerpt && timelineIndex === 0 && position.step % 3 === 0) {
+        if (excerpt && timelineIndex === 0 && position.step % 6 === 0) {
           for (let back = 1; back <= 3; back++) {
             const previousStep = (patternStep - back + track.beatSteps) % track.beatSteps;
             const previousEvent = timbauCellEvent(master, previousStep);
             if (!previousEvent) continue;
             const remainingAttacks = timbauEventAttackTicks(previousEvent)
-              .filter((attack) => attack > back * 3);
+              .filter((attack) => attack > back * 6);
             if (!remainingAttacks.length) break;
             const simpleEvent = [1, 2, 3][timbauEventSoundIndex(previousEvent)] ?? 1;
             const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
             const bufferFor = (slotId: string) => useReal ? buffers.get(`timbau:${slotId}`) : null;
             for (const attack of remainingAttacks) {
-              const offsetTicks = attack - back * 3;
+              const offsetTicks = attack - back * 6;
               if (offsetTicks >= timeline.length) continue;
               triggerTimbauEvent(
                 ctx,
@@ -2144,20 +2144,20 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
                 activeSources,
                 1,
                 trackDestination,
-                [Math.min(timeline.length - offsetTicks, 12) * tickSeconds * effect.durationScale],
+                [Math.min(timeline.length - offsetTicks, 24) * tickSeconds * effect.durationScale],
                 effect.gainScale,
               );
             }
             break;
           }
         }
-        const event = position.step % 3 === 0 ? timbauCellEvent(master, patternStep) : 0;
+        const event = position.step % 6 === 0 ? timbauCellEvent(master, patternStep) : 0;
         if (event > 0) {
           const activeKey = `${trackId}:timbau`;
           const activeUntil = activeUntilBySlot.get(activeKey) ?? -1;
           if (when + 1e-9 >= activeUntil) {
-            const spanTicks = timbauEventSpanSteps(event) * 3;
-            if (spanTicks > 3) activeUntilBySlot.set(activeKey, when + tickSeconds * spanTicks);
+            const spanTicks = timbauEventSpanSteps(event) * 6;
+            if (spanTicks > 6) activeUntilBySlot.set(activeKey, when + tickSeconds * spanTicks);
             const slotFor = (slotId: string) => slots.find((item) => item.id === slotId);
             const bufferFor = (slotId: string) => useReal ? buffers.get(`timbau:${slotId}`) : null;
             const sustainIntervals = timbauEventAttackTicks(event).map((attack) => {
@@ -2179,7 +2179,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
           }
         }
       } else if (!staffActive) {
-        if (position.step % 3 !== 0) continue;
+        if (position.step % 6 !== 0) continue;
         for (const slot of slots) {
           const velocity = slot.pattern[patternStep] ?? 0;
           const accentVelocity = (onBeatStart || effect.articulations.includes("accent") || effect.articulations.includes("marcato") || (effect.dynamic ?? 3) >= 4) && velocity === 1 ? 2 : velocity;
@@ -2219,8 +2219,8 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
 
       // Nota escrita é alinhada a passo: só dispara na fronteira do
       // passo (sem isto, percussão genérica com pauta dispararia a
-      // mesma nota nos 3 ticks do passo).
-      if (position.step % 3 !== 0) continue;
+      // mesma nota nos 6 ticks do passo).
+      if (position.step % 6 !== 0) continue;
       const baseSynth = slots[0]?.synth ?? createDefaultSoundSlot(instrument).synth;
       const composition = trackComp;
       // Sample melódico real (baixo/guitarra/metais) no modo "real";
@@ -2267,7 +2267,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
             effectiveDuration, activeSources, false, trackDestination, effect.gainScale);
         }
       };
-      if (excerpt && timelineIndex === 0 && excerpt.startTick % 48 !== 0) {
+      if (excerpt && timelineIndex === 0 && excerpt.startTick % 96 !== 0) {
         const chordKeySeed = `${section.id}:${trackId}`;
         for (let back = 1; back <= 16; back++) {
           const step = ((trackStep - back) % 16 + 16) % 16;
@@ -2401,7 +2401,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
       }
     }
     const delay = Math.max(0, (baseWhen - ctx.currentTime) * 1000);
-    const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, Math.floor(position.step / 3), position.bar); }, delay);
+    const ui = setTimeout(() => { if (!stopped) options.onPosition?.(position.sectionIndex, Math.floor(position.step / 6), position.bar); }, delay);
     uiTimers.push(ui);
   }
 

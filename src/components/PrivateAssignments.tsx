@@ -76,8 +76,8 @@ function getAssignmentSlots(assignment: PrivateAssignment): SoundSlot[] {
   if (instrument.id === "guira" || instrument.id === "timbau") {
     // Pattern guarda o toque/código: vira evento direto para a
     // tercina da Guira e as figuras do Timbau não se perderem.
-    const events = Array(pattern.length * 3).fill(0);
-    pattern.forEach((value, index) => { events[index * 3] = value; });
+    const events = Array(pattern.length * 6).fill(0);
+    pattern.forEach((value, index) => { events[index * 6] = value; });
     const slot = instrument.id === "guira"
       ? { ...fallback, pattern, guiraEvents: events }
       : { ...fallback, pattern, timbauEvents: events };
@@ -183,8 +183,8 @@ export default function PrivateAssignments() {
   function renderGuiraPattern(slot: SoundSlot, isPlaying: boolean) {
     const totalSteps = beatStepsForLength(slot.pattern.length);
     return <div className="mt-4"><p className="text-[11px] font-bold text-tinta/55">Guira · {totalSteps} passos ({totalSteps / 16} {totalSteps === 16 ? "compasso" : "compassos"}) · seco ocupa 1 passo · arrasto e tercina ocupam 2 passos (a tercina toca 3 secos)</p>{renderBars(totalSteps, (index) => {
-      const event = slot.guiraEvents?.[index * 3] ?? 0;
-      const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 3] ?? 0 : 0;
+      const event = slot.guiraEvents?.[index * 6] ?? 0;
+      const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 6] ?? 0 : 0;
       const isContinuation = prevEvent === 2 || prevEvent === 3;
       const active = isPlaying && step === index;
       return <div key={index} title={`Compasso ${Math.floor(index / 16) + 1}, passo ${index % 16 + 1}: ${event === 2 ? "Arrasto de 2 passos" : event === 3 ? "Tercina · 3 secos em 2 passos" : event === 1 ? "Seco de 1 passo" : isContinuation ? (prevEvent === 3 ? "Continuação da tercina, sem som próprio" : "Continuação do arrasto, sem som próprio") : "Silêncio"}`} className={`relative flex aspect-square flex-col items-center justify-center rounded-lg text-xs font-bold ${active ? "ring-2 ring-tinta ring-offset-2" : ""} ${event === 2 ? "bg-sol text-creme" : event === 3 ? "bg-lago text-creme ring-2 ring-sol" : isContinuation ? "bg-sol text-creme opacity-60" : event === 1 ? "bg-lago text-creme" : "bg-white/80 text-tinta/25"}`}><span>{STEP_NAMES[index % 16]}</span></div>;

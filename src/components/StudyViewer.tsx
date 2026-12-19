@@ -137,9 +137,9 @@ function slotsForAssignment(row: AssignmentRow): SoundSlot[] {
   if (instrument.id === "guira" || instrument.id === "timbau") {
     // Pattern guarda o toque/código: vira evento direto para a
     // tercina da Guira e as figuras do Timbau não se perderem.
-    const events = Array(pattern.length * 3).fill(0);
+    const events = Array(pattern.length * 6).fill(0);
     pattern.forEach((value, index) => {
-      events[index * 3] = value;
+      events[index * 6] = value;
     });
     const slot =
       instrument.id === "guira"
@@ -312,8 +312,8 @@ function TrackBeatGrid({ track, activeStep }: { track: ViewerTrack; activeStep: 
           arrasto e tercina ocupam 2 passos (a tercina toca 3 secos)
         </p>
         {renderBars((index) => {
-          const event = slot.guiraEvents?.[index * 3] ?? 0;
-          const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 3] ?? 0 : 0;
+          const event = slot.guiraEvents?.[index * 6] ?? 0;
+          const prevEvent = index > 0 ? slot.guiraEvents?.[(index - 1) * 6] ?? 0 : 0;
           const isContinuation = prevEvent === 2 || prevEvent === 3;
           const active = activeStep === index;
           const title =

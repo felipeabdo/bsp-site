@@ -85,13 +85,15 @@ function noteKey(note: TimbauStaffNote) {
 
 export type TimbauStaffSelection = { startTick: number; steps: 16 | 32 | 64 };
 
-function snapTick(tick: number, durationTicks: number, totalTicks = 48) {
-  const triplet = [2, 4, 8, 16].includes(durationTicks);
-  const grid = triplet ? durationTicks : 3;
+function snapTick(tick: number, durationTicks: number, totalTicks = 96) {
+  const triplet = [4, 8, 16, 32].includes(durationTicks);
+  // Grade 6, exceto fusa (3): sem ela, a 2ª fusa do par (tick 3)
+  // não seria alcançável pelo cursor.
+  const grid = triplet ? durationTicks : Math.min(6, durationTicks);
   return Math.max(0, Math.min(Math.max(0, totalTicks - durationTicks), Math.floor(tick / grid) * grid));
 }
 
-function replaceOverlaps(notes: readonly TimbauStaffNote[], next: TimbauStaffNote, totalTicks = 48, exceptKey?: string) {
+function replaceOverlaps(notes: readonly TimbauStaffNote[], next: TimbauStaffNote, totalTicks = 96, exceptKey?: string) {
   const kept = notes.filter((note) => noteKey(note) === exceptKey
     ? false
     : note.tick + note.durationTicks <= next.tick || note.tick >= next.tick + next.durationTicks);
@@ -100,28 +102,29 @@ function replaceOverlaps(notes: readonly TimbauStaffNote[], next: TimbauStaffNot
 
 function clampSelection(selection: TimbauStaffSelection, totalTicks: number): TimbauStaffSelection {
   const steps = selection.steps === 32 || selection.steps === 64 ? selection.steps : 16;
-  const maxStart = Math.max(0, totalTicks - steps * 3);
-  const aligned = Math.floor((Number.isFinite(selection.startTick) ? selection.startTick : 0) / 3) * 3;
+  const maxStart = Math.max(0, totalTicks - steps * 6);
+  const aligned = Math.floor((Number.isFinite(selection.startTick) ? selection.startTick : 0) / 6) * 6;
   return { startTick: Math.max(0, Math.min(maxStart, aligned)), steps };
 }
 
 function flagsFor(note: TimbauStaffNote) {
   if (note.sound === "rest") return 0;
-  if (note.durationTicks === 2 || note.durationTicks === 3) return 2;
-  if (note.durationTicks === 4 || note.durationTicks === 6) return 1;
+  if (note.durationTicks === 3) return 3;
+  if (note.durationTicks === 4 || note.durationTicks === 6 || note.durationTicks === 9) return 2;
+  if (note.durationTicks === 8 || note.durationTicks === 12 || note.durationTicks === 18) return 1;
   return 0;
 }
 
 function RestGlyph({ x, durationTicks, color }: { x: number; durationTicks: number; color: string }) {
-  if (durationTicks >= 48) return <rect x={x - 8} y={68} width={16} height={6} fill={color} />;
-  if (durationTicks >= 24) return <rect x={x - 8} y={82} width={16} height={6} fill={color} />;
-  if (durationTicks >= 12) {
+  if (durationTicks >= 96) return <rect x={x - 8} y={68} width={16} height={6} fill={color} />;
+  if (durationTicks >= 48) return <rect x={x - 8} y={82} width={16} height={6} fill={color} />;
+  if (durationTicks >= 24) {
     return <path d={`M ${x - 6} 64 L ${x + 7} 76 L ${x - 5} 82 Q ${x + 8} 88 ${x - 2} 96`} fill="none" stroke={color} strokeWidth={3} strokeLinecap="round" />;
   }
   return <g stroke={color} strokeWidth={2.6} strokeLinecap="round">
     <line x1={x + 5} y1={62} x2={x - 5} y2={94} />
     <circle cx={x - 2} cy={70} r={4} fill={color} stroke="none" />
-    {durationTicks <= 3 && <circle cx={x - 5} cy={84} r={4} fill={color} stroke="none" />}
+    {durationTicks <= 6 && <circle cx={x - 5} cy={84} r={4} fill={color} stroke="none" />}
   </g>;
 }
 
@@ -161,7 +164,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   const notes = explicitNotes.length ? explicitNotes : legacyNotes;
   const staffActive = explicitNotes.length > 0;
   const [internalBrushSound, setInternalBrushSound] = useState<TimbauStaffSound>("open");
-  const [internalBrushDuration, setInternalBrushDuration] = useState(6);
+  const [internalBrushDuration, setInternalBrushDuration] = useState(12);
   const brushSound = (controlledBrushSound as TimbauStaffSound | undefined) ?? internalBrushSound;
   const brushDuration = controlledBrushDuration ?? internalBrushDuration;
   const setBrushSound = (sound: TimbauStaffSound) => {
@@ -218,7 +221,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   const [rootRef, containerWidth] = useContainerWidth();
   // Folha de partitura: compassos agrupados por sistema conforme a
   // largura da tela e distribuídos por ela toda, sem rolagem lateral.
-  // Celular: janelas de um tempo (12 ticks), também em largura toda.
+  // Celular: janelas de um tempo (24 ticks), também em largura toda.
   const left = mobile || compact ? 82 : 112;
   const mobileWindows = !compact && mobile;
   const barsPerSystem = (() => {
@@ -229,12 +232,12 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     return Math.max(1, Math.ceil(staffBars / systems));
   })();
   const windows = mobileWindows
-    ? Array.from({ length: staffBars }, (_, bar) => bar * 48)
-      .flatMap((barStart) => [0, 12, 24, 36].map((offset) => ({ startTick: barStart + offset, ticks: 12 })))
+    ? Array.from({ length: staffBars }, (_, bar) => bar * 96)
+      .flatMap((barStart) => [0, 24, 48, 72].map((offset) => ({ startTick: barStart + offset, ticks: 24 })))
     : Array.from({ length: Math.ceil(staffBars / barsPerSystem) }, (_, system) => {
         const startBar = system * barsPerSystem;
         const bars = Math.min(barsPerSystem, staffBars - startBar);
-        return { startTick: startBar * 48, ticks: bars * 48 };
+        return { startTick: startBar * 96, ticks: bars * 96 };
       });
   function windowGeometry(ticks: number) {
     const available = containerWidth > 0 ? containerWidth - left - 16 : ticks * 18;
@@ -298,11 +301,11 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     }
     commit(
       placed,
-      `${SOUND_META[sound].label} · ${timbauStaffDurationLabel(durationTicks)} no passo ${Math.floor(safeTick / 3) + 1}. A pauta assumiu o som.`,
+      `${SOUND_META[sound].label} · ${timbauStaffDurationLabel(durationTicks)} no passo ${Math.floor(safeTick / 6) + 1}. A pauta assumiu o som.`,
     );
     setSelectedKey(noteKey(next));
     setCursorTick(safeTick);
-    onSelectStep?.(Math.floor(safeTick / 3));
+    onSelectStep?.(Math.floor(safeTick / 6));
   }
 
   function updateSelected(patch: Partial<TimbauStaffNote>) {
@@ -319,7 +322,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     commit(replaceOverlaps(notes, next, totalTicks, noteKey(selectedNote)), "Nota da pauta ajustada.");
     setSelectedKey(noteKey(next));
     setCursorTick(tick);
-    onSelectStep?.(Math.floor(tick / 3));
+    onSelectStep?.(Math.floor(tick / 6));
   }
 
   function toggleTie() {
@@ -355,20 +358,20 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
   }
 
   function selectionFromDrag(anchorTick: number, currentTick: number): TimbauStaffSelection {
-    const anchorStep = Math.floor(anchorTick / 3);
-    const currentStepTick = Math.max(0, Math.min(totalTicks - 3, Math.floor(currentTick / 3) * 3));
-    const currentStep = Math.floor(currentStepTick / 3);
+    const anchorStep = Math.floor(anchorTick / 6);
+    const currentStepTick = Math.max(0, Math.min(totalTicks - 6, Math.floor(currentTick / 6) * 6));
+    const currentStep = Math.floor(currentStepTick / 6);
     const rawSteps = Math.abs(currentStep - anchorStep) + 1;
     const rounded: 16 | 32 | 64 = rawSteps <= 16 ? 16 : rawSteps <= 32 ? 32 : 64;
     const steps = Math.max(activeSelection?.steps ?? selectionSteps, rounded) as 16 | 32 | 64;
-    const startTick = Math.min(anchorStep, currentStep) * 3;
+    const startTick = Math.min(anchorStep, currentStep) * 6;
     return clampSelection({ startTick, steps }, totalTicks);
   }
 
   function openContextMenu(clientX: number, clientY: number, tick: number) {
     let target = activeSelection;
     if (!target) {
-      target = clampSelection({ startTick: Math.floor(Math.max(0, tick) / 48) * 48, steps: 16 }, totalTicks);
+      target = clampSelection({ startTick: Math.floor(Math.max(0, tick) / 96) * 96, steps: 16 }, totalTicks);
       setSelectionMode(true);
       setSelection(target);
     } else {
@@ -403,18 +406,18 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     if (compact || (readOnly && !showSelectionUi)) return;
     event.preventDefault();
     const pos = pointerPosition(event as unknown as ReactPointerEvent<SVGSVGElement>, startTick);
-    openContextMenu(event.clientX, event.clientY, Math.max(startTick, Math.min(startTick + (Number(event.currentTarget.dataset.windowTicks) || 48) - 1, pos.tick)));
+    openContextMenu(event.clientX, event.clientY, Math.max(startTick, Math.min(startTick + (Number(event.currentTarget.dataset.windowTicks) || 96) - 1, pos.tick)));
   }
 
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>, startTick: number) {
     if (event.button !== undefined && event.button !== 0) return;
     const pos = pointerPosition(event, startTick);
-    if (pos.tick < startTick || pos.tick >= startTick + (Number(event.currentTarget.dataset.windowTicks) || 48) || pos.y < 38 || pos.y > 122) return;
+    if (pos.tick < startTick || pos.tick >= startTick + (Number(event.currentTarget.dataset.windowTicks) || 96) || pos.y < 38 || pos.y > 122) return;
     armLongPress(event, pos.tick);
     if (!compact && selectionActive && showSelectionUi) {
       const hit = notes.find((note) => pos.tick >= note.tick && pos.tick < note.tick + note.durationTicks);
       selectDragRef.current = {
-        anchorTick: Math.floor(pos.tick / 3) * 3,
+        anchorTick: Math.floor(pos.tick / 6) * 6,
         startX: event.clientX,
         startY: event.clientY,
         moved: false,
@@ -430,7 +433,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       audition(hit);
       setSelectedKey(noteKey(hit));
       setCursorTick(hit.tick);
-      onSelectStep?.(Math.floor(hit.tick / 3));
+      onSelectStep?.(Math.floor(hit.tick / 6));
       setDrag({ key: noteKey(hit), startX: event.clientX, startY: event.clientY, tick: hit.tick, sound: hit.sound, moved: false });
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ponteiro já liberado */ }
       return;
@@ -487,7 +490,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           audition(hit);
           setSelectedKey(noteKey(hit));
           setCursorTick(hit.tick);
-          onSelectStep?.(Math.floor(hit.tick / 3));
+          onSelectStep?.(Math.floor(hit.tick / 6));
         } else {
           place(selectDrag.tick, brushSound);
         }
@@ -508,7 +511,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       commit(replaceOverlaps(notes, next, totalTicks, drag.key), "Nota movida na pauta.");
       setSelectedKey(noteKey(next));
       setCursorTick(tick);
-      onSelectStep?.(Math.floor(tick / 3));
+      onSelectStep?.(Math.floor(tick / 6));
     }
     setDrag(null);
   }
@@ -539,11 +542,11 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       const delta = event.key === "ArrowRight" ? 1 : -1;
-      if (selectedNote) updateSelected({ tick: selectedNote.tick + delta * (selectedNote.triplet ? selectedNote.durationTicks : 3) });
+      if (selectedNote) updateSelected({ tick: selectedNote.tick + delta * (selectedNote.triplet ? selectedNote.durationTicks : Math.min(6, selectedNote.durationTicks)) });
       else {
         const next = Math.max(0, Math.min(totalTicks - 1, cursorTick + delta));
         setCursorTick(next);
-        onSelectStep?.(Math.floor(next / 3));
+        onSelectStep?.(Math.floor(next / 6));
       }
     } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && selectedNote && selectedNote.sound !== "rest") {
       event.preventDefault();
@@ -629,8 +632,8 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
         >Limpar pauta · voltar à grade</button>
       </div>
       <p className="mt-2 text-[11px] text-tinta/55">
-        Valores: semibreve, mínimas, semínimas, colcheias, semicolcheias, pontuadas, tercinas, pausas e ligaduras (selecione a nota e use “Ligar à próxima”).
-        A semicolcheia pontuada não entra porque a pauta é quantizada em ticks inteiros.
+        Valores: semibreve, mínimas, semínimas, colcheias, semicolcheias, fusas, pontuadas, tercinas, pausas e ligaduras (selecione a nota e use “Ligar à próxima”).
+        A semifusa não entra: precisaria de 192 ticks por compasso.
       </p>
       {message && <p className="mt-2 text-xs font-bold text-lago" role="status">{message}</p>}
     </div>}
@@ -652,7 +655,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           } else {
             setSelectionMode(true);
             if (!activeSelection) {
-              setSelection({ startTick: Math.floor(cursorTick / 48) * 48, steps: selectionSteps });
+              setSelection({ startTick: Math.floor(cursorTick / 96) * 96, steps: selectionSteps });
             }
           }
         }}
@@ -674,7 +677,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       >Mandar trecho ao editor de batidas</button>
       <span className="text-[11px] font-semibold text-tinta/60" aria-live="polite">
         {activeSelection
-          ? `Trecho: compasso ${Math.floor(activeSelection.startTick / 48) + 1}, passo ${Math.floor((activeSelection.startTick % 48) / 3) + 1} · ${activeSelection.steps} passos. Arraste na pauta para ajustar.`
+          ? `Trecho: compasso ${Math.floor(activeSelection.startTick / 96) + 1}, passo ${Math.floor((activeSelection.startTick % 96) / 6) + 1} · ${activeSelection.steps} passos. Arraste na pauta para ajustar.`
           : "Ative e arraste na pauta, ou use o botão direito / pressione e segure."}
       </span>
     </div>}
@@ -688,7 +691,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       onPointerDown={(event) => event.stopPropagation()}
     >
       <p className="px-2 pb-1 text-[11px] font-extrabold uppercase tracking-wide text-tinta/55">
-        Trecho · compasso {Math.floor(activeSelection.startTick / 48) + 1} · {activeSelection.steps} passos
+        Trecho · compasso {Math.floor(activeSelection.startTick / 96) + 1} · {activeSelection.steps} passos
       </p>
       <button type="button" role="menuitem" className="btn btn-sol w-full !px-3 !py-2 text-xs font-extrabold" onClick={sendSelectionToBeatEditor}>
         Mandar trecho ao editor de batidas
@@ -714,11 +717,11 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
         return effectiveTick < startTick + windowTicks && effectiveTick + note.durationTicks > startTick;
       });
       const groups = tripletGroups(windowNotes.filter((note) => note.tick >= startTick));
-      const barNumber = Math.floor(startTick / 48) + 1;
+      const barNumber = Math.floor(startTick / 96) + 1;
       const selectionOverlap = activeSelection
         ? {
             from: Math.max(startTick, activeSelection.startTick),
-            to: Math.min(startTick + windowTicks, activeSelection.startTick + activeSelection.steps * 3),
+            to: Math.min(startTick + windowTicks, activeSelection.startTick + activeSelection.steps * 6),
           }
         : null;
       const scoreSegments = scoreSelection
@@ -746,7 +749,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           data-svg-width={svgWidth}
           data-tick-width={tickWidth}
           data-window-ticks={windowTicks}
-          aria-label={`Pauta do Timbau, compasso ${barNumber}, passos ${startTick / 3 + 1} a ${(startTick + windowTicks) / 3}. Slap na linha de cima, open no meio e grave embaixo.`}
+          aria-label={`Pauta do Timbau, compasso ${barNumber}, passos ${startTick / 6 + 1} a ${(startTick + windowTicks) / 6}. Slap na linha de cima, open no meio e grave embaixo.`}
           onPointerDown={(event) => handlePointerDown(event, startTick)}
           onPointerMove={(event) => handlePointerMove(event, startTick)}
           onPointerUp={handlePointerUp}
@@ -790,22 +793,22 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
               pointerEvents="none"
             />
           )}
-          {Array.from({ length: Math.ceil(windowTicks / 48) }, (_, barOffset) => (
-            <text key={`bar-number-${barOffset}`} x={left + barOffset * 48 * tickWidth + 4} y={24} fontSize={11} fontWeight={800} fill="#28799F">
-              {barNumber + barOffset}{barOffset === 0 && windowTicks > 48 ? ` de ${Math.max(staffBars, barCount ?? staffBars)}` : ""}
+          {Array.from({ length: Math.ceil(windowTicks / 96) }, (_, barOffset) => (
+            <text key={`bar-number-${barOffset}`} x={left + barOffset * 96 * tickWidth + 4} y={24} fontSize={11} fontWeight={800} fill="#28799F">
+              {barNumber + barOffset}{barOffset === 0 && windowTicks > 96 ? ` de ${Math.max(staffBars, barCount ?? staffBars)}` : ""}
             </text>
           ))}
-          {currentStep >= 0 && currentStep * 3 >= startTick && currentStep * 3 < startTick + windowTicks && (
-            <rect x={left + (currentStep * 3 - startTick) * tickWidth + 1} y={36} width={tickWidth * 3 - 2} height={90} rx={6} fill="#F9834E" fillOpacity={0.16} pointerEvents="none" />
+          {currentStep >= 0 && currentStep * 6 >= startTick && currentStep * 6 < startTick + windowTicks && (
+            <rect x={left + (currentStep * 6 - startTick) * tickWidth + 1} y={36} width={tickWidth * 6 - 2} height={90} rx={6} fill="#F9834E" fillOpacity={0.16} pointerEvents="none" />
           )}
-          {selectedStep >= 0 && selectedStep * 3 >= startTick && selectedStep * 3 < startTick + windowTicks && (
-            <rect x={left + (selectedStep * 3 - startTick) * tickWidth + 1} y={42} width={tickWidth * 3 - 2} height={78} fill="none" stroke="#28799F" strokeOpacity={0.55} strokeWidth={1.6} strokeDasharray="4 3" pointerEvents="none" />
+          {selectedStep >= 0 && selectedStep * 6 >= startTick && selectedStep * 6 < startTick + windowTicks && (
+            <rect x={left + (selectedStep * 6 - startTick) * tickWidth + 1} y={42} width={tickWidth * 6 - 2} height={78} fill="none" stroke="#28799F" strokeOpacity={0.55} strokeWidth={1.6} strokeDasharray="4 3" pointerEvents="none" />
           )}
           {Array.from({ length: windowTicks + 1 }).map((_, local) => {
             const tick = startTick + local;
-            const isBar = tick % 48 === 0 && local > 0;
-            const isBeat = tick % 12 === 0;
-            const isStep = tick % 3 === 0;
+            const isBar = tick % 96 === 0 && local > 0;
+            const isBeat = tick % 24 === 0;
+            const isStep = tick % 6 === 0;
             return <line key={tick} x1={left + local * tickWidth} x2={left + local * tickWidth} y1={43} y2={120}
               stroke="#28799F" strokeOpacity={isBar ? 0.65 : isBeat ? 0.34 : isStep ? 0.14 : 0.045} strokeWidth={isBar ? 2.4 : isBeat ? 1.8 : 1} />;
           })}
@@ -840,7 +843,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             const endInWindow = endLike && mark.tick === startTick + windowTicks;
             if (!inWindow && !endInWindow) return null;
             const x = left + (mark.tick - startTick) * tickWidth + 12;
-            const duration = mark.durationTicks ?? 48;
+            const duration = mark.durationTicks ?? 96;
             const endX = Math.min(left + windowTicks * tickWidth, x + duration * tickWidth);
             const glyphs: Record<string, string> = {
               accent: ">", staccato: "·", tenuto: "—", marcato: "^",
@@ -922,15 +925,15 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             const x = Math.max(left + 8, Math.min(left + windowTicks * tickWidth - 8, rawSpanX + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2))));
             const y = displayMeta.y;
             const selected = selectedKey === noteKey(note);
-            const hollow = note.durationTicks >= 24;
-            const dotted = [36, 18, 9].includes(note.durationTicks);
+            const hollow = note.durationTicks >= 48;
+            const dotted = [72, 36, 18, 9].includes(note.durationTicks);
             return <g key={noteKey(note)} data-timbau-staff-note={`${note.sound}:${note.tick}:${note.durationTicks}`}>
               <rect x={spanX + 1} y={y - 10} width={Math.max(4, spanEndX - spanX - 2)} height={20} rx={6}
                 fill={meta.color} fillOpacity={selected ? 0.24 : 0.1} stroke={selected ? "#173D4E" : "none"} strokeWidth={selected ? 1.6 : 0} />
               {note.sound === "rest" ? <RestGlyph x={x} durationTicks={note.durationTicks} color={meta.color} /> : <>
                 <ellipse cx={x} cy={y} rx={7.5} ry={5.4} transform={`rotate(-18 ${x} ${y})`}
                   fill={hollow ? "#FFFFFF" : meta.color} stroke={meta.color} strokeWidth={2} />
-                {note.durationTicks < 48 && <line x1={x + 7} x2={x + 7} y1={y - 1} y2={y - 30} stroke={meta.color} strokeWidth={1.8} />}
+                {note.durationTicks < 96 && <line x1={x + 7} x2={x + 7} y1={y - 1} y2={y - 30} stroke={meta.color} strokeWidth={1.8} />}
                 {Array.from({ length: flagsFor(note) }).map((_, flag) => (
                   <path key={flag} d={`M ${x + 7} ${y - 30 + flag * 9} Q ${x + 19} ${y - 25 + flag * 9} ${x + 15} ${y - 14 + flag * 9}`}
                     fill="none" stroke={meta.color} strokeWidth={2} strokeLinecap="round" />
@@ -956,10 +959,10 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
             let group: TimbauStaffNote[] = [];
             const flush = () => { if (group.length > 1) groups.push(group); group = []; };
             for (const note of windowNotes.filter((item) => item.tick >= startTick).sort((a, b) => a.tick - b.tick)) {
-              const eligible = note.sound !== "rest" && note.durationTicks <= 6 && !note.triplet;
+              const eligible = note.sound !== "rest" && note.durationTicks <= 12 && !note.triplet;
               if (!eligible) { flush(); continue; }
               const previous = group[group.length - 1];
-              const sameBeat = mode === "measure" || (previous && Math.floor(previous.tick / 12) === Math.floor(note.tick / 12));
+              const sameBeat = mode === "measure" || (previous && Math.floor(previous.tick / 24) === Math.floor(note.tick / 24));
               if (group.length && (!sameBeat || note.tick !== previous.tick + previous.durationTicks)) flush();
               group.push(note);
             }
@@ -970,19 +973,22 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
                   + Math.min(14, Math.max(8, note.durationTicks * tickWidth / 2)) + 7;
                 return { note, x, y: SOUND_META[note.sound].y - 30 };
               });
-              const second = points.filter((point) => point.note.durationTicks <= 3);
+              const second = points.filter((point) => point.note.durationTicks <= 6);
+              const third = points.filter((point) => point.note.durationTicks <= 3);
               return <g key={`timbau-beam-${groupIndex}`} data-notation-beam={mode} stroke="#173D4E" strokeWidth={4}>
                 <line x1={points[0].x} x2={points[points.length - 1].x} y1={points[0].y} y2={points[points.length - 1].y} />
                 {second.length > 1 && <line x1={second[0].x} x2={second[second.length - 1].x}
                   y1={second[0].y + 6} y2={second[second.length - 1].y + 6} strokeWidth={3} />}
+                {third.length > 1 && <line x1={third[0].x} x2={third[third.length - 1].x}
+                  y1={third[0].y + 12} y2={third[third.length - 1].y + 12} strokeWidth={3} />}
               </g>;
             });
           })()}
-          {Array.from({ length: windowTicks / 3 }).map((_, local) => {
-            const step = startTick / 3 + local;
+          {Array.from({ length: windowTicks / 6 }).map((_, local) => {
+            const step = startTick / 6 + local;
             return <g key={step}>
-              <text x={left + local * tickWidth * 3 + tickWidth * 1.5} y={139} textAnchor="middle" fontSize={11} fill={currentStep === step ? "#F9834E" : "#28799F"} fontWeight={800}>{STEP_LABELS[step % 16]}</text>
-              <text x={left + local * tickWidth * 3 + tickWidth * 1.5} y={150} textAnchor="middle" fontSize={9} fill="#28799F" fillOpacity={0.6}>{step + 1}</text>
+              <text x={left + local * tickWidth * 6 + tickWidth * 1.5} y={139} textAnchor="middle" fontSize={11} fill={currentStep === step ? "#F9834E" : "#28799F"} fontWeight={800}>{STEP_LABELS[step % 16]}</text>
+              <text x={left + local * tickWidth * 6 + tickWidth * 1.5} y={150} textAnchor="middle" fontSize={9} fill="#28799F" fillOpacity={0.6}>{step + 1}</text>
             </g>;
           })}
         </svg>
@@ -994,7 +1000,7 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
         <div className="min-w-36">
           <p className="text-[11px] font-extrabold uppercase tracking-wide text-tinta/55">Nota selecionada</p>
           <p className="mt-1 text-sm font-extrabold" style={{ color: SOUND_META[selectedNote.sound].color }}>
-            {SOUND_META[selectedNote.sound].label} · {timbauStaffDurationLabel(selectedNote.durationTicks)} · compasso {Math.floor(selectedNote.tick / 48) + 1}, passo {Math.floor((selectedNote.tick % 48) / 3) + 1}
+            {SOUND_META[selectedNote.sound].label} · {timbauStaffDurationLabel(selectedNote.durationTicks)} · compasso {Math.floor(selectedNote.tick / 96) + 1}, passo {Math.floor((selectedNote.tick % 96) / 6) + 1}
           </p>
         </div>
         <label className="text-[11px] font-bold text-tinta/65">Som
@@ -1010,8 +1016,8 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
           </select>
         </label>
         <div className="flex gap-1.5">
-          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick - (selectedNote.triplet ? selectedNote.durationTicks : 3) })}><BackArrow /> Mover</button>
-          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick + (selectedNote.triplet ? selectedNote.durationTicks : 3) })}>Mover <ArrowRightIcon className="h-4 w-4" /></button>
+          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick - (selectedNote.triplet ? selectedNote.durationTicks : Math.min(6, selectedNote.durationTicks)) })}><BackArrow /> Mover</button>
+          <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" onClick={() => updateSelected({ tick: selectedNote.tick + (selectedNote.triplet ? selectedNote.durationTicks : Math.min(6, selectedNote.durationTicks)) })}>Mover <ArrowRightIcon className="h-4 w-4" /></button>
           <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs" disabled={selectedNote.sound === "rest" || (!selectedNote.tieStart && !notes.some((note) => note.tick === selectedNote.tick + selectedNote.durationTicks && note.sound === selectedNote.sound))} onClick={toggleTie}>{selectedNote.tieStart ? "Desligar" : "Ligar à próxima"}</button>
           <button type="button" className="btn btn-creme !px-3 !py-1.5 text-xs text-sol-700" onClick={deleteSelected}>
             <CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Apagar
@@ -1026,11 +1032,11 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
         type="button"
         aria-pressed={selectedKey === noteKey(note)}
         title={note.sound === "rest" ? "Pausa escrita" : `Ouvir ${SOUND_META[note.sound].label}`}
-        onClick={() => { audition(note); if (!readOnly) { setSelectedKey(noteKey(note)); setCursorTick(note.tick); onSelectStep?.(Math.floor(note.tick / 3)); } }}
+        onClick={() => { audition(note); if (!readOnly) { setSelectedKey(noteKey(note)); setCursorTick(note.tick); onSelectStep?.(Math.floor(note.tick / 6)); } }}
         className={`rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ${selectedKey === noteKey(note) ? "bg-tinta text-creme ring-tinta" : "bg-white text-tinta ring-tinta/15"}`}
       >
         <span className="mr-1 inline-block h-2 w-2 rounded-full align-[-1px]" style={{ backgroundColor: SOUND_META[note.sound].color }} />
-        {Math.floor(note.tick / 3) + 1} · {SOUND_META[note.sound].label} · {timbauStaffDurationLabel(note.durationTicks)}
+        {Math.floor(note.tick / 6) + 1} · {SOUND_META[note.sound].label} · {timbauStaffDurationLabel(note.durationTicks)}
       </button>)}
     </div>}
     {!readOnly && <p className="mt-3 text-xs text-tinta/60">

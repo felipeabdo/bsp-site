@@ -12,7 +12,7 @@ import {
 import { KEY_SIGNATURES } from "@/lib/music-theory";
 
 export type WritingTool = {
-  /** Valor base em passos: 16 semibreve … 1 semicolcheia. */
+  /** Valor base em passos: 16 semibreve … 1 semicolcheia; 0,5 fusa (só na pauta do Timbau). */
   durationSteps: number;
   dotted: boolean;
   triplet: boolean;
@@ -34,12 +34,16 @@ export function writingDurationSteps(tool: WritingTool): number {
   return tool.dotted ? Math.round(tool.durationSteps * 1.5) : tool.durationSteps;
 }
 
-/** Valor do pincel da pauta do Timbau, em ticks (48 por compasso). */
+/** Valor do pincel da pauta do Timbau, em ticks (96 por compasso,
+ *  6 por passo). Pontuado não passa por `writingDurationSteps`
+ *  (que arredondaria 1,5 passo para 2): o ponto é 9 ticks por
+ *  passo. Fusa pontuada não existe (4,5 ticks). */
 export function writingDurationTicks(tool: WritingTool): number {
   if (tool.triplet) {
-    return ({ 8: 16, 4: 8, 2: 4, 1: 2 } as Record<number, number>)[tool.durationSteps] ?? 4;
+    return ({ 8: 32, 4: 16, 2: 8, 1: 4 } as Record<number, number>)[tool.durationSteps] ?? 8;
   }
-  return writingDurationSteps(tool) * 3;
+  if (tool.dotted) return Math.round(tool.durationSteps * 9);
+  return tool.durationSteps * 6;
 }
 
 const VALUES = [
@@ -58,14 +62,16 @@ const ACCIDENTALS = [
   { value: "doubleFlat", glyph: "𝄫", label: "Dobrado bemol" },
 ] as const;
 
-export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel }: {
+export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, timbauStaff = false }: {
   tool: WritingTool;
   onTool: (next: WritingTool) => void;
   onOpenPalettes: () => void;
   positionLabel: string;
+  /** A pauta do Timbau tem 6 ticks por passo: fusa e semicolcheia pontuada entram. */
+  timbauStaff?: boolean;
 }) {
-  const dotDisabled = tool.triplet || tool.durationSteps === 16 || tool.durationSteps === 1;
-  const tripletDisabled = tool.dotted || tool.durationSteps === 16;
+  const dotDisabled = tool.triplet || tool.durationSteps === 16 || tool.durationSteps === 0.5 || (tool.durationSteps === 1 && !timbauStaff);
+  const tripletDisabled = tool.dotted || tool.durationSteps === 16 || tool.durationSteps === 0.5;
   return <div className="notation-toolbar" data-notation-toolbar="true" aria-label="Barra de escrita da pauta">
     <div className="notation-toolbar-group" role="group" aria-label="Valor da nota ou pausa">
       {VALUES.map((value) => <button
@@ -77,16 +83,16 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel }:
         onClick={() => onTool({ ...tool, durationSteps: value.steps })}
         className={`notation-tool-button ${tool.durationSteps === value.steps ? "notation-tool-active" : ""}`}
       ><span aria-hidden="true" className="notation-glyph">{value.glyph}</span><span className="notation-tool-label">{value.label}</span></button>)}
-      <button type="button" disabled aria-label="Fusa (não cabe na grade de semicolcheias)" title="Fusa não entra: a pauta é quantizada em semicolcheias (e tercinas). Use tercina de semicolcheia para subdividir mais." className="notation-tool-button notation-tool-disabled">
+      <button type="button" disabled={!timbauStaff} aria-pressed={tool.durationSteps === 0.5} aria-label={timbauStaff ? "Fusa" : "Fusa (só na pauta do Timbau)"} title={timbauStaff ? "Fusa" : "Fusa só entra na pauta do Timbau: a régua lá tem 6 ticks por passo."} onClick={() => onTool({ ...tool, durationSteps: 0.5, dotted: false, triplet: false })} className={`notation-tool-button ${tool.durationSteps === 0.5 ? "notation-tool-active" : ""} ${timbauStaff ? "" : "notation-tool-disabled"}`}>
         <span aria-hidden="true" className="notation-glyph">𝅘𝅥𝅰</span><span className="notation-tool-label">Fusa</span>
       </button>
-      <button type="button" disabled aria-label="Semifusa (não cabe na grade de semicolcheias)" title="Semifusa não entra: a pauta é quantizada em semicolcheias (e tercinas)." className="notation-tool-button notation-tool-disabled">
+      <button type="button" disabled aria-label="Semifusa (não cabe na régua de 96 ticks)" title="Semifusa não entra: precisaria de 192 ticks por compasso (a régua tem 96)." className="notation-tool-button notation-tool-disabled">
         <span aria-hidden="true" className="notation-glyph">𝅘𝅥𝅱</span><span className="notation-tool-label">Semifusa</span>
       </button>
     </div>
     <div className="notation-toolbar-group" role="group" aria-label="Ponto, ligadura, tercina e pausa">
       <button type="button" aria-pressed={tool.dotted} disabled={dotDisabled}
-        title={tool.durationSteps === 1 ? "Semicolcheia pontuada não entra: a pauta é quantizada em ticks inteiros." : "Ponto de aumento"}
+        title={tool.durationSteps === 0.5 ? "Fusa pontuada não existe (seriam 4,5 ticks)." : tool.durationSteps === 1 && !timbauStaff ? "Semicolcheia pontuada não entra: a pauta é quantizada em ticks inteiros." : "Ponto de aumento"}
         onClick={() => onTool({ ...tool, dotted: !tool.dotted })}
         className={`notation-tool-button ${tool.dotted ? "notation-tool-active" : ""}`}>
         <span aria-hidden="true" className="notation-glyph">𝅘𝅥𝅮.</span><span className="notation-tool-label">Ponto</span>
@@ -156,8 +162,8 @@ const CLEFS: { value: StaffClef; glyph: string; label: string }[] = [
 ];
 
 export function notationMarkLabel(mark: NotationMark): string {
-  const bar = Math.floor(mark.tick / 48) + 1;
-  const step = Math.floor((mark.tick % 48) / 3) + 1;
+  const bar = Math.floor(mark.tick / 96) + 1;
+  const step = Math.floor((mark.tick % 96) / 6) + 1;
   const names: Record<string, string> = {
     accent: "Acento", staccato: "Staccato", tenuto: "Tenuto", marcato: "Marcato",
     fermata: "Fermata", cesura: "Cesura", breath: "Respiração",

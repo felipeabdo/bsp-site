@@ -32,8 +32,8 @@ function slotsFromPattern(instrument: Instrument, pattern: number[]): SoundSlot[
     // O pattern da Guira guarda o toque (1 seco, 2 arrasto, 3
     // tercina) e o do Timbau o código do evento (0–27): viram
     // eventos direto, sem reinterpretar arrasto/tercina/slap.
-    const events = Array(beatSteps * 3).fill(0);
-    pattern.forEach((value, index) => { events[index * 3] = value; });
+    const events = Array(beatSteps * 6).fill(0);
+    pattern.forEach((value, index) => { events[index * 6] = value; });
     const slot = instrument.id === "guira"
       ? { ...base, pattern: [...pattern], guiraEvents: events }
       : { ...base, pattern: [...pattern], timbauEvents: events };
@@ -202,16 +202,24 @@ export async function POST(req: Request) {
   const instrumentDefinition = INSTRUMENTS.find((item) => item.id === instrument)!;
   // O tamanho do trecho é o maior entre o pattern e os slots/eventos
   // enviados, para nenhum dos dois encolher o outro.
+  // Passos de um array de eventos em ticks: v1 tem 3 por passo e v2
+  // tem 6; o `pattern` (em passos) diz qual é. Sem pattern, vale v2.
+  const eventSteps = (events: unknown, patternLength: number) => {
+    if (!Array.isArray(events)) return 0;
+    if (patternLength > 0 && events.length === patternLength * 3) return patternLength;
+    return Math.floor(events.length / 6);
+  };
   const slotsLength = Array.isArray(body.soundSlots)
     ? body.soundSlots.reduce((max: number, entry: unknown) => {
         if (!entry || typeof entry !== "object") return max;
         const slot = entry as Partial<SoundSlot>;
+        const patternLength = Array.isArray(slot.pattern) ? slot.pattern.length : 0;
         return Math.max(
           max,
-          Array.isArray(slot.pattern) ? slot.pattern.length : 0,
+          patternLength,
           Array.isArray(slot.scrapeSteps) ? slot.scrapeSteps.length : 0,
-          Array.isArray(slot.timbauEvents) ? Math.floor(slot.timbauEvents.length / 3) : 0,
-          Array.isArray(slot.guiraEvents) ? Math.floor(slot.guiraEvents.length / 3) : 0,
+          eventSteps(slot.timbauEvents, patternLength),
+          eventSteps(slot.guiraEvents, patternLength),
         );
       }, 0)
     : 0;
