@@ -31,6 +31,9 @@ type Props = {
   timbauSelection?: { startTick: number; steps: 16 | 32 | 64 } | null;
   onTimbauSelectionChange?: (selection: { startTick: number; steps: 16 | 32 | 64 } | null) => void;
   onSendTimbauSelectionToBeatEditor?: (selection: { startTick: number; steps: 16 | 32 | 64 }) => void;
+  /** Carrega o trecho da pauta de percussão genérica no editor de
+   *  batidas (inverso do "Importar ritmo da grade"). */
+  onSendStaffToGrid?: () => void;
   /** Seleção do trecho da partitura (copiar/colar/apagar/loop), em
    *  ticks absolutos da parte. Na pauta genérica/melódica, que guarda
    *  1 compasso repetindo, o trecho aparece em cada repetição. */
@@ -588,7 +591,7 @@ export function StaffSourceIndicator({ composition, className = "" }: {
   </span>;
 }
 
-export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, scoreSelection = null, writingTool, onAccidentalChange, onAuditionNote, onWriteRest, onApplyWriting, barCount = 1, barLabel, timbauBrushDuration, onTimbauBrushDurationChange, timbauBrushSound, onTimbauBrushSoundChange }: Props) {
+export default function MusicStaveEditor({ instrument, composition, onChange, currentStep = -1, selectedStep = -1, onSelectStep, onMeta, gridPattern, gridScrapeSteps, onImportGrid, onReplaceComposition, compact = false, timbauSelection, onTimbauSelectionChange, onSendTimbauSelectionToBeatEditor, onSendStaffToGrid, scoreSelection = null, writingTool, onAccidentalChange, onAuditionNote, onWriteRest, onApplyWriting, barCount = 1, barLabel, timbauBrushDuration, onTimbauBrushDurationChange, timbauBrushSound, onTimbauBrushSoundChange }: Props) {
   const [trebleAccidental, setTrebleAccidental] = useState("natural");
   const [bassAccidental, setBassAccidental] = useState("natural");
   const keySignature = composition.keySignature ?? "C";
@@ -651,6 +654,7 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
         </select>
       </label>}
       {hasGrid && onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Copia os toques da grade para a pauta de percussão (um toque por passo, na linha do meio = som natural); a pauta passa a soar no play">Importar ritmo da grade</button>}
+      {isPercussion && instrument !== "timbau" && onSendStaffToGrid && (hasWrittenStaff(composition) || hasGrid) && <button type="button" onClick={onSendStaffToGrid} className="btn btn-creme !px-3 !py-1.5 text-xs" title="Carrega a pauta no editor de batidas (o compasso inteiro); o que a grade não representa fica preservado na pauta e continua soando">Enviar trecho à grade</button>}
       <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som continuam em 16 passos por compasso.</span>
     </div>
     {isPercussion ? (

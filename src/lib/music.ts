@@ -977,7 +977,7 @@ export function timbauStaffFromGridCells(cells: readonly number[], startTick = 0
  *  do "Transpor pra pauta" do editor. A tercina tem 3 ataques em 2
  *  passos e a pauta genérica só guarda 1 nota por passo: as 2
  *  cabeças cobrem os 2 passos e o colchete 3 marca a tercina. */
-function genericPercussionBarFromGrid(
+export function genericPercussionBarFromGrid(
   voice: Voice,
   slot: SoundSlot,
   barStart: number,
@@ -1227,6 +1227,229 @@ export function timbauGridCellsFromStaff(
     if (note.sound !== "rest") unrepresented.push(note);
   }
   return { cells: normalizeTimbauCells(cells), unrepresented };
+}
+
+/** Nota da pauta genérica que a grade não representa: fica
+ *  preservada na pauta e continua soando. */
+export type GenericPreservedNote = {
+  /** Passo no compasso (0–15). */
+  step: number;
+  /** Tick na pauta (passo × 3). */
+  tick: number;
+  /** Duração escrita, em passos. */
+  durationSteps: number;
+  /** Altura escrita (ex.: "C4"). */
+  pitch: string;
+  dynamic: number;
+  /** Ligadura para a frente (`ties[step]`). */
+  tie: boolean;
+  /** O passo faz parte de uma tercina (marca `triplet` na pauta). */
+  triplet: boolean;
+  /** Tick da marca de tercina que cobre o passo, para recolocá-la na volta. */
+  tripletTick?: number;
+  /** Duração da marca de tercina, em ticks. */
+  tripletDurationTicks?: number;
+  /** Pentagrama da marca de tercina, quando houver. */
+  tripletStaff?: NotationMark["staff"];
+  /** Motivo: `long` (duração ≥ 3 passos), `tie` (ligadura), `triplet`
+   *  (tercina), `edge` (a figura de 2 passos não cabe no fim do
+   *  trecho) ou `covered` (o passo é continuação da nota anterior
+   *  de 2 passos). */
+  reason: "long" | "tie" | "triplet" | "edge" | "covered";
+};
+
+/** Nota preservada num trecho carregado na grade: pauta do Timbau
+ *  ou pauta genérica. */
+export type PreservedStaffNote =
+  | { kind: "timbau"; note: TimbauStaffNote }
+  | { kind: "generic"; note: GenericPreservedNote };
+
+/** Tick de uma nota preservada (para chaves e ordenação). */
+export function preservedNoteTick(note: PreservedStaffNote): number {
+  return note.note.tick;
+}
+
+/** A célula é a continuação de uma nota de 2 passos numa voz de
+ *  percussão genérica (não guira/timbau): o passo anterior tem toque
+ *  com `scrapeSteps` > 0. A continuação não tem som próprio e não
+ *  começa outro toque. */
+export function isGenericPercussionContinuation(slot: SoundSlot, index: number): boolean {
+  if (index <= 0) return false;
+  return (slot.pattern[index - 1] ?? 0) > 0 && (slot.scrapeSteps?.[index - 1] ?? 0) > 0;
+}
+
+/** Passos (1-based, no trecho) dos compassos 2+ da grade que diferem
+ *  do 1º compasso (toque e `scrapeSteps`). A pauta genérica repete um
+ *  só compasso, então esses passos não cabem nela. A continuação de
+ *  uma nota de 2 passos que atravessa a virada do compasso não conta
+ *  como diferença. */
+export function gridLaterBarsDifferingSteps(slot: SoundSlot, totalSteps: BeatSteps): number[] {
+  const differing: number[] = [];
+  if (totalSteps <= 16) return differing;
+  for (let index = 16; index < totalSteps; index++) {
+    const step = index % 16;
+    if (step === 0) {
+      const prevPattern = slot.pattern[index - 1] ?? 0;
+      const prevScrape = slot.scrapeSteps?.[index - 1] ?? 0;
+      if (prevPattern > 0 && prevScrape > 0) continue;
+    }
+    if ((slot.pattern[index] ?? 0) !== (slot.pattern[step] ?? 0)
+      || (slot.scrapeSteps?.[index] ?? 0) !== (slot.scrapeSteps?.[step] ?? 0)) {
+      differing.push(index + 1);
+    }
+  }
+  return differing;
+}
+
+/** Dois estados de célula da grade são o mesmo toque? Na Guira o
+ *  `pattern` guarda 1 (edição ao vivo) ou o tipo do toque 1/2/3
+ *  (salvo e recarregado); o que vale é ter toque + `scrapeSteps`.
+ *  Nas demais vozes vale o valor exato. */
+export function sameGridCell(voice: Voice, aPattern: number, aScrape: number, bPattern: number, bScrape: number): boolean {
+  if (voice === "guira") return (aPattern > 0) === (bPattern > 0) && aScrape === bScrape;
+  return aPattern === bPattern && aScrape === bScrape;
+}
+
+/** Conversão inversa (pauta genérica → grade) para percussão
+ *  genérica e Guira: espelho de `timbauGridCellsFromStaff`, com a
+ *  régua atual (48 ticks, 3 por passo) e a pauta de 1 compasso
+ *  repetindo — o trecho é sempre o compasso, repetido até
+ *  `totalSteps` (16, 32 ou 64). Devolve o padrão da grade e, na
+ *  Guira, os eventos/durações escritos diretamente (seco 1, arrasto
+ *  2, tercina 3, como em `genericPercussionBarFromGrid` ao contrário).
+ *  Representa: nota de 1 passo → toque (acento se dynamics ≥ 4);
+ *  nota de 2 passos → toque + `scrapeSteps` (1 na genérica, 2 na
+ *  Guira); tercina limpa da Guira (marca `triplet` de 2 passos + 2
+ *  notas de 1 passo, sem ligadura) → código 3. O resto vai para
+ *  `unrepresented` (durações ≥ 3, ligaduras, marcas de tercina, nota
+ *  que cruza a borda do trecho e nota coberta pela continuação da
+ *  anterior): quem chama preserva na pauta e avisa na tela — nada
+ *  some em silêncio. */
+export function genericStaffGridCellsFromStaff(
+  composition: Pick<InstrumentComposition, "notes" | "durations" | "dynamics" | "ties" | "notationMarks">,
+  voice: Voice,
+  totalSteps: BeatSteps = 16,
+): {
+  pattern: number[];
+  scrapeSteps: number[];
+  guiraEvents: number[];
+  guiraDurations: number[];
+  unrepresented: GenericPreservedNote[];
+} {
+  const pattern = Array(totalSteps).fill(0);
+  const scrapeSteps = Array(totalSteps).fill(0);
+  const guiraEvents = Array(totalSteps * 3).fill(0);
+  const guiraDurations = Array(totalSteps * 3).fill(0);
+  const unrepresented: GenericPreservedNote[] = [];
+  const isGuira = voice === "guira";
+  const notes = composition.notes ?? [];
+  const durations = composition.durations ?? [];
+  const dynamics = composition.dynamics ?? [];
+  const ties = composition.ties ?? [];
+  const marks = composition.notationMarks ?? [];
+  const tripletMarkCovering = (step: number): NotationMark | undefined =>
+    marks.find((mark) => mark.kind === "triplet"
+      && mark.tick <= step * 3
+      && step * 3 < mark.tick + (mark.durationTicks ?? 6));
+  const represented = new Set<number>();
+  const covered = new Set<number>();
+  const preserve = (step: number, reason: GenericPreservedNote["reason"]) => {
+    if (represented.has(step) || unrepresented.some((item) => item.step === step)) return;
+    const mark = tripletMarkCovering(step);
+    unrepresented.push({
+      step,
+      tick: step * 3,
+      durationSteps: Math.max(1, Math.round(durations[step] ?? 1)),
+      pitch: notes[step]?.trim() || "C4",
+      dynamic: dynamics[step] ?? 3,
+      tie: ties[step] === true,
+      triplet: mark !== undefined,
+      ...(mark
+        ? {
+            tripletTick: mark.tick,
+            tripletDurationTicks: mark.durationTicks ?? 6,
+            ...(mark.staff ? { tripletStaff: mark.staff } : {}),
+          }
+        : {}),
+      reason,
+    });
+  };
+  for (let index = 0; index < totalSteps; index++) {
+    const step = index % 16;
+    const note = notes[step]?.trim();
+    if (covered.has(index)) {
+      // Continuação de uma figura de 2 passos: sem som próprio. Se a
+      // nota deste passo nunca foi representada (só acontece dentro do
+      // compasso — nas repetições ela já apareceu), preserva.
+      if (note && !represented.has(step)) preserve(step, "covered");
+      continue;
+    }
+    if (!note) continue;
+    const duration = Math.max(1, Math.round(durations[step] ?? 1));
+    const mark = tripletMarkCovering(step);
+    // Tercina limpa: marca de 2 passos + 2 notas de 1 passo, sem
+    // ligadura, com os dois ataques dentro do compasso. Na Guira vira
+    // o código 3 (3 secos em 2 passos); nas demais a grade não tem
+    // figura de tercina e as notas são preservadas. Uma tercina que
+    // começa no último passo cruza a virada do compasso e também é
+    // preservada (a volta só escreve o 1º compasso).
+    if (mark && mark.tick === step * 3 && (mark.durationTicks ?? 6) === 6 && step <= 14) {
+      const nextStep = step + 1;
+      const nextNote = notes[nextStep]?.trim();
+      const nextDuration = Math.max(1, Math.round(durations[nextStep] ?? 1));
+      if (nextNote && nextDuration === 1 && duration === 1 && !ties[step] && !ties[nextStep] && index < totalSteps - 1) {
+        if (isGuira) {
+          pattern[index] = 1;
+          scrapeSteps[index] = 3;
+          guiraEvents[index * 3] = 3;
+          guiraDurations[index * 3] = 0.5;
+          covered.add(index + 1);
+          represented.add(step);
+          represented.add(nextStep);
+          continue;
+        }
+        preserve(step, "triplet");
+        continue;
+      }
+      preserve(step, "triplet");
+      continue;
+    }
+    if (mark) {
+      preserve(step, "triplet");
+      continue;
+    }
+    if (ties[step]) {
+      preserve(step, "tie");
+      continue;
+    }
+    if (duration >= 3) {
+      preserve(step, "long");
+      continue;
+    }
+    if (duration === 2) {
+      // A figura de 2 passos precisa do passo seguinte no trecho.
+      if (index >= totalSteps - 1) {
+        preserve(step, "edge");
+        continue;
+      }
+      pattern[index] = dynamics[step] >= 4 ? 2 : 1;
+      scrapeSteps[index] = isGuira ? 2 : 1;
+      if (isGuira) {
+        guiraEvents[index * 3] = 2;
+        guiraDurations[index * 3] = 0.5;
+      }
+      covered.add(index + 1);
+      represented.add(step);
+      continue;
+    }
+    pattern[index] = dynamics[step] >= 4 ? 2 : 1;
+    if (isGuira) {
+      guiraEvents[index * 3] = 1;
+      guiraDurations[index * 3] = 0.25;
+    }
+    represented.add(step);
+  }
+  return { pattern, scrapeSteps, guiraEvents, guiraDurations, unrepresented };
 }
 
 /** Pauta antiga de percussão (notas C4 por passo) lida como open,
