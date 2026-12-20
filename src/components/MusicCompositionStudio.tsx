@@ -956,6 +956,29 @@ export default function MusicCompositionStudio({
     && beatExcerpt.sectionId === activeSection?.id
     && beatExcerpt.trackId === selectedTrackId
     && beatExcerpt.staff !== undefined;
+  // Pincel segue a nota selecionada (Parte 2, passo 3): ao trocar o passo
+  // para um passo COM nota, o valor do pincel passa a ser o da nota
+  // (duração + ponto/tercina). Passos vazios não mexem no pincel, e o
+  // pincel nunca reescreve a nota aqui — só o `setWritingTool` direto.
+  // O Timbau fica fora: a pauta dele guarda ticks, não `durations`.
+  useEffect(() => {
+    if (!currentTrack || selectedVoice === "timbau") return;
+    const step = selectedStep % cellsPerBar;
+    const comp = currentTrack.composition;
+    const inBass = Boolean(comp.bassNotes[step]) && !comp.notes[step];
+    const note = inBass ? comp.bassNotes[step] : comp.notes[step];
+    if (!note) return;
+    const cells = (inBass ? comp.bassDurations : comp.durations)[step] ?? 1;
+    const staff = isPercussion ? "percussion" as const : inBass ? "bass" as const : "treble" as const;
+    const triplet = (comp.notationMarks ?? []).some((mark) => mark.kind === "triplet"
+      && mark.tick === step * ticksPerCell && (mark.staff ?? staff) === staff);
+    const dotted = (subdivision === 32 ? [3, 6, 12, 24] : [3, 6, 12]).includes(cells);
+    const baseCells = dotted ? cells / 1.5 : cells;
+    const durationSteps = Math.max(0.5, baseCells / (subdivision === 32 ? 2 : 1));
+    setWritingTool((tool) => (tool.durationSteps === durationSteps && tool.dotted === dotted && tool.triplet === triplet
+      ? tool
+      : { ...tool, durationSteps, dotted, triplet }));
+  }, [selectedStep, currentTrack, selectedVoice, cellsPerBar, ticksPerCell, subdivision, isPercussion]);
   const totalBars = arrangement.sections.reduce((sum, section) => sum + section.bars, 0);
   const activeVoices = activeEntries.map((entry) => entry.id);
   const arrangementEntries = arrangementTrackEntries(arrangement);
@@ -2580,6 +2603,49 @@ export default function MusicCompositionStudio({
   function replaceComposition(next: InstrumentComposition) {
     updateTrack((track) => ({ ...track, composition: next }));
   }
+  /** A grade tem som depois do 1º compasso (passos 17–32 ou mais)?
+   *  Vale para pattern (percussão/melódica), timbauEvents e guiraEvents. */
+  function gridHasSoundBeyondFirstBar(): boolean {
+    if (!gridSlot) return false;
+    if ((gridSlot.pattern ?? []).slice(cellsPerBar).some((value) => value > 0)) return true;
+    const ticksBeyond = cellsPerBar * ticksPerCell;
+    if ((gridSlot.timbauEvents ?? []).slice(ticksBeyond).some((value) => value > 0)) return true;
+    if ((gridSlot.guiraEvents ?? []).slice(ticksBeyond).some((value) => value > 0)) return true;
+    return false;
+  }
+  /** Rótulo da duração guardada na pauta, igual ao do select "Duração". */
+  function staffDurationLabel(cells: number): string {
+    const labels: Record<number, string> = subdivision === 32
+      ? { 1: "Fusa", 2: "Semicolcheia", 3: "Semicolcheia pontuada", 4: "Colcheia", 6: "Colcheia pontuada", 8: "Semínima", 12: "Semínima pontuada", 16: "Mínima", 24: "Mínima pontuada", 32: "Semibreve" }
+      : { 1: "Semicolcheia", 2: "Colcheia", 3: "Colcheia pontuada", 4: "Semínima", 6: "Semínima pontuada", 8: "Mínima", 12: "Mínima pontuada", 16: "Semibreve" };
+    const unit = subdivision === 32 ? "células" : "passos";
+    const single = subdivision === 32 ? "célula" : "passo";
+    return `${labels[cells] ?? `${cells} ${unit}`} (${cells} ${cells === 1 ? single : unit})`;
+  }
+  /** Notas da pauta de percussão que a reconstrução a partir da grade
+   *  apagaria ou mudaria (altura ou duração diferente do que a grade gera). */
+  function lostPercussionStaffNotes(current: InstrumentComposition, nextNotes: string[], nextDurations: number[]): string[] {
+    const lost: string[] = [];
+    for (let index = 0; index < cellsPerBar; index++) {
+      const note = current.notes[index];
+      if (!note) continue;
+      if (nextNotes[index] !== note || (nextDurations[index] ?? 1) !== (current.durations[index] ?? 1)) {
+        lost.push(`passo ${index + 1}: ${note} (${staffDurationLabel(current.durations[index] ?? 1)})`);
+      }
+    }
+    return lost;
+  }
+  /** Timbau: a primeira nota da pauta também avisa do 2º compasso mudo
+   *  (o Timbau escreve via onReplaceComposition, não via applyWritingToStep). */
+  function replaceCompositionWithFirstNoteWarning(next: InstrumentComposition) {
+    if (studyMode && selectedVoice === "timbau" && currentTrack
+      && !hasTimbauStaff(currentTrack.composition) && hasTimbauStaff(next)
+      && gridHasSoundBeyondFirstBar()) {
+      setMessage(`Primeira nota na pauta de ${selectedLabel}: a pauta passa a soar no play e a grade fica muda — os toques dos passos ${cellsPerBar + 1}–${currentTrack.beatSteps} continuam na grade, mas sem som, até a pauta ser limpa.`);
+      setIsError(false);
+    }
+    replaceComposition(next);
+  }
 
   const notationSelection = activeScoreSelection?.trackIds.includes(selectedTrackId)
     ? activeScoreSelection
@@ -2645,6 +2711,10 @@ export default function MusicCompositionStudio({
   }
 
   function writeRest(step: number, staff: "treble" | "bass" | "percussion") {
+    if (studyMode && currentTrack && !hasWrittenStaff(currentTrack.composition) && gridHasSoundBeyondFirstBar()) {
+      setMessage(`Primeira marca na pauta de ${selectedLabel}: a pauta passa a soar no play e a grade fica muda — os toques dos passos ${cellsPerBar + 1}–${currentTrack.beatSteps} continuam na grade, mas sem som, até a pauta ser limpa.`);
+      setIsError(false);
+    }
     const tick = (step % cellsPerBar) * ticksPerCell;
     const durationTicks = writingDurationTicks(writingTool);
     updateNotationMarks((marks) => [
@@ -2667,12 +2737,25 @@ export default function MusicCompositionStudio({
   function writingDurationCells(tool: WritingTool = writingTool): number {
     if (tool.triplet) return Math.max(1, tool.durationSteps) * cellsPerStep;
     if (tool.dotted && tool.durationSteps === 1 && subdivision === 32) return 3;
+    // Fusa (0,5 passo): 1 célula em 32. Sem este caso, o `Math.max(1, …)`
+    // abaixo arredondaria para 1 passo = 2 células e a fusa da barra de
+    // escrita sairia como semicolcheia.
+    if (tool.durationSteps === 0.5) return 1;
     return Math.max(1, writingDurationSteps(tool)) * cellsPerStep;
   }
 
   function applyWritingToStep(step: number, staff: "treble" | "bass" | "percussion") {
     if (!currentTrack || selectedVoice === "timbau") return;
     const index = step % cellsPerBar;
+    // Primeira nota na pauta de um estudo com som no 2º compasso: a pauta
+    // passa a soar e a grade fica muda — avisar antes, porque os toques
+    // dos passos 17–32 somem do som (não são apagados). O `currentTrack`
+    // aqui ainda é o da renderização anterior ao clique, então o teste
+    // "pauta vazia" vale para o momento antes desta nota.
+    if (studyMode && !hasWrittenStaff(currentTrack.composition) && gridHasSoundBeyondFirstBar()) {
+      setMessage(`Primeira nota na pauta de ${selectedLabel}: a pauta passa a soar no play e a grade fica muda — os toques dos passos ${cellsPerBar + 1}–${currentTrack.beatSteps} continuam na grade, mas sem som, até a pauta ser limpa.`);
+      setIsError(false);
+    }
     const durationSteps = writingDurationCells();
     updateTrack((track) => {
       const comp = { ...track.composition };
@@ -3399,18 +3482,35 @@ export default function MusicCompositionStudio({
         setIsError(false);
         return;
       }
-      replaceComposition(normalizeComposition({
-        ...currentTrack.composition,
-        notes: Array(16).fill(""),
-        durations: Array(16).fill(1),
-        timbauStaff: timbauStaffFromGridCells(cells, 0, ticksPerCell),
-        timbauStaffBars: currentTrack.beatSteps / cellsPerBar,
-        trebleClef: "percussion",
-      }));
-      setBeatExcerpt(null);
-      setEditorTab("pauta");
-      setMessage(`Grade de ${selectedLabel} (${currentTrack.beatSteps} passos) transposta pra pauta. Agora quem soa é a pauta; limpe a pauta para a grade voltar.`);
-      setIsError(false);
+      const rebuilt = timbauStaffFromGridCells(cells, 0, ticksPerCell);
+      const doTimbauImport = () => {
+        replaceComposition(normalizeComposition({
+          ...currentTrack.composition,
+          notes: Array(16).fill(""),
+          durations: Array(16).fill(1),
+          timbauStaff: rebuilt,
+          timbauStaffBars: currentTrack.beatSteps / cellsPerBar,
+          trebleClef: "percussion",
+        }));
+        setBeatExcerpt(null);
+        setEditorTab("pauta");
+        setMessage(`Grade de ${selectedLabel} (${currentTrack.beatSteps} passos) transposta pra pauta. Agora quem soa é a pauta; limpe a pauta para a grade voltar.`);
+        setIsError(false);
+      };
+      // Sem trecho ativo a pauta é refeita a partir da grade: nada de
+      // apagar calado as notas que estavam escritas — listar o que
+      // sumiria e pedir confirmação no diálogo do app.
+      const lostTimbau = currentTrack.composition.timbauStaff.filter((note) =>
+        !rebuilt.some((item) => item.tick === note.tick && item.sound === note.sound && item.durationTicks === note.durationTicks));
+      if (lostTimbau.length) {
+        requestConfirm({
+          title: "Transpor a grade pra pauta?",
+          message: `A pauta de ${selectedLabel} será refeita a partir da grade e estas notas escritas vão sumir: ${lostTimbau.map((note) => describePreservedNote({ kind: "timbau", note })).join("; ")}. Para manter as duas, envie antes a pauta à grade (“Enviar trecho à grade”) e volte com o trecho.`,
+          confirmLabel: "Transpor mesmo assim",
+        }, doTimbauImport);
+        return;
+      }
+      doTimbauImport();
       return;
     }
     // Percussão genérica + Guira com trecho ativo: a volta escreve só
@@ -3455,12 +3555,27 @@ export default function MusicCompositionStudio({
       notes[index] = "C4";
       durations[index] = (gridSlot.scrapeSteps?.[index] ?? 0) > 0 ? 2 : 1;
     });
-    replaceComposition(normalizeComposition({ ...currentTrack.composition, notes, durations, trebleClef: "percussion" }));
-    setEditorTab("pauta");
-    setMessage(currentTrack.beatSteps > cellsPerBar
-      ? `Grade transposta pra pauta de ${selectedLabel} (linha do meio = som natural; clique acima/abaixo para alturas diferentes). A pauta guarda o primeiro compasso e passa a soar no play, com a grade muda; ${subdivision === 32 ? "as células" : "os passos"} ${cellsPerBar + 1}–${currentTrack.beatSteps} continuam na grade.`
-      : `Grade de ${selectedLabel} transposta pra pauta (linha do meio = som natural; clique acima/abaixo para alturas diferentes). Agora quem soa no play é a pauta; apague as notas para a grade voltar.`);
-    setIsError(false);
+    const doPercussionImport = () => {
+      replaceComposition(normalizeComposition({ ...currentTrack.composition, notes, durations, trebleClef: "percussion" }));
+      setEditorTab("pauta");
+      setMessage(currentTrack.beatSteps > cellsPerBar
+        ? `Grade transposta pra pauta de ${selectedLabel} (linha do meio = som natural; clique acima/abaixo para alturas diferentes). A pauta guarda o primeiro compasso e passa a soar no play, com a grade muda; ${subdivision === 32 ? "as células" : "os passos"} ${cellsPerBar + 1}–${currentTrack.beatSteps} continuam na grade.`
+        : `Grade de ${selectedLabel} transposta pra pauta (linha do meio = som natural; clique acima/abaixo para alturas diferentes). Agora quem soa no play é a pauta; apague as notas para a grade voltar.`);
+      setIsError(false);
+    };
+    // Sem trecho ativo a pauta é refeita a partir da grade: nada de
+    // apagar calado as notas que estavam escritas — listar o que sumiria
+    // e pedir confirmação no diálogo do app.
+    const lostPercussion = lostPercussionStaffNotes(currentTrack.composition, notes, durations);
+    if (lostPercussion.length) {
+      requestConfirm({
+        title: "Transpor a grade pra pauta?",
+        message: `A pauta de ${selectedLabel} será refeita a partir da grade e estas notas escritas vão sumir: ${lostPercussion.join("; ")}. Para manter as duas, envie antes a pauta à grade (“Enviar trecho à grade”) e volte com o trecho.`,
+        confirmLabel: "Transpor mesmo assim",
+      }, doPercussionImport);
+      return;
+    }
+    doPercussionImport();
   }
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
@@ -4198,8 +4313,8 @@ export default function MusicCompositionStudio({
         <div className="studio-body">
           <aside className={`studio-rail studio-rail-left${panels.leftMode === "hidden" ? " studio-rail-hidden" : ""}`} aria-hidden={panels.leftMode === "hidden"} aria-label="Ferramentas de escrita, instrumentos e áudio">
             <div className={`studio-rail-strip${panels.leftMode === "hidden" ? " studio-rail-strip-hidden" : ""}`} role="tablist" aria-label="Painéis do estúdio">
-              {!studyMode && <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>}
-              {!studyMode && <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>}
+              <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>
+              <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "instrumentos" && panels.leftOpen} onClick={() => toggleLeftPanel("instrumentos")} className="studio-rail-strip-btn" title="Instrumentos: estrutura da música e naipes desta parte"><SurdoIcon className="h-5 w-5" /><span className="studio-rail-label">Instrumentos</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "audio" && panels.leftOpen} onClick={() => toggleLeftPanel("audio")} className="studio-rail-strip-btn" title="Áudio: fonte da prévia, andamento e mixer"><SlidersIcon className="h-5 w-5" /><span className="studio-rail-label">Áudio</span></button>
               <button type="button" onClick={undo} disabled={historyCounts.past < 2} className="studio-rail-strip-btn" title="Desfazer (Ctrl+Z)"><UndoIcon className="h-5 w-5" /><span className="studio-rail-label">Desfazer</span></button>
@@ -4215,7 +4330,7 @@ export default function MusicCompositionStudio({
                   </div>
                   <button type="button" onClick={() => panels.setLeftOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
                 </div>
-                {!studyMode && panels.leftPanel === "notas" && <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
+                {panels.leftPanel === "notas" && <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
                   <NotationToolbar
                                 tool={writingTool}
                                 onTool={applyWritingTool}
@@ -4225,7 +4340,7 @@ export default function MusicCompositionStudio({
                                 timbauStaff={currentTrack?.voice === "timbau"}
                             />
                 </div>}
-                {!studyMode && panels.leftPanel === "simbolos" && <>
+                {panels.leftPanel === "simbolos" && <>
                   {currentTrack
                     ? <div className="rounded-3xl border border-tinta/10 bg-white p-4">
                         <NotationPalettes
@@ -4790,7 +4905,7 @@ export default function MusicCompositionStudio({
                     gridPattern={currentSlot?.pattern ?? null}
                     gridScrapeSteps={currentSlot?.scrapeSteps ?? null}
                     onImportGrid={importGridToStaff}
-                    onReplaceComposition={replaceComposition}
+                    onReplaceComposition={replaceCompositionWithFirstNoteWarning}
                     timbauSelection={staffSelection}
                     onTimbauSelectionChange={setStaffSelection}
                     onSendTimbauSelectionToBeatEditor={sendStaffExcerptToBeatEditor}

@@ -252,6 +252,39 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
     const beam = [...staffMarks].reverse().find((mark) => mark.kind === "beam");
     return beam?.value.slice(5) ?? "auto";
   })();
+  // Grupos de feixe desta janela (sistema): notas curtas seguidas no
+  // mesmo tempo e com a mesma direção de haste. A nota isolada (fora de
+  // grupo) ganha colchete individual — sem ele, uma semicolcheia sozinha
+  // é desenhada como semínima (só cabeça cheia + haste nua).
+  function beamGroupsForWindow(startStep: number): number[][] {
+    const groups: number[][] = [];
+    let group: number[] = [];
+    const flush = () => { if (group.length > 1) groups.push(group); group = []; };
+    for (let index = startStep; index < startStep + stepCount; index++) {
+      const pos = positionForNote(clef, notes[index]);
+      const eligible = Boolean(notes[index]) && pos !== null && (durations[index] ?? 1) <= columns / 8;
+      if (!eligible) { flush(); continue; }
+      const previous = group[group.length - 1];
+      const sameBeat = beamMode === "measure"
+        || (previous !== undefined && Math.floor(previous / (columns / 4)) === Math.floor(index / (columns / 4)));
+      const sameStem = previous === undefined
+        || ((positionForNote(clef, notes[previous]) ?? 4) < 4) === ((pos ?? 4) < 4);
+      if (group.length && (!sameBeat || !sameStem || index !== previous + (durations[previous] ?? 1))) flush();
+      group.push(index);
+    }
+    flush();
+    return groups;
+  }
+  // Quantos colchetes uma nota isolada leva: fusa 3, semicolcheia 2,
+  // colcheia (com ou sem ponto) 1; semínima ou maior, nenhum.
+  function flagCountForDuration(duration: number): number {
+    const dotted = dottedDurations.includes(duration);
+    const baseSteps = (dotted ? duration / 1.5 : duration) / (columns / 16);
+    if (baseSteps <= 0.5) return 3;
+    if (baseSteps <= 1) return 2;
+    if (baseSteps <= 2) return 1;
+    return 0;
+  }
 
   function pointerCell(event: MouseEvent<SVGSVGElement>, startStep: number) {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -493,7 +526,9 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
           }
           return null;
         })}
-        {notes.slice(startStep, startStep + stepCount).map((note, local) => {
+        {(() => {
+          const beamedIndices = new Set(beamGroupsForWindow(startStep).flat());
+          return notes.slice(startStep, startStep + stepCount).map((note, local) => {
           const index = startStep + local;
           if (!note) return null;
           const pos = positionForNote(clef, note);
@@ -518,27 +553,25 @@ function Staff({ clef, label, notes, techniques, durations, ties, dynamics, chor
             {techniques[index] && techniques[index] !== "none" && <text x={x} y={y - 36} textAnchor="middle" fontSize="13" fontWeight="900" fill="#B34A12">{techniqueOptions.find((option) => option.value === techniques[index])?.symbol ?? ""}</text>}
             {(dynamics[index] ?? 3) !== 3 && <text x={x} y="126" textAnchor="middle" fontSize="11" fontStyle="italic" fontWeight="800" fill="#28799F">{DYNAMIC_LABELS[dynamics[index] ?? 3]}</text>}
             <line x1={stemUp ? x + 7 : x - 7} x2={stemUp ? x + 7 : x - 7} y1={y - 1} y2={stemUp ? y - 29 : y + 29} stroke="#28799F" strokeWidth="1.5" />
+            {(() => {
+              const flagCount = beamedIndices.has(index) ? 0 : flagCountForDuration(durations[index] ?? 1);
+              if (flagCount === 0) return null;
+              const sx = stemUp ? x + 7 : x - 7;
+              const dir = stemUp ? 1 : -1;
+              return <g data-notation-flag={flagCount} fill="none" stroke="#28799F" strokeWidth="2.2" strokeLinecap="round">
+                {Array.from({ length: flagCount }).map((_, flag) => {
+                  const sy = (stemUp ? y - 29 : y + 29) + dir * flag * 5;
+                  return <path key={flag} d={`M ${sx} ${sy} Q ${sx + 11} ${sy + dir * 4} ${sx + 8} ${sy + dir * 12}`} />;
+                })}
+              </g>;
+            })()}
             <text x={x} y={y + (stemUp ? 20 : -14)} textAnchor="middle" fontSize="10" fontWeight="700" fill="#28799F">{note}</text>
           </g>;
-        })}
+        });
+        })()}
 
         {beamMode !== "none" && (() => {
-          const groups: number[][] = [];
-          let group: number[] = [];
-          const flush = () => { if (group.length > 1) groups.push(group); group = []; };
-          for (let index = startStep; index < startStep + stepCount; index++) {
-            const pos = positionForNote(clef, notes[index]);
-            const eligible = Boolean(notes[index]) && pos !== null && (durations[index] ?? 1) <= columns / 8;
-            if (!eligible) { flush(); continue; }
-            const previous = group[group.length - 1];
-            const sameBeat = beamMode === "measure"
-              || (previous !== undefined && Math.floor(previous / (columns / 4)) === Math.floor(index / (columns / 4)));
-            const sameStem = previous === undefined
-              || ((positionForNote(clef, notes[previous]) ?? 4) < 4) === ((pos ?? 4) < 4);
-            if (group.length && (!sameBeat || !sameStem || index !== previous + (durations[previous] ?? 1))) flush();
-            group.push(index);
-          }
-          flush();
+          const groups = beamGroupsForWindow(startStep);
           return groups.map((indices, groupIndex) => {
             const points = indices.map((index) => {
               const pos = positionForNote(clef, notes[index]) ?? 4;
