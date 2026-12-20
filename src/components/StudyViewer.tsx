@@ -2,7 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BackArrow } from "@/components/BackArrow";
-import { MusicNoteIcon, PlayIcon, StopIcon } from "@/components/BspIcons";
+import {
+  MetronomeIcon,
+  MinusIcon,
+  MusicNoteIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshIcon,
+  StopIcon,
+} from "@/components/BspIcons";
 import MusicStaveEditor from "@/components/MusicStaveEditor";
 import { TimbauPatternIcon } from "@/components/TimbauPatternPanel";
 import {
@@ -106,6 +114,22 @@ type ShareView = {
   sender: { displayName: string } | null;
   createdAt: string;
 };
+
+/** Piso de BPM do projeto: o mesmo do campo do editor e das duas
+ *  validações de envio (40–220 BPM). */
+const BPM_MIN = 40;
+
+/**
+ * Teto do BPM de treino: nunca passa do BPM de envio, nunca abaixo do
+ * piso. Um estudo legado com bpm < 40 deixaria o controle fixo no BPM
+ * de envio. Único ponto de imposição do teto — todos os caminhos de
+ * BPM (botões, campo digitado, valor inicial) passam por aqui.
+ */
+function clampPracticeBpm(value: number, sentBpm: number): number {
+  const floor = Math.min(BPM_MIN, sentBpm);
+  const raw = Number.isFinite(value) ? Math.round(value) : sentBpm;
+  return Math.min(sentBpm, Math.max(floor, raw));
+}
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { cache: "no-store" });
@@ -553,6 +577,9 @@ export default function StudyViewer({
   const [error, setError] = useState("");
   const [view, setView] = useState<"ritmo" | "pauta">("ritmo");
   const [playing, setPlaying] = useState(false);
+  const [repeat, setRepeat] = useState(false);
+  const [playBpm, setPlayBpm] = useState<number | null>(null);
+  const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const [active, setActive] = useState<{ sectionIndex: number; step: number; bar: number; absolute: boolean } | null>(null);
   const [transposeOpen, setTransposeOpen] = useState(false);
   const [transposing, setTransposing] = useState(false);
@@ -560,12 +587,21 @@ export default function StudyViewer({
   const stopRef = useRef<(() => void) | null>(null);
   const playRequestRef = useRef(0);
 
+  /** BPM de envio (snapshot do momento do envio) e BPM de treino
+   *  (só desta audição: nada é salvo, o original não muda). */
+  const sentBpm = study?.bpm ?? 92;
+  const bpmFloor = Math.min(BPM_MIN, sentBpm);
+  const effectiveBpm = playBpm === null ? sentBpm : clampPracticeBpm(playBpm, sentBpm);
+
   useEffect(() => {
     let cancelled = false;
     // Trocar de estudo com um já aberto: para o áudio do anterior e
     // volta à aba Ritmo, para o estudo novo abrir do zero.
     stop();
     setView("ritmo");
+    setRepeat(false);
+    setPlayBpm(null);
+    setBpmDraft(null);
     setLoading(true);
     setError("");
     setStudy(null);
@@ -573,6 +609,7 @@ export default function StudyViewer({
       .then((loaded) => {
         if (cancelled) return;
         setStudy(loaded);
+        setPlayBpm(loaded.bpm);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -608,22 +645,67 @@ export default function StudyViewer({
       stop();
       return;
     }
+    await startPlayback();
+  }
+
+  /** Trocar o BPM ou o repeat com o estudo tocando: para e recomeça
+   *  com os novos valores. Não há andamento ao vivo (o BPM é fixo no
+   *  início de cada prévia), então a troca tem um pequeno corte de
+   *  recarga dos samples — o mesmo custo de apertar o play. Parado,
+   *  só muda o estado e vale no próximo play. */
+  function restartPlayback(next: { bpm?: number; repeat?: boolean }) {
+    if (!playing) return;
+    void startPlayback(next);
+  }
+
+  function stepPracticeBpm(delta: number) {
+    const next = clampPracticeBpm(effectiveBpm + delta, sentBpm);
+    setPlayBpm(next);
+    setBpmDraft(null);
+    restartPlayback({ bpm: next });
+  }
+
+  function commitPracticeBpm(value: number) {
+    const next = clampPracticeBpm(value, sentBpm);
+    setPlayBpm(next);
+    setBpmDraft(null);
+    restartPlayback({ bpm: next });
+  }
+
+  function toggleRepeat() {
+    const next = !repeat;
+    setRepeat(next);
+    restartPlayback({ repeat: next });
+  }
+
+  /**
+   * Começa a prévia com o BPM de treino (clampado ao teto do BPM de
+   * envio) e o repeat atual. Ramo do arranjo (conversa): loopMode
+   * "song" recomeça o estudo inteiro do início; sem repeat, o
+   * setTimeout de durationMs para no fim. Ramo do naipe único
+   * (painel do admin): loop segue o toggle — antes era `true` fixo.
+   */
+  async function startPlayback(opts?: { bpm?: number; repeat?: boolean }) {
+    if (!study) return;
+    const bpm = clampPracticeBpm(opts?.bpm ?? effectiveBpm, study.bpm);
+    const loop = opts?.repeat ?? repeat;
     stop();
     const requestId = playRequestRef.current;
     setPlaying(true);
     try {
       if (study.arrangement) {
         const totalBars = study.arrangement.sections.reduce((sum, section) => sum + Math.max(1, section.bars), 0);
-        const durationMs = totalBars * 4 * (60000 / study.bpm) + 500;
+        const durationMs = totalBars * 4 * (60000 / bpm) + 500;
         const handle = await startSongArrangementPreview({
           arrangement: study.arrangement,
-          bpm: study.bpm,
+          bpm,
           sourceMode: "real",
-          loopMode: "none",
+          loopMode: loop ? "song" : "none",
           onPosition: (sectionIndex, step, bar) => {
             if (playRequestRef.current !== requestId) return;
             if (sectionIndex < 0 || step < 0) {
               setActive(null);
+              setPlaying(false);
               return;
             }
             setActive({ sectionIndex, step, bar: bar ?? 0, absolute: false });
@@ -634,9 +716,11 @@ export default function StudyViewer({
           return;
         }
         stopRef.current = () => handle.stop();
-        window.setTimeout(() => {
-          if (stopRef.current) stop();
-        }, durationMs);
+        if (!loop) {
+          window.setTimeout(() => {
+            if (stopRef.current) stop();
+          }, durationMs);
+        }
       } else {
         const track = study.sections[0]?.tracks[0];
         if (!track) throw new Error("Este estudo não tem som para ouvir.");
@@ -644,9 +728,9 @@ export default function StudyViewer({
           voice: track.voice,
           soundSlots: track.soundSlots,
           composition: track.composition,
-          bpm: study.bpm,
+          bpm,
           sourceMode: "real",
-          loop: true,
+          loop,
           onStep: (currentStep) => {
             if (playRequestRef.current !== requestId) return;
             if (currentStep < 0) {
@@ -801,6 +885,7 @@ export default function StudyViewer({
           <h2 className="font-display mt-2 text-3xl leading-tight text-lago sm:text-4xl">{study.title}</h2>
           <p className="mt-1 text-sm font-semibold text-tinta/65">
             {study.bpm} BPM
+            {effectiveBpm !== study.bpm ? ` · tocando a ${effectiveBpm} BPM` : ""}
             {study.senderName ? ` · enviado por ${study.senderName}` : ""}
             {` · ${new Date(study.createdAt).toLocaleDateString("pt-BR")}`}
           </p>
@@ -808,7 +893,8 @@ export default function StudyViewer({
             <p className="mt-3 max-w-3xl text-sm leading-relaxed text-tinta/75">{study.description}</p>
           )}
           <p className="mt-3 rounded-2xl bg-areia/70 p-3 text-sm font-semibold text-tinta/70">
-            Este estudo abre só para ver: nada aqui altera o original.
+            Este estudo abre só para ver: nada aqui altera o original. O repeat e o BPM de treino valem só
+            para esta audição.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -823,6 +909,61 @@ export default function StudyViewer({
                 </>
               )}
             </button>
+            <button
+              type="button"
+              onClick={toggleRepeat}
+              aria-pressed={repeat}
+              className={`btn ${repeat ? "btn-sol" : "btn-creme"}`}
+              title={
+                repeat
+                  ? "Repetir ligado: o estudo recomeça do início sem parar."
+                  : "Repetir desligado: o estudo toca uma vez."
+              }
+            >
+              <RefreshIcon className="mr-1.5 inline h-4 w-4 align-[-2px]" /> Repetir
+            </button>
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-[#0E2E3E]/20 bg-white px-2 py-1.5"
+              role="group"
+              aria-label="BPM de treino"
+            >
+              <MetronomeIcon className="ml-1 h-4 w-4 shrink-0 text-tinta/60" />
+              <button
+                type="button"
+                onClick={() => stepPracticeBpm(-1)}
+                disabled={effectiveBpm <= bpmFloor}
+                aria-label="Diminuir o BPM"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-lago transition hover:bg-lago/10 disabled:opacity-40"
+              >
+                <MinusIcon className="h-4 w-4" />
+              </button>
+              <input
+                type="number"
+                min={bpmFloor}
+                max={sentBpm}
+                value={bpmDraft ?? String(effectiveBpm)}
+                onChange={(event) => setBpmDraft(event.target.value)}
+                onBlur={() => {
+                  if (bpmDraft !== null) commitPracticeBpm(Number(bpmDraft));
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                }}
+                aria-label="BPM de treino"
+                className="w-12 bg-transparent text-center text-sm font-extrabold text-lago outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+              <span className="text-sm font-extrabold text-lago">BPM</span>
+              <button
+                type="button"
+                onClick={() => stepPracticeBpm(1)}
+                disabled={effectiveBpm >= sentBpm}
+                aria-label="Aumentar o BPM"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-lago transition hover:bg-lago/10 disabled:opacity-40"
+              >
+                <PlusIcon className="h-4 w-4" />
+              </button>
+            </span>
+            <span className="text-xs font-semibold text-tinta/55">máx. {sentBpm} BPM</span>
             {/* "Usar este trecho": copia/transpõe o trecho para uma
                 área editável nova, sem tocar no original. A pessoa
                 escolhe o destino — estudo próprio ou composição

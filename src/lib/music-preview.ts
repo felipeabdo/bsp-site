@@ -1461,7 +1461,7 @@ export async function startMusicPreview(options: MusicPreviewOptions): Promise<M
   const allowExperimental = allowsExperimental(sourceMode);
   const sampleBuffers = new Map<string, AudioBuffer | null>();
   if (useReal || timbauStaffActive || (staffActive && PERCUSSION_VOICES.has(options.voice))) {
-    const loaded = await Promise.all(slots.map(async (slot) => [slot.id, await loadPreviewSample(ctx, options.voice, slot.id)] as const));
+    const loaded = await Promise.all(slots.map(async (slot) => [slot.id, slot.source === "sample" ? await loadPreviewSample(ctx, options.voice, slot.id) : null] as const));
     for (const [slotId, buffer] of loaded) sampleBuffers.set(slotId, buffer);
   }
   const realNotes = useReal
@@ -1990,6 +1990,7 @@ export async function startSongArrangementPreview(options: SongPreviewOptions): 
         track.soundSlots.forEach((slot) => {
           const key = `${voice}:${slot.id}`;
           if (buffers.has(key)) return;
+          if (slot.source !== "sample") return;
           requests.push(loadPreviewSample(ctx, voice, slot.id).then((buffer) => { buffers.set(key, buffer); }));
         });
       });
