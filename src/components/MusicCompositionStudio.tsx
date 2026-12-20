@@ -658,10 +658,19 @@ export default function MusicCompositionStudio({
   // aparelho (useStudioPanels). A pauta manda: as barras só aparecem
   // quando o usuário chama; no celular nascem recolhidas.
   const panels = useStudioPanels();
-  const openLeftPanel = (panel: StudioLeftPanel) => { panels.setLeftPanel(panel); panels.setLeftOpen(true); };
+  const openLeftPanel = (panel: StudioLeftPanel) => {
+    // No estudo, Notas/Símbolos escrevem na pauta: abrir um dos dois
+    // troca a aba para "pauta" junto (a grade não é alvo de escrita).
+    // Na música completa nada muda (a aba já é Pauta por padrão).
+    if (studyMode && (panel === "notas" || panel === "simbolos")) setEditorTab("pauta");
+    panels.setLeftPanel(panel); panels.setLeftOpen(true);
+  };
   const toggleLeftPanel = (panel: StudioLeftPanel) => {
     if (panels.leftPanel === panel && panels.leftOpen) panels.setLeftOpen(false);
-    else { panels.setLeftPanel(panel); panels.setLeftOpen(true); }
+    else {
+      if (studyMode && (panel === "notas" || panel === "simbolos")) setEditorTab("pauta");
+      panels.setLeftPanel(panel); panels.setLeftOpen(true);
+    }
   };
   const openRightPanel = (panel: StudioRightPanel) => { panels.setRightPanel(panel); panels.setRightOpen(true); };
   const toggleRightPanel = (panel: StudioRightPanel) => {
@@ -730,6 +739,11 @@ export default function MusicCompositionStudio({
   // A partitura é a casa: o espaço sempre abre na pauta. O editor de
   // batidas é a ferramenta de trecho, a um toque na aba ao lado.
   const [editorTab, setEditorTab] = useState<"grade" | "pauta" | "acordes">("pauta");
+  // Sub-aba do painel Símbolos no estudo (Som / Forma / Notação / Aplicados):
+  // só o estudo divide as paletas — a música completa mostra tudo junto.
+  // "Estrutura" foi dividida em Forma + Notação na correção do validador
+  // (2026-12-20): 6 seções numa só sub-aba não cabiam sem rolagem a 768 px.
+  const [studySymbolTab, setStudySymbolTab] = useState<"som" | "forma" | "notacao" | "aplicados">("som");
   const [selectedStep, setSelectedStep] = useState(0);
   // Pincel do painel do Timbau: evento selecionado para pintar os
   // tempos (0 = borracha); null = sem pincel, clique cicla como antes.
@@ -1681,6 +1695,26 @@ export default function MusicCompositionStudio({
    *  listado ("Continuar rascunho") e não é apagado. Dentro do estúdio,
    *  com conteúdo aberto, a confirmação acontece no diálogo do app. */
   function startFreshComposition() {
+    // No estudo, "Nova" = novo estudo vazio (mesmo naipe e tamanho do
+    // estudo aberto, ou os da entrada), com a confirmação de sempre
+    // quando há conteúdo. Fora do estudo, "Nova" continua igual.
+    if (studyMode) {
+      const startNewStudy = () => startStudy(selectedVoice, currentTrack?.beatSteps ?? studySteps);
+      if (!started) {
+        startNewStudy();
+        return;
+      }
+      if (hasOpenContent() || draftAvailable) {
+        requestConfirm({
+          title: "Criar um novo estudo?",
+          message: "O estudo aberto neste aparelho será substituído. O que já foi enviado continua enviado.",
+          confirmLabel: "Criar novo estudo",
+        }, startNewStudy);
+        return;
+      }
+      startNewStudy();
+      return;
+    }
     if (!started) {
       newSong();
       return;
@@ -3817,28 +3851,17 @@ export default function MusicCompositionStudio({
   const previewSectionName = previewSection >= 0 ? arrangement.sections[previewSection]?.name : "";
 
   // Modo estudo: só a grade de batidas — sem acordes e sem régua
-  // de seleção de trecho — EXCETO a pauta, quando o naipe
-  // selecionado já tem pauta escrita (estudo recebido/copiado, que
-  // já traz pauta). Aí a aba Pauta aparece com o mesmo botão
-  // "Enviar trecho à grade" e o mesmo trecho da composição
-  // completa. Estudo criado do zero continua só-grade até alguém
-  // escrever pauta (segunda etapa, Parte 6, se o Felipe pedir).
+  // de seleção de trecho — e a aba Pauta SEMPRE (decisão do Felipe,
+  // 2026-12-20, Parte 6 da leva dos menus laterais): é o alvo das
+  // ferramentas de Notas e Símbolos, que no estudo escrevem na
+  // pauta. A grade continua sendo a aba inicial do estudo criado
+  // do zero (startStudy usa "grade"); a pauta nasce vazia.
   // Quem pode enviar o estudo é quem já podia (showShare) ou quem
   // está no modo estudo.
   const canSendStudy = studyMode || showShare;
-  // Pauta escrita no naipe selecionado: timbau tem pauta própria;
-  // os demais usam a pauta genérica/melódica.
-  const studyHasWrittenStaff = Boolean(
-    studyMode
-    && currentTrack
-    && (isMelodic || isPercussion || selectedVoice === "voz")
-    && (selectedVoice === "timbau"
-      ? hasTimbauStaff(currentTrack.composition)
-      : hasWrittenStaff(currentTrack.composition)),
-  );
   const editorTabs = studyMode
     ? [
-        ...(studyHasWrittenStaff ? [{ key: "pauta" as const, label: "Pauta" }] : []),
+        { key: "pauta" as const, label: "Pauta" },
         { key: "grade" as const, label: "Batidas" },
       ]
     : [
@@ -3930,7 +3953,7 @@ export default function MusicCompositionStudio({
     audio: { title: "Áudio", subtitle: "Fonte da prévia, andamento e mixer." },
   }[panels.leftPanel];
 
-  return <section ref={sectionRef} className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}${started ? "" : " studio-entry"}`} aria-labelledby="full-song-title">
+  return <section ref={sectionRef} className={`studio-scope studio-composition mt-4${maximized ? " studio-maximized" : ""}${started ? "" : " studio-entry"}${studyMode ? " studio-study" : ""}`} aria-labelledby="full-song-title">
     <style>{`.studio-scope .studio-mobile-minimal { display: none; }
 .studio-scope .studio-mobile-menu-sheet { display: none; }
 .studio-scope .studio-fullscreen-invite { display: none; }
@@ -4149,6 +4172,140 @@ export default function MusicCompositionStudio({
      fullscreen (reservado para ela) não vale: sem ele a barra de
      status volta para o rodapé e a pauta ocupa a altura toda. */
   .studio-scope:fullscreen { padding-bottom: 0.5rem; }
+}
+/* Modo estudo, Parte 3 (menus laterais): painéis compactos para
+   caber sem rolagem no desktop. Tudo sob .studio-study — a música
+   completa não muda. A rolagem de .studio-rail-panel-inner continua
+   como fallback para telas baixas (não removida). */
+.studio-scope.studio-study .studio-study-add-instrument { margin-top: 0.5rem; border: 1px solid rgba(23,61,78,0.13); border-radius: 1rem; background: #FFFFFF; overflow: hidden; }
+.studio-scope.studio-study .studio-study-add-instrument > summary { display: flex; align-items: center; min-height: 2.75rem; padding: 0.5rem 0.8rem; cursor: pointer; color: #28799F; font-size: 0.85rem; font-weight: 900; list-style: none; }
+.studio-scope.studio-study .studio-study-add-instrument > summary::-webkit-details-marker { display: none; }
+.studio-scope.studio-study .studio-study-add-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; padding: 0 0.7rem 0.7rem; }
+.studio-scope.studio-study .studio-study-add-grid button { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; border: 1px solid rgba(23,61,78,0.16); border-radius: 0.8rem; background: #F9F9EA; color: #173D4E; font-size: 0.75rem; font-weight: 800; text-align: left; cursor: pointer; }
+.studio-scope.studio-study .studio-study-add-grid button:focus-visible { outline: 3px solid #F9834E; outline-offset: 2px; }
+.dark .studio-scope.studio-study .studio-study-add-instrument { background: #0F2C3E; border-color: rgba(140,200,220,0.22); }
+.dark .studio-scope.studio-study .studio-study-add-instrument > summary { color: #8ACBDF; }
+.dark .studio-scope.studio-study .studio-study-add-grid button { background: #123043; border-color: rgba(140,200,220,0.28); color: #F2EFE3; }
+@media (min-width: 1024px) and (pointer: fine) {
+  /* Trilho em linha no estudo (correção do validador, 2026-12-20): o
+     trilho era coluna por herança de .studio-rail em globals.css
+     (tira em cima, painel embaixo, com só ~260 px a 768 px de altura),
+     e nenhum painel cabia sem rolagem. Em linha, a tira fica ao lado
+     do painel e o painel ganha a altura toda do corpo (~470 px). */
+  .studio-scope.studio-study .studio-rail-left { flex-direction: row; }
+  /* Notas: valores e modificadores em 2 colunas, acidentes em 1 linha. */
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar-group[data-notation-group="values"],
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar-group[data-notation-group="modifiers"] { display: grid; grid-template-columns: 1fr 1fr; gap: 0.28rem; }
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar-group[data-notation-group="accidentals"] { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.28rem; }
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar-end { flex-direction: row; align-items: center; justify-content: space-between; }
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar-end .btn { width: auto; }
+  /* Compactação extra do validador para caber a 768 px de altura. */
+  .studio-scope.studio-study .studio-rail-panel-inner { padding: 0.5rem; }
+  .studio-scope.studio-study .studio-rail-panel-inner > .rounded-3xl { padding: 0.75rem; }
+  .studio-scope.studio-study .studio-rail-panel .notation-tool-button { min-height: 2.35rem; }
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar { gap: 0.3rem; }
+  .studio-scope.studio-study .studio-rail-panel .studio-write-rail .notation-toolbar-group { padding-bottom: 0.3rem; }
+  /* Símbolos: 4 sub-abas; botões e resumos compactos e acordeão
+     exclusivo (1 seção aberta por vez) para caber. */
+  .studio-scope.studio-study .studio-symbol-tabs { grid-template-columns: repeat(4, 1fr); margin-top: 0.4rem; }
+  .studio-scope.studio-study .studio-symbol-tabs button { min-height: 2.25rem; padding: 0.3rem 0.15rem; font-size: 0.72rem; line-height: 1.1; }
+  .studio-scope.studio-study .notation-palette-head h4 { display: none; }
+  .studio-scope.studio-study .notation-palette-head { gap: 0.4rem; }
+  .studio-scope.studio-study .notation-palette-head p { display: none; }
+  .studio-scope.studio-study .notation-symbol-button { min-height: 2.1rem; padding: 0.25rem 0.35rem; }
+  .studio-scope.studio-study .notation-symbol-button .notation-glyph { font-size: 0.95rem; }
+  .studio-scope.studio-study .notation-symbol-grid { gap: 0.3rem; }
+  .studio-scope.studio-study .notation-symbol-pair { gap: 0.25rem; }
+  .studio-scope.studio-study .notation-palette-note { display: none; }
+  .studio-scope.studio-study .notation-palette-section { margin-top: 0.3rem; }
+  .studio-scope.studio-study .notation-palette-section > summary { min-height: 2.1rem; padding: 0.35rem 0.7rem; }
+  .studio-scope.studio-study .notation-palette-body { padding: 0 0.6rem 0.6rem; }
+  /* Dinâmicas e armaduras no estudo: o glifo JÁ É o símbolo (f, C, G);
+     esconder o rótulo repetido deixa os botões de 1 linha e a grade em
+     5 colunas. Crescendo e diminuendo mantêm o rótulo (o glifo < > só
+     é ambíguo). O rótulo completo segue no title e no aria-label. */
+  .studio-scope.studio-study .notation-symbol-grid-dynamics,
+  .studio-scope.studio-study .notation-symbol-grid-keys { grid-template-columns: repeat(5, 1fr); }
+  .studio-scope.studio-study .notation-symbol-grid-dynamics .notation-symbol-button span:not(.notation-glyph),
+  .studio-scope.studio-study .notation-symbol-grid-keys .notation-symbol-button span:not(.notation-glyph) { display: none; }
+  .studio-scope.studio-study .notation-symbol-grid-dynamics .notation-symbol-button[aria-label="Crescendo"] span:not(.notation-glyph),
+  .studio-scope.studio-study .notation-symbol-grid-dynamics .notation-symbol-button[aria-label="Diminuendo"] span:not(.notation-glyph) { display: inline; }
+  /* Lista de aplicados em 2 colunas no estudo (a lista cresce com as
+     marcas; em 1 coluna 10 marcas já estouravam a altura). */
+  .studio-scope.studio-study .notation-mark-list { grid-template-columns: 1fr 1fr; gap: 0.3rem; }
+  .studio-scope.studio-study .notation-mark-list li { padding: 0.35rem 0.6rem; }
+  .studio-scope.studio-study .notation-mark-list button { min-height: 1.9rem; }
+  /* Fórmula personalizada compacta no estudo. */
+  .studio-scope.studio-study .notation-palette-body input.input,
+  .studio-scope.studio-study .notation-palette-body select.input { padding-top: 0.3rem !important; padding-bottom: 0.3rem !important; }
+  /* Estágio 3: teto de altura — abas, cabeçalhos e cartões mais baixos.
+     O efeito do resumo some no estudo (o título já diz a seção; o efeito
+     fazia o resumo das Fórmulas quebrar em 2 linhas). */
+  .studio-scope.studio-study .studio-rail-panel-head { margin-bottom: 0.35rem; }
+  .studio-scope.studio-study .studio-rail-panel-inner { padding: 0.4rem; }
+  .studio-scope.studio-study .studio-rail-panel-inner > .rounded-3xl { padding: 0.6rem; }
+  .studio-scope.studio-study .studio-symbol-tabs button { min-height: 2rem; padding: 0.25rem 0.15rem; }
+  .studio-scope.studio-study .notation-palette-head label { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .studio-scope.studio-study .notation-palette-head label select { margin-top: 0 !important; }
+  .studio-scope.studio-study .notation-palette-effect { display: none; }
+  /* Grades de 4 colunas nas seções de poucos itens (Articulações,
+     Agrupamento, Repetições): 1 fileira a menos por seção. */
+  .studio-scope.studio-study .notation-symbol-grid-4col { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  /* Pares inicial/neste ponto lado a lado no estudo: 2 botões empilhados
+     faziam cada par ter ~95 px; lado a lado o par fica ~50 px. */
+  .studio-scope.studio-study .notation-symbol-pair { grid-template-columns: 1fr 1fr; }
+  .studio-scope.studio-study .notation-symbol-pair .notation-symbol-button span:not(.notation-glyph) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* Armaduras: 30 teclas em 10 colunas (6 fileiras viram 3); botões
+     baixos com só o glifo (o rótulo já está escondido). */
+  .studio-scope.studio-study .notation-symbol-grid-keys { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+  .studio-scope.studio-study .notation-symbol-grid-keys .notation-symbol-button { min-height: 1.8rem; padding: 0.15rem 0.2rem; }
+  .studio-scope.studio-study .notation-symbol-grid-keys .notation-glyph { font-size: 0.85rem; }
+  /* Tonalidade (Armaduras) em 1 linha: rótulo ao lado do select. */
+  .studio-scope.studio-study .notation-palette-body > label { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .studio-scope.studio-study .notation-palette-body > label select { margin-top: 0 !important; width: auto !important; }
+  /* Linha "Marca de ensaio" (Segno) em 1 linha no estudo. */
+  .studio-scope.studio-study .notation-rehearsal-row { flex-wrap: nowrap; gap: 0.4rem; }
+  .studio-scope.studio-study .notation-rehearsal-row label { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .studio-scope.studio-study .notation-rehearsal-row label input { margin-top: 0 !important; width: 4rem !important; }
+  .studio-scope.studio-study .notation-rehearsal-row button { padding-top: 0.4rem !important; padding-bottom: 0.4rem !important; }
+  /* Formulário da fórmula personalizada: sem título interno (a seção já
+     se chama "Fórmula personalizada"), caixa e controles menores. */
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl { margin-top: 0.5rem; padding: 0.5rem; }
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl > p:first-child { display: none; }
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl label { font-size: 10px; }
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl input.input { width: 3.5rem !important; }
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl select.input { width: 5rem !important; }
+  /* Estágio 4 (validador, 2026-12-20): medição real a 1366×768 mostrou
+     4 estouros — Notação/Armaduras (+25 px), Fórmulas (+44 px), Fórmula
+     personalizada (+105 px), Segno (+38 px) e Aplicados com 10 marcas
+     (+348 px). Tudo abaixo só vale no estudo, sob .studio-study. */
+  .studio-scope.studio-study .studio-symbol-tabs { margin-top: 0.25rem; }
+  .studio-scope.studio-study .studio-symbol-tabs button { min-height: 1.8rem; }
+  .studio-scope.studio-study .notation-palette-section { margin-top: 0.2rem; }
+  .studio-scope.studio-study .notation-palette-section > summary { min-height: 1.9rem; padding: 0.3rem 0.6rem; }
+  /* Pares: o botão "neste ponto" mostra só o glifo (o rótulo "Trocar para
+     X neste ponto" quebrava em 3 linhas e cada par tinha ~80 px; o texto
+     completo segue no title e no aria-label). */
+  .studio-scope.studio-study .notation-symbol-pair .notation-symbol-button:last-child span:not(.notation-glyph) { display: none; }
+  /* Armaduras: teclas um pouco mais baixas (3 fileiras). */
+  .studio-scope.studio-study .notation-symbol-grid-keys .notation-symbol-button { min-height: 1.6rem; }
+  /* Fórmula personalizada: botões menores cabem numa só linha. */
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl { margin-top: 0.35rem; padding: 0.4rem; }
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl .btn { padding: 0.35rem 0.55rem !important; font-size: 0.7rem; }
+  /* Aplicados: 1 linha por marca, com reticências (o rótulo completo fica
+     no title); sem isso cada item tinha 100–118 px e 10 marcas davam 815 px. */
+  .studio-scope.studio-study .notation-mark-list li { flex-wrap: nowrap; padding: 0.25rem 0.5rem; }
+  .studio-scope.studio-study .notation-mark-list li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .studio-scope.studio-study .notation-mark-list button { flex-shrink: 0; min-height: 1.6rem; padding: 0.2rem 0.5rem; font-size: 0.7rem; }
+  /* Fórmula personalizada: rótulo em coluna (texto acima do campo) para
+     os dois campos caberem numa só fileira (antes: 3 fileiras, 219 px). */
+  .studio-scope.studio-study .notation-palette-body > .rounded-2xl label { display: flex; flex-direction: column; align-items: flex-start; }
+  /* Segno: 5 colunas (9 botões em 2 fileiras; 4 colunas davam 3 fileiras
+     com botões de 67 px). */
+  .studio-scope.studio-study .notation-symbol-grid-5col { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .studio-scope.studio-study .notation-symbol-grid-5col .notation-symbol-button { font-size: 0.7rem; }
+  /* Segno: glifo ao lado do rótulo (em coluna cada botão tinha 68–83 px). */
+  .studio-scope.studio-study .notation-symbol-grid-5col .notation-symbol-button { flex-direction: row; gap: 0.25rem; }
 }`}</style>
     {showRotateGate && <StudioRotateGate
           onDismiss={dismissRotateGate}
@@ -4321,7 +4478,7 @@ export default function MusicCompositionStudio({
               <button type="button" onClick={redo} disabled={!historyCounts.future} className="studio-rail-strip-btn" title="Refazer (Ctrl+Shift+Z)"><RedoIcon className="h-5 w-5" /><span className="studio-rail-label">Refazer</span></button>
               <button type="button" onClick={() => panels.cycleLeft()} aria-label={panels.leftOpen ? "Recolher o painel esquerdo para a tira de ícones" : "Ocultar o trilho esquerdo por completo (volta pela aba na borda da tela)"} title={panels.leftOpen ? "Recolher para a tira de ícones" : "Ocultar o trilho por completo"} className="studio-rail-strip-btn" aria-pressed={panels.leftOpen}>{panels.leftOpen ? <ChevronLeftIcon className="h-5 w-5" /> : <ChevronLeftIcon className="h-5 w-5" />}</button>
             </div>
-            <div className={`studio-rail-panel${panels.leftOpen ? "" : " studio-rail-panel-closed"}`} aria-hidden={!panels.leftOpen}>
+            <div className={`studio-rail-panel${panels.leftPanel === "simbolos" && studyMode ? " studio-rail-panel-wide" : ""}${panels.leftOpen ? "" : " studio-rail-panel-closed"}`} aria-hidden={!panels.leftOpen}>
               <div className="studio-rail-panel-inner">
                 <div className="studio-rail-panel-head">
                   <div className="min-w-0">
@@ -4330,7 +4487,7 @@ export default function MusicCompositionStudio({
                   </div>
                   <button type="button" onClick={() => panels.setLeftOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
                 </div>
-                {panels.leftPanel === "notas" && <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
+                {panels.leftPanel === "notas" && (currentTrack ? <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
                   <NotationToolbar
                                 tool={writingTool}
                                 onTool={applyWritingTool}
@@ -4339,10 +4496,19 @@ export default function MusicCompositionStudio({
                                 subdivision={subdivision}
                                 timbauStaff={currentTrack?.voice === "timbau"}
                             />
-                </div>}
+                </div> : <div className="rounded-3xl border border-tinta/10 bg-white p-4 text-sm text-tinta/65">
+                  Adicione {selectedLabel} a esta parte para escrever notas na pauta dele.
+                  <button type="button" onClick={() => openLeftPanel("instrumentos")} className="btn btn-sol mt-3 !px-3 !py-2 text-xs font-extrabold">＋ Adicionar instrumento</button>
+                </div>)}
                 {panels.leftPanel === "simbolos" && <>
                   {currentTrack
                     ? <div className="rounded-3xl border border-tinta/10 bg-white p-4">
+                        {studyMode && <div className="inspector-tabs studio-symbol-tabs" role="tablist" aria-label="Seções de símbolos">
+                          <button type="button" role="tab" aria-selected={studySymbolTab === "som"} onClick={() => setStudySymbolTab("som")} className={studySymbolTab === "som" ? "inspector-tab-active" : ""}>Som</button>
+                          <button type="button" role="tab" aria-selected={studySymbolTab === "forma"} onClick={() => setStudySymbolTab("forma")} className={studySymbolTab === "forma" ? "inspector-tab-active" : ""}>Forma</button>
+                          <button type="button" role="tab" aria-selected={studySymbolTab === "notacao"} onClick={() => setStudySymbolTab("notacao")} className={studySymbolTab === "notacao" ? "inspector-tab-active" : ""}>Notação</button>
+                          <button type="button" role="tab" aria-selected={studySymbolTab === "aplicados"} onClick={() => setStudySymbolTab("aplicados")} className={studySymbolTab === "aplicados" ? "inspector-tab-active" : ""}>Aplicados ({currentTrack.composition.notationMarks?.length ?? 0})</button>
+                        </div>}
                         <NotationPalettes
                           composition={currentTrack.composition}
                           currentTick={notationTick}
@@ -4351,6 +4517,8 @@ export default function MusicCompositionStudio({
                           onToggleMark={toggleNotationMark}
                           onRemoveMark={removeNotationMark}
                           onMeta={(patch) => replaceComposition(normalizeComposition({ ...currentTrack.composition, ...patch }))}
+                          sections={studyMode ? studySymbolTab : "all"}
+                          exclusive={studyMode}
                         />
                       </div>
                     : <div className="rounded-3xl border border-tinta/10 bg-white p-4 text-sm text-tinta/65">
@@ -4359,7 +4527,8 @@ export default function MusicCompositionStudio({
                 </>}
                 {panels.leftPanel === "instrumentos" && <>
                   <div className="grid gap-4">
-                  <div className="studio-rail-card studio-rail-structure rounded-3xl border border-tinta/10 bg-white p-3">
+                  {/* Estudo = 1 parte por desenho: sem cartão Estrutura. */}
+                  {!studyMode && <div className="studio-rail-card studio-rail-structure rounded-3xl border border-tinta/10 bg-white p-3">
                     <div className="studio-rail-card-header flex items-center justify-between gap-2">
                       <h4 className="font-display text-lg text-lago">Estrutura</h4>
                       <button type="button" onClick={addSection} disabled={totalBars >= 256 || arrangement.sections.length >= 32} className="btn btn-sol !px-3 !py-1.5 text-xs disabled:opacity-40"><PlusIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Parte</button>
@@ -4376,7 +4545,7 @@ export default function MusicCompositionStudio({
                         </button>
                       </div>)}
                     </div>
-                  </div>
+                  </div>}
 
                   <div className="studio-rail-card studio-rail-instruments rounded-3xl border border-tinta/10 bg-white p-3">
                     <div className="studio-rail-card-header">
@@ -4384,7 +4553,9 @@ export default function MusicCompositionStudio({
                       <p className="text-[11px] text-tinta/55">Toque num instrumento para editar a pauta dele. O ＋ inclui o naipe nesta parte; tocar de novo cria outra instância (ex.: Timbau 2).</p>
                     </div>
                     <div className="mt-2 grid gap-2">
-                      {instruments.map((instrument) => {
+                      {/* No estudo, a lista mostra só os naipes do estudo;
+                          os demais entram pelo ＋ Adicionar instrumento abaixo. */}
+                      {(studyMode ? instruments.filter((instrument) => activeEntries.some((entry) => entry.voice === instrument.id)) : instruments).map((instrument) => {
                         const instances = activeEntries.filter((entry) => entry.voice === instrument.id);
                         const inSection = instances.length > 0;
                         const selectedHere = selectedVoice === instrument.id;
@@ -4459,6 +4630,14 @@ export default function MusicCompositionStudio({
                         </div>;
                       })}
                     </div>
+                    {studyMode && <details className="studio-study-add-instrument">
+                      <summary>＋ Adicionar instrumento</summary>
+                      <div className="studio-study-add-grid">
+                        {instruments.map((instrument) => <button key={instrument.id} type="button" onClick={() => addTrack(instrument.id)} aria-label={`Adicionar ${instrument.name} ao estudo`} title={activeEntries.some((entry) => entry.voice === instrument.id) ? "Adicionar outra instância" : `Adicionar ${instrument.name} ao estudo`}>
+                          <span>{instrument.name}</span><span aria-hidden="true">＋</span>
+                        </button>)}
+                      </div>
+                    </details>}
                     {activeVoices.length === 0 && <p className="mt-2 rounded-xl bg-areia p-3 text-xs text-tinta/60">Nenhum instrumento nesta parte ainda. Use o ＋ ao lado de um instrumento.</p>}
                   </div>
                   </div>

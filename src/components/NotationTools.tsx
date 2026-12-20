@@ -77,7 +77,7 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, s
   const dotDisabled = tool.triplet || tool.durationSteps === 16 || tool.durationSteps === 0.5 || (tool.durationSteps === 1 && !timbauStaff && subdivision !== 32);
   const tripletDisabled = tool.dotted || tool.durationSteps === 16 || tool.durationSteps === 0.5 || (subdivision === 32 && !timbauStaff);
   return <div className="notation-toolbar" data-notation-toolbar="true" aria-label="Barra de escrita da pauta">
-    <div className="notation-toolbar-group" role="group" aria-label="Valor da nota ou pausa">
+    <div className="notation-toolbar-group" data-notation-group="values" role="group" aria-label="Valor da nota ou pausa">
       {VALUES.map((value) => <button
         key={value.steps}
         type="button"
@@ -94,7 +94,7 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, s
         <span aria-hidden="true" className="notation-glyph">𝅘𝅥𝅱</span><span className="notation-tool-label">Semifusa</span>
       </button>
     </div>
-    <div className="notation-toolbar-group" role="group" aria-label="Ponto, ligadura, tercina e pausa">
+    <div className="notation-toolbar-group" data-notation-group="modifiers" role="group" aria-label="Ponto, ligadura, tercina e pausa">
       <button type="button" aria-pressed={tool.dotted} disabled={dotDisabled}
         title={tool.durationSteps === 0.5 ? "Fusa pontuada não existe (seriam 4,5 ticks)." : tool.durationSteps === 1 && !timbauStaff && subdivision !== 32 ? "Semicolcheia pontuada não entra: a pauta é quantizada em ticks inteiros." : "Ponto de aumento"}
         onClick={() => onTool({ ...tool, dotted: !tool.dotted })}
@@ -117,7 +117,7 @@ export function NotationToolbar({ tool, onTool, onOpenPalettes, positionLabel, s
         <span aria-hidden="true" className="notation-glyph">𝄽</span><span className="notation-tool-label">Pausa</span>
       </button>
     </div>
-    <div className="notation-toolbar-group" role="group" aria-label="Acidente">
+    <div className="notation-toolbar-group" data-notation-group="accidentals" role="group" aria-label="Acidente">
       {ACCIDENTALS.map((accidental) => <button
         key={accidental.value}
         type="button"
@@ -191,12 +191,31 @@ export function notationMarkLabel(mark: NotationMark): string {
   return `${base} · compasso ${bar}, passo ${step}`;
 }
 
-function PaletteSection({ title, effect, children, open = false }: {
+/** Sub-visão das paletas (só o estudo divide; a música completa usa "all"). */
+export type NotationPaletteSections = "som" | "forma" | "notacao" | "aplicados" | "all";
+
+function PaletteSection({ title, effect, children, open = false, onToggle }: {
   title: string;
   effect: string;
   children: React.ReactNode;
   open?: boolean;
+  /** Quando dado, o <details> vira acordeão controlado (1 aberto por vez). */
+  onToggle?: () => void;
 }) {
+  // Acordeão controlado (só o estudo): o <details> nativo + o `open` do
+  // React entram em conflito — o toggle nativo dispara onToggle e a troca
+  // do atributo `open` pelo React dispara outro, e a seção aberta atrasa
+  // uma (clicar em Fórmulas abria Claves). Com onToggle, o clique no
+  // resumo é interceptado (preventDefault) e só o React manda no `open`.
+  if (onToggle) {
+    return <details className="notation-palette-section" open={open}>
+      <summary onClick={(event) => { event.preventDefault(); onToggle(); }}>
+        <span>{title}</span>
+        <span className="notation-palette-effect">{effect}</span>
+      </summary>
+      <div className="notation-palette-body">{children}</div>
+    </details>;
+  }
   return <details className="notation-palette-section" open={open}>
     <summary>
       <span>{title}</span>
@@ -214,6 +233,8 @@ export function NotationPalettes({
   onToggleMark,
   onRemoveMark,
   onMeta,
+  sections = "all",
+  exclusive = false,
 }: {
   composition: InstrumentComposition;
   currentTick: number;
@@ -222,11 +243,37 @@ export function NotationPalettes({
   onToggleMark: (mark: NotationMarkInput) => void;
   onRemoveMark: (mark: NotationMark) => void;
   onMeta: (patch: Partial<InstrumentComposition>) => void;
+  /** Quais seções mostrar: "all" (música completa) ou uma sub-visão do estudo. */
+  sections?: NotationPaletteSections;
+  /** Acordeão exclusivo: só 1 seção aberta por vez (estudo, sem rolagem). */
+  exclusive?: boolean;
 }) {
   const [staff, setStaff] = useState<"treble" | "bass" | "percussion">("treble");
   const [rehearsal, setRehearsal] = useState("A");
   const [customTop, setCustomTop] = useState(7);
   const [customBottom, setCustomBottom] = useState(8);
+  // Divisão das seções por sub-visão do estudo (mesma ordem do render).
+  const showSom = sections === "all" || sections === "som";
+  const showForma = sections === "all" || sections === "forma";
+  const showNotacao = sections === "all" || sections === "notacao";
+  const showAplicados = sections === "all" || sections === "aplicados";
+  const [openSection, setOpenSection] = useState<string | null>(null);
+  const visibleSectionKeys = [
+    ...(showForma ? ["agrupamento"] : []),
+    ...(showSom ? ["articulacoes", "dinamicas", "swing"] : []),
+    ...(showForma ? ["repeticoes", "segno"] : []),
+    ...(showNotacao ? ["claves", "armaduras", "formulas"] : []),
+    ...(showNotacao && sections !== "all" ? ["personalizada"] : []),
+    ...(showAplicados ? ["aplicados"] : []),
+  ];
+  // No modo exclusivo, a primeira seção visível nasce aberta; trocar de
+  // sub-aba reabre a primeira dela (sem useEffect: deriva do estado).
+  const effectiveOpen = exclusive
+    ? (openSection && visibleSectionKeys.includes(openSection) ? openSection : visibleSectionKeys[0] ?? null)
+    : null;
+  const sectionProps = (key: string, defaultOpen: boolean) => exclusive
+    ? { open: effectiveOpen === key, onToggle: () => setOpenSection(effectiveOpen === key ? null : key) }
+    : { open: defaultOpen };
   const marks = composition.notationMarks ?? [];
   const isActive = (kind: NotationMarkKind, value: string) =>
     marks.some((mark) => mark.kind === kind && mark.value === value && mark.tick === currentTick);
@@ -248,6 +295,55 @@ export function NotationPalettes({
   ><span aria-hidden="true" className="notation-glyph">{glyph}</span><span>{label}</span></button>;
 
   const customTime = `${customTop}/${customBottom}`;
+  // Pares "inicial / neste ponto" das fórmulas e o formulário personalizado.
+  // Na música completa ficam numa só seção; no estudo viram duas seções —
+  // a altura do painel não cabe os dois juntos a 768 px.
+  const formulasPairs = (
+    <div className="notation-symbol-grid">
+      {TIME_SIGNATURES.map((time) => <span key={time.value} className="notation-symbol-pair">
+        <button type="button" className={`notation-symbol-button ${composition.timeSignature === time.value ? "notation-tool-active" : ""}`}
+          aria-pressed={composition.timeSignature === time.value}
+          aria-label={`Fórmula inicial ${time.label}`}
+          onClick={() => onMeta({ timeSignature: time.value })}>
+          <span aria-hidden="true" className="notation-glyph">{time.value}</span><span>Inicial</span>
+        </button>
+        {symbolButton("time-change", `time:${time.value}`, time.value, `Trocar para ${time.value} neste ponto`)}
+      </span>)}
+    </div>
+  );
+  const formulasCustom = (
+    <div className="mt-3 rounded-2xl bg-areia/70 p-3">
+      <p className="text-xs font-extrabold text-lago">Fórmula personalizável</p>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="text-[11px] font-extrabold text-tinta/60">Unidade de compasso
+          <input aria-label="Unidade de compasso (numerador)" type="number" min={1} max={16}
+            className="input mt-1 !w-20 !py-1.5 text-sm" value={customTop}
+            onChange={(event) => setCustomTop(Math.min(16, Math.max(1, Number(event.target.value) || 1)))} />
+        </label>
+        <span className="pb-2 font-black text-lago">/</span>
+        <label className="text-[11px] font-extrabold text-tinta/60">Unidade de tempo
+          <select aria-label="Unidade de tempo (denominador)" className="input mt-1 !w-24 !py-1.5 text-sm"
+            value={customBottom} onChange={(event) => setCustomBottom(Number(event.target.value))}>
+            <option value={2}>2 · mínima</option>
+            <option value={4}>4 · semínima</option>
+            <option value={8}>8 · colcheia</option>
+            <option value={16}>16 · semicolcheia</option>
+          </select>
+        </label>
+        <button type="button" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold"
+          disabled={!isValidTimeSignature(customTime)}
+          onClick={() => onMeta({ timeSignature: customTime })}>
+          Usar {customTime} inicial
+        </button>
+        <button type="button" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold"
+          disabled={!isValidTimeSignature(customTime)}
+          onClick={() => onToggleMark({ kind: "time-change", value: `time:${customTime}`, staff })}>
+          Trocar para {customTime} aqui
+        </button>
+      </div>
+      <p className="notation-palette-note">A grade e a reprodução seguem em 16 passos por compasso de referência; a fórmula manda no agrupamento, nos acentos de tempo e na exportação.</p>
+    </div>
+  );
   return <div className="notation-palettes" data-notation-palettes="true" aria-label="Paletas de símbolos de notação">
     <div className="notation-palette-head">
       <div>
@@ -266,42 +362,42 @@ export function NotationPalettes({
       </label>
     </div>
 
-    <PaletteSection title="Agrupamento" effect="desenho + MusicXML" open>
-      <div className="notation-symbol-grid">
+    {showForma && <PaletteSection title="Agrupamento" effect="desenho + MusicXML" {...sectionProps("agrupamento", true)}>
+      <div className="notation-symbol-grid notation-symbol-grid-4col">
         {symbolButton("beam", "beam:auto", "𝅘𝅥𝅮𝅘𝅥𝅮", "Automático", rangeTicks)}
         {symbolButton("beam", "beam:beat", "𝅘𝅥𝅮𝅘𝅥𝅮", "Por tempo", rangeTicks)}
         {symbolButton("beam", "beam:measure", "𝅘𝅥𝅮𝅘𝅥𝅮𝅘𝅥𝅮𝅘𝅥𝅮", "Compasso todo", rangeTicks)}
         {symbolButton("beam", "beam:none", "𝅘𝅥𝅮 𝅘𝅥𝅮", "Sem feixe", rangeTicks)}
       </div>
       <p className="notation-palette-note">Feixes ligam colcheias e semicolcheias vizinhas na pauta e na exportação.</p>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Articulações" effect="som + exportação" open>
-      <div className="notation-symbol-grid">
+    {showSom && <PaletteSection title="Articulações" effect="som + exportação" {...sectionProps("articulacoes", true)}>
+      <div className="notation-symbol-grid notation-symbol-grid-4col">
         {ARTICULATIONS.map((item) => symbolButton("articulation", item.value, item.glyph, `${item.label} · ${item.hint}`))}
       </div>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Dinâmicas" effect="som + exportação" open>
-      <div className="notation-symbol-grid">
+    {showSom && <PaletteSection title="Dinâmicas" effect="som + exportação" {...sectionProps("dinamicas", true)}>
+      <div className="notation-symbol-grid notation-symbol-grid-dynamics">
         {DYNAMICS.map((value) => symbolButton("dynamic", value, value, `Dinâmica ${value}`))}
         {symbolButton("hairpin", "crescendo", "<", "Crescendo", rangeTicks)}
         {symbolButton("hairpin", "diminuendo", ">", "Diminuendo", rangeTicks)}
       </div>
       <p className="notation-palette-note">Crescendo e diminuendo valem no trecho selecionado (ou num compasso) e interpolam o volume.</p>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Swing" effect="som + MIDI">
+    {showSom && <PaletteSection title="Swing" effect="som + MIDI" {...sectionProps("swing", false)}>
       <div className="notation-symbol-grid">
         {[55, 60, 66, 75].map((percent) => symbolButton("swing", `swing-8:${percent}`, "♪♪", `Colcheias ${percent}%`, rangeTicks))}
         {[55, 60, 66, 75].map((percent) => symbolButton("swing", `swing-16:${percent}`, "𝅘𝅥𝅯𝅘𝅥𝅯", `Semicolcheias ${percent}%`, rangeTicks))}
         {symbolButton("swing", "swing-8:50", "=", "Reto · sem swing", rangeTicks)}
       </div>
       <p className="notation-palette-note">Atrasa a segunda subdivisão do tempo. Tercinas não são atrasadas como subdivisão reta.</p>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Repetições e casas" effect="som + exportação">
-      <div className="notation-symbol-grid">
+    {showForma && <PaletteSection title="Repetições e casas" effect="som + exportação" {...sectionProps("repeticoes", false)}>
+      <div className="notation-symbol-grid notation-symbol-grid-4col">
         {symbolButton("repeat", "repeat-start", "𝄆", "Início de repetição")}
         {symbolButton("repeat", "repeat-end", "𝄇", "Fim de repetição")}
         {symbolButton("repeat", "repeat-both", "𝄇𝄆", "Repetição dupla")}
@@ -312,10 +408,10 @@ export function NotationPalettes({
         {symbolButton("repeat", "barline-final", "𝄂", "Barra final")}
       </div>
       <p className="notation-palette-note">Na reprodução da partitura, o trecho repete e cada casa toca na sua vez.</p>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Segno, coda e ensaio" effect="som + exportação">
-      <div className="notation-symbol-grid">
+    {showForma && <PaletteSection title="Segno, coda e ensaio" effect="som + exportação" {...sectionProps("segno", false)}>
+      <div className="notation-symbol-grid notation-symbol-grid-5col">
         {symbolButton("navigation", "segno", "𝄋", "Segno")}
         {symbolButton("navigation", "coda", "𝄌", "Coda")}
         {symbolButton("navigation", "to-coda", "To Coda", "To Coda")}
@@ -326,7 +422,7 @@ export function NotationPalettes({
         {symbolButton("navigation", "ds-al-coda", "D.S. al Coda", "D.S. al Coda")}
         {symbolButton("navigation", "dc-al-coda", "D.C. al Coda", "D.C. al Coda")}
       </div>
-      <div className="mt-2 flex flex-wrap items-end gap-2">
+      <div className="notation-rehearsal-row mt-2 flex flex-wrap items-end gap-2">
         <label className="text-[11px] font-extrabold text-tinta/60">Marca de ensaio
           <input aria-label="Texto da marca de ensaio" className="input mt-1 !w-24 !py-1.5 text-sm" maxLength={4}
             value={rehearsal} onChange={(event) => setRehearsal(event.target.value.toUpperCase())} />
@@ -337,9 +433,9 @@ export function NotationPalettes({
           Aplicar marca {rehearsal || "—"}
         </button>
       </div>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Claves" effect="notação + exportação">
+    {showNotacao && <PaletteSection title="Claves" effect="notação + exportação" {...sectionProps("claves", false)}>
       <p className="notation-palette-note">“Inicial” troca a clave da pauta; “neste ponto” escreve a troca onde você está, sem mudar a altura já escrita.</p>
       <div className="notation-symbol-grid">
         {CLEFS.map((clef) => <span key={clef.value} className="notation-symbol-pair">
@@ -351,9 +447,9 @@ export function NotationPalettes({
           {symbolButton("clef-change", `clef:${clef.value}`, clef.glyph, `${clef.label} neste ponto`)}
         </span>)}
       </div>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Armaduras" effect="notação + exportação">
+    {showNotacao && <PaletteSection title="Armaduras" effect="notação + exportação" {...sectionProps("armaduras", false)}>
       <label className="text-[11px] font-extrabold text-tinta/60">Tonalidade
         <select aria-label="Armadura inicial" className="input mt-1 !w-full !py-2 text-sm"
           value={composition.keySignature}
@@ -361,65 +457,31 @@ export function NotationPalettes({
           {KEY_SIGNATURES.map((key) => <option key={key.value} value={key.value}>{key.label}</option>)}
         </select>
       </label>
-      <div className="notation-symbol-grid mt-2">
+      <div className="notation-symbol-grid notation-symbol-grid-keys mt-2">
         {KEY_SIGNATURES.map((key) => symbolButton("key-change", `key:${key.value}`, key.value, `Trocar para ${key.label} neste ponto`))}
       </div>
       <p className="notation-palette-note">A troca é notação: não transpõe notas já escritas.</p>
-    </PaletteSection>
+    </PaletteSection>}
 
-    <PaletteSection title="Fórmulas de compasso" effect="agrupamento + exportação">
-      <div className="notation-symbol-grid">
-        {TIME_SIGNATURES.map((time) => <span key={time.value} className="notation-symbol-pair">
-          <button type="button" className={`notation-symbol-button ${composition.timeSignature === time.value ? "notation-tool-active" : ""}`}
-            aria-pressed={composition.timeSignature === time.value}
-            aria-label={`Fórmula inicial ${time.label}`}
-            onClick={() => onMeta({ timeSignature: time.value })}>
-            <span aria-hidden="true" className="notation-glyph">{time.value}</span><span>Inicial</span>
-          </button>
-          {symbolButton("time-change", `time:${time.value}`, time.value, `Trocar para ${time.value} neste ponto`)}
-        </span>)}
-      </div>
-      <div className="mt-3 rounded-2xl bg-areia/70 p-3">
-        <p className="text-xs font-extrabold text-lago">Fórmula personalizável</p>
-        <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="text-[11px] font-extrabold text-tinta/60">Unidade de compasso
-            <input aria-label="Unidade de compasso (numerador)" type="number" min={1} max={16}
-              className="input mt-1 !w-20 !py-1.5 text-sm" value={customTop}
-              onChange={(event) => setCustomTop(Math.min(16, Math.max(1, Number(event.target.value) || 1)))} />
-          </label>
-          <span className="pb-2 font-black text-lago">/</span>
-          <label className="text-[11px] font-extrabold text-tinta/60">Unidade de tempo
-            <select aria-label="Unidade de tempo (denominador)" className="input mt-1 !w-24 !py-1.5 text-sm"
-              value={customBottom} onChange={(event) => setCustomBottom(Number(event.target.value))}>
-              <option value={2}>2 · mínima</option>
-              <option value={4}>4 · semínima</option>
-              <option value={8}>8 · colcheia</option>
-              <option value={16}>16 · semicolcheia</option>
-            </select>
-          </label>
-          <button type="button" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold"
-            disabled={!isValidTimeSignature(customTime)}
-            onClick={() => onMeta({ timeSignature: customTime })}>
-            Usar {customTime} inicial
-          </button>
-          <button type="button" className="btn btn-creme !px-3 !py-2 text-xs font-extrabold"
-            disabled={!isValidTimeSignature(customTime)}
-            onClick={() => onToggleMark({ kind: "time-change", value: `time:${customTime}`, staff })}>
-            Trocar para {customTime} aqui
-          </button>
-        </div>
-        <p className="notation-palette-note">A grade e a reprodução seguem em 16 passos por compasso de referência; a fórmula manda no agrupamento, nos acentos de tempo e na exportação.</p>
-      </div>
-    </PaletteSection>
+    {sections === "all" && showNotacao && <PaletteSection title="Fórmulas de compasso" effect="agrupamento + exportação" {...sectionProps("formulas", false)}>
+      {formulasPairs}
+      {formulasCustom}
+    </PaletteSection>}
+    {sections !== "all" && showNotacao && <PaletteSection title="Fórmulas de compasso" effect="agrupamento + exportação" {...sectionProps("formulas", false)}>
+      {formulasPairs}
+    </PaletteSection>}
+    {sections !== "all" && showNotacao && <PaletteSection title="Fórmula personalizada" effect="fórmula inicial ou troca" {...sectionProps("personalizada", false)}>
+      {formulasCustom}
+    </PaletteSection>}
 
-    <PaletteSection title={`Símbolos nesta pauta (${marks.length})`} effect="remover um a um">
+    {showAplicados && <PaletteSection title={`Símbolos nesta pauta (${marks.length})`} effect="remover um a um" {...sectionProps("aplicados", false)}>
       {marks.length ? <ul className="notation-mark-list">
         {marks.map((mark) => <li key={mark.id}>
-          <span>{notationMarkLabel(mark)}</span>
+          <span title={notationMarkLabel(mark)}>{notationMarkLabel(mark)}</span>
           <button type="button" aria-label={`Remover ${notationMarkLabel(mark)}`}
             onClick={() => onRemoveMark(mark)}>Remover</button>
         </li>)}
       </ul> : <p className="notation-palette-note">Nenhum símbolo ainda. Escolha um passo ou trecho e aplique um símbolo acima.</p>}
-    </PaletteSection>
+    </PaletteSection>}
   </div>;
 }
