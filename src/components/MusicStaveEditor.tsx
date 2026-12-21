@@ -676,6 +676,8 @@ export default function MusicStaveEditor({ instrument, composition, onChange, cu
           </select>
         </label>}
         {onImportGrid && <button type="button" onClick={onImportGrid} className="btn btn-sol !px-4 !py-2 text-sm font-extrabold" title="Converte o painel colorido da grade em notação na pauta e abre a pauta">Transpor pra pauta</button>}
+        {onSendStaffToGrid && <button type="button" onClick={() => onSendStaffToGrid()} disabled={!(hasWrittenStaff(composition) || hasGrid)} className="btn btn-sol !px-4 !py-2 text-sm font-extrabold disabled:opacity-50" title="Carrega a pauta inteira no editor de batidas; o que a grade não representa fica preservado na pauta e continua soando">Transpor para batidas</button>}
+        {onSendStaffToGrid && !(hasWrittenStaff(composition) || hasGrid) && <span className="text-[11px] font-semibold text-tinta/60">Sem pauta escrita nem grade: escreva uma nota na pauta (ou monte a grade) para transpor.</span>}
         <span className="text-[11px] text-tinta/55">A fórmula é notação por enquanto: a grade e o som {subdivision === 32 ? "seguem em 32 células por compasso" : "continuam em 16 passos por compasso"}.</span>
       </div>
       <TimbauStaffEditor composition={composition} onReplaceComposition={onReplaceComposition} currentStep={currentStep} selectedStep={selectedStep} onSelectStep={onSelectStep} selection={timbauSelection} onSelectionChange={onTimbauSelectionChange} onSendSelectionToBeatEditor={onSendTimbauSelectionToBeatEditor} scoreSelection={scoreSelection} barCount={barCount} brushDuration={timbauBrushDuration} onBrushDurationChange={onTimbauBrushDurationChange} brushSound={timbauBrushSound} onBrushSoundChange={onTimbauBrushSoundChange} writingTool={writingTool} />

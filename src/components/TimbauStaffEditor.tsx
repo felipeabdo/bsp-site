@@ -525,11 +525,21 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
     setDrag(null);
   }
 
+  // Parte A: só uma nota selecionada também manda — cria o trecho
+  // padrão no compasso da nota (o mesmo que "Selecionar trecho" faz)
+  // e reaproveita o envio existente; se a nota não tem representação
+  // na grade (ex.: fusa isolada em 16), a grade volta vazia e o aviso
+  // de preservadas explica — nada some.
+  const noteBarSelection = selectedNote
+    ? clampSelection({ startTick: Math.floor(selectedNote.tick / 96) * 96, steps: selectionSteps }, totalTicks)
+    : null;
   function sendSelectionToBeatEditor() {
-    if (!activeSelection) return;
-    onSendSelectionToBeatEditor?.(activeSelection);
+    const target = activeSelection ?? noteBarSelection;
+    if (!target) return;
+    if (!activeSelection) setSelection(target);
+    onSendSelectionToBeatEditor?.(target);
     setContextMenu(null);
-    setMessage(`Trecho de ${activeSelection.steps} passos mandado ao editor de batidas.`);
+    setMessage(`Trecho de ${target.steps} passos mandado ao editor de batidas.`);
   }
 
   function changeSelectionSteps(steps: 16 | 32 | 64) {
@@ -673,13 +683,15 @@ export default function TimbauStaffEditor({ composition, onReplaceComposition, c
       <button
         type="button"
         className="btn btn-sol !px-3 !py-1.5 text-xs font-extrabold disabled:opacity-50"
-        disabled={!activeSelection}
+        disabled={!activeSelection && !selectedNote}
         onClick={sendSelectionToBeatEditor}
       >Mandar trecho ao editor de batidas</button>
       <span className="text-[11px] font-semibold text-tinta/60" aria-live="polite">
         {activeSelection
           ? `Trecho: compasso ${Math.floor(activeSelection.startTick / 96) + 1}, passo ${Math.floor((activeSelection.startTick % 96) / 6) + 1} · ${activeSelection.steps} passos. Arraste na pauta para ajustar.`
-          : "Ative e arraste na pauta, ou use o botão direito / pressione e segure."}
+          : selectedNote
+            ? `Nota selecionada: ${SOUND_META[selectedNote.sound].label} · ${timbauStaffDurationLabel(selectedNote.durationTicks)} — vai mandar o compasso ${Math.floor(selectedNote.tick / 96) + 1} inteiro. O que a grade não representa fica preservado na pauta.`
+            : "Ative e arraste na pauta, ou use o botão direito / pressione e segure."}
       </span>
     </div>}
 

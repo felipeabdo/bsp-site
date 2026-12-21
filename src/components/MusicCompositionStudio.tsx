@@ -3539,7 +3539,7 @@ export default function MusicCompositionStudio({
       if (lostTimbau.length) {
         requestConfirm({
           title: "Transpor a grade pra pauta?",
-          message: `A pauta de ${selectedLabel} será refeita a partir da grade e estas notas escritas vão sumir: ${lostTimbau.map((note) => describePreservedNote({ kind: "timbau", note })).join("; ")}. Para manter as duas, envie antes a pauta à grade (“Enviar trecho à grade”) e volte com o trecho.`,
+          message: `A pauta de ${selectedLabel} será refeita a partir da grade e estas notas escritas vão sumir: ${lostTimbau.map((note) => describePreservedNote({ kind: "timbau", note })).join("; ")}. Para manter as duas, envie antes a pauta à grade (“Transpor para batidas”) e volte com o trecho.`,
           confirmLabel: "Transpor mesmo assim",
         }, doTimbauImport);
         return;
@@ -4306,6 +4306,52 @@ export default function MusicCompositionStudio({
   .studio-scope.studio-study .notation-symbol-grid-5col .notation-symbol-button { font-size: 0.7rem; }
   /* Segno: glifo ao lado do rótulo (em coluna cada botão tinha 68–83 px). */
   .studio-scope.studio-study .notation-symbol-grid-5col .notation-symbol-button { flex-direction: row; gap: 0.25rem; }
+  /* Painéis no lugar do menu (Partes A–C, 2026-12-21): no desktop, com
+     painel aberto a tira some e o painel ocupa o slot dela, numa coluna
+     única estreita de 13 rem — a pauta não encolhe como antes (tira +
+     painel largo). No celular nada muda: o painel continua gaveta fixa
+     e a tira fica. A rolagem de .studio-rail-panel-inner continua como
+     fallback para painéis que não cabem na coluna única. */
+  @media (min-width: 1024px) and (pointer: fine) {
+    .studio-scope .studio-rail-panel-open { flex-direction: row; gap: 0; }
+    .studio-scope .studio-rail-right.studio-rail-panel-open { flex-direction: row-reverse; }
+    .studio-scope .studio-rail-panel-open .studio-rail-strip { width: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease, visibility 0s linear 260ms; }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel { --studio-rail-panel-width: 13rem; }
+    /* Cabeçalho do painel: o botão de voltar pode cair para a linha de
+       baixo quando o título é comprido. */
+    .studio-scope .studio-rail-panel-open .studio-rail-panel-head { flex-wrap: wrap; }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel-head h4 { font-size: 1rem; }
+    /* Notas: a grade de 2 colunas do estudo volta a 1 coluna (na música
+       completa a base já é coluna); acidentes seguem em 1 linha de 5.
+       Botões um pouco mais baixos: em 1 coluna são 13 botões empilhados
+       e a 1440×900 o painel ficava exatamente no limite (599/599). */
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .studio-write-rail .notation-toolbar-group[data-notation-group="values"],
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .studio-write-rail .notation-toolbar-group[data-notation-group="modifiers"] { display: grid; grid-template-columns: 1fr; gap: 0.28rem; }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .notation-tool-button { min-height: 2.1rem; }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .studio-write-rail .notation-toolbar-end { flex-wrap: wrap; }
+    /* Símbolos: sub-abas do estudo em 2 colunas; armaduras de 10 para 5
+       colunas (a 13 rem, 10 colunas dariam botões de ~18 px); grades de
+       4 colunas para 2; Segno de 5 para 3; aplicados em 1 coluna. */
+    .studio-scope .studio-rail-panel-open .studio-symbol-tabs { grid-template-columns: 1fr 1fr; }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .notation-symbol-grid-keys { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .notation-symbol-grid-4col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .notation-symbol-grid-5col { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .studio-scope .studio-rail-panel-open .notation-mark-list { grid-template-columns: 1fr; }
+    /* Instrumentos: sliders de volume/reverb empilham e a linha da
+       instância pode quebrar (o nome trunca, os botões não somem). */
+    .studio-scope .studio-rail-panel-open .instrument-instance-sliders { grid-template-columns: 1fr; }
+    .studio-scope .studio-rail-panel-open .instrument-instance > div:first-child { flex-wrap: wrap; }
+    /* Áudio/Exportar: fileiras de botões quebram em vez de estourar. */
+    .studio-scope .studio-rail-panel-open .studio-menu-section .flex { flex-wrap: wrap; }
+    /* Cabeçalho do painel: o subtítulo some no painel estreito (o título
+       e o conteúdo já dizem do que se trata). */
+    .studio-scope .studio-rail-panel-open .studio-rail-panel-head p { display: none; }
+    /* Símbolos: rótulos dos botões em no máximo 2 linhas (o texto
+       completo segue no title e no aria-label). */
+    .studio-scope .studio-rail-panel-open .notation-symbol-button span:not(.notation-glyph) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    /* Áudio: menos respiro entre as seções do menu. */
+    .studio-scope .studio-rail-panel-open .studio-rail-panel .studio-menu-section { gap: 0.4rem; }
+  }
 }`}</style>
     {showRotateGate && <StudioRotateGate
           onDismiss={dismissRotateGate}
@@ -4468,7 +4514,7 @@ export default function MusicCompositionStudio({
         </header></div></div>
         <button type="button" onClick={() => panels.setTopVisible(true)} className={`studio-bar-edge-tab studio-bar-edge-tab-top${panels.topVisible ? " studio-bar-edge-tab-hidden" : ""}`} aria-hidden={!panels.topVisible} aria-label="Mostrar a barra superior (transporte, nome, Ouvir, desfazer)" title="Mostrar a barra superior"><ChevronDownIcon className="h-4 w-4" /> Barra superior</button>
         <div className="studio-body">
-          <aside className={`studio-rail studio-rail-left${panels.leftMode === "hidden" ? " studio-rail-hidden" : ""}`} aria-hidden={panels.leftMode === "hidden"} aria-label="Ferramentas de escrita, instrumentos e áudio">
+          <aside className={`studio-rail studio-rail-left${panels.leftMode === "hidden" ? " studio-rail-hidden" : ""}${panels.leftOpen ? " studio-rail-panel-open" : ""}`} aria-hidden={panels.leftMode === "hidden"} aria-label="Ferramentas de escrita, instrumentos e áudio">
             <div className={`studio-rail-strip${panels.leftMode === "hidden" ? " studio-rail-strip-hidden" : ""}`} role="tablist" aria-label="Painéis do estúdio">
               <button type="button" role="tab" aria-selected={panels.leftPanel === "notas" && panels.leftOpen} onClick={() => toggleLeftPanel("notas")} className="studio-rail-strip-btn" title="Notas: valores, pausas, ponto, ligadura e tercina"><span className="studio-rail-glyph" aria-hidden="true">𝅘𝅥𝅮</span><span className="studio-rail-label">Notas</span></button>
               <button type="button" role="tab" aria-selected={panels.leftPanel === "simbolos" && panels.leftOpen} onClick={() => toggleLeftPanel("simbolos")} className="studio-rail-strip-btn" title="Símbolos: dinâmicas, articulações e acidentes da pauta"><span className="studio-rail-glyph" aria-hidden="true">𝄞</span><span className="studio-rail-label">Símbolos</span></button>
@@ -4485,7 +4531,7 @@ export default function MusicCompositionStudio({
                     <h4 className="font-display text-lago">{leftPanelMeta.title}</h4>
                     <p className="text-xs text-tinta/60">{leftPanelMeta.subtitle}</p>
                   </div>
-                  <button type="button" onClick={() => panels.setLeftOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+                  <button type="button" onClick={() => panels.setLeftOpen(false)} aria-label="Voltar ao menu principal" title="Voltar ao menu principal" className="btn btn-creme !px-3 !py-1.5 text-sm"><BackArrow /> Voltar ao menu</button>
                 </div>
                 {panels.leftPanel === "notas" && (currentTrack ? <div className="studio-write-rail" aria-label="Ferramentas de escrita da pauta">
                   <NotationToolbar
@@ -5154,7 +5200,7 @@ export default function MusicCompositionStudio({
       </main>
     </div>
         </div>
-          <aside className={`studio-rail studio-rail-right${panels.rightMode === "hidden" ? " studio-rail-hidden" : ""}`} aria-hidden={panels.rightMode === "hidden"} aria-label="Arquivo e detalhes">
+          <aside className={`studio-rail studio-rail-right${panels.rightMode === "hidden" ? " studio-rail-hidden" : ""}${panels.rightOpen && panels.rightPanel ? " studio-rail-panel-open" : ""}`} aria-hidden={panels.rightMode === "hidden"} aria-label="Arquivo e detalhes">
             <div className={`studio-rail-strip${panels.rightMode === "hidden" ? " studio-rail-strip-hidden" : ""}`} role="tablist" aria-label="Ações do estúdio">
               <button type="button" onClick={startFreshComposition} className="studio-rail-strip-btn" title="Criar uma nova composição vazia"><PlusIcon className="h-5 w-5" /><span className="studio-rail-label">Nova</span></button>
               <button type="button" onClick={() => void runDestinationAction()} disabled={destinationAction ? destinationAction.busy || destinationAction.disabled : saving || !title.trim()} className="studio-rail-strip-btn" title={destinationAction ? destinationAction.label : destinationMeta.actionLabel}><SaveIcon className="h-5 w-5" /><span className="studio-rail-label">{destinationAction ? (destinationAction.busy ? destinationAction.busyLabel : destinationAction.label) : saving ? "Salvando…" : selectedSongId ? "Salvar" : destinationMeta.actionLabel}</span></button>
@@ -5175,7 +5221,7 @@ export default function MusicCompositionStudio({
                     <h4 className="font-display text-lago">Exportar</h4>
                     <p className="text-xs text-tinta/60">MusicXML, MIDI, partes em PDF e envio.</p>
                   </div>
-                  <button type="button" onClick={() => panels.setRightOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+                  <button type="button" onClick={() => panels.setRightOpen(false)} aria-label="Voltar ao menu principal" title="Voltar ao menu principal" className="btn btn-creme !px-3 !py-1.5 text-sm"><BackArrow /> Voltar ao menu</button>
                 </div>
                 <div className="grid gap-2">
                   <button type="button" onClick={exportMusicXml} className="studio-menu-action">Exportar MusicXML da parte</button>
@@ -5196,7 +5242,7 @@ export default function MusicCompositionStudio({
                     <h4 className="font-display text-lago">Detalhes</h4>
                     <p className="text-xs text-tinta/60">{destinationMeta.label} · {arrangement.sections.length} partes · {totalBars} compassos · ≈ {durationLabel(totalBars, bpm)}</p>
                   </div>
-                  <button type="button" onClick={() => panels.setRightOpen(false)} aria-label="Fechar o painel e voltar à folha" className="btn btn-sol !px-3 !py-1.5 text-sm"><CloseIcon className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Fechar</button>
+                  <button type="button" onClick={() => panels.setRightOpen(false)} aria-label="Voltar ao menu principal" title="Voltar ao menu principal" className="btn btn-creme !px-3 !py-1.5 text-sm"><BackArrow /> Voltar ao menu</button>
                 </div>
                 <div className="grid gap-4">
                     {/* Sem a topbar, o nome da composição se edita aqui. */}
