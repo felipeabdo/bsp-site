@@ -30,7 +30,13 @@ const nextConfig: NextConfig = {
           "img-src 'self' data: blob: https://images.pexels.com https://*.giphy.com https://cdn.freesound.org",
           "media-src 'self' blob: data: https://cdn.freesound.org",
           "font-src 'self'",
-          "connect-src 'self' https://api.giphy.com https://www.googleapis.com https://accounts.google.com https://fairmeeting.net wss://fairmeeting.net https://cdn.freesound.org https://storage.googleapis.com https://api.groq.com https://api.assemblyai.com",
+          // Ably (push do chat, 2026-12-22): sem estes hosts o navegador
+          // bloqueia a troca do TokenRequest por TokenDetails e o WebSocket —
+          // o push nunca conectava (painel Ably em 0). *.ably.net cobre
+          // main.realtime.ably.net (REST/token + realtime); *.ably-realtime.com
+          // cobre os fallbacks a–e e internet-up/ws-up; *.ably.io cobre os
+          // defaults rest.ably.io / realtime.ably.io.
+          "connect-src 'self' https://api.giphy.com https://www.googleapis.com https://accounts.google.com https://fairmeeting.net wss://fairmeeting.net https://cdn.freesound.org https://storage.googleapis.com https://api.groq.com https://api.assemblyai.com https://*.ably.net https://*.ably-realtime.com https://*.ably.io wss://*.ably.net wss://*.ably-realtime.com wss://*.ably.io",
           "frame-src 'self' https://fairmeeting.net",
           "worker-src 'self' blob:",
           "object-src 'none'",

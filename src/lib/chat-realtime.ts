@@ -1,13 +1,19 @@
 // Push em tempo real do chat via Ably (2026-12-21).
 //
-// HOTFIX 2026-12-22 — push DESLIGADO (kill-switch CHAT_REALTIME_DISABLED):
-// com ABLY_API_KEY configurada na Vercel, o deploy d2fdef6 derruba o
-// renderer do Chrome poucos segundos após abrir /conversas (a aba cai na
-// página "This page couldn't load"; o painel Ably mostra 0 conexões — o
-// cliente nem chega a conectar). Causa ainda não isolada. Até o
-// diagnóstico, ensureChatRealtime() vira no-op: o cliente nunca sonda
-// /api/ably/token, nunca importa o pacote "ably" e nunca abre WebSocket —
-// o chat volta ao polling adaptativo, que funcionava. Para religar: trocar
+// CORREÇÃO 2026-12-22 (diagnóstico: ~/workspace/verificacao-chat-ably-crash/diagnostico.md):
+// o deploy d2fdef6 derrubava a página segundos após abrir /conversas por
+// dois defeitos provados: (1) `channel.presence.subscribe("enter", "leave",
+// "update", cb)` não existe no ably-js v2 — lança ErrorInfo 40025 dentro
+// de um useEffect do ChatPanel, sem error boundary; (2) o CSP não listava
+// nenhum host Ably, então a troca do TokenRequest por TokenDetails era
+// bloqueada e o push nunca conectaria (painel Ably em 0). Corrigidos:
+// forma array no subscribe, hosts Ably no connect-src de next.config.ts,
+// e defesa em profundidade (syncChannels nunca lança; error.tsx no
+// segmento /conversas). O kill-switch CHAT_REALTIME_DISABLED segue true
+// até o teste ao vivo com o Felipe: com ele, ensureChatRealtime() vira
+// no-op — o cliente nunca sonda /api/ably/token, nunca importa o pacote
+// "ably" e nunca abre WebSocket — e o chat segue só com o polling
+// adaptativo, que funcionava. Para religar: trocar
 // CHAT_REALTIME_DISABLED para false (e conferir no painel Ably). Nada do
 // código do Ably foi apagado; a rota /api/ably/token e a publicação do
 // servidor (src/lib/chat-realtime-server.ts) continuam como estão.
@@ -64,7 +70,10 @@ type AblyClient = {
   auth: { clientId?: string };
   channels: {
     get: (name: string) => {
-      subscribe: (event: string, cb: (message: { data?: unknown }) => void) => void;
+      // No ably-js v2 o subscribe é assíncrono (retorna promise do attach).
+      // Tipar como void escondia a rejeição do tsc - o mesmo erro de tipo
+      // que escondeu o 40025. Quem chama precisa tratar a promise.
+      subscribe: (event: string, cb: (message: { data?: unknown }) => void) => Promise<unknown>;
       unsubscribe: () => void;
       detach: () => void;
       presence: {
@@ -72,7 +81,20 @@ type AblyClient = {
         leave: () => Promise<void>;
         update: (data?: unknown) => Promise<void>;
         get: () => Promise<{ clientId: string; data?: { typing?: boolean } }[]>;
-        subscribe: (...args: unknown[]) => void;
+        // Assinatura v2 (ably 2.30.0): subscribe(listener) ou
+        // subscribe(action | action[], listener). A forma multi-argumento
+        // ("enter", "leave", "update", cb) NÃO existe e lança 40025 — foi
+        // ela que derrubou /conversas em 2026-12-22. Tipar certo aqui faz
+        // o tsc acusar se alguém reintroduzir a forma inválida.
+        subscribe: (
+          actionOrListener:
+            | "enter"
+            | "leave"
+            | "update"
+            | Array<"enter" | "leave" | "update">
+            | (() => void),
+          listener?: () => void,
+        ) => Promise<unknown>; // v2: async (attach); ver comentário acima
         unsubscribe: () => void;
       };
     };
@@ -171,17 +193,43 @@ function syncChannels(): void {
   for (const id of wanted) {
     if (channels.has(id)) continue;
     const channel = client.channels.get(`chat:${id}`);
-    channel.subscribe("chat-event", (message) => {
-      const data = message?.data as ChatRealtimeEvent | undefined;
-      if (!data || typeof data.conversationId !== "number") return;
-      markChatActivity();
-      window.dispatchEvent(
-        new CustomEvent(CHAT_REALTIME_EVENT, { detail: data }),
-      );
-    });
-    channel.presence.subscribe("enter", "leave", "update", () => {
-      void refreshTyping(id);
-    });
+    try {
+      channel.subscribe("chat-event", (message) => {
+        const data = message?.data as ChatRealtimeEvent | undefined;
+        if (!data || typeof data.conversationId !== "number") return;
+        markChatActivity();
+        window.dispatchEvent(
+          new CustomEvent(CHAT_REALTIME_EVENT, { detail: data }),
+        );
+      }).catch((error) => {
+        // O try/catch acima só pega throw síncrono; no v2 o subscribe
+        // devolve uma promise que rejeita quando o attach falha (ex.:
+        // conexão suspensa com chave inválida - "Connection to server
+        // unavailable"). Sem este catch, vira "Uncaught (in promise)" no
+        // console. O listener já está registrado: ao reconectar, o Ably
+        // reanexa o canal sozinho; o polling segue entregando as mensagens.
+        console.error("[chat-realtime] falha ao assinar canal", id, error);
+      });
+      channel.presence.subscribe(["enter", "leave", "update"], () => {
+        void refreshTyping(id);
+      }).catch((error) => {
+        console.error("[chat-realtime] falha ao assinar presença", id, error);
+      });
+    } catch (error) {
+      // Um canal com problema não pode derrubar o chat inteiro: em
+      // 2026-12-22 o throw do subscribe subiu pelo useEffect do ChatPanel
+      // e o Next desmontou a página. O polling adaptativo continua
+      // entregando as mensagens; a próxima sincronização tenta de novo.
+      console.error("[chat-realtime] falha ao assinar canal", id, error);
+      try {
+        channel.unsubscribe();
+        channel.presence.unsubscribe();
+        channel.detach();
+      } catch {
+        // Canal já fora: nada a fazer.
+      }
+      continue;
+    }
     channels.set(id, channel);
   }
   for (const [id, channel] of [...channels]) {
@@ -199,8 +247,15 @@ function syncChannels(): void {
 
 /** Canais que este dono quer ouvir (a união de todos os donos é assinada). */
 export function syncRealtimeChannels(owner: string, ids: number[]): void {
-  channelOwners.set(owner, new Set(ids));
-  syncChannels();
+  try {
+    channelOwners.set(owner, new Set(ids));
+    syncChannels();
+  } catch (error) {
+    // Nunca deixar um erro do realtime subir para um efeito React: sem
+    // error boundary, o Next desmonta a página inteira (incidente
+    // 2026-12-22). O polling adaptativo segue entregando as mensagens.
+    console.error("[chat-realtime] syncRealtimeChannels falhou", error);
+  }
 }
 
 async function refreshTyping(conversationId: number): Promise<void> {
@@ -271,11 +326,19 @@ export function setRealtimeTyping(isTyping: boolean): void {
   if (openConversationId === null) return;
   const channel = channels.get(openConversationId);
   if (!channel) return;
-  void channel.presence.update({ typing }).catch(() => undefined);
+  try {
+    void channel.presence.update({ typing }).catch(() => undefined);
+  } catch {
+    // Presença indisponível no momento: o polling continua entregando.
+  }
   if (isTyping) {
     typingTimer = setTimeout(() => {
       typing = false;
-      void channel.presence.update({ typing: false }).catch(() => undefined);
+      try {
+        void channel.presence.update({ typing: false }).catch(() => undefined);
+      } catch {
+        // Presença indisponível no momento: nada a fazer.
+      }
     }, 5000);
   }
 }
