@@ -1,5 +1,17 @@
 // Push em tempo real do chat via Ably (2026-12-21).
 //
+// HOTFIX 2026-12-22 — push DESLIGADO (kill-switch CHAT_REALTIME_DISABLED):
+// com ABLY_API_KEY configurada na Vercel, o deploy d2fdef6 derruba o
+// renderer do Chrome poucos segundos após abrir /conversas (a aba cai na
+// página "This page couldn't load"; o painel Ably mostra 0 conexões — o
+// cliente nem chega a conectar). Causa ainda não isolada. Até o
+// diagnóstico, ensureChatRealtime() vira no-op: o cliente nunca sonda
+// /api/ably/token, nunca importa o pacote "ably" e nunca abre WebSocket —
+// o chat volta ao polling adaptativo, que funcionava. Para religar: trocar
+// CHAT_REALTIME_DISABLED para false (e conferir no painel Ably). Nada do
+// código do Ably foi apagado; a rota /api/ably/token e a publicação do
+// servidor (src/lib/chat-realtime-server.ts) continuam como estão.
+//
 // Desenho (ver ~/workspace/verificacao-chat-consumo-reduzido/push-pesquisa.md):
 // - A chave raiz (ABLY_API_KEY) vive SÓ no servidor. O navegador recebe um
 //   token temporário da rota /api/ably/token, válido só para assinar canais
@@ -95,12 +107,24 @@ export function isRealtimeConnected(): boolean {
 }
 
 /**
+ * Kill-switch do push (HOTFIX 2026-12-22 — ver o cabeçalho do arquivo).
+ * true = push desligado: ensureChatRealtime() não faz nada, mesmo com
+ * ABLY_API_KEY configurada no servidor. false = comportamento normal.
+ */
+const CHAT_REALTIME_DISABLED = true;
+
+/**
  * Liga o push para este usuário (idempotente; sem chave no servidor, não
  * faz nada). Pode ser chamado pelo ChatPanel e pelo ChatPopups — só a
  * primeira chamada cria o cliente.
+ * HOTFIX 2026-12-22: com CHAT_REALTIME_DISABLED, vira no-op e o chat
+ * segue só com o polling adaptativo.
  */
 export function ensureChatRealtime(userId: number): void {
   if (typeof window === "undefined") return;
+  // HOTFIX 2026-12-22: push desligado — sem sonda, sem import do "ably",
+  // sem WebSocket. O polling adaptativo assume sozinho (como antes).
+  if (CHAT_REALTIME_DISABLED) return;
   if (startedForUserId === userId && startAttempted) return;
   startedForUserId = userId;
   startAttempted = true;
