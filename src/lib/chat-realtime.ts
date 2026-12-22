@@ -133,7 +133,7 @@ export function isRealtimeConnected(): boolean {
  * true = push desligado: ensureChatRealtime() não faz nada, mesmo com
  * ABLY_API_KEY configurada no servidor. false = comportamento normal.
  */
-const CHAT_REALTIME_DISABLED = true;
+const CHAT_REALTIME_DISABLED = false;
 
 /**
  * Liga o push para este usuário (idempotente; sem chave no servidor, não
