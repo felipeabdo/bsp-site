@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { publishChatEvent } from "@/lib/chat-realtime-server";
 import { json, readBody } from "@/lib/api";
 import {
   cleanReactionEmoji,
@@ -23,5 +25,13 @@ export async function POST(req: Request, context: Context) {
   if (!emoji) return json({ error: "Escolha um emoji válido para reagir." }, 400);
   const result = await toggleMessageReaction(conversationId, messageId, user.id, emoji);
   if (!result.ok) return json({ error: result.error }, result.status);
+  after(() => {
+    void publishChatEvent({
+      type: "reaction",
+      conversationId,
+      messageId,
+      senderId: user.id,
+    });
+  });
   return json({ reactions: result.reactions, reacted: result.reacted });
 }

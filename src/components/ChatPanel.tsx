@@ -150,6 +150,29 @@ import {
   VIDEO_CALL_HEARTBEAT_MS,
   type ActiveVideoCall,
 } from "@/lib/chat-video-calls";
+// Redução de consumo (2026-12-21): polling adaptativo + dedupe + push Ably.
+import {
+  CHAT_FULL_RELOAD_MIN_MS,
+  CHAT_POLL_FAST_MS,
+  CHAT_POLL_IDLE_MS,
+  CHAT_POLL_SLOW_MS,
+  createAdaptivePoller,
+  fetchJsonDeduped,
+  isChatActive,
+  markChatActivity,
+  setConversationsSnapshot,
+} from "@/lib/chat-poll";
+import {
+  CHAT_REALTIME_EVENT,
+  CHAT_REALTIME_STATE,
+  CHAT_REALTIME_TYPING,
+  ensureChatRealtime,
+  isRealtimeConnected,
+  setRealtimeOpenConversation,
+  setRealtimeTyping,
+  syncRealtimeChannels,
+  type ChatRealtimeEvent,
+} from "@/lib/chat-realtime";
 import { isMediaLabel, PreviewLabel } from "@/components/ChatPreview";
 import {
   getAccountBackupStatus,
@@ -247,11 +270,11 @@ const CATEGORY_LABEL: Record<string, string> = {
   ex: "Ex-integrante",
 };
 
-const POLL_MS = 5000;
+// Polling adaptativo (redução de consumo, 2026-12-21): rápido (5 s) com
+// atividade recente, lento (30 s) parado, e rede de segurança de 5 min
+// enquanto o push Ably está ligado. Os valores vivem em src/lib/chat-poll.ts.
 // Pessoas: a lista só muda com novo cadastro/edição de perfil.
 const PEOPLE_POLL_MS = 300000;
-// Mensagens: recarga completa a cada 12 ciclos (~60 s).
-const FULL_RELOAD_EVERY = 12;
 const BODY_MAX = 2000;
 const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
@@ -1559,7 +1582,13 @@ export default function ChatPanel({
   const arrangementStopRef = useRef<(() => void) | null>(null);
 
   const messagesRef = useRef<ChatMessage[]>([]);
-  const pollCountRef = useRef(0);
+  // Polling adaptativo: última recarga completa e nº do ciclo (o ciclo de
+  // chaves e o de chamadas espaçam quando parado — ver pollTick).
+  const lastFullReloadRef = useRef(0);
+  const pollTickRef = useRef(0);
+  const pollerRef = useRef<ReturnType<typeof createAdaptivePoller> | null>(null);
+  // Quem está digitando na conversa aberta (via presença do Ably).
+  const [typingUserIds, setTypingUserIds] = useState<number[]>([]);
   const activeIdRef = useRef<number | null>(null);
   // Espelho do grupo aberto para os envios (que leem refs, não estado).
   const activeGroupRef = useRef<GroupInfo | null>(null);
@@ -2195,11 +2224,15 @@ export default function ChatPanel({
 
   const refreshConversations = useCallback(async (): Promise<ConversationSummary[]> => {
     try {
-      const data = await fetchJson<{
+      // Dedupe (4 s): o ChatPopups busca a mesma lista — uma só requisição
+      // serve os dois quando os ciclos coincidem (antes: 2x a cada 5 s).
+      const data = await fetchJsonDeduped<{
         conversations: ConversationSummary[];
         isAdmin?: boolean;
-      }>("/api/chat/conversations");
+      }>("/api/chat/conversations", 4000);
       setConversations(data.conversations);
+      // O selo de não lidas do cabeçalho/rail deriva desta lista.
+      setConversationsSnapshot(data.conversations);
       setIsSiteAdmin(data.isAdmin === true);
       setConversationsError(null);
       writeListsCache(currentUserId, { conversations: data.conversations });
@@ -2606,99 +2639,203 @@ export default function ChatPanel({
     }
   }, [initialConversationId, openConversationById]);
 
-  // Polling: conversas a cada 5 s e mensagens novas da conversa aberta.
-  // Mensagens: busca incremental (?afterId) a cada ciclo e recarga
-  // completa a cada 12 ciclos (~60 s) para atualizar reações, "lida" e
-  // mensagens apagadas nas mais antigas. O ciclo de chaves roda junto:
-  // envelopes novos para mim e pedidos de chave para responder.
-  useEffect(() => {
-    const timer = window.setInterval(async () => {
-      // refreshConversations não lança: guarda o próprio erro e o
-      // próximo ciclo tenta de novo sem apagar o que já está na tela.
-      await refreshConversations();
-      // Chamada de vídeo em andamento na conversa aberta (para o botão, o
-      // aviso "em andamento" e o convite): o mesmo ciclo de 5 s.
-      const openId = activeIdRef.current;
-      if (openId) void refreshActiveCall(openId);
-      const learned = await runKeyCycle();
-      const conversationId = activeIdRef.current;
-      if (!conversationId) return;
-      try {
-        pollCountRef.current += 1;
-        const fullReload = pollCountRef.current % FULL_RELOAD_EVERY === 0;
-        const lastId = messagesRef.current.reduce(
-          (acc, message) =>
-            message.id > 0 && !message.pending && !message.failed
-              ? Math.max(acc, message.id)
-              : acc,
-          0,
+  // Um ciclo de polling. forceFull = recarga completa das mensagens (ao
+  // voltar à aba, ao cair o push, ou quando o evento é de reação/apagar/
+  // lida — que muda mensagem antiga, invisível no incremental). Sem
+  // forceFull, a recarga completa só roda a cada 10 min: antes era a cada
+  // 60 s (100 msgs), mesmo sem nada novo.
+  const pollTick = useCallback(async (forceFull: boolean): Promise<void> => {
+    // refreshConversations não lança: guarda o próprio erro e o
+    // próximo ciclo tenta de novo sem apagar o que já está na tela.
+    await refreshConversations();
+    const fast = isChatActive();
+    pollTickRef.current += 1;
+    const tickNo = pollTickRef.current;
+    // Chamada de vídeo em andamento na conversa aberta (para o botão, o
+    // aviso "em andamento" e o convite): a cada ciclo com atividade, e a
+    // cada 2º ciclo parado (~60 s). O convite em si chega como mensagem e
+    // força a conferência na hora (ver abaixo, após a mescla).
+    const openId = activeIdRef.current;
+    if (openId && (fast || tickNo % 2 === 0)) void refreshActiveCall(openId);
+    // Ciclo de chaves: envelopes novos para mim e pedidos de chave para
+    // responder. A cada ciclo com atividade; parado, a cada 2º ciclo
+    // (~60 s) — salvo se há chave suspeita esperando resgate, que não
+    // pode esperar: o resgate é o que destrava as mensagens cifradas.
+    let learned: number[] = [];
+    if (fast || suspectConvKeysRef.current.size > 0 || tickNo % 2 === 0) {
+      learned = await runKeyCycle();
+    }
+    const conversationId = activeIdRef.current;
+    if (!conversationId) return;
+    try {
+      const lastId = messagesRef.current.reduce(
+        (acc, message) =>
+          message.id > 0 && !message.pending && !message.failed
+            ? Math.max(acc, message.id)
+            : acc,
+        0,
+      );
+      const now = Date.now();
+      const fullReload =
+        forceFull ||
+        lastId === 0 ||
+        now - lastFullReloadRef.current > CHAT_FULL_RELOAD_MIN_MS;
+      const url =
+        fullReload
+          ? `/api/chat/conversations/${conversationId}/messages`
+          : `/api/chat/conversations/${conversationId}/messages?afterId=${lastId}`;
+      const data = await fetchJson<{ messages: ChatMessage[] }>(url);
+      if (activeIdRef.current !== conversationId) return;
+      if (fullReload) lastFullReloadRef.current = now;
+      const previous = messagesRef.current;
+      // Mescla com as mensagens otimistas locais (ver
+      // mergeServerMessages): sem duplicar a confirmada nem perder a
+      // que falhou. Incremental: mantém o histórico já carregado e
+      // soma só as novas; na recarga completa, troca tudo. O que chega
+      // cifrado é decifrado no aparelho antes de pintar.
+      const decrypted = await decryptViews(data.messages);
+      const merged = mergeServerMessages(
+        previous,
+        decrypted,
+        fullReload || lastId === 0,
+      );
+      const signature = (list: ChatMessage[]) =>
+        JSON.stringify(
+          list.map((message) => [
+            message.id,
+            message.deliveryStatus,
+            message.readAt,
+            message.deletedAt ?? null,
+            message.pending ? 1 : 0,
+            message.failed ? 1 : 0,
+            JSON.stringify(message.reactions ?? []),
+          ]),
         );
-        const url =
-          fullReload || lastId === 0
-            ? `/api/chat/conversations/${conversationId}/messages`
-            : `/api/chat/conversations/${conversationId}/messages?afterId=${lastId}`;
-        const data = await fetchJson<{ messages: ChatMessage[] }>(url);
-        if (activeIdRef.current !== conversationId) return;
-        const previous = messagesRef.current;
-        // Mescla com as mensagens otimistas locais (ver
-        // mergeServerMessages): sem duplicar a confirmada nem perder a
-        // que falhou. Incremental: mantém o histórico já carregado e
-        // soma só as novas; na recarga completa, troca tudo. O que chega
-        // cifrado é decifrado no aparelho antes de pintar.
-        const decrypted = await decryptViews(data.messages);
-        const merged = mergeServerMessages(
-          previous,
-          decrypted,
-          fullReload || lastId === 0,
-        );
-        const signature = (list: ChatMessage[]) =>
-          JSON.stringify(
-            list.map((message) => [
-              message.id,
-              message.deliveryStatus,
-              message.readAt,
-              message.deletedAt ?? null,
-              message.pending ? 1 : 0,
-              message.failed ? 1 : 0,
-              JSON.stringify(message.reactions ?? []),
-            ]),
-          );
-        if (signature(merged) === signature(previous)) return;
-        messagesRef.current = merged;
-        setMessages(merged);
-        writeCaches(conversationId, merged);
-        // Chegou a primeira mensagem (de outra pessoa): o texto de
-        // explicação some para sempre neste aparelho.
-        if (
-          merged.some(
-            (message) =>
-              message.senderId !== currentUserId &&
-              !previous.some((old) => old.id === message.id),
-          )
-        ) {
-          dismissIntro();
-        }
-        // Chegou coisa nova: agenda o envio do backup da conta (30 s de
-        // silêncio; só sobe se a sincronização estiver ativa).
-        scheduleAccountBackupUpload(currentUserId);
-        // Aprendi uma chave nova neste ciclo: as mensagens que estavam
-        // travadas passam a mostrar o conteúdo.
-        if (learned.includes(conversationId)) void redecryptThread(conversationId);
-        window.dispatchEvent(new Event("bsp:chat-changed"));
-        // Chegou mensagem nova do outro lado e a conversa está aberta:
-        // marca como lida (a aba precisa estar visível; senão, o
-        // visibilitychange marca quando voltar).
-        const hasIncomingUnread = merged.some(
-          (message) =>
-            message.senderId !== currentUserId && message.deliveryStatus !== "read",
-        );
-        if (hasIncomingUnread) void markThreadRead(conversationId);
-      } catch {
-        // Silencioso no polling; erros aparecem ao abrir/enviar.
+      if (signature(merged) === signature(previous)) return;
+      messagesRef.current = merged;
+      setMessages(merged);
+      writeCaches(conversationId, merged);
+      // Chegou coisa nova: marca atividade (o polling fica rápido por 60 s).
+      markChatActivity();
+      const newMessages = merged.filter(
+        (message) => !previous.some((old) => old.id === message.id),
+      );
+      // Chegou a primeira mensagem (de outra pessoa): o texto de
+      // explicação some para sempre neste aparelho.
+      if (
+        newMessages.some((message) => message.senderId !== currentUserId)
+      ) {
+        dismissIntro();
       }
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
+      // Chegou coisa nova: agenda o envio do backup da conta (30 s de
+      // silêncio; só sobe se a sincronização estiver ativa).
+      scheduleAccountBackupUpload(currentUserId);
+      // Aprendi uma chave nova neste ciclo: as mensagens que estavam
+      // travadas passam a mostrar o conteúdo.
+      if (learned.includes(conversationId)) void redecryptThread(conversationId);
+      window.dispatchEvent(new Event("bsp:chat-changed"));
+      // Convite de vídeo entre as novas: confere a chamada na hora, sem
+      // esperar o próximo ciclo (o convite não espera o polling parado).
+      if (
+        newMessages.some((message) => parseVideoCallInvite(message.body) !== null)
+      ) {
+        void refreshActiveCall(conversationId);
+      }
+      // Chegou mensagem nova do outro lado e a conversa está aberta:
+      // marca como lida (a aba precisa estar visível; senão, o
+      // visibilitychange marca quando voltar).
+      const hasIncomingUnread = merged.some(
+        (message) =>
+          message.senderId !== currentUserId && message.deliveryStatus !== "read",
+      );
+      if (hasIncomingUnread) void markThreadRead(conversationId);
+    } catch {
+      // Silencioso no polling; erros aparecem ao abrir/enviar.
+    }
   }, [refreshConversations, refreshActiveCall, currentUserId, markThreadRead, runKeyCycle, decryptViews, redecryptThread, dismissIntro]);
+
+  // Polling adaptativo (2026-12-21): o atraso do próximo ciclo depende do
+  // momento — 5 s com atividade, 30 s parado, 5 min com o push ligado
+  // (rede de segurança; o push entrega na hora). Aba oculta pausa tudo e
+  // volta com recarga completa (o poller cuida disto sozinho).
+  useEffect(() => {
+    const poller = createAdaptivePoller({
+      tick: pollTick,
+      getDelayMs: () =>
+        isRealtimeConnected()
+          ? CHAT_POLL_SLOW_MS
+          : isChatActive()
+            ? CHAT_POLL_FAST_MS
+            : CHAT_POLL_IDLE_MS,
+    });
+    pollerRef.current = poller;
+    poller.start();
+    return () => {
+      poller.stop();
+      pollerRef.current = null;
+    };
+  }, [pollTick]);
+
+  // Push Ably (2026-12-21): sem chave no servidor, ensureChatRealtime não
+  // faz nada e o polling adaptativo assume sozinho — nada muda no uso.
+  useEffect(() => {
+    if (!currentUserId) return;
+    ensureChatRealtime(currentUserId);
+  }, [currentUserId]);
+
+  // Canais do push: um por conversa da lista (só ids opacos, sem nomes).
+  useEffect(() => {
+    syncRealtimeChannels("panel", conversations.map((conversation) => conversation.id));
+  }, [conversations]);
+
+  // Presença: entro no canal da conversa aberta.
+  useEffect(() => {
+    setRealtimeOpenConversation(activeConversationId);
+  }, [activeConversationId]);
+
+  // Eventos do push e da presença.
+  useEffect(() => {
+    const onRealtime = (event: Event) => {
+      const detail = (event as CustomEvent<ChatRealtimeEvent>).detail;
+      if (!detail || typeof detail.conversationId !== "number") return;
+      // Troca de chaves: roda o ciclo de chaves na hora, seja qual for a
+      // conversa aberta — é ele que responde o pedido e busca o envelope.
+      // Sem isto, com a rede lenta de 5 min, o resgate demoraria minutos.
+      if (detail.type === "key-request" || detail.type === "key-envelope") {
+        pollerRef.current?.kick(false);
+        return;
+      }
+      const openId = activeIdRef.current;
+      if (detail.conversationId === openId) {
+        // Mensagem nova: busca incremental agora. Reação, apagar ou lida:
+        // recarga completa — mudam mensagem antiga, invisível no incremental.
+        pollerRef.current?.kick(detail.type !== "message");
+      } else {
+        // Outra conversa: só a lista (o selo de não lidas atualiza).
+        void refreshConversations();
+      }
+    };
+    const onRealtimeState = (event: Event) => {
+      const detail = (event as CustomEvent<{ connected: boolean }>).detail;
+      // Push caiu: volta ao polling adaptativo na hora, sem esperar o
+      // ciclo lento de 60 s. Ao reconectar, o poller volta a ser rede.
+      if (detail && detail.connected === false) pollerRef.current?.kick(false);
+    };
+    const onTyping = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId: number; userIds: number[] }>).detail;
+      if (!detail) return;
+      if (detail.conversationId !== activeIdRef.current) return;
+      setTypingUserIds(detail.userIds ?? []);
+    };
+    window.addEventListener(CHAT_REALTIME_EVENT, onRealtime);
+    window.addEventListener(CHAT_REALTIME_STATE, onRealtimeState);
+    window.addEventListener(CHAT_REALTIME_TYPING, onTyping);
+    return () => {
+      window.removeEventListener(CHAT_REALTIME_EVENT, onRealtime);
+      window.removeEventListener(CHAT_REALTIME_STATE, onRealtimeState);
+      window.removeEventListener(CHAT_REALTIME_TYPING, onTyping);
+    };
+  }, [refreshConversations]);
 
   // A janelinha marcou como lida (ou outra aba): a lista atualiza na hora,
   // sem esperar o polling de 5 s — é o outro sentido da sincronização.
@@ -2848,6 +2985,7 @@ export default function ChatPanel({
   // cadastro ou edição de perfil) — ver comentário no polling acima.
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
       void refreshPeople();
     }, PEOPLE_POLL_MS);
     return () => window.clearInterval(timer);
@@ -3876,6 +4014,7 @@ export default function ChatPanel({
   async function sendMessage() {
     const text = draft.trim();
     if ((!text && !pendingFile) || !activeConversationId) return;
+    markChatActivity();
     setSendError(null);
     clearThreadSearch();
     setEmojiOpen(false);
@@ -3888,6 +4027,7 @@ export default function ChatPanel({
         appendMessage(message);
         removePendingFile();
         setDraft("");
+        setRealtimeTyping(false);
         dismissIntro();
         window.dispatchEvent(new Event("bsp:notifications-changed"));
         refreshLists().catch(() => undefined);
@@ -3935,6 +4075,7 @@ export default function ChatPanel({
     };
     appendMessage(optimistic);
     setDraft("");
+    setRealtimeTyping(false);
     setMentionQuery(null);
     setMentionIndex(0);
     try {
@@ -5551,7 +5692,13 @@ export default function ChatPanel({
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-extrabold">{activePerson?.displayName}</p>
                       <p className="truncate text-xs font-semibold text-tinta/60">
-                        {activePerson ? personSubtitle(activePerson) : ""}
+                        {typingUserIds.length > 0
+                          ? `${typingUserIds
+                              .map((id) => nameOf(id).split(" ")[0])
+                              .join(", ")} ${typingUserIds.length === 1 ? "está digitando…" : "estão digitando…"}`
+                          : activePerson
+                            ? personSubtitle(activePerson)
+                            : ""}
                         {activeConversationId !== null &&
                           e2eeByConv[activeConversationId] === true && (
                             <> · <LockIcon className="inline h-3.5 w-3.5 align-[-1px]" /> Criptografada</>
@@ -7448,6 +7595,10 @@ export default function ChatPanel({
                       onChange={(event) => {
                         const value = event.target.value.slice(0, BODY_MAX);
                         setDraft(value);
+                        // Digitando: o polling fica rápido e o push avisa o
+                        // outro lado (só com o Ably ligado; sem ele, nada muda).
+                        markChatActivity();
+                        setRealtimeTyping(value.trim().length > 0);
                         updateMention(value, event.target.selectionStart ?? value.length);
                       }}
                       onSelect={() => {

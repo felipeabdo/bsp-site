@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { publishChatEvent } from "@/lib/chat-realtime-server";
 import { json, readBody } from "@/lib/api";
 import {
   createKeyRequest,
@@ -41,6 +43,14 @@ export async function POST(req: Request) {
       typeof body.publicKeyJwk === "string" ? body.publicKeyJwk : "",
   });
   if (!result.ok) return json({ error: result.error }, result.status);
+  // Push: quem tem a chave responde na hora, sem esperar o polling.
+  after(() => {
+    void publishChatEvent({
+      type: "key-request",
+      conversationId,
+      senderId: user.id,
+    });
+  });
   return json({ ok: true }, 201);
 }
 

@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { publishChatEvent } from "@/lib/chat-realtime-server";
 import { json } from "@/lib/api";
 import { deleteChatMessage, parsePositiveInt } from "@/lib/communications";
 
@@ -23,5 +25,13 @@ export async function DELETE(_req: Request, context: Context) {
   }
   const result = await deleteChatMessage(conversationId, messageId, user.id);
   if (!result.ok) return json({ error: result.error }, result.status);
+  after(() => {
+    void publishChatEvent({
+      type: "delete",
+      conversationId,
+      messageId,
+      senderId: user.id,
+    });
+  });
   return json({ message: result.message, alreadyDeleted: result.alreadyDeleted });
 }

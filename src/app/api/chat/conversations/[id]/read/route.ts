@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { publishChatEvent } from "@/lib/chat-realtime-server";
 import { json } from "@/lib/api";
 import {
   getConversationForParticipant,
@@ -21,5 +23,12 @@ export async function POST(_req: Request, context: Context) {
   if (!access.ok) return json({ error: access.error }, access.status);
 
   await markConversationRead(conversationId, user.id);
+  after(() => {
+    void publishChatEvent({
+      type: "read",
+      conversationId,
+      senderId: user.id,
+    });
+  });
   return json({ ok: true });
 }

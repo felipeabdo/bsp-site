@@ -141,6 +141,11 @@ function NotificationAvatar({ item }: { item: NotificationItem }) {
 }
 
 const POLL_MS = 30000;
+/** Sino do cabeçalho: rede de segurança de 2 min (antes: 30 s). O sino
+ * também atualiza por evento (bsp:notifications-changed, ex.: ao ler uma
+ * conversa) e ao voltar à aba — o poll lento só cobre o que chegou sem
+ * evento, como a notificação de estudo do painel do admin. */
+const BELL_POLL_MS = 120000;
 
 function formatWhen(iso: string) {
   return new Intl.DateTimeFormat("pt-BR", {
@@ -175,6 +180,8 @@ export default function NotificationBell() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
+    // Aba oculta: pausa — o visibilitychange abaixo retoma ao voltar.
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     try {
       const data = await fetchNotifications(8);
       setItems(data.notifications);
@@ -188,13 +195,18 @@ export default function NotificationBell() {
 
   useEffect(() => {
     const kickoff = window.setTimeout(refresh, 0);
-    const timer = window.setInterval(refresh, POLL_MS);
+    const timer = window.setInterval(refresh, BELL_POLL_MS);
     const onChanged = () => refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
     window.addEventListener("bsp:notifications-changed", onChanged);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearTimeout(kickoff);
       window.clearInterval(timer);
       window.removeEventListener("bsp:notifications-changed", onChanged);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
 
@@ -424,10 +436,18 @@ export function NotificationList() {
         if (!cancelled) setLoading(false);
       }
     })();
-    const timer = window.setInterval(() => refresh().catch(() => undefined), POLL_MS);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      refresh().catch(() => undefined);
+    }, POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh().catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
 

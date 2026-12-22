@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { publishChatEvent } from "@/lib/chat-realtime-server";
 import { json, readBody } from "@/lib/api";
 import {
   listEnvelopesForDevice,
@@ -44,5 +46,13 @@ export async function POST(req: Request) {
     envelope: typeof body.envelope === "string" ? body.envelope : "",
   });
   if (!result.ok) return json({ error: result.error }, result.status);
+  // Push: o aparelho de destino busca o envelope na hora.
+  after(() => {
+    void publishChatEvent({
+      type: "key-envelope",
+      conversationId,
+      senderId: user.id,
+    });
+  });
   return json({ ok: true }, 201);
 }

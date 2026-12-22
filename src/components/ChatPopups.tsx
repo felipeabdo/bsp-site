@@ -94,8 +94,25 @@ import {
   type ActiveVideoCall,
   type VideoCallInvite,
 } from "@/lib/chat-video-calls";
+// Redução de consumo (2026-12-21): polling adaptativo + dedupe + push Ably.
+import {
+  CHAT_POLL_FAST_MS,
+  CHAT_POLL_IDLE_MS,
+  CHAT_POLL_SLOW_MS,
+  createAdaptivePoller,
+  fetchJsonDeduped,
+  isChatActive,
+  markChatActivity,
+  setConversationsSnapshot,
+} from "@/lib/chat-poll";
+import {
+  CHAT_REALTIME_EVENT,
+  CHAT_REALTIME_STATE,
+  ensureChatRealtime,
+  isRealtimeConnected,
+  syncRealtimeChannels,
+} from "@/lib/chat-realtime";
 
-const POLL_MS = 5000;
 /** Limites de envio de arquivo, iguais aos da conversa completa. */
 const POPUP_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 const POPUP_VIDEO_MAX_BYTES = 15 * 1024 * 1024;
@@ -364,6 +381,7 @@ export default function ChatPopups() {
   const convKeysRef = useRef(new Map<number, CryptoKey>());
   const mediaUrlsRef = useRef(new Map<number, string>());
   const busyRef = useRef(false);
+  const popupsPollerRef = useRef<ReturnType<typeof createAdaptivePoller> | null>(null);
   /** Figurinhas favoritas e pessoais: do aparelho, não da conversa. */
   const [favorites, setFavorites] = useState<FavoriteEntry[]>(() => listFavorites());
   const [personalStickers, setPersonalStickers] = useState<PersonalSticker[]>([]);
@@ -549,7 +567,8 @@ export default function ChatPopups() {
     try {
       // Sem sessão o servidor devolve 200 com id null (não é erro, é só
       // "ninguém logado") — o navegador não registra 401 no console.
-      const me = await fetchJson<{ id: number | null }>("/api/me");
+      // Dedupe (60 s): /api/me só diz quem está logado; antes era 12/min.
+      const me = await fetchJsonDeduped<{ id: number | null }>("/api/me", 60000);
       if (me.id === null) {
         // Sessão expirou com janelinhas abertas: fecha tudo.
         if (meIdRef.current !== null) {
@@ -563,9 +582,15 @@ export default function ChatPopups() {
         meIdRef.current = me.id;
         setMeId(me.id);
       }
-      const data = await fetchJson<{ conversations: PopupConversation[] }>(
+      // Dedupe (4 s): a mesma lista do ChatPanel — uma só requisição
+      // serve os dois quando os ciclos coincidem (antes: 2x a cada 5 s).
+      const data = await fetchJsonDeduped<{ conversations: PopupConversation[] }>(
         "/api/chat/conversations",
+        4000,
       );
+      syncRealtimeChannels("popups", data.conversations.map((conv) => conv.id));
+      // O selo de não lidas do cabeçalho/rail deriva desta lista.
+      setConversationsSnapshot(data.conversations);
       const openId = openConversationId();
       const incoming = data.conversations.filter(
         (conv) => conv.unreadCount > 0 && conv.id !== openId,
@@ -598,6 +623,7 @@ export default function ChatPopups() {
         }
         try {
           const { messages, lastSeenId } = await fetchPopupMessages(conv);
+          markChatActivity();
           updatePopups((current) => {
             const found = current.find((popup) => popup.conv.id === conv.id);
             if (found) {
@@ -673,11 +699,50 @@ export default function ChatPopups() {
     void refresh();
   }, [refresh]);
 
+  // Polling adaptativo (2026-12-21): 5 s com atividade, 30 s parado,
+  // 5 min com o push ligado; aba oculta pausa (o poller retoma ao voltar).
   useEffect(() => {
     if (meId === null) return;
-    const timer = window.setInterval(() => void refresh(), POLL_MS);
-    return () => window.clearInterval(timer);
+    const poller = createAdaptivePoller({
+      tick: () => {
+        void refresh();
+      },
+      getDelayMs: () =>
+        isRealtimeConnected()
+          ? CHAT_POLL_SLOW_MS
+          : isChatActive()
+            ? CHAT_POLL_FAST_MS
+            : CHAT_POLL_IDLE_MS,
+    });
+    popupsPollerRef.current = poller;
+    poller.start();
+    return () => {
+      poller.stop();
+      popupsPollerRef.current = null;
+    };
   }, [meId, refresh]);
+
+  // Push Ably: sem chave no servidor, não liga (o polling assume).
+  useEffect(() => {
+    if (meId === null) return;
+    ensureChatRealtime(meId);
+  }, [meId]);
+
+  // Evento do push: atualiza as janelinhas na hora; push caído: retoma o
+  // polling adaptativo sem esperar o ciclo lento de 60 s.
+  useEffect(() => {
+    const onRealtime = () => void refresh();
+    const onRealtimeState = (event: Event) => {
+      const detail = (event as CustomEvent<{ connected: boolean }>).detail;
+      if (detail && detail.connected === false) popupsPollerRef.current?.kick(false);
+    };
+    window.addEventListener(CHAT_REALTIME_EVENT, onRealtime);
+    window.addEventListener(CHAT_REALTIME_STATE, onRealtimeState);
+    return () => {
+      window.removeEventListener(CHAT_REALTIME_EVENT, onRealtime);
+      window.removeEventListener(CHAT_REALTIME_STATE, onRealtimeState);
+    };
+  }, [refresh]);
 
   useEffect(() => {
     const onChanged = () => void refresh();
@@ -746,6 +811,7 @@ export default function ChatPopups() {
       if (!popup || popup.sending) return;
       const text = popup.draft.trim();
       if (!text) return;
+      markChatActivity();
       updatePopups((current) =>
         current.map((item) =>
           item.conv.id === conversationId ? { ...item, sending: true, error: null } : item,

@@ -7,6 +7,13 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import type { ComponentType, RefObject } from "react";
 import { LogoMark } from "@/components/art";
 import {
+  fetchChatUnread,
+  getConversationsSnapshotAgeMs,
+  getUnreadTotal,
+  isTabVisible,
+  subscribeUnreadTotal,
+} from "@/lib/chat-poll";
+import {
   BookIcon,
   ChatBubbleIcon,
   ChevronLeftIcon,
@@ -80,23 +87,33 @@ export default function MemberRail({
   // cabeçalho: 30 s + evento de mudança do chat).
   useEffect(() => {
     let cancelled = false;
-    const refresh = async () => {
-      try {
-        const response = await fetch("/api/chat/unread", { cache: "no-store" });
-        if (!response.ok) return;
-        const data = (await response.json()) as { unread?: number };
-        if (!cancelled) setUnread(typeof data.unread === "number" ? data.unread : 0);
-      } catch {
-        // Sem selo se a API falhar.
+    // O selo deriva da lista de conversas (o ChatPopups busca sempre que
+    // há sessão): zero requisição extra. Sem lista ainda, uma busca única.
+    // Rede: se a lista ficar velha (popups parados, rede fora), uma busca
+    // avulsa recupera o selo — no uso normal, isto nunca dispara.
+    const initial = getUnreadTotal();
+    if (initial !== null) {
+      setUnread(initial);
+    } else {
+      void fetchChatUnread().then((count) => {
+        if (!cancelled && count !== null) setUnread(count);
+      });
+    }
+    const unsubscribe = subscribeUnreadTotal((total) => {
+      if (!cancelled) setUnread(total);
+    });
+    const timer = window.setInterval(() => {
+      if (cancelled || !isTabVisible()) return;
+      if (getConversationsSnapshotAgeMs() > 120000) {
+        void fetchChatUnread().then((count) => {
+          if (!cancelled && count !== null) setUnread(count);
+        });
       }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 30000);
-    window.addEventListener("bsp:chat-changed", refresh);
+    }, 120000);
     return () => {
       cancelled = true;
+      unsubscribe();
       window.clearInterval(timer);
-      window.removeEventListener("bsp:chat-changed", refresh);
     };
   }, []);
 

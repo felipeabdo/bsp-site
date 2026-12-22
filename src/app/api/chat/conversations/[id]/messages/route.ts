@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { publishChatEvent } from "@/lib/chat-realtime-server";
 import { json, readBody } from "@/lib/api";
 import {
   CHAT_BODY_MAX,
@@ -52,7 +54,16 @@ export async function GET(req: Request, context: Context) {
   });
   // O destinatário buscou o histórico: as mensagens dele passam a
   // "entregue". "Lida" continua dependendo do POST /read explícito.
-  await markConversationDelivered(conversationId, user.id);
+  // Sem nada novo para marcar, nem o UPDATE roda (antes: 1 escrita no
+  // Neon a cada poll de mensagens, mesmo sem mensagem nova).
+  if (
+    messages.some(
+      (message) =>
+        message.senderId !== user.id && message.deliveryStatus === "sent",
+    )
+  ) {
+    await markConversationDelivered(conversationId, user.id);
+  }
   if (access.kind === "group") {
     const [members, canManage] = await Promise.all([
       listGroupMembers(conversationId),
@@ -93,6 +104,16 @@ export async function POST(req: Request, context: Context) {
       typeof body.stickerId === "string" ? body.stickerId : "",
     );
     if (!result.ok) return json({ error: result.error }, result.status);
+    // Push (só com ABLY_API_KEY; sem chave, é no-op): o evento leva só
+    // ids, nunca conteúdo — nem cifrado. O `after` não atrasa a resposta.
+    after(() => {
+      void publishChatEvent({
+        type: "message",
+        conversationId,
+        messageId: result.message.id,
+        senderId: user.id,
+      });
+    });
     return json({ message: result.message }, 201);
   }
   if (body.kind === "arrangement") {
@@ -106,6 +127,14 @@ export async function POST(req: Request, context: Context) {
       encryptedNote: typeof body.encryptedNote === "string" ? body.encryptedNote : null,
     });
     if (!result.ok) return json({ error: result.error }, result.status);
+    after(() => {
+      void publishChatEvent({
+        type: "message",
+        conversationId,
+        messageId: result.message.id,
+        senderId: user.id,
+      });
+    });
     return json({ message: result.message }, 201);
   }
   // Texto cifrado no aparelho (base64 opaco): o servidor guarda sem ler.
@@ -129,6 +158,14 @@ export async function POST(req: Request, context: Context) {
       clientId,
       mentionedUserIds,
     });
+    after(() => {
+      void publishChatEvent({
+        type: "message",
+        conversationId,
+        messageId: message.id,
+        senderId: user.id,
+      });
+    });
     return json({ message }, 201);
   }
   const text = cleanText(body.body, CHAT_BODY_MAX);
@@ -139,5 +176,13 @@ export async function POST(req: Request, context: Context) {
     );
   }
   const message = await sendChatMessage(conversationId, user.id, text, { clientId, mentionedUserIds });
+  after(() => {
+    void publishChatEvent({
+      type: "message",
+      conversationId,
+      messageId: message.id,
+      senderId: user.id,
+    });
+  });
   return json({ message }, 201);
 }
