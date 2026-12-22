@@ -32,7 +32,7 @@
 //   adaptativo, exatamente como hoje (degradação graciosa, sem erro).
 // - Se a conexão cair, o estado "desconectado" é anunciado e o polling
 //   adaptativo volta ao ritmo rápido/parado sozinho; ao reconectar, o
-//   polling volta a ser só rede de segurança (60 s).
+//   polling volta a ser só rede de segurança (5 min).
 // - Presença: o cliente entra no canal da conversa aberta; digitação vai
 //   como dado de presença (typing: true/false). Não há indicador de
 //   "online" na interface hoje — a presença existe para a digitação e para
@@ -52,6 +52,10 @@ export type ChatRealtimeEvent = {
     | "delete"
     | "reaction"
     | "read"
+    // Entregue: o destinatário buscou o histórico e as mensagens do
+    // remetente passaram de sent para delivered (só ids, como os
+    // demais — o cliente recarrega e o tique vira dois cinza).
+    | "delivered"
     // Troca de chaves E2E (só ids — o envelope em si nunca passa pelo relay;
     // quem recebe busca o envelope pelo GET normal, como no polling).
     | "key-request"

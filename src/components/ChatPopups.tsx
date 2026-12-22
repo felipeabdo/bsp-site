@@ -729,7 +729,7 @@ export default function ChatPopups() {
   }, [meId]);
 
   // Evento do push: atualiza as janelinhas na hora; push caído: retoma o
-  // polling adaptativo sem esperar o ciclo lento de 60 s.
+  // polling adaptativo sem esperar o ciclo lento de 5 min.
   useEffect(() => {
     const onRealtime = () => void refresh();
     const onRealtimeState = (event: Event) => {

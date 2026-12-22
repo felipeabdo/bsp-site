@@ -2807,8 +2807,9 @@ export default function ChatPanel({
       }
       const openId = activeIdRef.current;
       if (detail.conversationId === openId) {
-        // Mensagem nova: busca incremental agora. Reação, apagar ou lida:
-        // recarga completa — mudam mensagem antiga, invisível no incremental.
+        // Mensagem nova: busca incremental agora. Reação, apagar, entregue
+        // ou lida: recarga completa — mudam mensagem antiga, invisível no
+        // incremental (é o "delivered" que vira o tique em dois cinza).
         pollerRef.current?.kick(detail.type !== "message");
       } else {
         // Outra conversa: só a lista (o selo de não lidas atualiza).
@@ -2818,7 +2819,7 @@ export default function ChatPanel({
     const onRealtimeState = (event: Event) => {
       const detail = (event as CustomEvent<{ connected: boolean }>).detail;
       // Push caiu: volta ao polling adaptativo na hora, sem esperar o
-      // ciclo lento de 60 s. Ao reconectar, o poller volta a ser rede.
+      // ciclo lento de 5 min. Ao reconectar, o poller volta a ser rede.
       if (detail && detail.connected === false) pollerRef.current?.kick(false);
     };
     const onTyping = (event: Event) => {

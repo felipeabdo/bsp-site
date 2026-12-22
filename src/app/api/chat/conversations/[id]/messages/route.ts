@@ -63,6 +63,16 @@ export async function GET(req: Request, context: Context) {
     )
   ) {
     await markConversationDelivered(conversationId, user.id);
+    // Avisa o remetente: as mensagens dele acabaram de ser entregues.
+    // Só publica quando houve marcação nova (o if acima garante);
+    // sem Ably, é no-op e o polling cobre, como nos outros eventos.
+    after(() => {
+      void publishChatEvent({
+        type: "delivered",
+        conversationId,
+        senderId: user.id,
+      });
+    });
   }
   if (access.kind === "group") {
     const [members, canManage] = await Promise.all([
